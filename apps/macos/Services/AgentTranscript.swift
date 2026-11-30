@@ -511,7 +511,9 @@ enum AgentTranscript {
                                                command: ToolSummary.command(action), input: inputJSON(action)), at: when, to: &messages)
                 case "web_search_call":
                     let action = (payload["action"] as? [String: Any]) ?? [:]
-                    append(step: AgentToolStep(id: callID, name: toolName("web_search"), summary: stepSummary("web_search", action)),
+                    // The action says what it searched for, or the page it opened: the step lists that page.
+                    append(step: AgentToolStep(id: callID, name: toolName("web_search"), summary: stepSummary("web_search", action),
+                                               input: inputJSON(["action": action])),
                            at: when, to: &messages)
                     finish(step: callID, failed: false, at: when, in: &messages)
                 case "function_call_output", "custom_tool_call_output", "local_shell_call_output":

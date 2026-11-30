@@ -717,8 +717,16 @@ enum CodexStreamParser {
                 detail = ((item["arguments"] as? [String: Any]).flatMap(BridgeTool.detail)).map { ToolSummary.oneLine($0, 120) } ?? ""
             }
             let failed = (item["status"] as? String) == "failed"
+            // A web search's action names the page it opened, which the step then lists (`WebSources`).
+            var input = CodexToolResult.arguments(item)
+            if kind == "web_search", input == nil {
+                var search: [String: Any] = [:]
+                if let query = item["query"] as? String, !query.isEmpty { search["query"] = query }
+                if let action = item["action"] as? [String: Any] { search["action"] = action }
+                input = search.isEmpty ? nil : JSONBox(search)
+            }
             return [.toolCall(id: id, name: name, detail: detail, finished: finished, failed: failed,
-                              input: CodexToolResult.arguments(item), output: finished ? CodexToolResult.text(item) : nil)]
+                              input: input, output: finished ? CodexToolResult.text(item) : nil)]
         case "error":
             return [.failed((item["message"] as? String) ?? "Codex reported an error.")]
         default:

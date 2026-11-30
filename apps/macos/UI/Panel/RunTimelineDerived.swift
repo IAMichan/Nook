@@ -20,6 +20,10 @@ final class RunTimelineDerived {
     /// Each turn's changed-files card, under the turn's final answer (inside the reply, above its footer); a turn without
     /// an answer keeps it under the line that ends it.
     private(set) var cards: [UUID: TurnDiff] = [:]
+    /// The web pages each finished turn looked at (`WebSources.turn`), under its final answer: by the answer's id.
+    private(set) var webSources: [UUID: [WebSource]] = [:]
+    /// The pages of each web step, by event id and the length of its output, so only a step that changed is read again.
+    private var webSteps: [UUID: (length: Int, sources: [WebSource])] = [:]
     /// The newest final answer while the agent waits: a question at its end can be answered with a click.
     private(set) var answerable: UUID?
     private(set) var outputs: [SessionOutput] = []
@@ -182,6 +186,27 @@ final class RunTimelineDerived {
                 cards[end] = diff
             }
         }
+        webSources = [:]
+        var stepsSeen: Set<UUID> = []
+        for (index, turn) in work.enumerated() where index < work.count - 1 || !active {
+            guard let answer = answer(of: turn) else { continue }
+            var steps: [[WebSource]] = []
+            for event in turn where event.kind == .tool && WebSources.isWeb(event.tool ?? "") {
+                stepsSeen.insert(event.id)
+                let length = event.output?.utf16.count ?? 0
+                if let known = webSteps[event.id], known.length == length {
+                    steps.append(known.sources)
+                    continue
+                }
+                let sources = WebSources.sources(tool: event.tool ?? "", input: AgentActivity.input(event.detail) ?? [:],
+                                                 output: event.output)
+                webSteps[event.id] = (length, sources)
+                steps.append(sources)
+            }
+            let sources = WebSources.turn(steps, answer: answer.text)
+            if !sources.isEmpty { webSources[answer.id] = sources }
+        }
+        if webSteps.count > stepsSeen.count { webSteps = webSteps.filter { stepsSeen.contains($0.key) } }
         answerable = active ? nil : events.last(where: { $0.kind == .assistant }).flatMap { finalAnswers.contains($0.id) ? $0.id : nil }
         outputs = SessionOutputs.collect(all, tasks: run.tasks, directory: run.workingDirectory)
         outputSignatures = outputs.map(SessionOutputs.signature)
