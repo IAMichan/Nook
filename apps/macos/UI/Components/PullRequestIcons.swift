@@ -245,3 +245,49 @@ struct CheckOutcomeGlyph: View {
         }
     }
 }
+
+/// A pull request's state mark with its project's icon pinned to the lower right, so a list of several repositories
+/// says at a glance which project each one belongs to: the icon you set, else the project's favicon or app icon, else
+/// its initials (`ProjectIconView`). The state stays the main mark; the icon cuts a thin gap out of it so the two read
+/// apart on any row fill. Without a clone of the repository on this Mac it is the plain mark.
+struct PullRequestProjectMark: View {
+    let glyph: PullRequestBadge.Glyph
+    /// The repository's path as the pull request names it (`owner/name`).
+    let repository: String
+    var size: PullRequestStateIcon.Size = .header
+    @ObservedObject private var projects = RepositoryProjects.shared
+
+    /// The badge's side, and the gap it cuts around itself.
+    private static let badge: CGFloat = 11
+    private static let gap: CGFloat = 1.5
+    /// How far the badge hangs past the mark's corner: down into the row's second line's height, and only a little to
+    /// the right, so it keeps clear of the text beside it.
+    private static let overhang = CGSize(width: 3, height: 4)
+
+    var body: some View {
+        if let folder = projects.folder(for: repository) {
+            let settings = AppModel.shared.workspace.settings
+            let name = settings.projectDisplayName(folder)
+            let radius = NookTheme.Radius.chip * Self.badge / 24
+            PullRequestStateIcon(glyph: glyph, size: size)
+                .mask {
+                    Rectangle()
+                        .overlay(alignment: .bottomTrailing) {
+                            NookTheme.shape(radius + Self.gap)
+                                .frame(width: Self.badge + Self.gap * 2, height: Self.badge + Self.gap * 2)
+                                .offset(x: Self.overhang.width + Self.gap, y: Self.overhang.height + Self.gap)
+                                .blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    ProjectIconView(icon: settings.projectIcon(folder), size: Self.badge, folder: folder,
+                                    fallback: .monogram(ProjectIcon.initials(name),
+                                                        ProjectIcon.defaultTint((folder as NSString).lastPathComponent)))
+                        .offset(Self.overhang)
+                }
+        } else {
+            PullRequestStateIcon(glyph: glyph, size: size)
+        }
+    }
+}
