@@ -111,4 +111,80 @@ final class DoubleTapBrowserTests: XCTestCase {
         let blocked = DoubleTapScene(app: "1Password", blocked: true)
         XCTAssertEqual(DoubleTapLogic.hint(app: "1Password", scene: blocked, language: .nl).symbol, "hand.raised")
     }
+
+    // MARK: Writing and editing at the cursor through the extension
+
+    func testTheTextBeingEditedReadsWithItsSelection() throws {
+        let json = #"{"title":"Gmail","url":"https://mail.example.com","editable":true,"writable":true,"ref":"e4","role":"textarea","text":"Beste Sam,\n\nDank je 😀 voor je mail.","start":12,"end":19,"rich":true}"#
+        let focus = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: json))
+        XCTAssertTrue(focus.takesText)
+        XCTAssertEqual(focus.ref, "e4")
+        XCTAssertEqual(focus.title, "Gmail")
+        // UTF-16 offsets, as the page counts them: the emoji counts twice.
+        XCTAssertEqual(focus.before, "Beste Sam,\n\n")
+        XCTAssertEqual(focus.selected, "Dank je")
+        XCTAssertEqual(focus.after, " 😀 voor je mail.")
+        let insert = DoubleTapLogic.insertParams("Hoi", at: focus)
+        XCTAssertEqual(insert["ref"] as? String, "e4")
+        XCTAssertEqual(insert["start"] as? Int, 12)
+        XCTAssertEqual(insert["end"] as? Int, 19)
+        XCTAssertEqual(insert["front"] as? Bool, true)
+    }
+
+    func testAFocusThatIsNoTextOrAPasswordIsNotWrittenIn() throws {
+        let none = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"title":"News","url":"https://example.com","editable":false}"#))
+        XCTAssertFalse(none.takesText)
+        let secret = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"secure":true,"text":"hunter2","ref":"e1"}"#))
+        XCTAssertTrue(secret.secure)
+        XCTAssertFalse(secret.takesText)
+        XCTAssertEqual(secret.text, "", "a password field's text is never kept")
+        let long = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"tooLong":true}"#))
+        XCTAssertFalse(long.takesText)
+        let readOnly = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"writable":false,"ref":"e2","text":"x"}"#))
+        XCTAssertFalse(readOnly.takesText)
+        XCTAssertNil(DoubleTapLogic.focus(fromJSON: #"{"fields":[]}"#), "a form read is not a focus")
+        XCTAssertNil(DoubleTapLogic.focus(fromJSON: "not json"))
+    }
+
+    func testOffsetsOutsideTheTextAreClamped() throws {
+        let focus = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"ref":"e1","text":"abc","start":7,"end":2}"#))
+        XCTAssertEqual(focus.selection, NSRange(location: 3, length: 0))
+        XCTAssertEqual(focus.before, "abc")
+        XCTAssertEqual(focus.after, "")
+        let noCursor = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"ref":"e1","text":"abc"}"#))
+        XCTAssertEqual(noCursor.selection, NSRange(location: 3, length: 0), "without a cursor Nook writes at the end")
+    }
+
+    func testEditsGoToThePageByPlaceWithTheTextTheyChange() throws {
+        let focus = try XCTUnwrap(DoubleTapLogic.focus(fromJSON: #"{"editable":true,"ref":"e9","text":"1. Melk\n2. Brood\n3. Kaas"}"#))
+        let edits = DoubleTapLogic.edits(from: #"{"edits":[{"find":"Brood","replace":"Volkorenbrood"},{"find":"Kaas","replace":""}]}"#,
+                                         in: focus.text).edits
+        XCTAssertEqual(edits.count, 2)
+        let params = DoubleTapLogic.replaceParams(edits, in: focus)
+        XCTAssertEqual(params["ref"] as? String, "e9")
+        let sent = try XCTUnwrap(params["edits"] as? [[String: Any]])
+        XCTAssertEqual(sent.map { $0["find"] as? String }, ["Kaas", "Brood"], "the last part first")
+        XCTAssertEqual(sent.first?["start"] as? Int, 20)
+        XCTAssertEqual(sent.first?["end"] as? Int, 24)
+        XCTAssertEqual(sent.last?["value"] as? String, "Volkorenbrood")
+        XCTAssertEqual(DoubleTapLogic.replaced(fromJSON: #"{"changed":1,"parts":[1]}"#), [1])
+        XCTAssertEqual(DoubleTapLogic.replaced(fromJSON: "oops"), [])
+    }
+
+    func testAPageReadAsTheFieldOpenedIsUsedOnceSoonAfter() {
+        let read = Date()
+        XCTAssertTrue(DoubleTapLogic.reusesPage(readAt: read, browser: "a", pid: 5, now: read.addingTimeInterval(3), nowBrowser: "a", nowPID: 5))
+        XCTAssertFalse(DoubleTapLogic.reusesPage(readAt: read, browser: "a", pid: 5, now: read.addingTimeInterval(60), nowBrowser: "a", nowPID: 5))
+        XCTAssertFalse(DoubleTapLogic.reusesPage(readAt: read, browser: "a", pid: 5, now: read, nowBrowser: "b", nowPID: 5))
+        XCTAssertFalse(DoubleTapLogic.reusesPage(readAt: read, browser: "a", pid: 5, now: read, nowBrowser: "a", nowPID: 6))
+    }
+
+    func testThePageTextGoesWithAChatRequestInsteadOfTheWindowText() {
+        let text = DoubleTapLogic.windowText(shown: "Visible part", recognized: "Visible part OCR", page: "Whole page\nBelow the fold")
+        XCTAssertTrue(text.contains("Below the fold"))
+        XCTAssertFalse(text.contains("Text of the window:"), "the page stands in for what the window shows")
+        XCTAssertTrue(text.contains("OCR"))
+        XCTAssertEqual(DoubleTapLogic.pageText(String(repeating: "a", count: 10), limit: 4), "aaaa…")
+        XCTAssertEqual(DoubleTapLogic.pageText("  "), "")
+    }
 }

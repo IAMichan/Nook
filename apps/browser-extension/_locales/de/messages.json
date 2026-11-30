@@ -80,6 +80,21 @@
   "activity_form": {
     "message": "Double Tap hat das Formular angesehen"
   },
+  "activity_focus": {
+    "message": "Double Tap hat den Text gelesen, in dem du schreibst"
+  },
+  "activity_insert": {
+    "message": "Double Tap hat in $1 geschrieben"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap hat in ein Textfeld geschrieben"
+  },
+  "activity_replace": {
+    "message": "Double Tap hat $1 geändert"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap hat ein Textfeld geändert"
+  },
   "activity_scroll": {
     "message": "Auf der Seite gescrollt"
   },

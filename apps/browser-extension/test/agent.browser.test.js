@@ -159,3 +159,82 @@ test('while Nook works the user\'s own clicks wait, Nook\'s own pass, and a sign
       await browser.close();
     }
   });
+
+test('Double Tap reads the text at the cursor, writes there and changes parts of it', { skip: !chromium && 'Playwright is not installed' }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage({ viewport: { width: 900, height: 640 } });
+    await tab.setContent(`<main>
+      <textarea id="note" aria-label="Note">Dear Sam,
+
+Thanks for your mail.</textarea>
+      <div id="mail" contenteditable="true" aria-label="Message"><p>1. Milk</p><p>2. Bread<br>3. Cheese</p></div>
+      <input id="pw" type="password" value="hunter2">
+      <a href="#">Not a field</a>
+    </main>`);
+    await tab.evaluate((nl) => {
+      window.chrome = window.chrome || {};
+      window.chrome.i18n = { getMessage: (key, subs) => (nl[key] || '').replace('$1', (subs || [])[0] || '') };
+    }, texts);
+    await tab.addScriptTag({ content: agentSource });
+    const run = (method, params = {}) => tab.evaluate(([m, p]) => window.__nookAgent.run(m, p), [method, params]);
+    const read = async () => JSON.parse((await run('focus')).text);
+
+    // Nothing with the keyboard: no text to write in.
+    await tab.focus('a');
+    assert.equal((await read()).editable, false);
+
+    // A text area: its text and the selection, by the page's own offsets.
+    await tab.focus('#note');
+    await tab.evaluate(() => document.getElementById('note').setSelectionRange(11, 17));
+    const note = await read();
+    assert.equal(note.editable, true);
+    assert.equal(note.text.slice(note.start, note.end), 'Thanks');
+    const inserted = await run('insert', { ref: note.ref, value: 'Many thanks', start: note.start, end: note.end });
+    assert.equal(inserted.ok, true, inserted.error);
+    assert.equal(await tab.inputValue('#note'), 'Dear Sam,\n\nMany thanks for your mail.');
+
+    // A rich text editor: paragraphs and line breaks become lines, and parts change in place.
+    await tab.focus('#mail');
+    await tab.evaluate(() => {
+      const text = document.querySelector('#mail p').firstChild;
+      getSelection().setBaseAndExtent(text, 3, text, 7);
+    });
+    const mail = await read();
+    assert.equal(mail.rich, true);
+    assert.equal(mail.text, '1. Milk\n2. Bread\n3. Cheese');
+    assert.equal(mail.text.slice(mail.start, mail.end), 'Milk');
+    const changed = await run('replace', {
+      ref: mail.ref,
+      edits: [
+        { start: 11, end: 16, find: 'Bread', value: 'Rye bread' },
+        // Moved since it was read: found again by its text.
+        { start: 0, end: 4, find: 'Cheese', value: 'Goat cheese' },
+        { start: 0, end: 2, find: 'Butter', value: 'x' }
+      ]
+    });
+    assert.equal(changed.ok, true, changed.error);
+    assert.deepEqual(JSON.parse(changed.text).parts, [0, 1], 'a part that is not there is left alone');
+    assert.equal((await read()).text, '1. Milk\n2. Rye bread\n3. Goat cheese');
+
+    // The cursor in a rich editor: writing goes there.
+    await tab.evaluate(() => {
+      const text = document.querySelector('#mail p').firstChild;
+      getSelection().setBaseAndExtent(text, 7, text, 7);
+    });
+    const at = await read();
+    assert.equal(at.start, 7);
+    assert.equal((await run('insert', { ref: at.ref, value: ' (oat)', start: at.start, end: at.end })).ok, true);
+    assert.equal((await read()).text, '1. Milk (oat)\n2. Rye bread\n3. Goat cheese');
+
+    // A password field is never read or written.
+    await tab.focus('#pw');
+    const secret = await read();
+    assert.equal(secret.secure, true);
+    assert.equal(secret.text, undefined);
+    assert.equal((await run('insert', { value: 'x' })).ok, false);
+    assert.equal(await tab.inputValue('#pw'), 'hunter2');
+  } finally {
+    await browser.close();
+  }
+});

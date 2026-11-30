@@ -80,6 +80,21 @@
   "activity_form": {
     "message": "Double Tap a regardé le formulaire"
   },
+  "activity_focus": {
+    "message": "Double Tap a lu le texte que vous écrivez"
+  },
+  "activity_insert": {
+    "message": "Double Tap a écrit dans $1"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap a écrit dans un champ de texte"
+  },
+  "activity_replace": {
+    "message": "Double Tap a modifié $1"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap a modifié un champ de texte"
+  },
   "activity_scroll": {
     "message": "A fait défiler la page"
   },

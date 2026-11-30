@@ -80,6 +80,21 @@
   "activity_form": {
     "message": "Double Tap bekeek het formulier"
   },
+  "activity_focus": {
+    "message": "Double Tap las de tekst waarin je schrijft"
+  },
+  "activity_insert": {
+    "message": "Double Tap schreef in $1"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap schreef in een tekstveld"
+  },
+  "activity_replace": {
+    "message": "Double Tap wijzigde $1"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap wijzigde een tekstveld"
+  },
   "activity_scroll": {
     "message": "Door de pagina gescrold"
   },

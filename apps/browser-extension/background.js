@@ -265,7 +265,8 @@ async function perform(method, params, tab, command) {
     case 'wait': return waitFor(tab, params);
     case 'console': return consoleMessages(tab, params);
     case 'find': case 'read':
-      await use(tab);
+      // Double Tap reads the tab the user looks at (`front`) without making it the tab Nook works in.
+      if (!params.front) await use(tab);
       return agent(tab.id, method, params);
     case 'scroll': {
       await use(tab);
@@ -274,9 +275,9 @@ async function perform(method, params, tab, command) {
       return result;
     }
     // Double Tap: read the form in front and fill it, without making it the tab Nook works in.
-    case 'form':
+    case 'form': case 'focus':
       return agent(tab.id, method, params);
-    case 'fill': {
+    case 'fill': case 'insert': case 'replace': {
       const result = await agent(tab.id, method, params);
       if (result.ok) await settle(tab.id);
       return result;

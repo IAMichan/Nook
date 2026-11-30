@@ -78,6 +78,9 @@ final class DoubleTap: ObservableObject {
         didSet { defaults.set(recents, forKey: "doubleTapRecents") }
     }
     private var sceneTask: Task<Void, Never>?
+    /// The form the extension read in the browser as the field opened (`readScene`): a request that follows soon uses it
+    /// instead of reading the page again (`DoubleTapLogic.pageReuseWindow`).
+    private var pageRead: (task: Task<DoubleTapPage?, Never>, browser: String, pid: pid_t, date: Date)?
     /// The field offers what Nook could do with what is in front, and what you asked lately (Settings › Assistant).
     /// Off forgets the requests it kept.
     @Published var suggests: Bool {
@@ -214,6 +217,7 @@ final class DoubleTap: ObservableObject {
     /// the line says so.
     private func readScene(of app: NSRunningApplication) {
         sceneTask?.cancel()
+        pageRead = nil
         let appName = app.localizedName ?? ""
         // Read also with the suggestions off: the line above the field says what Nook sees there.
         guard onScene != nil else { return }
@@ -225,10 +229,15 @@ final class DoubleTap: ObservableObject {
             return
         }
         let windowText = screenText(bundle) ?? ""
-        let browser = Self.extensionClient(for: app)
+        // In a browser with Nook's extension, the page agent tells in one call what the tab in front holds; a request to
+        // fill it in that follows soon uses the same read.
+        let pageTask = Self.extensionClient(for: app).map { browser in
+            let task = Task { await Self.readPage(in: browser) }
+            pageRead = (task, browser.id, pid, Date())
+            return task
+        }
         sceneTask = Task { @MainActor [weak self] in
-            // In a browser with Nook's extension, the page agent tells in one call what the tab in front holds.
-            if let browser, let page = await Self.readPage(in: browser) {
+            if let pageTask, let page = await pageTask.value {
                 guard let self, !Task.isCancelled else { return }
                 var scene = DoubleTapLogic.scene(of: page, app: appName, bundleID: bundle)
                 scene.windowText = windowText
@@ -496,15 +505,19 @@ final class DoubleTap: ObservableObject {
                                ask: (String, String, Double) async -> String?) async -> Bool {
         let appName = app.localizedName ?? ""
         let hub = BrowserExtensionService.shared.hub
-        let read = await hub.call("form", params: ["front": true], browser: browser.id, timeout: DoubleTapLogic.browserReadTimeout)
+        // The form as the field opened a moment ago, else read now. A brake (paused, site off) shows in a fresh read only.
+        var cached = await takePageRead(pid: app.processIdentifier, browser: browser.id)
         guard !Task.isCancelled else { return true }
-        guard read.ok, let page = DoubleTapLogic.page(fromJSON: read.text) else {
+        if cached == nil {
+            let read = await hub.call("form", params: ["front": true], browser: browser.id, timeout: DoubleTapLogic.browserReadTimeout)
+            guard !Task.isCancelled else { return true }
             if DoubleTapLogic.extensionRefused(read.error) {
                 report(.info, tr("doubletap.browser.off", appName))
                 return true
             }
-            return false
+            cached = read.ok ? DoubleTapLogic.page(fromJSON: read.text) : nil
         }
+        guard let page = cached else { return false }
         if page.focusIsSecure {
             report(.info, tr("doubletap.secure"))
             return true
@@ -539,6 +552,11 @@ final class DoubleTap: ObservableObject {
         let payload = DoubleTapLogic.fillValues(values, fields: fields, page: page)
         let result = await hub.call("fill", params: ["front": true, "values": payload], browser: browser.id,
                                     timeout: DoubleTapLogic.browserFillTimeout)
+        // Paused or switched off since the form was read as the field opened: the page stays as it is.
+        if DoubleTapLogic.extensionRefused(result.error) {
+            report(.info, tr("doubletap.browser.off", appName))
+            return true
+        }
         let written = Set(result.ok ? DoubleTapLogic.written(fromFill: result.text) : [])
         guard !written.isEmpty else {
             report(.warning, tr("doubletap.writeFailed", appName))
@@ -567,14 +585,50 @@ final class DoubleTap: ObservableObject {
         return true
     }
 
+    /// The form read as the field opened, once, when it is still fresh and of the same browser and app.
+    private func takePageRead(pid: pid_t, browser: String) async -> DoubleTapPage? {
+        guard let read = pageRead else { return nil }
+        pageRead = nil
+        guard DoubleTapLogic.reusesPage(readAt: read.date, browser: read.browser, pid: read.pid, now: Date(),
+                                        nowBrowser: browser, nowPID: pid) else { return nil }
+        return await read.task.value
+    }
+
+    /// What the user is writing in, in the browser's tab in front, read by the page agent. `.refused` when the user's own
+    /// brake there (Nook paused in that browser, the site switched off) keeps Double Tap off the page.
+    private enum BrowserFocus {
+        case focus(DoubleTapPageFocus)
+        case refused
+        case unknown
+    }
+
+    private static func readFocus(in browser: BrowserExtensionClient) async -> BrowserFocus {
+        let read = await BrowserExtensionService.shared.hub.call("focus", params: ["front": true], browser: browser.id,
+                                                                 timeout: DoubleTapLogic.browserReadTimeout)
+        if DoubleTapLogic.extensionRefused(read.error) { return .refused }
+        guard read.ok, let focus = DoubleTapLogic.focus(fromJSON: read.text) else { return .unknown }
+        return .focus(focus)
+    }
+
+    /// The text of the page in the browser's tab in front (its main part), read by the page agent, as the brain may see
+    /// it: nil without the extension there, or when the screen is a source this brain may not read.
+    func pageText(of app: NSRunningApplication) async -> String? {
+        guard let browser = Self.extensionClient(for: app) else { return nil }
+        return await pageText(in: browser)
+    }
+
+    private func pageText(in browser: BrowserExtensionClient) async -> String? {
+        let read = await BrowserExtensionService.shared.hub.call(
+            "read", params: ["front": true, "plain": true, "limit": DoubleTapLogic.pageTextLimit], browser: browser.id,
+            timeout: DoubleTapLogic.browserReadTimeout)
+        guard read.ok else { return nil }
+        let text = DoubleTapLogic.pageText(read.text)
+        return text.isEmpty ? nil : formText(text)
+    }
+
     // MARK: Writing at the cursor
 
     private func runWrite(request: String, fallback: (() -> Void)?) async {
-        guard AXIsProcessTrusted() else {
-            return report(.warning, tr("doubletap.noAccess"), action: NookToastAction(title: tr("doubletap.openSettings")) {
-                SystemPermission.accessibility.openSettings()
-            })
-        }
         guard ask != nil else { return report(.warning, tr("doubletap.noBrain")) }
         let own = ProcessInfo.processInfo.processIdentifier
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own else {
@@ -586,19 +640,59 @@ final class DoubleTap: ObservableObject {
         }
         run?.app = appName
         step(tr("doubletap.step.reading", appName))
-        DoubleTapForm.wake(app)
-        guard let cursor = await Self.cursor(in: app) else { return noCursor(fallback) }
-        await write(request: request, at: cursor, in: app)
-    }
-
-    // MARK: Editing what is there
-
-    private func runEdit(request: String, fallback: (() -> Void)?) async {
+        // A browser with Nook's extension: the page agent reads the text the cursor is in and writes there, also without
+        // access to the accessibility layer and without the clipboard.
+        if let browser = Self.extensionClient(for: app) {
+            switch await Self.readFocus(in: browser) {
+            case .refused:
+                return report(.info, tr("doubletap.browser.off", appName))
+            case .focus(let focus) where focus.secure:
+                return report(.info, tr("doubletap.secure"))
+            case .focus(let focus) where focus.takesText:
+                guard !Task.isCancelled else { return }
+                let screen = await pageText(in: browser) ?? screenText(app.bundleIdentifier ?? "") ?? ""
+                return await write(request: request, at: Self.spot(focus, screen: screen), in: app, browser: browser)
+            case .focus, .unknown:
+                // No text field has the keyboard on the page (or the extension could not tell): the accessibility layer
+                // looks, as in any other app.
+                break
+            }
+        }
+        guard !Task.isCancelled else { return }
         guard AXIsProcessTrusted() else {
             return report(.warning, tr("doubletap.noAccess"), action: NookToastAction(title: tr("doubletap.openSettings")) {
                 SystemPermission.accessibility.openSettings()
             })
         }
+        DoubleTapForm.wake(app)
+        guard let cursor = await Self.cursor(in: app) else { return noCursor(fallback) }
+        await write(request: request, at: Self.spot(cursor, screen: screenText(app.bundleIdentifier ?? "") ?? ""), in: app)
+    }
+
+    /// Where Double Tap writes: the text around the cursor, the selection, and what is on screen.
+    private struct WriteSpot {
+        var window: String
+        var before: String
+        var after: String
+        var selected: String
+        var screen: String
+        /// In a browser tab: the field the page agent read, so the text goes there through the extension.
+        var page: DoubleTapPageFocus?
+    }
+
+    private static func spot(_ cursor: AutocompleteFieldSnapshot, screen: String) -> WriteSpot {
+        WriteSpot(window: cursor.windowTitle ?? "", before: cursor.before, after: cursor.after, selected: cursor.selectedText,
+                  screen: screen)
+    }
+
+    private static func spot(_ focus: DoubleTapPageFocus, screen: String) -> WriteSpot {
+        WriteSpot(window: focus.title, before: focus.before, after: focus.after, selected: focus.selected, screen: screen,
+                  page: focus)
+    }
+
+    // MARK: Editing what is there
+
+    private func runEdit(request: String, fallback: (() -> Void)?) async {
         guard let ask else { return report(.warning, tr("doubletap.noBrain")) }
         let own = ProcessInfo.processInfo.processIdentifier
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own else { return noCursor(fallback) }
@@ -608,13 +702,39 @@ final class DoubleTap: ObservableObject {
         }
         run?.app = appName
         step(tr("doubletap.step.reading", appName))
+        // A browser with Nook's extension: the page agent reads the text being edited (a mail, a post, a text area) and
+        // changes the parts there, without the accessibility layer, the mouse or the clipboard.
+        if let browser = Self.extensionClient(for: app) {
+            switch await Self.readFocus(in: browser) {
+            case .refused:
+                return report(.info, tr("doubletap.browser.off", appName))
+            case .focus(let focus) where focus.secure:
+                return report(.info, tr("doubletap.secure"))
+            case .focus(let focus) where focus.takesText && !focus.text.isEmpty:
+                guard !Task.isCancelled else { return }
+                return await editInBrowser(request: request, focus: focus, app: app, browser: browser, ask: ask, fallback: fallback)
+            case .focus, .unknown:
+                break
+            }
+        }
+        guard !Task.isCancelled else { return }
+        guard AXIsProcessTrusted() else {
+            return report(.warning, tr("doubletap.noAccess"), action: NookToastAction(title: tr("doubletap.openSettings")) {
+                SystemPermission.accessibility.openSettings()
+            })
+        }
         DoubleTapForm.wake(app)
         let pid = app.processIdentifier
         let document = await Task.detached(priority: .userInitiated) { () -> DoubleTapDocument? in
             DoubleTapForm.focusIsSecure(pid: pid) ? nil : DoubleTapDocument.read(pid: pid)
         }.value
         guard let document else { return noCursor(fallback) }
+        await edit(request: request, document: document, in: app, ask: ask, fallback: fallback)
+    }
 
+    private func edit(request: String, document: DoubleTapDocument, in app: NSRunningApplication,
+                      ask: (String, String, Double) async -> String?, fallback: (() -> Void)?) async {
+        let appName = app.localizedName ?? ""
         step(tr("doubletap.step.thinking", DoubleTapLogic.preview(request)))
         let screen = screenText(app.bundleIdentifier ?? "") ?? ""
         let prompt = DoubleTapLogic.editPrompt(request: request, app: appName, window: document.title, document: document.text,
@@ -633,7 +753,7 @@ final class DoubleTap: ObservableObject {
             // Nothing there to change: new text after all ("schrijf de inleiding"), else a task for the chat ("verander de
             // achtergrond in blauw"), which Nook can take over with mouse and keyboard.
             guard DoubleTapLogic.asksToWrite(request), let cursor = await Self.cursor(in: app) else { return noCursor(fallback) }
-            return await write(request: request, at: cursor, in: app)
+            return await write(request: request, at: Self.spot(cursor, screen: screen), in: app)
         }
 
         // What Nook is about to change stays in the notch for a moment, so Stop can still keep it out.
@@ -678,6 +798,57 @@ final class DoubleTap: ObservableObject {
         }
     }
 
+    /// Changes the parts of the text being edited in the browser's tab in front, through the page agent: one call changes
+    /// them all, last first, each found again when the user typed meanwhile. The editor's own undo takes them back.
+    private func editInBrowser(request: String, focus: DoubleTapPageFocus, app: NSRunningApplication,
+                               browser: BrowserExtensionClient, ask: (String, String, Double) async -> String?,
+                               fallback: (() -> Void)?) async {
+        let appName = app.localizedName ?? ""
+        let screen = await pageText(in: browser) ?? screenText(app.bundleIdentifier ?? "") ?? ""
+        guard !Task.isCancelled else { return }
+        step(tr("doubletap.step.thinking", DoubleTapLogic.preview(request)))
+        let prompt = DoubleTapLogic.editPrompt(request: request, app: appName, window: focus.title, document: focus.text,
+                                               cursor: focus.selection, clipboard: clipboardText() ?? "", facts: facts(),
+                                               screen: screen)
+        let reply = await ask(DoubleTapLogic.editSystem, prompt, Self.deadline)
+        guard !Task.isCancelled else { return }
+        guard let reply else { return report(.warning, tr("doubletap.edit.failed")) }
+        let (edits, missed) = DoubleTapLogic.edits(from: reply, in: focus.text)
+        guard !edits.isEmpty else {
+            if missed > 0 {
+                if let fallback { return handOff(fallback) }
+                return report(.info, tr("doubletap.edit.notFound"))
+            }
+            // Nothing there to change: new text at the cursor after all ("schrijf de inleiding"), else a task for the chat.
+            guard DoubleTapLogic.asksToWrite(request) else { return noCursor(fallback) }
+            return await write(request: request, at: Self.spot(focus, screen: screen), in: app, browser: browser)
+        }
+        step(tr("doubletap.step.editing", appName, DoubleTapLogic.editPreview(edits[edits.count - 1])))
+        try? await Task.sleep(nanoseconds: Self.previewPause)
+        guard !Task.isCancelled else { return }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+            return report(.info, tr("doubletap.moved"))
+        }
+        let result = await BrowserExtensionService.shared.hub.call("replace", params: DoubleTapLogic.replaceParams(edits, in: focus),
+                                                                  browser: browser.id, timeout: DoubleTapLogic.browserFillTimeout)
+        if DoubleTapLogic.extensionRefused(result.error) { return report(.info, tr("doubletap.browser.off", appName)) }
+        let changed = result.ok ? DoubleTapLogic.replaced(fromJSON: result.text).filter(edits.indices.contains) : []
+        for index in changed {
+            let edit = edits[index]
+            run?.check("“" + DoubleTapLogic.preview(edit.find) + "”", edit.replace.isEmpty ? tr("doubletap.run.removed") : edit.replace)
+        }
+        record?(request, "\(changed.count)/\(edits.count) changed in \(appName) via the browser extension")
+        if changed.isEmpty {
+            // The page would not take it this way: the chat takes the task over with mouse and keyboard.
+            if let fallback { return handOff(fallback) }
+            report(.warning, tr("doubletap.edit.refused", appName))
+        } else if changed.count < edits.count {
+            report(.info, tr("doubletap.editedSome", changed.count, edits.count, appName), detail: tr("doubletap.typed.undo"))
+        } else {
+            report(.success, tr("doubletap.edited", appName), detail: tr("doubletap.typed.undo"))
+        }
+    }
+
     private func noCursor(_ fallback: (() -> Void)?) {
         if let fallback { handOff(fallback) } else { report(.info, tr("doubletap.noField")) }
     }
@@ -686,7 +857,8 @@ final class DoubleTap: ObservableObject {
     private func writeInstead(request: String, app: NSRunningApplication, otherwise: String) async {
         guard let cursor = await Self.cursor(in: app) else { return report(.info, otherwise) }
         let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        await write(request: asked.isEmpty ? "Fill this in for me." : asked, at: cursor, in: app)
+        await write(request: asked.isEmpty ? "Fill this in for me." : asked,
+                    at: Self.spot(cursor, screen: screenText(app.bundleIdentifier ?? "") ?? ""), in: app)
     }
 
     /// The text around the cursor, when the focus of the app in front is a text that takes typing: nil when it is not
@@ -705,14 +877,16 @@ final class DoubleTap: ObservableObject {
         return AutocompleteFieldSnapshot(before: "", after: "", hasSelection: false, caret: nil)
     }
 
-    private func write(request: String, at cursor: AutocompleteFieldSnapshot, in app: NSRunningApplication) async {
+    /// Writes what the brain answers at `spot`: through the page agent in a browser tab (`browser`), else with the
+    /// clipboard and ⌘V, which is also the way when the page would not take the text.
+    private func write(request: String, at spot: WriteSpot, in app: NSRunningApplication,
+                       browser: BrowserExtensionClient? = nil) async {
         guard let ask else { return report(.warning, tr("doubletap.noBrain")) }
         let appName = app.localizedName ?? ""
         step(tr("doubletap.step.thinking", DoubleTapLogic.preview(request)))
-        let screen = screenText(app.bundleIdentifier ?? "") ?? ""
-        let prompt = DoubleTapLogic.writePrompt(request: request, app: appName, window: cursor.windowTitle ?? "",
-                                                before: cursor.before, after: cursor.after, selected: cursor.selectedText,
-                                                facts: facts(), screen: screen)
+        let prompt = DoubleTapLogic.writePrompt(request: request, app: appName, window: spot.window,
+                                                before: spot.before, after: spot.after, selected: spot.selected,
+                                                facts: facts(), screen: spot.screen)
         let reply = await ask(DoubleTapLogic.writeSystem, prompt, Self.deadline)
         guard !Task.isCancelled else { return }
         guard let reply else { return report(.warning, tr("doubletap.write.failed")) }
@@ -724,6 +898,20 @@ final class DoubleTap: ObservableObject {
         guard !Task.isCancelled else { return }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
             return report(.info, tr("doubletap.moved"))
+        }
+        if let browser, let page = spot.page {
+            let result = await BrowserExtensionService.shared.hub.call("insert", params: DoubleTapLogic.insertParams(text, at: page),
+                                                                      browser: browser.id, timeout: DoubleTapLogic.browserFillTimeout)
+            if DoubleTapLogic.extensionRefused(result.error) { return report(.info, tr("doubletap.browser.off", appName)) }
+            if result.ok {
+                record?(request, "\(text.count) characters written in \(appName) via the browser extension")
+                run?.check(tr("doubletap.run.typed"), text)
+                return report(.success, tr("doubletap.typed", appName), detail: tr("doubletap.typed.undo"))
+            }
+            // The page would not take it this way (an editor of its own): the clipboard and ⌘V, as in any app.
+            guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                return report(.info, tr("doubletap.moved"))
+            }
         }
         switch FlowPaste.insert(text) {
         case .pasted:

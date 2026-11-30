@@ -45,8 +45,9 @@ Sentient's Double Tap drafts one reply. Nook's version goes further and **fills 
   default button, or one labelled send/submit/sign up/…), that button. Buttons that pay, order or delete are never offered.
 
 - In a Chromium browser with Nook's extension connected (its side panel need not be open), the page agent reads the
-  form in one call and fills every field in one more, instead of walking the accessibility tree; see "Double Tap in the
-  browser" in [`BROWSER-EXTENSION.md`](BROWSER-EXTENSION.md).
+  form in one call and fills every field in one more, instead of walking the accessibility tree. Writing at the cursor
+  and changing a part of the text there go through the page agent too (`focus`, `insert`, `replace`), with the page's
+  whole text as context; see "Double Tap in the browser" in [`BROWSER-EXTENSION.md`](BROWSER-EXTENSION.md).
 - The field says what it is for before you type: a line above it names the app and what Nook sees there (a selection,
   a form with empty fields, a reply box, the cursor in a text), and its size follows the density and panel size you
   chose in Settings › Appearance.

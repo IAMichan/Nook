@@ -341,12 +341,18 @@ enum DoubleTapLogic {
 
     /// The text of the window the user was looking at when they tapped, for a request that goes to the chat: what the app
     /// itself shows through the accessibility layer, and what Nook read in a picture of it (a screenshot, a scan, a PDF has
-    /// no text of its own). Empty when neither has any.
-    static func windowText(shown: String, recognized: String) -> String {
+    /// no text of its own). In a browser with Nook's extension, `page` is the page's own text, also the part below the
+    /// fold, which then stands in for what the window shows. Empty when none has any.
+    static func windowText(shown: String, recognized: String, page: String = "") -> String {
         let shown = shown.trimmingCharacters(in: .whitespacesAndNewlines)
         let recognized = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
+        let page = page.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts: [String] = []
-        if !shown.isEmpty { parts.append("Text of the window:\n" + String(shown.prefix(maxWindowText))) }
+        if !page.isEmpty {
+            parts.append("Text of the page (the whole page, read by Nook's browser extension):\n" + String(page.prefix(maxWindowText)))
+        } else if !shown.isEmpty {
+            parts.append("Text of the window:\n" + String(shown.prefix(maxWindowText)))
+        }
         // The same text read twice tells the brain nothing new.
         if !recognized.isEmpty, recognized != shown {
             parts.append("Text Nook read in a picture of the window (OCR, may contain small errors):\n" + String(recognized.prefix(maxWindowText)))

@@ -80,6 +80,21 @@
   "activity_form": {
     "message": "Double Tap miró el formulario"
   },
+  "activity_focus": {
+    "message": "Double Tap leyó el texto que estás escribiendo"
+  },
+  "activity_insert": {
+    "message": "Double Tap escribió en $1"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap escribió en un campo de texto"
+  },
+  "activity_replace": {
+    "message": "Double Tap cambió $1"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap cambió un campo de texto"
+  },
   "activity_scroll": {
     "message": "Desplazó la página"
   },

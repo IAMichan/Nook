@@ -242,12 +242,14 @@ extension AppModel {
         let window = windows.first { $0.isFront } ?? windows.first
         var image: ChatImage?
         var recognized = ""
+        // In a browser with Nook's extension, the page's whole text (also below the fold), read while the picture is taken.
+        async let page = DoubleTap.shared.pageText(of: app)
         if let shot = await ScreenReader.windowImage(of: app) {
             // A full-window JPEG encode takes tens of milliseconds: off the main thread.
             image = await Task.detached(priority: .userInitiated) { [cg = shot.image] in ChatImage.encode(cg) }.value
             recognized = (try? await ScreenReader.recognize(shot.image)) ?? ""
         }
-        let text = DoubleTapLogic.windowText(shown: window?.text ?? "", recognized: recognized)
+        let text = DoubleTapLogic.windowText(shown: window?.text ?? "", recognized: recognized, page: await page ?? "")
         guard !text.isEmpty || image != nil else { return "" }
         let appName = app.localizedName ?? bundle
         let title = window?.title ?? ""
