@@ -115,7 +115,11 @@
 
   <section class="activity" aria-labelledby="activity-title">
     <details id="activity-box">
-      <summary id="activity-title"><span data-i18n="activityTitle"></span></summary>
+      <summary id="activity-title" data-i18n-title="activityHint">
+        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        <span class="activity-name" data-i18n="activityTitle"></span>
+        <span id="activity-count" class="activity-count"></span>
+      </summary>
       <ul id="activity"></ul>
     </details>
   </section>

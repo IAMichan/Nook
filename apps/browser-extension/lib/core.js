@@ -287,24 +287,30 @@ export function activityLine(command, outcome) {
   const params = command.params || {};
   const what = targetOf(params);
   const element = what.text ? `"${clip(what.text, 40)}"` : what.ref ? 'an element' : what.selector ? 'an element' : '';
+  // `kind` and `target` let the side panel say the step in the user's language (`activity_<kind>`); `text` is the
+  // English line for the log and for a panel that does not know the kind.
+  const line = (icon, kind, text, target = '') => ({ icon, kind, target, text, ...outcome });
   switch (command.method) {
-    case 'open': return { icon: 'open', text: `Opened ${siteOf(normalizeURL(params.url) || '') || params.url}`, ...outcome };
-    case 'click': return { icon: 'click', text: `Clicked ${outcome.element || element}`.trim(), ...outcome };
-    case 'type': return { icon: 'type', text: `Typed into ${outcome.element || element}`.trim(), ...outcome };
-    case 'fill': return { icon: 'type', text: `Double Tap filled in ${outcome.element || 'a form'}`, ...outcome };
-    case 'form': return { icon: 'read', text: 'Double Tap looked at the form', ...outcome };
-    case 'focus': return { icon: 'read', text: 'Double Tap read the text you are writing', ...outcome };
-    case 'insert': return { icon: 'type', text: `Double Tap wrote in ${outcome.element || 'a text field'}`.trim(), ...outcome };
-    case 'replace': return { icon: 'type', text: `Double Tap changed ${outcome.element || 'a text field'}`.trim(), ...outcome };
-    case 'key': return { icon: 'key', text: `Pressed ${params.key}`, ...outcome };
-    case 'scroll': return { icon: 'scroll', text: 'Scrolled', ...outcome };
-    case 'close': return { icon: 'close', text: 'Closed a tab', ...outcome };
-    case 'read': return { icon: 'read', text: 'Read the page', ...outcome };
-    case 'find': return { icon: 'read', text: 'Looked at the page', ...outcome };
-    case 'screenshot': return { icon: 'read', text: 'Took a screenshot', ...outcome };
-    case 'console': return { icon: 'read', text: 'Read the console', ...outcome };
-    case 'wait': return { icon: 'read', text: 'Waited for the page', ...outcome };
-    default: return { icon: 'read', text: 'Looked at your tabs', ...outcome };
+    case 'open': {
+      const site = siteOf(normalizeURL(params.url) || '') || params.url;
+      return line('open', 'open', `Opened ${site}`, site);
+    }
+    case 'click': return line('click', 'click', `Clicked ${outcome.element || element}`.trim(), outcome.element || what.text || '');
+    case 'type': return line('type', 'type', `Typed into ${outcome.element || element}`.trim(), outcome.element || what.text || '');
+    case 'fill': return line('type', 'fill', `Double Tap filled in ${outcome.element || 'a form'}`, outcome.element || '');
+    case 'form': return line('read', 'form', 'Double Tap looked at the form');
+    case 'focus': return line('read', 'focus', 'Double Tap read the text you are writing');
+    case 'insert': return line('type', 'insert', `Double Tap wrote in ${outcome.element || 'a text field'}`, outcome.element || '');
+    case 'replace': return line('type', 'replace', `Double Tap changed ${outcome.element || 'a text field'}`, outcome.element || '');
+    case 'key': return line('key', 'key', `Pressed ${params.key}`, String(params.key ?? ''));
+    case 'scroll': return line('scroll', 'scroll', 'Scrolled');
+    case 'close': return line('close', 'close', 'Closed a tab');
+    case 'read': return line('read', 'read', 'Read the page');
+    case 'find': return line('read', 'find', 'Looked at the page');
+    case 'screenshot': return line('read', 'screenshot', 'Took a screenshot');
+    case 'console': return line('read', 'console', 'Read the console');
+    case 'wait': return line('read', 'wait', 'Waited for the page');
+    default: return line('read', 'tabs', 'Looked at your tabs');
   }
 }
 

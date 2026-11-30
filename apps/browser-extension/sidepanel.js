@@ -62,6 +62,7 @@ async function trySend(message) {
 
 for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = t(element.dataset.i18n);
 for (const element of document.querySelectorAll('[data-i18n-placeholder]')) element.placeholder = t(element.dataset.i18nPlaceholder);
+for (const element of document.querySelectorAll('[data-i18n-title]')) element.title = t(element.dataset.i18nTitle);
 $('new-chat').title = t('newChat');
 $('new-chat').setAttribute('aria-label', t('newChat'));
 
@@ -311,27 +312,85 @@ $('pick').addEventListener('click', pick);
 
 // MARK: - Activity
 
+/** The mark in front of a step, by its `icon` (see `activityLine`): lines in the stroke style of the panel's icons. */
+const ACTIVITY_ICONS = {
+  open: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+  click: ['M9 9l5 12 1.8-5.2L21 14Z', 'M7.2 2.2 8 5.1', 'M5.1 8 2.2 7.2', 'M14 4.1 12 6', 'M6 12l-1.9 2'],
+  type: ['M4 7V5h16v2', 'M9 19h6', 'M12 5v14'],
+  key: ['M6 8h.01', 'M10 8h.01', 'M14 8h.01', 'M18 8h.01', 'M8 12h.01', 'M12 12h.01', 'M16 12h.01', 'M7 16h10', 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'],
+  scroll: ['M12 3v18', 'm8 7 4-4 4 4', 'm8 17 4 4 4-4'],
+  close: ['M18 6 6 18', 'm6 6 12 12'],
+  read: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z']
+};
+
+function activityIcon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ACTIVITY_ICONS[name] || ACTIVITY_ICONS.read) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+/** The step in the user's language; a line from an older background (no `kind`) keeps its English text. */
+function activityText(entry) {
+  if (!entry.kind) return entry.text || '';
+  const key = entry.target ? `activity_${entry.kind}` : `activity_${entry.kind}Any`;
+  const text = chrome.i18n.getMessage(key, entry.target ? [entry.target] : []) ||
+    chrome.i18n.getMessage(`activity_${entry.kind}`, [entry.target || '']);
+  return text || entry.text || '';
+}
+
+/** What Nook did on the user's sites this browser session, newest first: one quiet row per step, with where it
+ *  happened and, for a step that failed, why. The header counts them; with none it says so and does not open. */
 async function renderActivity() {
   const { activity = [] } = await chrome.storage.session.get('activity');
   const list = $('activity');
+  const box = $('activity-box');
+  const count = $('activity-count');
   list.replaceChildren();
+  box.classList.toggle('nothing', !activity.length);
+  count.textContent = activity.length ? String(activity.length) : t('activityEmpty');
   if (!activity.length) {
-    const empty = document.createElement('li');
-    empty.textContent = t('activityEmpty');
-    list.append(empty);
+    box.open = false;
     return;
   }
   for (const entry of activity) {
     const item = document.createElement('li');
     if (!entry.ok) item.className = 'failed';
-    const time = document.createElement('time');
-    time.textContent = new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const mark = document.createElement('span');
+    mark.className = 'mark';
+    mark.append(activityIcon(entry.ok ? entry.icon : 'close'));
+    const body = document.createElement('span');
+    body.className = 'body';
     const text = document.createElement('span');
-    text.textContent = entry.text + (entry.site ? ` · ${entry.site}` : '') + (entry.ok ? '' : ` — ${entry.error || ''}`);
-    item.append(time, text);
+    text.className = 'what';
+    text.textContent = activityText(entry);
+    body.append(text);
+    const detail = [entry.site, entry.ok ? '' : entry.error || t('activityFailed')].filter(Boolean).join(' · ');
+    if (detail) {
+      const where = document.createElement('span');
+      where.className = 'where';
+      where.textContent = detail;
+      body.append(where);
+    }
+    const at = new Date(entry.at);
+    const time = document.createElement('time');
+    time.dateTime = at.toISOString();
+    time.textContent = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    item.title = [text.textContent, detail].filter(Boolean).join('\n');
+    item.append(mark, body, time);
     list.append(item);
   }
 }
+
+// With nothing done yet the header only says so: it does not open onto an empty list.
+$('activity-title').addEventListener('click', (event) => {
+  if ($('activity-box').classList.contains('nothing')) event.preventDefault();
+});
 
 // MARK: - Chat
 

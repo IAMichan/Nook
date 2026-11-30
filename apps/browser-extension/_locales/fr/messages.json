@@ -53,6 +53,78 @@
   "activityEmpty": {
     "message": "Rien pour l’instant."
   },
+  "activity_open": {
+    "message": "A ouvert $1"
+  },
+  "activity_click": {
+    "message": "A cliqué sur $1"
+  },
+  "activity_clickAny": {
+    "message": "A cliqué sur un élément"
+  },
+  "activity_type": {
+    "message": "A saisi dans $1"
+  },
+  "activity_typeAny": {
+    "message": "A saisi dans un champ"
+  },
+  "activity_fill": {
+    "message": "Double Tap a rempli $1"
+  },
+  "activity_fillAny": {
+    "message": "Double Tap a rempli un formulaire"
+  },
+  "activity_key": {
+    "message": "A appuyé sur $1"
+  },
+  "activity_form": {
+    "message": "Double Tap a regardé le formulaire"
+  },
+  "activity_focus": {
+    "message": "Double Tap a lu le texte que vous écrivez"
+  },
+  "activity_insert": {
+    "message": "Double Tap a écrit dans $1"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap a écrit dans un champ de texte"
+  },
+  "activity_replace": {
+    "message": "Double Tap a modifié $1"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap a modifié un champ de texte"
+  },
+  "activity_scroll": {
+    "message": "A fait défiler la page"
+  },
+  "activity_close": {
+    "message": "A fermé un onglet"
+  },
+  "activity_read": {
+    "message": "A lu la page"
+  },
+  "activity_find": {
+    "message": "A regardé la page"
+  },
+  "activity_screenshot": {
+    "message": "A pris une capture d’écran"
+  },
+  "activity_console": {
+    "message": "A lu la console"
+  },
+  "activity_wait": {
+    "message": "A attendu la page"
+  },
+  "activity_tabs": {
+    "message": "A regardé vos onglets"
+  },
+  "activityFailed": {
+    "message": "N’a pas marché"
+  },
+  "activityHint": {
+    "message": "Ce que Nook a fait sur vos sites pendant cette session du navigateur"
+  },
   "intro": {
     "message": "Posez une question à Nook sur cette page, ou demandez-lui d’y faire quelque chose. Nook le fait étape par étape et vous demande ici avant de cliquer, saisir ou ouvrir quoi que ce soit."
   },

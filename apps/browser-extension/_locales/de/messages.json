@@ -53,6 +53,78 @@
   "activityEmpty": {
     "message": "Noch nichts."
   },
+  "activity_open": {
+    "message": "$1 geöffnet"
+  },
+  "activity_click": {
+    "message": "Auf $1 geklickt"
+  },
+  "activity_clickAny": {
+    "message": "Auf ein Element geklickt"
+  },
+  "activity_type": {
+    "message": "In $1 getippt"
+  },
+  "activity_typeAny": {
+    "message": "In ein Feld getippt"
+  },
+  "activity_fill": {
+    "message": "Double Tap hat $1 ausgefüllt"
+  },
+  "activity_fillAny": {
+    "message": "Double Tap hat ein Formular ausgefüllt"
+  },
+  "activity_key": {
+    "message": "$1 gedrückt"
+  },
+  "activity_form": {
+    "message": "Double Tap hat das Formular angesehen"
+  },
+  "activity_focus": {
+    "message": "Double Tap hat den Text gelesen, in dem du schreibst"
+  },
+  "activity_insert": {
+    "message": "Double Tap hat in $1 geschrieben"
+  },
+  "activity_insertAny": {
+    "message": "Double Tap hat in ein Textfeld geschrieben"
+  },
+  "activity_replace": {
+    "message": "Double Tap hat $1 geändert"
+  },
+  "activity_replaceAny": {
+    "message": "Double Tap hat ein Textfeld geändert"
+  },
+  "activity_scroll": {
+    "message": "Auf der Seite gescrollt"
+  },
+  "activity_close": {
+    "message": "Einen Tab geschlossen"
+  },
+  "activity_read": {
+    "message": "Die Seite gelesen"
+  },
+  "activity_find": {
+    "message": "Die Seite angesehen"
+  },
+  "activity_screenshot": {
+    "message": "Einen Screenshot gemacht"
+  },
+  "activity_console": {
+    "message": "Die Konsole gelesen"
+  },
+  "activity_wait": {
+    "message": "Auf die Seite gewartet"
+  },
+  "activity_tabs": {
+    "message": "Deine Tabs angesehen"
+  },
+  "activityFailed": {
+    "message": "Hat nicht geklappt"
+  },
+  "activityHint": {
+    "message": "Zeigt, was Nook in dieser Browsersitzung auf deinen Seiten getan hat"
+  },
   "intro": {
     "message": "Frag Nook zu dieser Seite oder bitte es, hier etwas zu tun. Nook macht es Schritt für Schritt und fragt dich hier, bevor es klickt, tippt oder etwas öffnet."
   },
