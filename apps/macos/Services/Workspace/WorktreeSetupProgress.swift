@@ -102,6 +102,13 @@ struct WorktreeSetupProgress: Equatable, Sendable {
         let whole = Int(seconds.rounded())
         return String(format: "%dm %02ds", whole / 60, whole % 60)
     }
+
+    /// A running step's time so far, counted down to the tenth so it never runs ahead: "0.0s", "4.7s", then "1m 05s".
+    static func runningDuration(_ seconds: TimeInterval) -> String {
+        let tenths = (max(0, seconds) * 10).rounded(.down) / 10
+        if tenths < 60 { return String(format: "%.1fs", tenths) }
+        return duration(tenths.rounded(.down))
+    }
 }
 
 /// What fetching a remote-tracking base came to (see `GitService.refreshRemoteBase`).

@@ -44,4 +44,12 @@ final class WorktreeSetupProgressTests: XCTestCase {
         XCTAssertEqual(WorktreeSetupProgress.duration(1.43), "1.4s")
         XCTAssertEqual(WorktreeSetupProgress.duration(125), "2m 05s")
     }
+
+    func testRunningDurationCountsTenthsWithoutRunningAhead() {
+        XCTAssertEqual(WorktreeSetupProgress.runningDuration(0.04), "0.0s")
+        XCTAssertEqual(WorktreeSetupProgress.runningDuration(4.0), "4.0s")
+        XCTAssertEqual(WorktreeSetupProgress.runningDuration(4.38), "4.3s")
+        XCTAssertEqual(WorktreeSetupProgress.runningDuration(4.99), "4.9s")
+        XCTAssertEqual(WorktreeSetupProgress.runningDuration(65.7), "1m 05s")
+    }
 }

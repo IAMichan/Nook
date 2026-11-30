@@ -127,10 +127,10 @@ struct WorktreeSetupStepRow: View {
             Text(tr("ws.setup.skipped"))
         case .running(let since):
             if active {
-                // The time so far, once a second: only while a step runs, and only for a few seconds as a rule.
-                TimelineView(.periodic(from: since, by: 1)) { context in
-                    let elapsed = context.date.timeIntervalSince(since)
-                    Text(elapsed >= 1 ? WorktreeSetupProgress.duration(elapsed.rounded(.down)) : "")
+                // The time so far in tenths of a second ("0.4s", "4.7s"): only while a step runs, and only for a few
+                // seconds as a rule, so ten ticks a second stay cheap.
+                TimelineView(.periodic(from: since, by: 0.1)) { context in
+                    Text(WorktreeSetupProgress.runningDuration(context.date.timeIntervalSince(since)))
                 }
             } else {
                 Text(tr("ws.setup.stoppedStep"))
