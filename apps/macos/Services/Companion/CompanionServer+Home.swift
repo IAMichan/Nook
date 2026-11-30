@@ -30,12 +30,14 @@ extension CompanionServer {
 
     // MARK: Updates
 
-    /// The update the phone's home shows; nil when there is nothing to install.
+    /// The update the phone's home shows; nil when there is nothing to install. A step back to Stable is not offered
+    /// there: it is chosen and started in Settings on this Mac.
     func updateOffer() -> UpdateOffer? {
         let updater = AppUpdater.shared
         let version: String
         let changes: Int
         if let release = updater.releaseUpdate {
+            if release.downgrade { return nil }
             version = release.version.description
             changes = release.changeCount
         } else if let available = updater.available {
@@ -65,13 +67,17 @@ extension CompanionServer {
             message = "unavailable"
         case .installing:
             message = "installing"
+        case .readyToRestart where updater.waitingDowngradeFrom != nil:
+            // A step back to Stable finishes from this Mac, never from the phone (as on Windows and Linux).
+            message = "none"
         case .readyToRestart:
             message = "restarting"
             audit("update_restart", deviceName(deviceID))
             // A moment, so the answer reaches the phone before Nook quits.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { updater.restart() }
         default:
-            if !updater.hasUpdate {
+            if !updater.hasUpdate || updater.releaseUpdate?.downgrade == true {
+                // A step back to Stable starts only from this Mac, never from the phone.
                 message = "none"
             } else if updater.fromXcode || (updater.available.map { $0.preflight != .ready } ?? false) {
                 updater.showPanel()

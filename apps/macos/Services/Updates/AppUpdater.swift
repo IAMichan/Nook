@@ -61,6 +61,9 @@ final class AppUpdater: ObservableObject {
     @Published private(set) var available: Available?
     /// What a downloaded build can install (`release`), the counterpart of `available`.
     @Published private(set) var releaseUpdate: ReleaseCandidate?
+    /// A step back to Stable that is installed and waits for Restart (agents were working): the version it goes back
+    /// from. The restart copies the data once more, so the copy also holds what this version wrote while it waited.
+    private(set) var waitingDowngradeFrom: String?
     @Published private(set) var manualRelease: ManualRelease?
     @Published private(set) var lastChecked: Date?
     /// Why the last check did not get an answer (offline, no remote …); shown in Settings, never as a button.
@@ -471,6 +474,18 @@ final class AppUpdater: ObservableObject {
         releaseTask = Task { @MainActor in
             var failure: UpdateFailure?
             do {
+                // Going back to an older release: copy the data first, so what this version wrote can come back.
+                if candidate.downgrade {
+                    let from = release.version.description
+                    do {
+                        try await Task.detached(priority: .userInitiated) {
+                            try DowngradeBackup.make(support: NookPaths.supportDirectory, from: from)
+                        }.value
+                    } catch {
+                        throw NSError(domain: "nl.imdigital.nook.update", code: 1,
+                                      userInfo: [NSLocalizedDescriptionKey: tr("update.release.back.backupFailed", error.localizedDescription)])
+                    }
+                }
                 try await Self.performRelease(job, in: installation, report: { step in
                     Task { @MainActor in AppUpdater.shared.apply(.step(step)) }
                 }, progress: { fraction in
@@ -504,7 +519,20 @@ final class AppUpdater: ObservableObject {
         if AppModel.shared.workspace.activeRuns.isEmpty {
             relaunch()
         } else {
+            if candidate.downgrade { waitingDowngradeFrom = release.version.description }
             phase = .readyToRestart
+        }
+    }
+
+    /// The second copy of a step back that waited for Restart. The app is already swapped, so a copy that fails only
+    /// leaves the one from before the install.
+    private func refreshDowngradeBackup() {
+        guard let from = waitingDowngradeFrom else { return }
+        waitingDowngradeFrom = nil
+        do {
+            try DowngradeBackup.make(support: NookPaths.supportDirectory, from: from)
+        } catch {
+            Log.app.error("Copying the data again before going back failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -576,6 +604,7 @@ final class AppUpdater: ObservableObject {
     /// Quits and opens the app again from where it runs, which now holds the new build: the Restart button.
     func restart() {
         rememberScreen()
+        refreshDowngradeBackup()
         relaunch()
     }
 
@@ -598,6 +627,7 @@ final class AppUpdater: ObservableObject {
     /// after which the relaunch opens the new build.
     func forceRestart() {
         rememberScreen()
+        refreshDowngradeBackup()
         phase = .installing(.restart)
         guard startRelaunch() else { return }
         restarting = true

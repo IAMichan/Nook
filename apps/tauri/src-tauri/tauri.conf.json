@@ -48,6 +48,7 @@
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
+        "template": "windows/installer.nsi",
         "installerIcon": "icons/icon.ico",
         "sidebarImage": "windows/nsis-sidebar.bmp",
         "headerImage": "windows/nsis-header.bmp",

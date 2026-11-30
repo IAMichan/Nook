@@ -111,8 +111,9 @@ impl PartialOrd for ReleaseVersion {
 // MARK: Channel and build
 
 /// Which releases a downloaded build follows: Stable takes regular releases only, Beta also the pre-releases.
-/// Switching never offers a version older than the running one, because that build may already have migrated the data
-/// past what an older one understands; a beta that moves to Stable keeps running until the first regular release after it.
+/// A beta that you move to Stable is offered the newest regular release, also when that is older than the beta: a step
+/// back (`ReleaseCandidate::downgrade`) that only happens when you install it, after Nook has copied its databases.
+/// Nothing else ever offers an older version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateChannel {
@@ -283,6 +284,9 @@ pub struct ReleaseCandidate {
     pub changes: Vec<IncomingChange>,
     /// How many there are in all.
     pub change_count: usize,
+    /// An older regular release for a beta that was moved to Stable (`check`): going back, not forward, so it brings no
+    /// changes, Nook copies its databases first, and it is only installed from Settings.
+    pub downgrade: bool,
 }
 
 /// What the check found.
@@ -299,30 +303,56 @@ pub enum ReleaseCheck {
 }
 
 /// The newest release after `build` on `channel` (the build's own when None), with the files the install needs. Only
-/// versions above the running one count on any channel. An installer over 1 GB or a signature over 1 KB is not what the
-/// workflow makes and is skipped.
+/// versions above the running one count, with one exception: a beta build on Stable without a newer regular release is
+/// offered the newest older one as a step back (`downgrade`). An installer over 1 GB or a signature over 1 KB is not
+/// what the workflow makes and is skipped.
 pub fn check(releases: &[GitHubRelease], build: &ReleaseBuild, platform: UpdatePlatform, channel: Option<UpdateChannel>) -> ReleaseCheck {
     let prereleases = channel.unwrap_or_else(|| build.default_channel()).includes_prereleases();
-    let mut newer: Vec<(ReleaseVersion, &GitHubRelease)> = releases
+    let listed: Vec<(ReleaseVersion, &GitHubRelease)> = releases
         .iter()
         .filter(|r| !r.draft)
         .filter_map(|r| ReleaseVersion::parse(&r.tag).map(|v| (v, r)))
-        .filter(|(v, r)| *v > build.version && (prereleases || (!v.is_prerelease() && !r.prerelease)))
+        .filter(|(v, r)| prereleases || (!v.is_prerelease() && !r.prerelease))
         .collect();
+    let mut newer: Vec<(ReleaseVersion, &GitHubRelease)> = listed.iter().filter(|(v, _)| *v > build.version).cloned().collect();
     newer.sort_by(|a, b| b.0.cmp(&a.0));
-    let Some((version, release)) = newer.first().cloned() else { return ReleaseCheck::UpToDate };
+    if let Some((version, release)) = newer.first().cloned() {
+        return offer(version, release, &newer, build, platform, false);
+    }
+    // A beta moved to Stable: back to the newest regular release (`listed` holds only those on Stable).
+    if !prereleases && build.version.is_prerelease() {
+        if let Some((version, release)) = listed.into_iter().filter(|(v, _)| *v < build.version).max_by(|a, b| a.0.cmp(&b.0)) {
+            return offer(version, release, &[], build, platform, true);
+        }
+    }
+    ReleaseCheck::UpToDate
+}
+
+/// The candidate for `release`, or `Unsigned` when its files or this build's key are missing. `between` holds the
+/// releases whose changes it brings.
+fn offer(
+    version: ReleaseVersion,
+    release: &GitHubRelease,
+    between: &[(ReleaseVersion, &GitHubRelease)],
+    build: &ReleaseBuild,
+    platform: UpdatePlatform,
+    downgrade: bool,
+) -> ReleaseCheck {
     let find = |name: String, max: u64| release.assets.iter().find(|a| a.name == name && a.size > 0 && a.size < max).cloned();
     let installer = find(platform.installer_name(&version), 1_000_000_000);
     let signature = find(platform.signature_name(&version), 1_024);
+    // A step back is installed by Nook only, after it copied the data: never offered as a download by hand.
+    let manual =
+        if downgrade { ReleaseCheck::UpToDate } else { ReleaseCheck::Unsigned { version: version.clone(), page: release.page.clone() } };
     let (Some(installer), Some(signature)) = (installer, signature) else {
-        return ReleaseCheck::Unsigned { version, page: release.page.clone() };
+        return manual;
     };
     if build.public_key.is_none() || !is_github_download(&installer.url) || !is_github_download(&signature.url) {
-        return ReleaseCheck::Unsigned { version, page: release.page.clone() };
+        return manual;
     }
     let title = release.name.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or(format!("Nook {version}"));
     // Every release between this build and the newest one: skipping a release must not hide what it brought.
-    let all = changes(newer.iter().map(|(_, r)| *r));
+    let all = changes(between.iter().map(|(_, r)| *r));
     ReleaseCheck::Available(ReleaseCandidate {
         version,
         title,
@@ -331,6 +361,7 @@ pub fn check(releases: &[GitHubRelease], build: &ReleaseBuild, platform: UpdateP
         signature,
         change_count: all.len(),
         changes: all.into_iter().take(CHANGE_LIMIT).collect(),
+        downgrade,
     })
 }
 
@@ -470,10 +501,16 @@ pub fn msi_args(path: &str) -> Vec<String> {
 }
 
 /// The command that installs a `.deb` update as root: apt when it is there (it also fetches new dependencies), else
-/// dpkg. pkexec asks for your password in a system dialog.
-pub fn deb_command(path: &str, has_apt: bool) -> Vec<String> {
+/// dpkg. pkexec asks for your password in a system dialog. A step back to Stable needs `--allow-downgrades`, without
+/// which `apt-get -y` refuses an older version (dpkg only warns).
+pub fn deb_command(path: &str, has_apt: bool, downgrade: bool) -> Vec<String> {
     if has_apt {
-        ["pkexec", "apt-get", "install", "-y", "--no-install-recommends", path].map(String::from).to_vec()
+        let mut command: Vec<String> = ["pkexec", "apt-get", "install", "-y", "--no-install-recommends"].map(String::from).to_vec();
+        if downgrade {
+            command.push("--allow-downgrades".into());
+        }
+        command.push(path.into());
+        command
     } else {
         ["pkexec", "dpkg", "-i", path].map(String::from).to_vec()
     }
@@ -614,6 +651,7 @@ impl UpdateReceipt {
     }
 }
 
+pub mod backup;
 pub mod tool_updates;
 pub mod trial;
 

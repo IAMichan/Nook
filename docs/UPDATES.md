@@ -95,9 +95,19 @@ releases, behind the same footer button (`ReleaseUpdateCore.swift`, `AppUpdater`
 - **Release channel** (Settings › Maintenance › Updates, `UpdateChannel`): **Stable** takes regular releases only,
   **Beta** also pre-releases (a tag with a suffix, or a release GitHub marks as pre-release). Until you pick one, a beta
   build follows Beta and a regular release Stable; the choice is saved as `nook.updates.channel` and checks right away.
-  On every channel only versions above the running one count: an older build may not understand a database this one
-  already migrated, so a beta that moves to Stable keeps running until the first regular release after it, and Settings
-  says so. (A switch never downgrades on its own.)
+  Only versions above the running one count, with one exception: a beta you move to Stable is offered the newest
+  regular release also when that is older (**Back to stable**, `ReleaseCandidate.downgrade`), so you can leave the beta
+  without waiting for the next release. Nothing installs it on its own and the phone cannot start or finish it: it waits
+  for your click in the panel, and the channel cannot change while it is under way. It is never offered as a download by
+  hand (a release without a signature, a build without a key, a copy a package manager installed).
+  Before the point of no return Nook copies every file directly in its data folder and in `workspace` (the databases
+  with `VACUUM INTO`, the session history, the JSON files; not models, caches or logs) to
+  `Backups/before-<version>-<time>` in the data folder, and keeps the three newest copies (`DowngradeBackup.swift`,
+  `nook_core::updates::backup`). A file SQLite cannot read (a damaged database moved aside) is copied as it is. When the
+  copy fails, Nook does not go back. The Mac copies before it swaps the app; Windows and the AppImage copy after agents
+  stopped, right before the setup starts; a `.deb` copies before the package goes in. An install that waited for
+  Restart copies again then, so the copy also holds what was written while it waited. An older build leaves tables and
+  fields it does not know alone, but may rewrite a settings file without them; the copy is how you get them back.
 - **Installing** shows four steps: **download** `Nook-<version>-macOS.zip` and `Nook-<version>-macOS.zip.sig` from
   GitHub; **verify** the Ed25519 signature of the .zip against the public key in this build (CryptoKit), unpack it with
   `ditto`, and refuse an app that is not `nl.imdigital.nook` or whose `NookReleaseVersion` is not the promised version
@@ -141,6 +151,15 @@ the same rules with the same key; `nook_core::updates` is the port of `ReleaseUp
     `%APPDATA%\nl.imdigital.nook\Updates`, runs it with `/P /UPDATE /R` (a progress window without questions, the
     shortcuts kept, Nook started again afterwards) and quits. The per-user setup needs no administrator rights, and
     your data stays where it is.
+  - A Windows setup **downloaded by hand** does the same: over an installed copy of the same or an older version it
+    updates in place (no "uninstall before installing" page, no folder page, settings and shortcuts kept; WebView2 and
+    the finish page as for a new install). It still asks for a downgrade, and it removes an `.msi` install first. To
+    tell betas apart, `tauri.yml` stamps the full version (`0.3.0-beta.2`) into the setup (the `.msi` keeps `0.3.0`,
+    Linux too, because dpkg sorts `0.3.0-beta.2` above `0.3.0`); every Windows package in CI does the same with
+    `<version>-ci.<run>` and checks that a second setup updates in place. Setups from before registered `0.3.0` for each
+    `0.3.0` beta and no `NookFullVersion`: over those, a beta of that version counts as the same version. This lives in Nook's copy of Tauri's NSIS template,
+    `apps/tauri/src-tauri/windows/installer.nsi` (changes marked `Nook:`); `src/lib/windows-installer.test.ts` fails when
+    the Tauri CLI is bumped without copying its new template.
   - **Linux AppImage** (`$APPIMAGE`): writes the new file next to the old one, renames it over it, and starts it once
     this Nook has quit.
 - When agents are still working, Nook does not stop them behind your back: the verified update waits as **Ready to

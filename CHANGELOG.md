@@ -10,6 +10,15 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
+  the newest stable release, also when it is older than your beta. Nook copies your data to the Backups folder first.
+  Mac, Windows and Linux.
+
+- A Nook setup for Windows downloaded by hand now updates the installed copy in place: no more uninstalling first,
+  no folder to pick again, and your shortcuts stay. Only going back to an older version still asks.
+
 ## [0.1.5-beta.1] - 2026-11-30
 
 ### Changed

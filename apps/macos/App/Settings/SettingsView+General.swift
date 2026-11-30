@@ -248,7 +248,8 @@ private struct UpdateGlanceRow: View {
         switch updater.phase {
         case .available:
             if let release = updater.releaseUpdate {
-                return (tr("update.release.status.available", release.version.description), .warning)
+                return (tr(release.downgrade ? "update.release.back.status" : "update.release.status.available", release.version.description),
+                        .warning)
             }
             return (tr("update.settings.status.available", updater.available?.count ?? 0), .warning)
         case .installing: return (tr("update.installing.title"), .done)

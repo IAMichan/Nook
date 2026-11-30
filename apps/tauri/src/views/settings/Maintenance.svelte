@@ -76,6 +76,12 @@
     deb: tr("Je systeem vraagt om je wachtwoord om het pakket bij te werken; daarna start Nook vanzelf weer. Lopende agents stoppen en kun je daarna hervatten.", "Your system asks for your password to update the package; then Nook starts again by itself. Running agents stop and can be resumed afterwards."),
   } as Record<string, string>)[update?.installKind.kind ?? ""] ?? tr("Nook vervangt de AppImage en start dan vanzelf weer. Lopende agents stoppen en kun je daarna hervatten.", "Nook replaces the AppImage and starts again by itself. Running agents stop and can be resumed afterwards."));
 
+  // A beta moved to Stable goes back to an older version: say what happens to the data before the click.
+  const downgradeNote = $derived(tr(
+    "Dit is een oudere versie dan je bèta. Nook kopieert eerst je gegevens naar de map Backups in de gegevensmap; wat deze bèta nieuw opsloeg, kan de oudere versie negeren.",
+    "This is an older version than your beta. Nook first copies your data to the Backups folder in the data folder; what this beta saved that is new, the older version may ignore.",
+  ));
+
   async function checkNow() {
     await updates.check().catch((e) => toast.error(tr("Kon niet naar updates zoeken", "Could not check for updates"), e));
   }
@@ -287,6 +293,7 @@
     <span>{tr("Versie", "Version")}<br /><small class="faint">
       {#if update?.phase === "checking" || update?.checking}{tr("Zoeken naar updates…", "Checking for updates…")}
       {:else if update?.phase === "upToDate"}{tr("Je hebt de nieuwste versie.", "You have the newest version.")}{#if update.lastChecked}{" "}{tr("Gecontroleerd {time}.", "Checked {time}.", { time: relativeTime(update.lastChecked) })}{/if}
+      {:else if update?.phase === "available" && update.candidate?.downgrade}{tr("Stabiel {version} staat klaar. Dat is ouder dan deze bèta; Nook kopieert eerst je gegevens.", "Stable {version} is ready. It is older than this beta; Nook copies your data first.", { version: update.candidate.version })}
       {:else if update?.phase === "available" && update.candidate}{tr("Nook {version} staat klaar. Je gegevens en instellingen blijven gewoon staan.", "Nook {version} is ready. Your data and settings stay as they are.", { version: update.candidate.version })}
       {:else if update?.phase === "unavailable" && update.unavailableReason}{update.unavailableReason}
       {:else if !update}{tr("Deze versie werkt zichzelf niet bij. De nieuwste staat op de releasepagina.", "This version does not update itself. The newest one is on the releases page.")}
@@ -319,11 +326,11 @@
   {#if update?.candidate && (update.phase === "available" || update.phase === "installing" || update.phase === "failed")}
     {@const candidate = update.candidate}
     <div class="row">
-      <span>{candidate.title}<br /><small class="faint">{installNote}</small></span>
+      <span>{candidate.title}<br /><small class="faint">{#if candidate.downgrade}{downgradeNote}{" "}{/if}{installNote}</small></span>
       <span class="inline">
         {#if candidate.page}<button class="ghost" onclick={() => openUrl(candidate.page ?? LINKS.releases)}>{tr("Release-opmerkingen", "Release notes")}</button>{/if}
         <button class="primary" disabled={update.phase === "installing"} onclick={installUpdate}>
-          {update.phase === "installing" ? tr("Bijwerken…", "Updating…") : update.phase === "failed" ? tr("Opnieuw proberen", "Try again") : tr("Installeren en herstarten", "Install and restart")}
+          {update.phase === "installing" ? tr("Bijwerken…", "Updating…") : update.phase === "failed" ? tr("Opnieuw proberen", "Try again") : candidate.downgrade ? tr("Terug naar stabiel", "Back to stable") : tr("Installeren en herstarten", "Install and restart")}
         </button>
       </span>
     </div>
@@ -364,11 +371,11 @@
       <input type="checkbox" role="switch" aria-label={tr("Automatisch zoeken", "Check automatically")} checked={update.autoCheck} onchange={(e) => updates.setPrefs({ autoCheck: e.currentTarget.checked })} />
     </div>
     <div class="row">
-      <span>{tr("Kanaal", "Channel")}<br /><small class="faint">{tr("Bèta krijgt nieuwe versies eerder. Nook gaat nooit terug naar een oudere versie.", "Beta gets new versions earlier. Nook never goes back to an older version.")}</small></span>
+      <span>{tr("Kanaal", "Channel")}<br /><small class="faint">{tr("Bèta krijgt nieuwe versies eerder. Kies je Stabiel op een bèta, dan kun je terug naar de nieuwste stabiele versie; Nook kopieert dan eerst je gegevens.", "Beta gets new versions earlier. Pick Stable on a beta and you can go back to the newest stable version; Nook copies your data first.")}</small></span>
       {#if update.policy.betaDisabled}
         <small class="faint">{tr("Je beheerder houdt Nook op het stabiele kanaal.", "Your administrator keeps Nook on the Stable channel.")}</small>
       {:else}
-        <Segmented options={channels} value={update.channel} label={tr("Kanaal", "Channel")} onchange={(v) => updates.setPrefs({ channel: v })} />
+        <Segmented options={channels} value={update.channel} label={tr("Kanaal", "Channel")} disabled={update.phase === "installing" || update.phase === "readyToRestart"} onchange={(v) => updates.setPrefs({ channel: v })} />
       {/if}
     </div>
   {/if}
