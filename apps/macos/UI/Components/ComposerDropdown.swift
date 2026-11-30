@@ -722,22 +722,25 @@ struct BranchPicker: View {
     @State private var query = ""
     @Environment(\.closeDropdown) private var close
 
-    private var matches: [String] {
-        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return needle.isEmpty ? branches : branches.filter { $0.lowercased().contains(needle) }
-    }
-
     var body: some View {
+        // At most `BranchList.rowLimit` rows: a repository with a thousand branches froze Nook while it built them all.
+        let all = BranchList.matches(branches, query: query)
+        let shown = BranchList.visible(all, selected: selected)
         DropdownSearch(placeholder: tr("compose.searchBranches"), text: $query) {
             // Return picks the first branch that matches.
-            guard let first = matches.first else { return }
+            guard let first = all.first else { return }
             choose(first)
             close()
         }
-        let shown = matches
-        DropdownList(emptyNote: shown.isEmpty ? tr("compose.noBranches") : nil) {
+        DropdownList(emptyNote: all.isEmpty ? tr("compose.noBranches") : nil) {
             ForEach(shown, id: \.self) { branch in
                 DropdownRow(symbol: "arrow.triangle.branch", title: branch, chosen: branch == selected) { choose(branch) }
+            }
+            if all.count > shown.count {
+                Text(tr("compose.moreBranches", all.count - shown.count))
+                    .font(NookTheme.TextStyle.detail)
+                    .foregroundStyle(NookTheme.textTertiary)
+                    .padding(10)
             }
         }
     }
