@@ -95,6 +95,21 @@ When the extension is not connected
 (or the page is one the browser keeps to itself), Double Tap reads and fills the page through the accessibility layer as
 before (`Services/DoubleTap/DoubleTapBrowserLogic.swift`, `DoubleTapBrowserTests`).
 
+The form read as the field opens is used again when "fill in the form" follows within 20 seconds in the same browser
+(`DoubleTapLogic.pageReuseWindow`), so filling takes one call to the page instead of two.
+
+Writing and editing go through the extension too. `focus` reads the text field, text area or rich text editor that has
+the keyboard (a mail, a post, a chat box): its whole text, as lines for a rich editor's paragraphs and line breaks, and
+the selection in it by the page's own offsets. Nothing comes back from a password or sign-in code field. "Schrijf een
+antwoord" or "vertaal dit" then goes in with `insert`, over the selection the user had as they asked, and "maak de
+tweede zin korter" with `replace`, which changes each part by its place and finds it again by its text when the user
+typed meanwhile (a part that is not there once is left alone). Both type the way the user's typing does (`insertText`),
+so the editor's own ⌘Z takes it back and the page's framework sees the change; neither uses the clipboard. With either
+request the page's own text (`read`, also below the fold) goes to the brain as what is on screen, under the same privacy
+rules as the screen. When the page holds no text field, or the extension is older than 1.7.0, Double Tap falls back to
+the accessibility layer and the clipboard as in any other app. A request that goes to the chat instead (put this in my
+calendar) takes the page's whole text along in place of what the window shows.
+
 The service worker keeps its port to Nook while the browser runs, side panel open or not. When the browser has put the
 worker to sleep, switching to the browser window or to another tab wakes it (`windows.onFocusChanged`,
 `tabs.onActivated`, `tabs.onUpdated`), and it connects again before you tap; a half-minute alarm (the shortest a browser

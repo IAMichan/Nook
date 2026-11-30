@@ -181,3 +181,98 @@ extension DoubleTapLogic {
         return object["written"] as? [String] ?? []
     }
 }
+
+// MARK: - Writing and editing at the cursor in a browser tab
+
+/// The text the user is writing in, in the browser's tab in front, as the extension's `focus` command read it: a text
+/// field, a text area or a rich text editor (a mail, a post, a chat box), with the selection in it. Double Tap writes
+/// there (`insert`) and changes parts of it (`replace`) through the page agent, without the clipboard, the accessibility
+/// layer or the browser's accessibility tree, which Chromium builds only on request.
+struct DoubleTapPageFocus: Equatable {
+    var title = ""
+    var url = ""
+    /// Whether an editable element has the keyboard on the page.
+    var editable = false
+    /// A password or sign-in code field: never read or written.
+    var secure = false
+    /// Longer than the page agent reads: the accessibility layer is asked instead.
+    var tooLong = false
+    var writable = true
+    /// The page agent's ref of the element, so writing goes to the same one.
+    var ref = ""
+    var text = ""
+    /// The selection (UTF-16 offsets, as the page counts them), the cursor when its length is 0.
+    var selection = NSRange(location: 0, length: 0)
+
+    /// Whether Double Tap can write here through the extension.
+    var takesText: Bool { editable && !secure && !tooLong && writable && !ref.isEmpty }
+
+    var before: String { (text as NSString).substring(to: selection.location) }
+    var after: String { (text as NSString).substring(from: selection.location + selection.length) }
+    var selected: String { (text as NSString).substring(with: selection) }
+}
+
+extension DoubleTapLogic {
+    /// How long a page read as the Double Tap field opened is used again when the request comes: a request typed in a
+    /// few seconds needs no second trip to the page.
+    static let pageReuseWindow: TimeInterval = 20
+    /// How much of the page's text goes with a request to write or change something there.
+    static let pageTextLimit = 6_000
+
+    /// Whether a page read at `readAt` for (`browser`, `pid`) serves a request for (`nowBrowser`, `nowPID`) at `now`.
+    static func reusesPage(readAt: Date, browser: String, pid: Int32, now: Date, nowBrowser: String, nowPID: Int32) -> Bool {
+        browser == nowBrowser && pid == nowPID && now.timeIntervalSince(readAt) >= 0 && now.timeIntervalSince(readAt) < pageReuseWindow
+    }
+
+    /// The focus the extension's `focus` command describes (its JSON text); nil when it is not one. Offsets outside the
+    /// text are clamped, so a page that answers oddly never makes Nook cut a string in the wrong place.
+    static func focus(fromJSON text: String) -> DoubleTapPageFocus? {
+        guard let data = text.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["editable"] != nil else { return nil }
+        var focus = DoubleTapPageFocus()
+        focus.title = object["title"] as? String ?? ""
+        focus.url = object["url"] as? String ?? ""
+        focus.editable = object["editable"] as? Bool ?? false
+        focus.secure = object["secure"] as? Bool ?? false
+        focus.tooLong = object["tooLong"] as? Bool ?? false
+        focus.writable = object["writable"] as? Bool ?? true
+        focus.ref = object["ref"] as? String ?? ""
+        guard !focus.secure else { return focus }
+        focus.text = object["text"] as? String ?? ""
+        let length = (focus.text as NSString).length
+        let start = min(max(0, object["start"] as? Int ?? length), length)
+        let end = min(max(start, object["end"] as? Int ?? start), length)
+        focus.selection = NSRange(location: start, length: end - start)
+        return focus
+    }
+
+    /// The `insert` command's params: the text goes over the selection the user had as they asked.
+    static func insertParams(_ text: String, at focus: DoubleTapPageFocus) -> [String: Any] {
+        ["front": true, "ref": focus.ref, "value": text,
+         "start": focus.selection.location, "end": focus.selection.location + focus.selection.length]
+    }
+
+    /// The `replace` command's params: each edit by its place in the text `focus` read, with the text it changes, so the
+    /// page agent finds it again when the user typed meanwhile.
+    static func replaceParams(_ edits: [DoubleTapEdit], in focus: DoubleTapPageFocus) -> [String: Any] {
+        ["front": true, "ref": focus.ref, "edits": edits.map { edit -> [String: Any] in
+            ["start": edit.range.location, "end": edit.range.location + edit.range.length, "find": edit.find, "value": edit.replace]
+        }]
+    }
+
+    /// The places in `edits` of the parts `replace` changed, from its answer.
+    static func replaced(fromJSON text: String) -> [Int] {
+        guard let data = text.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+        return object["parts"] as? [Int] ?? []
+    }
+
+    /// The page's text as the brain gets it with a request about it: what the page agent read (its main part), cut to
+    /// `limit`; "" when the page shows no text.
+    static func pageText(_ text: String, limit: Int = pageTextLimit) -> String {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body != "(The page shows no text.)" else { return "" }
+        return body.count > limit ? String(body.prefix(limit)) + "…" : body
+    }
+}

@@ -771,6 +771,230 @@
     return { ok: true, element: `${written.length} field${written.length === 1 ? '' : 's'}`, text: JSON.stringify({ written }) };
   }
 
+  // MARK: Double Tap's text at the cursor
+
+  /** Longest text `focus` gives (a long mail, a document in a text box); a longer one is left to the Mac. */
+  const FOCUS_LIMIT = 200_000;
+  const BLOCKS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE',
+    'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE',
+    'TR', 'UL']);
+
+  /** The editable element that has the keyboard (or `ref`): a text field, a text area, or a rich text editor's root. */
+  function editable(params = {}) {
+    let element = params.ref ? elementOf.get(String(params.ref))?.deref() : null;
+    if (!element) {
+      element = document.activeElement;
+      // A focus inside a frame's or a shadow root's own document: follow it to the field itself.
+      while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    }
+    if (!element || !element.isConnected || element === document.body && !element.isContentEditable) return null;
+    if (element.isContentEditable) {
+      // The editor's root, so the text is the whole document and not one paragraph.
+      while (element.parentElement?.isContentEditable) element = element.parentElement;
+      return element;
+    }
+    if (element.tagName === 'TEXTAREA') return element;
+    if (element.tagName === 'INPUT' && !NOT_TEXT.has((element.type || 'text').toLowerCase())) return element;
+    return null;
+  }
+
+  /**
+   * The text of a rich text editor as one string, with where each part of it lives: text nodes as they are, a line break
+   * for <br> and between blocks. Offsets in the string map back to the DOM (`pointAt`) and from it (`offsetOf`).
+   */
+  function textModel(root) {
+    const parts = [];
+    let text = '';
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const data = node.data;
+        // The page's own indentation between blocks is not text the user sees.
+        if (!data || (/^\s*$/.test(data) && data.includes('\n') && !node.parentElement?.closest('pre'))) continue;
+        parts.push({ node, start: text.length, length: data.length });
+        text += data;
+      } else if (node.tagName === 'BR') {
+        parts.push({ node, start: text.length, length: 1, br: true });
+        text += '\n';
+      } else if (BLOCKS.has(node.tagName) && text && !text.endsWith('\n')) {
+        parts.push({ node, start: text.length, length: 1, before: true });
+        text += '\n';
+      }
+      if (text.length > FOCUS_LIMIT) break;
+    }
+    return { text, parts };
+  }
+
+  /** The place in the DOM of offset `at` of a text model, for a Range. */
+  function pointAt(model, root, at) {
+    for (const part of model.parts) {
+      if (at > part.start + part.length) continue;
+      if (part.node.nodeType === Node.TEXT_NODE) return { node: part.node, offset: Math.max(0, at - part.start) };
+      const parent = part.node.parentNode;
+      const index = Array.prototype.indexOf.call(parent.childNodes, part.node);
+      // Before a block's line break is the end of what came before; after it, the block's own start.
+      if (at <= part.start) return { node: parent, offset: index };
+      return part.before ? { node: part.node, offset: 0 } : { node: parent, offset: index + 1 };
+    }
+    return { node: root, offset: root.childNodes.length };
+  }
+
+  /** The offset in a text model of a DOM point (a selection's end). */
+  function offsetOf(model, root, container, offset) {
+    if (container.nodeType === Node.TEXT_NODE) {
+      const part = model.parts.find((p) => p.node === container);
+      if (part) return part.start + Math.min(offset, part.length);
+    }
+    const point = document.createRange();
+    try {
+      point.setStart(container, offset);
+    } catch {
+      return model.text.length;
+    }
+    // The first part at or after the point.
+    for (const part of model.parts) {
+      if (point.comparePoint(part.node, 0) >= 0) return part.start;
+    }
+    return model.text.length;
+  }
+
+  /**
+   * What the user is writing in, for Double Tap: the editable element with the keyboard, its whole text, and the
+   * selection in it (UTF-16 offsets, the cursor when they are equal). Nothing from a password or sign-in code field.
+   */
+  function focus(params = {}) {
+    const field = editable(params);
+    const page = { title: document.title || '', url: location.href };
+    if (!field) return { ok: true, text: JSON.stringify({ ...page, editable: false }) };
+    if (secret(field)) return { ok: true, text: JSON.stringify({ ...page, editable: true, secure: true }) };
+    const writable = !(field.disabled || field.readOnly || field.getAttribute('aria-readonly') === 'true');
+    let text = '';
+    let start = 0;
+    let end = 0;
+    if (field.isContentEditable) {
+      const model = textModel(field);
+      text = model.text;
+      const selection = getSelection();
+      if (selection?.rangeCount && field.contains(selection.anchorNode)) {
+        const range = selection.getRangeAt(0);
+        start = offsetOf(model, field, range.startContainer, range.startOffset);
+        end = offsetOf(model, field, range.endContainer, range.endOffset);
+      } else {
+        start = end = text.length;
+      }
+    } else {
+      text = String(field.value ?? '');
+      start = field.selectionStart ?? text.length;
+      end = field.selectionEnd ?? start;
+    }
+    if (text.length > FOCUS_LIMIT) return { ok: true, text: JSON.stringify({ ...page, editable: true, tooLong: true }) };
+    return {
+      ok: true,
+      text: JSON.stringify({
+        ...page, editable: true, writable, ref: refFor(field), role: fieldRole(field), label: clip(nameOf(field) || '', 120),
+        text, start: Math.min(start, end), end: Math.max(start, end), rich: field.isContentEditable
+      })
+    };
+  }
+
+  /** Selects `start`…`end` of a field's text, as `focus` counted it. */
+  function selectIn(field, start, end) {
+    field.focus?.({ preventScroll: true });
+    if (field.isContentEditable) {
+      const model = textModel(field);
+      const from = pointAt(model, field, start);
+      const to = pointAt(model, field, end);
+      const range = document.createRange();
+      range.setStart(from.node, from.offset);
+      range.setEnd(to.node, to.offset);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return model;
+    }
+    field.setSelectionRange?.(start, end);
+    return null;
+  }
+
+  /**
+   * Types `value` over the selection the way the user's typing does (`insertText`), so the editor's own undo takes it back
+   * and frameworks see it; a field that refuses gets its value set the React-safe way. True when the text is there now.
+   */
+  function typeOver(field, value) {
+    const before = field.isContentEditable ? field.innerText : String(field.value ?? '');
+    const done = value
+      ? document.execCommand('insertText', false, value)
+      : document.execCommand('delete', false, null);
+    const after = field.isContentEditable ? field.innerText : String(field.value ?? '');
+    if (done && after !== before) return true;
+    if (field.isContentEditable || !('value' in field)) return false;
+    const start = field.selectionStart ?? before.length;
+    const end = field.selectionEnd ?? start;
+    setValue(field, before.slice(0, start) + value + before.slice(end), value);
+    field.setSelectionRange?.(start + value.length, start + value.length);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return String(field.value ?? '') !== before || !value;
+  }
+
+  /** Shows Nook's cursor at a field, without waiting for it. */
+  function markAt(field, count) {
+    const at = centerOf(field);
+    moveTo(at.x, at.y, `${say('cursorType')}${count ? ` · ${count}×` : ''}`).then(pulse, () => {});
+  }
+
+  /**
+   * Double Tap writes at the cursor: `value` goes where the user's cursor is in the field that has the keyboard (or
+   * `ref`), over the selection. Never into a password or sign-in code field.
+   */
+  function insert(params = {}) {
+    const field = editable(params);
+    if (!field) return { ok: false, error: 'No text field has the keyboard on this page.' };
+    if (secret(field)) return { ok: false, error: 'Nook does not type into password or sign-in code fields.' };
+    if (field.disabled || field.readOnly) return { ok: false, error: `${describe(field)} cannot be edited.` };
+    const value = String(params.value ?? '');
+    // `start`/`end` from `focus`: the selection the user had then, put back when the page lost it meanwhile.
+    if (Number.isInteger(params.start) && Number.isInteger(params.end)) selectIn(field, params.start, params.end);
+    else field.focus?.({ preventScroll: true });
+    if (!typeOver(field, value)) return { ok: false, error: `${describe(field)} did not take the text.` };
+    markAt(field, 0);
+    return { ok: true, element: describe(field), text: JSON.stringify({ written: value.length }) };
+  }
+
+  /**
+   * Double Tap changes parts of the text being edited: `edits` [{ start, end, find, value }] by `focus`'s offsets. Each part
+   * must still read `find` there (spaces evened out), else it is looked for again, and changed only when it is there once.
+   * The last part goes first, so the others keep their place. Says how many changed.
+   */
+  function replace(params = {}) {
+    const field = editable(params);
+    if (!field) return { ok: false, error: 'No text field has the keyboard on this page.' };
+    if (secret(field)) return { ok: false, error: 'Nook does not type into password or sign-in code fields.' };
+    if (field.disabled || field.readOnly) return { ok: false, error: `${describe(field)} cannot be edited.` };
+    const even = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+    const edits = (Array.isArray(params.edits) ? params.edits : []).slice(0, 20)
+      .map((edit, index) => ({ ...edit, index }))
+      .filter((e) => typeof e.find === 'string' && e.find && typeof e.value === 'string')
+      .sort((a, b) => (b.start ?? 0) - (a.start ?? 0));
+    const parts = [];
+    for (const edit of edits) {
+      const text = field.isContentEditable ? textModel(field).text : String(field.value ?? '');
+      let start = Number.isInteger(edit.start) ? edit.start : -1;
+      let end = Number.isInteger(edit.end) ? edit.end : -1;
+      if (start < 0 || end > text.length || even(text.slice(start, end)) !== even(edit.find)) {
+        const first = text.indexOf(edit.find);
+        if (first < 0 || text.indexOf(edit.find, first + 1) >= 0) continue;
+        start = first;
+        end = first + edit.find.length;
+      }
+      selectIn(field, start, end);
+      if (typeOver(field, edit.value)) parts.push(edit.index);
+    }
+    if (!parts.length) return { ok: false, error: 'None of the parts could be changed on the page.' };
+    markAt(field, parts.length);
+    // `parts`: the place in `edits` of each part that changed.
+    return { ok: true, element: describe(field), text: JSON.stringify({ changed: parts.length, parts: parts.sort((a, b) => a - b) }) };
+  }
+
   /** Whether text or an element is on the page (or gone) now; the service worker asks again until it is. */
   function condition(params = {}) {
     let found = true;
@@ -901,7 +1125,7 @@
     cursor.ink = typeof ink === 'string' && /^#[0-9a-f]{6}$/i.test(ink) ? ink : null;
     paintCursor();
     try {
-      const handler = { find, read, click, type, scroll, key, condition, quiet, glance, signin, form, fill, after, intent }[method];
+      const handler = { find, read, click, type, scroll, key, condition, quiet, glance, signin, form, fill, focus, insert, replace, after, intent }[method];
       if (!handler) return { ok: false, error: `The page agent has no ${method}.` };
       return await handler(params || {});
     } catch (error) {

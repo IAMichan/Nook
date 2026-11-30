@@ -11,6 +11,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 ## Unreleased
 
 ### Changed
+- Double Tap writes and edits in the browser through Nook's extension (version 1.7.0): asking it to write puts the text
+  at your cursor in a mail, post or text box without the clipboard, asking it to change a part changes it in place
+  (undone with ⌘Z there), and both read the whole page for context. It no longer needs the accessibility layer in a
+  browser with the extension, and a request that goes to the chat takes the page's full text along. Filling in a form
+  right after the field opened no longer reads the page twice.
 - The browser extension is now version 1.6.0, so the Chrome Web Store gets the changes since 1.5.0: the fixed model
   menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
   with "Without asking" in the model menu.

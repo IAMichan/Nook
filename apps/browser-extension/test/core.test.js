@@ -124,6 +124,19 @@ test('Double Tap reads a form freely and fills it only while Nook may act', () =
   assert.match(commandError({ method: 'fill', params: { values: [] } }, {}), /needs values/);
   assert.match(commandError({ method: 'fill', params: { values: [{ ref: 'e1' }] } }, {}), /needs ref/);
   assert.equal(activityLine({ method: 'fill', params: { values } }, { ok: true, element: '2 fields' }).text, 'Double Tap filled in 2 fields');
+
+  // Writing at the cursor and changing parts of the text there: read freely, written only while Nook may act.
+  const edits = [{ start: 0, end: 4, find: 'Milk', value: 'Oat milk' }];
+  assert.equal(commandError({ method: 'focus', params: { front: true } }, { url: 'https://mail.example.com' }), null);
+  assert.equal(commandError({ method: 'insert', params: { value: 'Hello' } }, { url: 'https://mail.example.com' }), null);
+  assert.equal(commandError({ method: 'replace', params: { edits } }, { url: 'https://mail.example.com' }), null);
+  assert.match(commandError({ method: 'insert', params: { value: 'Hello' } }, { paused: true }), /paused/);
+  assert.match(commandError({ method: 'replace', params: { edits } }, { blocked: ['example.com'], url: 'https://mail.example.com' }), /switched Nook off/);
+  assert.match(commandError({ method: 'focus', params: {} }, { blocked: ['example.com'], url: 'https://example.com' }), /switched Nook off/);
+  assert.match(commandError({ method: 'insert', params: {} }, {}), /insert needs value/);
+  assert.match(commandError({ method: 'replace', params: { edits: [] } }, {}), /replace needs edits/);
+  assert.match(commandError({ method: 'replace', params: { edits: [{ find: '', value: 'x' }] } }, {}), /needs find/);
+  assert.equal(activityLine({ method: 'insert', params: {} }, { ok: true, element: 'textbox "Message"' }).text, 'Double Tap wrote in textbox "Message"');
 });
 
 test('scroll and key need no target, but a given one must be a real one', () => {
