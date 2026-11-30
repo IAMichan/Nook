@@ -10,6 +10,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+- The browser extension is now version 1.6.0, so the Chrome Web Store gets the changes since 1.5.0: the fixed model
+  menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
+  with "Without asking" in the model menu.
+
 ## [0.1.4-beta.1] - 2026-11-27
 
 ### Added
