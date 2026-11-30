@@ -42,3 +42,7 @@ apps/macos/Vendor/
 *.log
 *-log.txt
 .*-log.txt
+
+# Python bytecode
+__pycache__/
+*.pyc

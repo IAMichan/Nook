@@ -79,7 +79,7 @@ impl ChatHandle {
     pub fn is_number_id(text: &str) -> bool {
         let Some((_, host)) = text.split_once('@') else { return false };
         let host = host.trim().to_ascii_lowercase();
-        host.ends_with("whatsapp.net") || host == "c.us"
+        host == "whatsapp.net" || host.ends_with(".whatsapp.net") || host == "c.us"
     }
 
     /// A number's key: its last nine digits. `None` for something with too few digits to be a number.

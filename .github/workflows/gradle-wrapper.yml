@@ -2,12 +2,13 @@ name: Gradle wrapper
 
 # The Android project of the Tauri app (apps/tauri/src-tauri/gen/android) carries gradle-wrapper.jar, the one binary in
 # the repository. This checks it against the checksums Gradle publishes for its releases, so a swapped jar cannot run
-# in an Android build. Runs on ubuntu in seconds when the wrapper or this workflow changes, and on demand; it runs none
-# of the repository's code.
+# in an Android build. Runs on ubuntu in seconds on every push to main, on pull requests that touch the wrapper, and
+# on demand; it runs none of the repository's code.
 on:
+  # Every push to main, not only wrapper changes: OpenSSF Scorecard only accepts the jar as a validated wrapper when this
+  # check has run on the commit it scans.
   push:
     branches: [main]
-    paths: ['**/gradle-wrapper.jar', '**/gradle-wrapper.properties', '.github/workflows/gradle-wrapper.yml']
   pull_request:
     paths: ['**/gradle-wrapper.jar', '**/gradle-wrapper.properties', '.github/workflows/gradle-wrapper.yml']
   workflow_dispatch:

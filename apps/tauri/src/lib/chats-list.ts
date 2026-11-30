@@ -716,7 +716,7 @@ function isWhatsAppNumberId(text: string): boolean {
   const at = text.indexOf("@");
   if (at < 0) return false;
   const host = text.slice(at + 1).trim().toLowerCase();
-  return host.endsWith("whatsapp.net") || host === "c.us";
+  return host === "whatsapp.net" || host.endsWith(".whatsapp.net") || host === "c.us";
 }
 
 /** Extracts ASCII digits (stripping `@server`, multi-account `account~`, and `:device`), matching `ChatHandle::digits`. */
