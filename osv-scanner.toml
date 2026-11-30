@@ -1,0 +1,15 @@
+# Advisories that osv-scanner (and OpenSSF Scorecard, which runs it) should not report, each with its reason.
+# Only add an entry for an advisory that does not affect Nook, and give it an end date to look at it again.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-01
+reason = """chrono is unmaintained; there is no known vulnerability. The Tauri workspace uses it for about 2000 lines \
+of date code, including dates stored on disk and sent to the iOS and Mac apps, so a move to jiff is a careful migration \
+of its own. Revisit when a vulnerability is reported or by the date above."""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0555"
+ignoreUntil = 2027-06-01
+reason = """chrono-tz is unmaintained; there is no known vulnerability. Used in two places for the Europe/Amsterdam \
+time zone; it goes together with the chrono migration above."""
