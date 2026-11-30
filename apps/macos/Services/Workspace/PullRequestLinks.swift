@@ -917,6 +917,17 @@ enum SessionBranches {
                     earlier: earlier.count, pageStart: start + 1, pageEnd: end)
     }
 
+    /// One page of `size` items in list order, for the tray's other pull requests: page 0 the first (the open and newest
+    /// ones), a page past the end the last. `start`...`end` (1-based) say which items show.
+    static func page<Item>(_ items: [Item], page: Int, size: Int = pageSize) -> (items: [Item], page: Int, pages: Int, start: Int, end: Int) {
+        guard items.count > size else { return (items, 0, 1, items.isEmpty ? 0 : 1, items.count) }
+        let pages = (items.count + size - 1) / size
+        let page = min(max(page, 0), pages - 1)
+        let start = page * size
+        let end = min(items.count, start + size)
+        return (Array(items[start..<end]), page, pages, start + 1, end)
+    }
+
     /// Which request a link names, whatever its URL looks like: a watch, a link you added and a branch's list can spell the
     /// same request differently (a renamed repository, other letter case, a trailing path), and the tray shows it once.
     static func place(_ url: String, aliases: [String: String] = [:]) -> String {

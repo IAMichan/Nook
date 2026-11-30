@@ -1,7 +1,7 @@
 <script lang="ts">
   // Tray above the session composer (`RunBranchTray` on macOS, AG-104): lists the branches this session has worked
   // on (oldest first, current last) with their pull request status pill and title, folding older branches when the
-  // list grows past 4 rows.
+  // list grows past 4 rows and, unfolded, showing them a page at a time so the tray never grows past the conversation.
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Ico from "../../../components/ui/Ico.svelte";
   import PullGlyph from "../pulls/PullGlyph.svelte";
@@ -25,9 +25,11 @@
   } = $props();
 
   let expanded = $state(false);
+  /** Which page of earlier branches the open tray shows: 0 the newest. */
+  let page = $state(0);
 
   const rows = $derived(prSync.branchRowsFor(runId, directory, branch));
-  const folded = $derived(foldBranchRows(rows, expanded));
+  const folded = $derived(foldBranchRows(rows, expanded, page));
 
   $effect(() => {
     prSync.start();
@@ -46,7 +48,7 @@
 {#if rows.length > 0}
   <div class="branch-tray" aria-label={tr("Branches en pull requests", "Branches and pull requests")}>
     {#if folded.hiddenCount > 0}
-      <button type="button" class="fold-btn" onclick={() => (expanded = true)}>
+      <button type="button" class="fold-btn" onclick={() => { expanded = true; page = 0; }}>
         <Ico name="chevron-down" size={12} stroke={2.2} />
         <span>
           {#if folded.hiddenPrCount > 0}
@@ -60,10 +62,40 @@
         </span>
       </button>
     {:else if expanded && rows.length > 4}
-      <button type="button" class="fold-btn" onclick={() => (expanded = false)}>
-        <Ico name="chevron-up" size={12} stroke={2.2} />
-        <span>{tr("Verberg eerdere branches", "Hide earlier branches")}</span>
-      </button>
+      <div class="fold-head">
+        <button type="button" class="fold-btn" onclick={() => { expanded = false; page = 0; }}>
+          <Ico name="chevron-up" size={12} stroke={2.2} />
+          <span>{tr("Verberg eerdere branches", "Hide earlier branches")}</span>
+        </button>
+        {#if folded.pages > 1}
+          <!-- Oldest first, so the newest page is the last: the left arrow goes back to older branches. -->
+          <span class="pager">
+            <button
+              type="button"
+              class="page-btn"
+              title={tr("Vorige", "Previous")}
+              aria-label={tr("Vorige", "Previous")}
+              disabled={folded.page >= folded.pages - 1}
+              onclick={() => (page = folded.page + 1)}
+            >
+              <Ico name="chevron-left" size={12} stroke={2.2} />
+            </button>
+            <span class="page-range">
+              {tr("{a}–{b} van {n}", "{a}–{b} of {n}", { a: folded.pageStart, b: folded.pageEnd, n: folded.earlierCount })}
+            </span>
+            <button
+              type="button"
+              class="page-btn"
+              title={tr("Volgende", "Next")}
+              aria-label={tr("Volgende", "Next")}
+              disabled={folded.page <= 0}
+              onclick={() => (page = folded.page - 1)}
+            >
+              <Ico name="chevron-right" size={12} stroke={2.2} />
+            </button>
+          </span>
+        {/if}
+      </div>
     {/if}
 
     {#each folded.shown as row, idx (`${row.branch ?? ""}-${row.pullRequest?.number ?? idx}`)}
@@ -124,6 +156,43 @@
     color: var(--text3);
     font: var(--text-detail);
     cursor: pointer;
+  }
+  .fold-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-8);
+  }
+  .pager {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text3);
+    font: var(--text-detail);
+  }
+  .page-range {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .page-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: var(--radius-chip);
+    background: transparent;
+    color: var(--text3);
+    cursor: pointer;
+  }
+  .page-btn:hover:not(:disabled) {
+    background: var(--row-hover);
+    color: var(--paper);
+  }
+  .page-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .fold-btn:hover {
     background: var(--row-hover);

@@ -482,10 +482,10 @@ extension AgentRunPanel {
                         // The fold of older branches heads the section; the other pull requests come under it.
                         RunBranchTray(rows: branches, watches: watches, canWatchCurrent: watchable != nil, runID: runID, workspace: workspace,
                                       pullRequestSync: pullRequestSync, showsOlderBranches: $showsOlderBranches) {
-                            ForEach(others) { link in otherRow(link, watches: watches, aliases: aliases, columns: columns) }
+                            PagedTrayRows(items: others) { link in otherRow(link, watches: watches, aliases: aliases, columns: columns) }
                         }
                     } else {
-                        ForEach(others) { link in otherRow(link, watches: watches, aliases: aliases, columns: columns) }
+                        PagedTrayRows(items: others) { link in otherRow(link, watches: watches, aliases: aliases, columns: columns) }
                         if let pullRequest {
                             PullRequestWatchStrip(url: pullRequest, watch: watch, columns: columns, toggle: canWatch ? {
                                 if watch == nil { workspace.watchPullRequest(runID, url: pullRequest) } else { workspace.stopWatchingPullRequest(runID, url: pullRequest) }
