@@ -120,6 +120,7 @@ extension AgentRunPanel {
         // While the agent works, as in an agent's own transcript: "Working for …" right under your message, and the step
         // that runs now only in the live line at the end, not also in the list above it.
         let active = run.status.isActive
+        let waitsOnYou = run.status == .waitingApproval || workspace.questions[runID] != nil
         // Just finished: for one frame the end still looks as it did while working, then it glides into its finished look.
         let settling = finishGlided >= 0 && finishGlide.settling(runID, active: active, following: scroll.shouldFollowEnd,
                                                                  glided: $finishGlided, gliding: $glidingEnd)
@@ -172,8 +173,10 @@ extension AgentRunPanel {
                     // While the agent works, its last rows never get shorter: what folds away into "Ran 3 commands"
                     // leaves room instead of bouncing the conversation down. Also once you scroll up: letting go then
                     // shrank the end the moment you started to scroll, and the view jumped under your fingers.
+                    // Not while it waits on you (a question, an approval): nothing fills the room then, and the
+                    // rows stood far above an empty view.
                     ConversationRows(items: shownBlocks, from: drawnFrom,
-                                     holdsHeight: (active || settling) && !finding,
+                                     holdsHeight: (active || settling) && !finding && !waitsOnYou,
                                      holdKey: Self.holdKey(turn: workingUnder, open: openBlocks, expanded: expanded, start: start),
                                      glidesGrowth: mayGlide || (settling && !glidingEnd), working: active) { block in
                         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {

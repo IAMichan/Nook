@@ -196,10 +196,12 @@ enum ScrollKey {
 /// conversation bounced up and down while you only watched. Held at its tallest, a fold leaves room under the rows
 /// instead, which the next output fills.
 ///
-/// Let go (back to the rows' own height) when you stop following, when the agent is done, and when `key` changes: a new
-/// turn, a block you opened or closed, rows moving into the lazy part above it. Per width, as a layout asks for more
-/// than one.
+/// Let go (back to the rows' own height) when the agent is done or waits on you (nothing fills the room then), and when
+/// `key` changes: a new turn, a block you opened or closed, rows moving into the lazy part above it. Never more room than
+/// `maxRoom`. Per width, as a layout asks for more than one.
 struct HeldHeight: Equatable, Sendable {
+    /// The most room held under the rows, in points: well under a view's height, so the rows stay in sight.
+    static let maxRoom = 320.0
     private var key: Int?
     private var tallest: [Double: Double] = [:]
     /// The rows' own height at each width when last asked.
@@ -229,7 +231,9 @@ struct HeldHeight: Equatable, Sendable {
             tallest = [:]
             naturals = [width: natural]
         }
-        let held = max(natural, tallest[width] ?? 0)
+        // Never more room than `maxRoom`: a big fold (a long command shown while it ran) left more room than the view
+        // is high, and the end of the conversation was a blank screen with the rows far above it.
+        let held = min(max(natural, tallest[width] ?? 0), natural + Self.maxRoom)
         tallest[width] = held
         return held
     }

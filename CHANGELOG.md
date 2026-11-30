@@ -28,6 +28,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Fixed
 
+- An agent conversation that asks you something no longer shows an empty view with its messages far above it: the
+  room it keeps under the rows while the agent works is let go while it waits on you, and never more than a short gap.
 - Agent conversations, agent transcripts and Nook's chat no longer bounce up and down while you read or scroll back
   through them as an agent works. Their rows are now all drawn for real instead of guessed by a lazy list, and older
   rows are drawn above as you scroll up, so nothing above what you read moves.
