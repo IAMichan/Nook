@@ -430,7 +430,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 ### 4.2 Agents and transports
 
-- [ ] **AG-20** Pi agent (`AgentKind.pi`, `PiRPC`, `WorkspaceManager+Pi`, `PiRPCTurnDriver`): `pi --mode rpc` driver in `core/src/workspace/driver.rs` · L
+- [x] **AG-20** Pi agent (`AgentKind.pi`, `PiRPC`, `WorkspaceManager+Pi`, `PiRPCTurnDriver`): `pi --mode rpc` driver in `core/src/workspace/driver.rs` · L
+  - Done: `AgentKind::Pi` (`pi`, `~/.pi/agent`, `PI_CODING_AGENT_DIR`, `@earendil-works/pi-coding-agent` install/update, `auth.json` account detection, `--session` resume, `.pi/agent/skills` / `.pi/skills`), `RunProvider::Pi` + `Transport::PiRpc`, `core/src/workspace/pi_rpc.rs` (`rpc` command builders, `PiModel`, atomic `nook-pi-extension.ts` installer for tool approvals and `nook-mcp` bridge registration, `PiStreamEvent` parser, `PiDriver` with streaming thinking/text, tool output updates, `edit`/`write` file-change tracking, `confirm` approvals without Always, `select`/`input`/`editor` dialogs as `AskUserQuestion`, `/compact` mapping, mid-turn steering with `UserMessageRead` receipts, `abort` interrupt suppression, `agent_end` 3s settle fallback, usage/cost/context-window accounting), frontend types/lists/colors/effort levels (`minimal`..`xhigh`), 5-language i18n, replay tests against all 5 `pi_*.ndjson` fixtures, and end-to-end fake-`pi` tests in `driver_tests.rs`.
 
 - [ ] **AG-21** Own ACP agents (`CustomAgents`, `AcpAgentsSettings`, `AcpInstaller`): profile store, adapter install, Settings › Agents page · M
 
@@ -632,7 +633,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-123** Skip approval for a PR the user asked for (#1602), PR news as a new turn (#1601), PR mentions · S Done (2026-11-26): `pr_links` (`asked_in_events`, `mentions_in_command`, `mentions_in_message`, `mentions_in_events`) in `nook-core`, skip-approval wired into `pull_request_create`, `tool: "prwatch"` emitted on PR watch news in `bridge/pulls.rs` with `lastTurn` turn-splitting tests, and session PR mentions group in `PullRequests.svelte`.
 
-- [ ] **AG-124** Other forges for session PRs: GitLab, Gitea, Bitbucket, Azure DevOps (`ForgeSettings`) · L
+- [x] **AG-124** Other forges for session PRs: GitLab, Gitea, Bitbucket, Azure DevOps (`ForgeSettings`) · L
 
 - [x] **AG-125** "Work on this PR" (`AppModel+PullRequestCheckout`) in `PullRequestView.svelte` · S Done (2026-11-23): "Work on this PR" checkout in a new worktree or local clone wired in `core/src/workspace/pr_checkout.rs`, `commands/workspace_tools.rs`, and `views/agents/pulls/PullRequestView.svelte`.
 
@@ -696,7 +697,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [ ] **CH-19** Snapchat through a hidden web session (`SnapchatBridge`, `SnapchatWebSession`) · M
 
-- [ ] **CH-20** Beeper import (`BeeperImport`, `BeeperImporter`, `BeeperImportSection`); Beeper Desktop runs on Windows on localhost:23373 · M
+- [x] **CH-20** Beeper import (`BeeperImport`, `BeeperImporter`, `BeeperImportSection`); Beeper Desktop runs on Windows on localhost:23373 · M
 
 - [ ] **CH-21** Chat apps list in Settings with numbered linking steps per app (QR, phone code, website, token) (`ChatAppsCatalog`, `ChatAppStates`, `ChatAppSheet`, `ChatBridgeSettings`) · M
 
@@ -817,7 +818,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CH-71** Install GOWA from Settings (`WhatsAppGOWA`, `WhatsAppSettingsSection`) · M (`core/src/connectors/whatsapp/gowa_install.rs`, `commands/whatsapp.rs`, `WhatsApp.svelte`)
 
-- [ ] **CH-72** Recent WhatsApp fixes: re-read quiet chats that moved, fetch media on arrival, typing and group unread counts (15fab7633, bfd3f0639, a8c5b8907) · S
+- [x] **CH-72** Recent WhatsApp fixes: re-read quiet chats that moved, fetch media on arrival, typing and group unread counts (15fab7633, bfef83c4c, a8c5b8907) · S (`core/src/connectors/whatsapp/{mod,provider,link}.rs`, `commands/whatsapp.rs`, `chats/inbox.rs`, `whatsapp.svelte.ts`, `ChatDetail.svelte`)
 
 - [ ] **CH-73** WhatsApp Web inside Nook and `@chat` / `@open` (`EmbeddedApps`, `WhatsAppWeb`, `WhatsAppWebSender`) through WebView2; TAURI.md's "—" is wrong · M
 
@@ -1017,7 +1018,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [ ] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M
 
-- [ ] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
+- [x] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
 
 - [x] **CO-09** Per-phone app version and "phone too old" notice in Settings › iPhone · S
 

@@ -21,6 +21,10 @@ extension WorkspaceManager {
     /// reset time), the session waits for the reset like a Claude Code turn stopped by its own limit event. One classifier
     /// for every agent (`FailureClassifier`), so "Resume at reset" works for each of them.
     func noteFailure(_ id: UUID, text: String?) {
+        // The login ran out: no session goes there on its own until you sign in again.
+        if AgentSignInFailure.needsSignIn(text), let profileID = run(id)?.profileID {
+            accountsNeedingSignIn.insert(profileID)
+        }
         // A limit already noted without a reset (Codex's error code) still takes the reset this text names.
         let noted = limitedTurns[id]
         guard noted == nil || noted == .some(nil), let text, !text.isEmpty else { return }

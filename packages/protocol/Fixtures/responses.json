@@ -25,6 +25,15 @@
       "model": "Claude Code · Opus", "models": [ { "id": "agent|claude|opus", "title": "Opus", "group": "Claude Code", "chosen": true } ],
       "access": "small", "accesses": [ { "id": "more", "title": "More", "chosen": false, "macOnly": true } ],
       "scope": "All sources", "restricted": false, "only": [ { "id": "web", "title": "Web", "chosen": false } ],
-      "never": [ { "id": "screen", "title": "Screen", "chosen": true } ] } } }
+      "never": [ { "id": "screen", "title": "Screen", "chosen": true } ] } } },
+    { "name": "git", "core": false, "json": { "id": "GQ", "ok": true, "gitQuick": {
+      "steps": [ { "id": "commitPush", "label": "Commit & push", "pushes": true, "startsBranch": false },
+                 { "id": "branchCommitPushPR", "label": "New branch & PR", "pushes": true, "startsBranch": true } ],
+      "branch": "fix/relay", "defaultBranch": false, "note": "Adds to the open pull request of this branch.", "changed": 3,
+      "outcome": { "ok": true, "text": "Pushed", "link": "https://github.com/o/r/pull/1", "at": 1700000400 } } } },
+    { "name": "tasks", "core": false, "json": { "id": "TK", "ok": true, "message": "started", "tasks": [
+      { "id": "7D1B2C3A-0000-4000-8000-000000000001", "title": "Morning mail", "prompt": "Check my mail and draft the replies",
+        "schedule": "Every day at 09:00", "target": "nook", "enabled": true, "running": false, "done": false,
+        "nextRun": 1700040000, "lastRun": 1699953600, "lastStatus": "succeeded", "conversation": "C1" } ] } }
   ]
 }

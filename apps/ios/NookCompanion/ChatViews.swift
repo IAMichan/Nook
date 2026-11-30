@@ -7,6 +7,8 @@ enum ChatRoute: Hashable {
     case new(UUID, String)
     case open(String)
     case archive
+    /// The Mac's scheduled tasks (`ScheduledTasksView`).
+    case scheduled
 }
 
 /// The screen a chat route opens: pushed on the phone, beside the list on the iPad (`CompanionSplitView`).
@@ -18,6 +20,7 @@ struct ChatDestination: View {
         case .new(_, let prompt): ChatView(conversationID: nil, prompt: prompt)
         case .open(let id): ChatView(conversationID: id)
         case .archive: NookArchiveView()
+        case .scheduled: ScheduledTasksView()
         }
     }
 }
@@ -84,6 +87,12 @@ struct ChatListView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
+                // What Nook and the agents do by themselves at set times: one quiet row with what runs next.
+                if client.showsScheduledTasks {
+                    ScheduledTasksRow()
+                        .padding(.horizontal, Theme.Spacing.md)
+                        .padding(.top, Theme.Spacing.lg)
+                }
                 if !client.conversations.isEmpty || client.nookArchived > 0 {
                     if listsLikeTheMac {
                         NookConversationList(query: $query, menu: $menu)
@@ -147,6 +156,13 @@ struct ChatListView: View {
             while !Task.isCancelled {
                 await client.loadHome()
                 try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        .task {
+            // Scheduled tasks change slower still: a look when the tab shows, and every few minutes while it does.
+            while !Task.isCancelled {
+                await client.loadScheduledTasks()
+                try? await Task.sleep(for: .seconds(180))
             }
         }
     }

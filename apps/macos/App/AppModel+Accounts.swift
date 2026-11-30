@@ -315,6 +315,7 @@ extension AppModel {
         if kind == .claude { ClaudeCodeBrain.resetLocation(); settings.objectWillChange.send() }
         let running = agentSessions.contains { self.profile(for: $0)?.id == profile.id }
         agentConnect[profile.id] = .done(running ? tr("app.connect.doneRestart") : tr("app.connect.done"))
+        workspace.noteSignedIn(profile.id)
         history.refresh(minimumInterval: 0)
         // Show the account's limits straight away.
         refreshQuotas()

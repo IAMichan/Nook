@@ -1,8 +1,8 @@
 import SwiftUI
 
 // The Mac's home on the Nook tab (`HomeDigest`, `CompanionOp.home`): "At a glance" with the agenda, the plan limits and
-// what plays, as cards side by side that scroll sideways on a phone, and "Start with", the Mac's own starters. The
-// agents card of the Mac is the overview's tiles above it.
+// what plays, as full-width cards one under the other (nothing cut off at the screen's edge), and "Start with", the
+// Mac's own starters. The agents card of the Mac is the overview's tiles above it.
 
 /// The glance's cards, in the Mac's order (`HomeGlanceGrid`); a card with nothing to say leaves its place to the next.
 struct HomeGlanceRow: View {
@@ -23,16 +23,12 @@ struct HomeGlanceRow: View {
                 Text("At a glance")
                     .font(Theme.TextStyle.label)
                     .foregroundStyle(Theme.textTertiary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: Theme.Spacing.md) {
-                        if let offer { HomeUpdateCard(offer: offer) }
-                        if !home.events.isEmpty { agenda }
-                        if home.accounts.contains(where: { !$0.limits.isEmpty }) { limits }
-                        if let track = home.track { HomeMusicCard(track: track) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                    if let offer { HomeUpdateCard(offer: offer) }
+                    if !home.events.isEmpty { agenda }
+                    if home.accounts.contains(where: { !$0.limits.isEmpty }) { limits }
+                    if let track = home.track { HomeMusicCard(track: track) }
                 }
-                .scrollClipDisabled()
             }
         }
     }
@@ -163,15 +159,19 @@ private struct HomeMusicCard: View {
     var body: some View {
         GlanceCard(symbol: "music.note", title: track.app.isEmpty ? String(localized: "Now playing") : track.app,
                    status: track.playing ? String(localized: "Playing") : String(localized: "Paused")) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
-                Text(verbatim: track.title).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
-                Text(verbatim: track.artist).font(Theme.TextStyle.detail).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            }
-            if client.controlsMusic {
-                HStack(spacing: Theme.Spacing.lg) {
-                    control("backward.fill", label: "Previous track", command: "previous")
-                    control(track.playing ? "pause.fill" : "play.fill", label: track.playing ? "Pause" : "Play", command: "playpause")
-                    control("forward.fill", label: "Next track", command: "next")
+            // What plays and its buttons on one line, so the card stays as low as the others.
+            HStack(spacing: Theme.Spacing.md) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                    Text(verbatim: track.title).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
+                    Text(verbatim: track.artist).font(Theme.TextStyle.detail).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if client.controlsMusic {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        control("backward.fill", label: "Previous track", command: "previous")
+                        control(track.playing ? "pause.fill" : "play.fill", label: track.playing ? "Pause" : "Play", command: "playpause")
+                        control("forward.fill", label: "Next track", command: "next")
+                    }
                 }
             }
         }
@@ -217,11 +217,9 @@ private struct GlanceCard<Content: View>: View {
                 }
             }
             content()
-            Spacer(minLength: 0)
         }
         .padding(Theme.Spacing.lg)
-        .frame(width: 236, alignment: .topLeading)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .roundedBackground(Theme.field, radius: Theme.Radius.panel)
         .roundedHitShape(Theme.Radius.panel)
     }

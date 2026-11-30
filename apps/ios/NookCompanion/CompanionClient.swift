@@ -69,6 +69,8 @@ final class CompanionClient: ObservableObject {
     private(set) var conversationHeard = Date.distantPast
     /// The changed files of a session (`CompanionOp.diff`).
     @Published private(set) var diffs: [String: [DiffFileDigest]] = [:]
+    /// The Mac's scheduled tasks (`CompanionFeature.scheduledTasks`), as `tasks` and `taskAct` last answered.
+    @Published var scheduledTasks: [ScheduledTaskDigest]?
     /// Messages your Mac refused, per session, to edit and send again or to drop, so a
     /// rejected message is restored into the composer instead of lost.
     @Published var rejected: [RejectedMessage] = []
@@ -2147,7 +2149,7 @@ extension CompanionClient {
     func loadDemo() {
         let now = Date().timeIntervalSince1970
         macName = "MacBook Pro"
-        features = [CompanionFeature.agentsTab, CompanionFeature.start, CompanionFeature.fullTranscript, CompanionFeature.timeline, CompanionFeature.chat, CompanionFeature.inbox,
+        features = [CompanionFeature.agentsTab, CompanionFeature.gitQuick, CompanionFeature.scheduledTasks, CompanionFeature.start, CompanionFeature.fullTranscript, CompanionFeature.timeline, CompanionFeature.chat, CompanionFeature.inbox,
                     CompanionFeature.manage, CompanionFeature.steer, CompanionFeature.images, CompanionFeature.attachments,
                     CompanionFeature.workspace, CompanionFeature.pullRequests, CompanionFeature.pullActions, CompanionFeature.notifySettings, CompanionFeature.chatActions,
                     CompanionFeature.home, CompanionFeature.music, CompanionFeature.nookChats, CompanionFeature.nookComposer,

@@ -48,7 +48,10 @@ extension AgentRunPanel {
         // One main action per card: a sign-in or an update to do first takes it from Retry.
         // An agent you added that signs in only in a terminal (`AcpAuthMethod.terminal`) says so when its session opens.
         let terminalSignIn = failed && workspace.acpTerminalSignIns[run.profileID] != nil
-        let fixFirst = failed && ((AgentSignInFailure.needsSignIn(run.statusDetail) && AgentSignInFailure.canSignInAgain(run.provider))
+        let signIn = workspace.needsSignIn(run)
+        // While the sign-in runs, Retry would start the agent with the login that just failed: it waits too.
+        let signingIn = signIn && app.agentConnect[signInProfile(run).id]?.isBusy == true
+        let fixFirst = failed && (signIn
             || terminalSignIn || (!run.isRemote && AgentUpdates.updatable(run.provider) && AgentVersionRejection.parse(run.statusDetail) != nil))
         let problem = failed ? run.statusDetail.flatMap { $0 == "interrupted" || $0.isEmpty ? nil : $0 } : nil
         let detail = run.statusDetail == "interrupted" ? tr("ws.recovery.interrupted")
@@ -96,17 +99,15 @@ extension AgentRunPanel {
             } else if fixFirst {
                 // Signing in again or updating the agent is the main action; it runs the turn again itself.
                 NookGhostButton(title: tr("ws.action.retry")) { workspace.retry(runID) }
+                    .disabled(signingIn)
             } else {
                 NookPrimaryButton(title: tr("ws.action.retry")) { workspace.retry(runID) }
             }
             // The login ran out: sign in again in the browser, and the turn runs again once you are back.
-            if run.status == .failed, AgentSignInFailure.needsSignIn(run.statusDetail),
-               AgentSignInFailure.canSignInAgain(run.provider) {
-                let profile = app.profiles.profile(id: run.profileID) ?? .defaultProfile(run.provider.kind)
-                let signingIn = app.agentConnect[profile.id]?.isBusy == true
+            if signIn {
                 NookPrimaryButton(title: signingIn ? tr("accounts.reauthWaiting") : tr("accounts.reauth"),
                                   symbol: "person.badge.key") {
-                    app.reauthenticate(profile) { workspace.retry(runID) }
+                    app.reauthenticate(signInProfile(run)) { workspace.continueAfterSignIn(runID) }
                 }
                 .disabled(signingIn)
             } else if terminalSignIn {
@@ -126,5 +127,10 @@ extension AgentRunPanel {
         .padding(NookTheme.Spacing.md)
         .cardBackground(NookTheme.surface, stroke: failed ? NookTheme.coral.opacity(0.3) : NookTheme.fieldStroke,
                         radius: NookTheme.Radius.card)
+    }
+
+    /// The account a failed session signs in again with.
+    private func signInProfile(_ run: WorkspaceRun) -> AgentProfile {
+        app.profiles.profile(id: run.profileID) ?? .defaultProfile(run.provider.kind)
     }
 }
