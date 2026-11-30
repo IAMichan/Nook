@@ -67,6 +67,23 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(loaded.oldest[chat.id], full.date)
     }
 
+    /// "Media, links and docs" reads every message that shared something, older than the window included.
+    func testSharedReadsFilesAndLinksBackToTheStart() throws {
+        var all = (0..<120).map { message($0) }
+        all[3].media = ChatMedia(kind: .photo, path: "/tmp/a.jpg")
+        all[10].text = "kijk https://example.com"
+        all[20].media = ChatMedia(kind: .file, name: "plan.pdf")
+        all[110].text = "www.nook.app"
+        var chat = thread(messages: all)
+        chat.capacity = 120
+        XCTAssertTrue(store.apply(from: nil, to: inbox(chat)))
+        let shared = store.shared(chat.id, limit: 100)
+        XCTAssertEqual(shared.map(\.id), ["m110", "m20", "m10", "m3"])
+        XCTAssertEqual(store.shared(chat.id, limit: 2).map(\.id), ["m110", "m20"])
+        XCTAssertEqual(ChatSharedItems(shared).count, 4)
+        XCTAssertTrue(store.shared("telegram|nobody", limit: 10).isEmpty)
+    }
+
     // MARK: Paging
 
     func testLaunchHoldsTheWindowAndScrollingBackReadsTheRest() throws {

@@ -2,8 +2,9 @@ import SwiftUI
 
 /// A chat's info, the same for every chat app: a click on the chat's name, its face or "Info" in its header opens it.
 /// Who it is (their picture, name, number or username), calling them by voice or video in their app (or with FaceTime),
-/// what their app said of them (bio, number, address… a group's description and people), the groups you share with
-/// them, and what can be done with the chat. Only what the app offers shows (`ChatAbilities`, `ChatCalls`).
+/// what was shared in the chat ("Media, links and docs", which opens `ChatsSharedPage` in its place), what their app
+/// said of them (bio, number, address… a group's description and people), the groups you share with them, and what can
+/// be done with the chat. Only what the app offers shows (`ChatAbilities`, `ChatCalls`).
 struct ChatsInfoSheet: View {
     let entry: ChatsEntry
     @ObservedObject var capture: ChatCaptureService
@@ -20,28 +21,80 @@ struct ChatsInfoSheet: View {
     let close: () -> Void
 
     @State private var allGroups = false
+    /// The info itself, or its "Media, links and docs" page on top of it.
+    @State private var sharedOpen = false
+    @State private var section: ChatSharedItems.Section = .media
+    /// What was shared in the chat, read when the info opens; nil until then.
+    @State private var shared: ChatSharedItems?
     private var app: AppModel { AppModel.shared }
     private var appName: String { MessagingApps.app(id: entry.app)?.name ?? entry.app }
     private var isGroup: Bool { entry.kind == .group || (entry.members?.count ?? 0) > 1 || entry.profile?.admins != nil }
 
     /// How many shared groups show before "Show all".
     private static let groupsShown = 3
+    /// How many of the newest photos and videos the info shows under "Media, links and docs".
+    private static let previewsShown = 4
 
     var body: some View {
+        ZStack {
+            if sharedOpen {
+                ChatsSharedPage(entry: entry, items: shared ?? ChatSharedItems(), section: $section,
+                                canLoadOlder: capture.canLoadOlder(entry.id), loadOlder: loadOlder,
+                                open: openFile, back: { sharedOpen = false })
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                info
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .frame(width: 360, height: sharedOpen ? 560 : nil, alignment: .top)
+        .frame(maxHeight: 620)
+        .animation(NookTheme.reveal, value: sharedOpen)
+        .task(id: entry.id) { await reload() }
+        .onChange(of: capture.inbox.threads[entry.id]?.messages.count) { _, _ in Task { await reload() } }
+    }
+
+    private var info: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: NookTheme.Spacing.xl) {
                 identity
                 actions
+                sharedSection
                 ChatInfoPanel(name: entry.name, members: ChatInfoButton.sorted(entry.members ?? [], admins: entry.profile?.admins),
                               profile: profileWithPhone, isGroup: isGroup, appName: appName, showsTitle: false,
                               showsNothing: false)
                 if !isGroup { commonGroups }
                 chatActions
+                dangerActions
             }
             .padding(NookTheme.Spacing.lg)
         }
-        .frame(width: 340, alignment: .leading)
-        .frame(maxHeight: 600)
+    }
+
+    private func reload() async {
+        shared = await ChatSharedLoader.load(entry.id, capture: capture)
+    }
+
+    /// A few batches of older messages from the chat's app, as scrolling back brings them, then what they shared.
+    private func loadOlder() async -> Bool {
+        var any = false
+        for _ in 0..<4 {
+            guard await capture.loadOlder(entry.id) else { break }
+            any = true
+        }
+        await reload()
+        return any
+    }
+
+    private func openShared(_ picked: ChatSharedItems.Section) {
+        section = picked
+        sharedOpen = true
+    }
+
+    /// A shared file: on this Mac in Quick Look, else fetched or shown in the chat's app (`AppModel.openChatFile`).
+    private func openFile(_ message: InboxMessage) {
+        let bubble = ChatBubble(message, time: "")
+        run { try await app.openChatFile(bubble, in: entry) }
     }
 
     /// The number the chat is known by shows as its number when its app gave none.
@@ -64,7 +117,8 @@ struct ChatsInfoSheet: View {
 
     private var identity: some View {
         VStack(spacing: NookTheme.Spacing.sm) {
-            ChatsFace(entry: entry, size: 72)
+            ChatsFace(entry: entry, size: 84)
+                .padding(.bottom, NookTheme.Spacing.xxs)
             Text(entry.name)
                 .font(NookTheme.TextStyle.heading)
                 .foregroundStyle(NookTheme.paper)
@@ -76,38 +130,57 @@ struct ChatsInfoSheet: View {
                 .foregroundStyle(NookTheme.textTertiary)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
+            if isGroup, let count = groupSize {
+                Text(tr("chats.info.groupSize", count))
+                    .font(NookTheme.TextStyle.caption)
+                    .foregroundStyle(NookTheme.textSecondary)
+            }
         }
         .frame(maxWidth: .infinity)
     }
 
-    /// Voice and video in the chat's app (where it calls), and opening the app; FaceTime beside it where the number or
-    /// address is known.
-    @ViewBuilder
+    /// A group's people, you included, as far as its app says.
+    private var groupSize: Int? {
+        if let members = entry.members, !members.isEmpty { return members.count + (members.contains(ChatMembership.me) ? 0 : 1) }
+        return entry.profile?.memberCount.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Voice and video in the chat's app (where it calls), opening the app, and what was shared, as even tiles under the
+    /// name; FaceTime beside them where the number or address is known.
     private var actions: some View {
         let calls = app.canCallChat(entry)
-        HStack(spacing: NookTheme.Spacing.md) {
-            if calls {
-                ChatsInfoTile(symbol: "phone", title: tr("chats.call.voiceShort"), help: tr("chats.call.via", appName)) {
-                    call(.voice)
-                }
-                ChatsInfoTile(symbol: "video.fill", title: tr("chats.call.videoShort"), help: tr("chats.call.via", appName)) {
-                    call(.video)
-                }
-            }
-            ChatsInfoTile(symbol: "arrow.up.forward.app", title: appName, help: tr("chats.openApp", appName)) {
-                close()
-                app.openChatApp(entry.app)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        if app.chatFaceTimeHandle(entry) != nil {
+        return VStack(spacing: NookTheme.Spacing.sm) {
             HStack(spacing: NookTheme.Spacing.sm) {
-                Text(tr("chats.call.faceTimeLine"))
-                    .font(NookTheme.TextStyle.caption)
-                    .foregroundStyle(NookTheme.textTertiary)
-                Spacer(minLength: NookTheme.Spacing.xs)
-                ChatsInfoLink(title: tr("chats.call.voiceShort")) { call(.voice, faceTime: true) }
-                ChatsInfoLink(title: tr("chats.call.videoShort")) { call(.video, faceTime: true) }
+                if calls {
+                    ChatsInfoTile(symbol: "phone", title: tr("chats.call.voiceShort"), help: tr("chats.call.via", appName)) {
+                        call(.voice)
+                    }
+                    ChatsInfoTile(symbol: "video", title: tr("chats.call.videoShort"), help: tr("chats.call.via", appName)) {
+                        call(.video)
+                    }
+                }
+                ChatsInfoTile(symbol: "photo.on.rectangle", title: tr("chats.shared.media"), help: tr("chats.shared.title")) {
+                    openShared(.media)
+                }
+                ChatsInfoTile(symbol: "arrow.up.forward.app", title: appName, help: tr("chats.openApp", appName)) {
+                    close()
+                    app.openChatApp(entry.app)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if app.chatFaceTimeHandle(entry) != nil {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    Image(icon: "video")
+                        .font(NookTheme.font(10, .semibold))
+                        .foregroundStyle(NookTheme.textTertiary)
+                    Text(tr("chats.call.faceTimeLine"))
+                        .font(NookTheme.TextStyle.caption)
+                        .foregroundStyle(NookTheme.textTertiary)
+                    Spacer(minLength: NookTheme.Spacing.xs)
+                    ChatsInfoLink(title: tr("chats.call.voiceShort")) { call(.voice, faceTime: true) }
+                    ChatsInfoLink(title: tr("chats.call.videoShort")) { call(.video, faceTime: true) }
+                }
+                .padding(.horizontal, NookTheme.Spacing.xs)
             }
         }
     }
@@ -117,32 +190,65 @@ struct ChatsInfoSheet: View {
         app.startChatCall(entry, kind: kind, faceTime: faceTime)
     }
 
+    /// "Media, links and docs": how many, and the newest photos and videos, as a chat app shows them in its info. A click
+    /// on the row opens the page with all of them; a click on a picture opens that one.
+    private var sharedSection: some View {
+        ChatsInfoSection(title: tr("chats.shared.media")) {
+            ChatsInfoRow(symbol: "photo.on.rectangle", title: tr("chats.shared.title"),
+                         value: shared.map { "\($0.count)" }, chevron: true) {
+                openShared(.media)
+            }
+            if let media = shared?.media, !media.isEmpty {
+                HStack(spacing: NookTheme.Spacing.xs) {
+                    ForEach(media.prefix(Self.previewsShown)) { file in
+                        ChatsSharedTile(file: file) { openFile(file.message) }
+                    }
+                    ForEach(0..<max(0, Self.previewsShown - media.count), id: \.self) { _ in
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                    }
+                }
+                .padding(.horizontal, NookTheme.Spacing.sm)
+                .padding(.bottom, NookTheme.Spacing.sm)
+            }
+            if let shared, shared.links.count + shared.docs.count > 0 {
+                HStack(spacing: NookTheme.Spacing.xs) {
+                    if !shared.links.isEmpty {
+                        ChatsInfoChip(symbol: "link", title: tr("chats.shared.count.links", shared.links.count)) {
+                            openShared(.links)
+                        }
+                    }
+                    if !shared.docs.isEmpty {
+                        ChatsInfoChip(symbol: "doc", title: tr("chats.shared.count.docs", shared.docs.count)) {
+                            openShared(.docs)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, NookTheme.Spacing.sm)
+                .padding(.bottom, NookTheme.Spacing.sm)
+            }
+        }
+    }
+
     /// The groups of the same app that list this person, from what Nook holds of every chat.
     @ViewBuilder
     private var commonGroups: some View {
         let threads = capture.inbox.threads.values.filter(capture.isShown)
         let groups = ChatCommonGroups.groups(with: entry.name, app: entry.app, in: Array(threads))
         if !groups.isEmpty {
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
-                Text(tr("chats.info.commonGroups", groups.count))
-                    .font(NookTheme.TextStyle.label)
-                    .foregroundStyle(NookTheme.textSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                VStack(spacing: 0) {
-                    ForEach(allGroups ? groups : Array(groups.prefix(Self.groupsShown)), id: \.id) { thread in
-                        ChatsInfoGroupRow(entry: ChatsEntry.entry(thread), members: members(thread)) {
-                            close()
-                            openChat(thread.id)
-                        }
-                    }
-                    if groups.count > Self.groupsShown {
-                        ChatsInfoRow(symbol: allGroups ? "chevron.up" : "chevron.down",
-                                     title: tr(allGroups ? "chats.info.showLess" : "chats.info.showAll")) {
-                            withAnimation(NookTheme.reveal) { allGroups.toggle() }
-                        }
+            ChatsInfoSection(title: tr("chats.info.commonGroups", groups.count)) {
+                ForEach(allGroups ? groups : Array(groups.prefix(Self.groupsShown)), id: \.id) { thread in
+                    ChatsInfoGroupRow(entry: ChatsEntry.entry(thread), members: members(thread)) {
+                        close()
+                        openChat(thread.id)
                     }
                 }
-                .background(NookTheme.shape(NookTheme.Radius.card).fill(NookTheme.smoke))
+                if groups.count > Self.groupsShown {
+                    ChatsInfoRow(symbol: allGroups ? "chevron.up" : "chevron.down",
+                                 title: tr(allGroups ? "chats.info.showLess" : "chats.info.showAll")) {
+                        withAnimation(NookTheme.reveal) { allGroups.toggle() }
+                    }
+                }
             }
         }
     }
@@ -152,14 +258,14 @@ struct ChatsInfoSheet: View {
         (thread.members ?? []).map { $0 == ChatMembership.me ? tr("chat.you") : $0 }.joined(separator: ", ")
     }
 
-    /// Pinning on top of Nook's list (every app), pin, mute and archive in the app where it lets Nook, exporting the chat,
-    /// and removing it (from Nook, or in its app).
+    /// Pinning on top of Nook's list (every app), pin, mute and archive in the app where it lets Nook, and exporting
+    /// the chat.
     @ViewBuilder
     private var chatActions: some View {
         let route = app.chatRoute(for: entry)
         let abilities = app.chatAbilities(route)
         let pinned = pins.isPinned(entry.id)
-        VStack(spacing: 0) {
+        ChatsInfoSection(title: tr("chats.info.settings")) {
             ChatsInfoRow(symbol: pinned ? "pin.slash" : "pin", title: tr(pinned ? "chats.unpin" : "chats.pin")) {
                 pins.toggle(entry.id)
             }
@@ -190,31 +296,63 @@ struct ChatsInfoSheet: View {
                     app.exportChat(entry)
                 }
             }
-            // No chat app lets another app block or report someone: that stays in the app.
-            if !isGroup {
-                ChatsInfoRow(symbol: "hand.raised", title: tr("chats.info.blockInApp", appName), tint: NookTheme.coral) {
-                    close()
-                    app.openChatApp(entry.app)
-                }
-            }
-            if app.chatThread(entry) != nil {
-                ChatsInfoRow(symbol: "trash", title: tr("chats.remove"), tint: NookTheme.coral) {
-                    close()
-                    remove(false)
-                }
-                if route != nil, abilities.deleteChat {
-                    ChatsInfoRow(symbol: "trash", title: tr("chats.deleteInApp", appName), tint: NookTheme.coral) {
+        }
+    }
+
+    /// Blocking (in the app) and removing the chat, from Nook or in its app: apart, in red, at the bottom.
+    @ViewBuilder
+    private var dangerActions: some View {
+        let route = app.chatRoute(for: entry)
+        let abilities = app.chatAbilities(route)
+        let removable = app.chatThread(entry) != nil
+        if !isGroup || removable {
+            ChatsInfoSection(title: nil) {
+                // No chat app lets another app block or report someone: that stays in the app.
+                if !isGroup {
+                    ChatsInfoRow(symbol: "hand.raised", title: tr("chats.info.blockInApp", appName), tint: NookTheme.coral) {
                         close()
-                        remove(true)
+                        app.openChatApp(entry.app)
+                    }
+                }
+                if removable {
+                    ChatsInfoRow(symbol: "trash", title: tr("chats.remove"), tint: NookTheme.coral) {
+                        close()
+                        remove(false)
+                    }
+                    if route != nil, abilities.deleteChat {
+                        ChatsInfoRow(symbol: "trash", title: tr("chats.deleteInApp", appName), tint: NookTheme.coral) {
+                            close()
+                            remove(true)
+                        }
                     }
                 }
             }
         }
-        .background(NookTheme.shape(NookTheme.Radius.card).fill(NookTheme.smoke))
     }
 }
 
-/// One of the small buttons under a chat's name in its info: call, video, open the app.
+/// A part of a chat's info: a small heading over a card of rows, as Settings groups its rows.
+private struct ChatsInfoSection<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            if let title {
+                Text(title)
+                    .font(NookTheme.TextStyle.label)
+                    .foregroundStyle(NookTheme.textSecondary)
+                    .padding(.leading, NookTheme.Spacing.xs)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(spacing: 0) { content() }
+                .padding(NookTheme.Spacing.xxs)
+                .cardBackground(NookTheme.smoke, stroke: NookTheme.line, radius: NookTheme.Radius.card)
+        }
+    }
+}
+
+/// One of the even tiles under a chat's name in its info: its icon over its name (call, video, media, the app).
 private struct ChatsInfoTile: View {
     let symbol: String
     let title: String
@@ -224,24 +362,27 @@ private struct ChatsInfoTile: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: NookTheme.Spacing.xs) {
+            VStack(spacing: NookTheme.Spacing.xs) {
                 Image(icon: symbol)
-                    .font(NookTheme.font(11, .semibold))
-                    .foregroundStyle(NookTheme.mint)
-                Text(title)
-                    .font(NookTheme.TextStyle.label)
+                    .font(NookTheme.font(15, .medium))
                     .foregroundStyle(NookTheme.paper)
+                    .frame(height: 18)
+                Text(title)
+                    .font(NookTheme.TextStyle.caption)
+                    .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textSecondary)
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.tail)
             }
-            .padding(.horizontal, NookTheme.Spacing.md)
-            .frame(height: 26)
-            .background(NookTheme.shape(NookTheme.Radius.control).fill(hovering ? NookTheme.graphite : NookTheme.smoke))
-            .overlay(NookTheme.shape(NookTheme.Radius.control).strokeBorder(NookTheme.line2))
-            .contentShape(NookTheme.shape(NookTheme.Radius.control))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, NookTheme.Spacing.md)
+            .padding(.horizontal, NookTheme.Spacing.xs)
+            .cardBackground(hovering ? NookTheme.graphite : NookTheme.smoke, stroke: NookTheme.line, radius: NookTheme.Radius.card)
+            .contentShape(NookTheme.shape(NookTheme.Radius.card))
         }
-        .buttonStyle(.nookPlain)
+        .buttonStyle(.nookPress)
         .onHover { hovering = $0 }
+        .animation(NookTheme.hover, value: hovering)
+        .nookTip(help)
         .accessibilityLabel(help)
     }
 }
@@ -256,7 +397,7 @@ private struct ChatsInfoLink: View {
         Button(action: action) {
             Text(title)
                 .font(NookTheme.TextStyle.caption)
-                .foregroundStyle(NookTheme.mint)
+                .foregroundStyle(NookTheme.blue)
                 .underline(hovering)
         }
         .buttonStyle(.nookPlain)
@@ -265,11 +406,41 @@ private struct ChatsInfoLink: View {
     }
 }
 
-/// A row in a chat's info: what it does, in the chat's colors (red for what removes or blocks).
+/// A small pill under the newest media: how many links or docs, a click opens that part of the page.
+private struct ChatsInfoChip: View {
+    let symbol: String
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: NookTheme.Spacing.xs) {
+                Image(icon: symbol)
+                    .font(NookTheme.font(10, .semibold))
+                Text(title)
+                    .font(NookTheme.TextStyle.caption)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textSecondary)
+            .padding(.horizontal, NookTheme.Spacing.sm)
+            .padding(.vertical, NookTheme.Spacing.xxs + 1)
+            .cardBackground(NookTheme.outlineFill, stroke: NookTheme.outlineStroke, radius: NookTheme.Radius.pill)
+        }
+        .buttonStyle(.nookPlain)
+        .onHover { hovering = $0 }
+        .animation(NookTheme.hover, value: hovering)
+    }
+}
+
+/// A row in a chat's info: its icon, what it does, and on the right what it stands at or where it leads. Red for what
+/// removes or blocks.
 private struct ChatsInfoRow: View {
     let symbol: String
     let title: String
-    var tint: Color = NookTheme.mint
+    var tint: Color? = nil
+    var value: String? = nil
+    var chevron = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -277,21 +448,32 @@ private struct ChatsInfoRow: View {
         Button(action: action) {
             HStack(spacing: NookTheme.Spacing.md) {
                 Image(icon: symbol)
-                    .font(NookTheme.font(11, .semibold))
-                    .frame(width: 16)
+                    .font(NookTheme.font(12, .medium))
+                    .foregroundStyle(tint ?? NookTheme.textSecondary)
+                    .frame(width: 18)
                 Text(title)
                     .font(NookTheme.TextStyle.control)
+                    .foregroundStyle(tint ?? NookTheme.paper)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: NookTheme.Spacing.xs)
+                if let value {
+                    Text(value)
+                        .font(NookTheme.TextStyle.detail)
+                        .foregroundStyle(NookTheme.textTertiary)
+                        .monospacedDigit()
+                }
+                if chevron {
+                    Image(icon: "chevron.right")
+                        .font(NookTheme.font(10, .semibold))
+                        .foregroundStyle(NookTheme.textTertiary)
+                }
             }
-            .foregroundStyle(tint)
-            .padding(.horizontal, NookTheme.Spacing.md)
+            .padding(.horizontal, NookTheme.Spacing.sm)
             .padding(.vertical, NookTheme.Spacing.sm + NookTheme.Spacing.xxs)
-            .background(NookTheme.shape(NookTheme.Radius.card).fill(hovering ? NookTheme.graphite : Color.clear))
+            .hoverRowFill($hovering, radius: NookTheme.Radius.control)
             .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .onHover { hovering = $0 }
     }
 }
 
@@ -323,12 +505,11 @@ private struct ChatsInfoGroupRow: View {
                     .font(NookTheme.font(10, .semibold))
                     .foregroundStyle(NookTheme.textTertiary)
             }
-            .padding(.horizontal, NookTheme.Spacing.md)
+            .padding(.horizontal, NookTheme.Spacing.sm)
             .padding(.vertical, NookTheme.Spacing.sm)
-            .background(NookTheme.shape(NookTheme.Radius.card).fill(hovering ? NookTheme.graphite : Color.clear))
+            .hoverRowFill($hovering, radius: NookTheme.Radius.control)
             .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .onHover { hovering = $0 }
     }
 }
