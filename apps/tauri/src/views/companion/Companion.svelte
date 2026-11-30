@@ -1,9 +1,12 @@
 <script lang="ts">
   // The phone side of the companion, laid out as Nook Companion on the iPhone (`RootView`): the computer's three tabs
   // along the bottom (Nook, Agents and Chats, each with what waits there and keeping where it was), Nook's orb for the
-  // computer's menu and the gear for Settings in every tab's header, and a session, a chat with Nook or a chat pushed on
-  // its tab. Only what the computer lists (`features`) and allows this phone (`scopes`) shows. On Android, a paired phone
-  // opens straight into this (`standalone`); Nook on the phone itself is a tap away in Settings.
+  // computer's menu and the gear for Settings in every tab's header. What you open (a session, a chat with Nook, a chat,
+  // pull requests, Settings) is pushed on the tab you are in, so Back, also Android's, leads where you came from
+  // (`companion-nav.ts`); a tap on the open tab goes back to its list, and on its list back to the top. The lists stay
+  // as they were while something is open over them or another tab shows. Only what the computer lists (`features`) and
+  // allows this phone (`scopes`) shows. On Android, a paired phone opens straight into this (`standalone`); Nook on the
+  // phone itself is a tap away in Settings.
   import { untrack } from "svelte";
   import {
     companion, computerChoices, computerIcon, computerStatus, fallbackComputerName, has, isChat, may, needingYou, tabsFor, unreadChats, Feature,
@@ -22,6 +25,7 @@
   import NookChat from "./NookChat.svelte";
   import InboxChat from "./InboxChat.svelte";
   import SettingsSheet from "./SettingsSheet.svelte";
+  import PullRequests from "./PullRequests.svelte";
   import ShareSheet from "./ShareSheet.svelte";
   import TabBar from "../../components/ui/TabBar.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
@@ -30,16 +34,20 @@
   import { parsePromptLink, type PromptLink } from "../../lib/prompt-link";
   import { looksLikePairingLink } from "../../lib/companion";
   import { activeMac, cacheFor, forgetCache, recordConversations, recordInbox, recordSessions, saveSoon } from "../../lib/companion-cache";
+  import { emptyStacks, only, openSession, pacer, pop, push, reselect, top, type Screen, type Stacks } from "../../lib/companion-nav";
 
   let { standalone = false }: { standalone?: boolean } = $props();
 
-  type Screen = { kind: "session"; id: string; digest?: SessionDigest } | { kind: "nook"; id: string | null; ask?: string } | { kind: "chat"; id: string };
-
   let view = $state<ClientView | null>(null);
   let tab = $state<CompanionTab>("home");
-  // Each tab keeps where it was.
-  let screens = $state<Record<CompanionTab, Screen | null>>({ home: null, agents: null, chats: null });
-  let sheet = $state<null | "settings" | { kind: "new"; task?: string; link?: PromptLink }>(null);
+  // Each tab keeps its own back stack: what was opened there, in order, above its list.
+  let stacks = $state<Stacks>(emptyStacks());
+  const screen = $derived(top(stacks, tab));
+  // The tabs shown once stay on the page (hidden while another shows), so each keeps its scroll, search and filters.
+  let visited = $state<Record<CompanionTab, boolean>>({ home: false, agents: false, chats: false });
+  $effect(() => { if (!visited[tab]) visited[tab] = true; });
+  const panes: Partial<Record<CompanionTab, HTMLDivElement>> = {};
+  let sheet = $state<null | { kind: "new"; task?: string; link?: PromptLink }>(null);
   let macMenu = $state<DOMRect | null>(null);
   /** The quick switcher under the tab title, opened at the line that was tapped. */
   let computerMenu = $state<DOMRect | null>(null);
@@ -88,9 +96,12 @@
     if (view && !tabs.includes(tab)) tab = "agents";
   });
 
-  // The inbox and Nook's conversations, for the counts on the tabs: on connecting and every 20 seconds unless they follow live.
+  // The inbox and Nook's conversations, for the counts on the tabs: on connecting and every 20 seconds unless they follow
+  // live. Coming back from a chat asks again only once those 20 seconds have passed (`pacer`), as the iPhone's `LoadPacer`.
+  const LISTS_EVERY = 20_000;
   async function loadLists() {
     if (!connected) return;
+    pacer.mark("lists");
     if (showInbox) {
       // With `chatActions` the list also holds the apps' status updates and channels, as the Mac's per-app tabs do.
       const r = await companion.call({ op: "inbox", allow: has(view, Feature.chatActions) || undefined });
@@ -106,9 +117,11 @@
   $effect(() => {
     if (!connected || (!showInbox && !showNook)) return;
     untrack(loadLists);
-    const timer = setInterval(() => document.visibilityState === "visible" && !has(view, Feature.liveChats) && loadLists(), 20_000);
+    const timer = setInterval(() => document.visibilityState === "visible" && !has(view, Feature.liveChats) && loadLists(), LISTS_EVERY);
     return () => clearInterval(timer);
   });
+  /** The lists once they are due again: back from a chat, the read state shows without asking for all of it at once. */
+  const loadListsIfDue = () => void pacer.run("lists", LISTS_EVERY, inbox.length > 0 || conversations.length > 0, loadLists);
 
   // A nook:// link: a pairing code pairs (when nothing is paired yet), a prompt link opens New session filled in. It
   // never starts by itself.
@@ -126,12 +139,12 @@
       if (!paired) return;
       untrack(async () => {
         if (shortcut.kind === "new") sheet = { kind: "new" };
-        else if (shortcut.kind === "ask") open("home", { kind: "nook", id: null });
-        else if (shortcut.kind === "chats") { tab = "chats"; screens.chats = null; }
-        else if (shortcut.kind === "agents") { tab = "agents"; screens.agents = null; }
+        else if (shortcut.kind === "ask") showOnly("home", { kind: "nook", id: null });
+        else if (shortcut.kind === "chats") { tab = "chats"; stacks.chats = []; }
+        else if (shortcut.kind === "agents") { tab = "agents"; stacks.agents = []; }
         else {
           if (shortcut.mac && view?.macs?.some((m) => m.id === shortcut.mac && !m.active)) await switchTo(shortcut.mac);
-          open("agents", { kind: "session", id: shortcut.id });
+          showOnly("agents", { kind: "session", id: shortcut.id });
         }
       });
       return;
@@ -206,7 +219,8 @@
       const r = await companion.call({ op: "send", session: a.session, text: a.text.trim() });
       took(r.view);
     }
-    open("agents", { kind: "session", id: a.session });
+    // On the Agents tab with its list behind it, wherever you were.
+    showOnly("agents", { kind: "session", id: a.session });
   }
   $effect(() => {
     const take = () => {
@@ -221,11 +235,11 @@
   // Text another app shared with Nook waits here until you say where it goes.
   const shared = $derived(shell.shared);
 
-  // The back button: a menu, a sheet, then what is open on the tab.
+  // The back button: a menu, a sheet (they take it first), then one step back on the tab's stack.
   $effect(() => onBack(() => {
     if (macMenu) return (macMenu = null), true;
     if (computerMenu) return (computerMenu = null), true;
-    if (screens[tab]) return (screens[tab] = null), true;
+    if (stacks[tab].length) return back(), true;
     return false;
   }));
 
@@ -292,9 +306,47 @@
     took({ ...r.view, notice: said });
   }
 
-  function open(where: CompanionTab, screen: Screen) {
+  /** Pushes a screen on `where` (a row on that tab's list), so Back returns to it. */
+  function pushOn(where: CompanionTab, next: Screen) {
+    stacks = push(stacks, where, next);
     tab = where;
-    screens[where] = screen;
+  }
+  /** Pushes a screen on the tab you are in, so Back returns here. */
+  function pushHere(next: Screen) {
+    pushOn(tab, next);
+  }
+  /** What tells one pushed screen from another, so a new one is drawn fresh. */
+  function screenKey(s: Screen): string {
+    switch (s.kind) {
+      case "session": case "chat": return `${s.kind}:${s.id}`;
+      case "nook": return `nook:${s.id ?? ""}:${s.ask ?? ""}`;
+      case "pulls": return `pulls:${s.session ?? ""}`;
+      case "settings": return "settings";
+    }
+  }
+  /** Shows `where` with `next` open and its list behind it (a notification, a shortcut, a shared text). */
+  function showOnly(where: CompanionTab, next: Screen) {
+    stacks = only(stacks, where, next);
+    tab = where;
+  }
+  /** A session, so that Back leads where you came from (`openSession`). */
+  function openSessionHere(id: string, digest?: SessionDigest) {
+    const r = openSession(stacks, tab, { kind: "session", id, digest });
+    stacks = r.stacks;
+    tab = r.tab;
+  }
+  /** One step back on the open tab; a list that shows again asks the computer only once it is due. */
+  function back() {
+    const leaving = stacks[tab][stacks[tab].length - 1];
+    stacks = pop(stacks, tab);
+    if (leaving?.kind === "chat" || leaving?.kind === "nook") loadListsIfDue();
+  }
+  /** A tap on a tab: another tab shows as it was left; the open one goes back to its list, or on its list to the top. */
+  function pickTab(t: CompanionTab) {
+    if (t !== tab) return void (tab = t);
+    const r = reselect(stacks, t);
+    stacks = r.stacks;
+    if (r.scrollTop) panes[t]?.querySelector(".scroll")?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const counts = $derived<Record<CompanionTab, number>>({
@@ -315,7 +367,7 @@
   const pairAnother = $derived<MenuItem>({ label: tr("Koppel nog een computer", "Pair another computer"), icon: "plus", onselect: () => (adding = true) });
   const computerSections = $derived<MenuItem[][]>([
     computerItems,
-    [{ label: tr("Controleer de verbinding", "Check the connection"), icon: "stethoscope", onselect: () => (sheet = "settings") }, pairAnother],
+    [{ label: tr("Controleer de verbinding", "Check the connection"), icon: "stethoscope", onselect: openSettings }, pairAnother],
   ]);
 
   const macSections = $derived.by<MenuItem[][]>(() => {
@@ -328,7 +380,7 @@
       [
         ...(macs.length > 1 ? [] : [{ label: view.macName || fallbackComputerName(active?.platform, true), icon: computerIcon(active?.platform) }]),
         ...(route ? [{ label: route.text, icon: route.icon }] : []),
-        { label: tr("Controleer de verbinding", "Check the connection"), icon: "stethoscope", onselect: () => (sheet = "settings") },
+        { label: tr("Controleer de verbinding", "Check the connection"), icon: "stethoscope", onselect: openSettings },
       ],
       has(view, Feature.requestUpdate) ? [{ label: tr("Toon de update op je Mac", "Show the update on your Mac"), icon: "circle-arrow-down", onselect: requestUpdate }] : [],
       [
@@ -338,9 +390,15 @@
     ];
   });
 
-  /** Makes another paired computer active; its tabs start where they were. */
+  /** Settings, pushed on the tab you are in with Back to return (the iPhone's push, no longer a sheet). */
+  function openSettings() {
+    pushHere({ kind: "settings" });
+  }
+
+  /** Makes another paired computer active; its tabs start at their lists. */
   async function switchTo(id: string) {
-    screens = { home: null, agents: null, chats: null };
+    stacks = emptyStacks();
+    pacer.reset();
     inbox = [];
     conversations = [];
     took(await companion.switchTo(id));
@@ -353,34 +411,38 @@
   {#if !view}
     <div class="launch"></div>
   {:else if !paired || adding}
-    <Pairing {view} adding={paired} oncancel={() => (adding = false)} onchange={(v) => { took(v); if (adding && v.phase === "connected") { adding = false; screens = { home: null, agents: null, chats: null }; loadLists(); } }} />
+    <Pairing {view} adding={paired} oncancel={() => (adding = false)} onchange={(v) => { took(v); if (adding && v.phase === "connected") { adding = false; stacks = emptyStacks(); loadLists(); } }} />
   {:else}
     <div class="page" class:split={wide}>
-      {#if !wide && screens[tab]}
-        {@render detail()}
-      {:else}
-        <div class="list">{@render list()}</div>
-        {#if wide}
-          <div class="detail">
-            {#if screens[tab]}{@render detail()}{:else}
-              <div class="placeholder"><NookMark size={44} /><p>{tab === "chats" ? tr("Kies een chat", "Choose a chat") : tab === "home" ? tr("Vraag Nook iets, of kies een gesprek", "Ask Nook something, or choose a chat") : tr("Kies een sessie", "Choose a session")}</p></div>
+      <!-- Every tab shown once stays here, the open one on top: switching tabs or coming Back finds it as it was. -->
+      <div class="list" class:covered={!wide && !!screen}>
+        {#key macId}
+          {#each tabs as t (t)}
+            {#if visited[t] || t === tab}
+              <div class="pane" class:away={t !== tab} bind:this={panes[t]}>{@render list(t)}</div>
             {/if}
-          </div>
-        {/if}
+          {/each}
+        {/key}
+      </div>
+      {#if screen}
+        {@const depth = stacks[tab].length}
+        <div class="detail">
+          {#key `${tab}:${depth}:${screenKey(screen)}`}{@render detail(screen)}{/key}
+        </div>
+      {:else if wide}
+        <div class="detail">
+          <div class="placeholder"><NookMark size={44} /><p>{tab === "chats" ? tr("Kies een chat", "Choose a chat") : tab === "home" ? tr("Vraag Nook iets, of kies een gesprek", "Ask Nook something, or choose a chat") : tr("Kies een sessie", "Choose a session")}</p></div>
+        </div>
       {/if}
     </div>
     {#if tabs.length > 1}
-      <div class="tabbar"><TabBar tabs={barTabs} {tab} onpick={(t) => { if (t === tab) screens[t] = null; tab = t; }} /></div>
+      <div class="tabbar"><TabBar tabs={barTabs} {tab} onpick={pickTab} /></div>
     {/if}
   {/if}
 
-  {#if sheet === "settings" && view}
+  {#if sheet && view}
     <Sheet onclose={() => (sheet = null)}>
-      <SettingsSheet {view} {took} onswitch={(id) => { sheet = null; switchTo(id); }} onadd={() => { sheet = null; adding = true; }} onclose={() => (sheet = null)} onlocal={standalone ? () => { sheet = null; setLocal(true); } : undefined} />
-    </Sheet>
-  {:else if sheet && typeof sheet === "object" && view}
-    <Sheet onclose={() => (sheet = null)}>
-      <NewSession {view} task={sheet.task} link={sheet.link} onback={() => (sheet = null)} {took} onstarted={(id) => { sheet = null; if (id) open("agents", { kind: "session", id }); }} />
+      <NewSession {view} task={sheet.task} link={sheet.link} onback={() => (sheet = null)} {took} onstarted={(id) => { sheet = null; if (id) openSessionHere(id); }} />
     </Sheet>
   {/if}
 
@@ -388,8 +450,8 @@
     <Sheet onclose={() => (shell.shared = null)}>
       <ShareSheet {view} text={shared} onclose={() => (shell.shared = null)}
         onnew={(task) => { shell.shared = null; sheet = { kind: "new", task }; }}
-        onnook={(text) => { shell.shared = null; open("home", { kind: "nook", id: null, ask: text }); }}
-        onsession={(id) => { shell.shared = null; open("agents", { kind: "session", id }); }} {took} />
+        onnook={(text) => { shell.shared = null; showOnly("home", { kind: "nook", id: null, ask: text }); }}
+        onsession={(id) => { shell.shared = null; openSessionHere(id); }} {took} />
     </Sheet>
   {/if}
 
@@ -406,31 +468,35 @@
   {/if}
 </div>
 
-{#snippet detail()}
+{#snippet detail(screen: Screen)}
   {#if !view}{""}
-  {:else if tab === "agents" && screens.agents?.kind === "session"}
-    {#key screens.agents.id}<SessionDetail {view} id={screens.agents.id} fallback={screens.agents.digest} onback={() => (screens.agents = null)} onopen={(next) => open("agents", { kind: "session", id: next })} {act} {took} />{/key}
-  {:else if tab === "home" && screens.home?.kind === "nook"}
-    {#key screens.home.id + (screens.home.ask ?? "")}<NookChat {view} id={screens.home.id} ask={screens.home.ask} onback={() => { screens.home = null; loadLists(); }} {took} />{/key}
-  {:else if tab === "chats" && screens.chats?.kind === "chat"}
-    {@const id = screens.chats.id}
-    {#key id}<InboxChat {view} {id} chat={inbox.find((c) => c.id === id) ?? null} chats={inbox} onback={() => { screens.chats = null; loadLists(); }} {took} />{/key}
+  {:else if screen.kind === "session"}
+    <SessionDetail {view} id={screen.id} fallback={screen.digest} onback={back} onopen={(next) => openSessionHere(next)} onpulls={(session) => pushHere({ kind: "pulls", session })} {act} {took} />
+  {:else if screen.kind === "nook"}
+    <NookChat {view} id={screen.id} ask={screen.ask} onback={back} {took} />
+  {:else if screen.kind === "chat"}
+    {@const id = screen.id}
+    <InboxChat {view} {id} chat={inbox.find((c) => c.id === id) ?? null} chats={inbox} onback={back} {took} />
+  {:else if screen.kind === "pulls"}
+    <PullRequests {view} session={screen.session} pushed {took} onclose={back} onstarted={(id) => openSessionHere(id)} />
+  {:else if screen.kind === "settings"}
+    <SettingsSheet {view} {took} pushed onswitch={(id) => switchTo(id)} onadd={() => { back(); adding = true; }} onclose={back} onlocal={standalone ? () => { back(); setLocal(true); } : undefined} />
   {/if}
 {/snippet}
 
-{#snippet list()}
+{#snippet list(t: CompanionTab)}
   {#if !view}{""}
-  {:else if tab === "home"}
-    <HomeTab {view} inbox={inbox.filter(isChat)} {conversations} archived={nookArchived} {took} onrefresh={loadLists} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={() => (sheet = "settings")}
-      onsession={(id) => open("agents", { kind: "session", id })}
-      onchat={(id) => open("chats", { kind: "chat", id })}
-      onnook={(id, ask) => open("home", { kind: "nook", id, ask })}
-      ontab={(t) => (tab = t)} />
-  {:else if tab === "chats"}
-    <ChatsTab {view} {inbox} message={inboxMessage} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={() => (sheet = "settings")} onopen={(id) => open("chats", { kind: "chat", id })} {took} onrefresh={loadLists} />
+  {:else if t === "home"}
+    <HomeTab {view} inbox={inbox.filter(isChat)} {conversations} archived={nookArchived} {took} onrefresh={loadLists} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={openSettings}
+      onsession={(id) => pushOn("home", { kind: "session", id })}
+      onchat={(id) => pushOn("home", { kind: "chat", id })}
+      onnook={(id, ask) => pushOn("home", { kind: "nook", id, ask })}
+      ontab={(next) => (tab = next)} />
+  {:else if t === "chats"}
+    <ChatsTab {view} {inbox} message={inboxMessage} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={openSettings} onopen={(id) => pushOn("chats", { kind: "chat", id })} {took} onrefresh={loadLists} />
   {:else}
-    <AgentsTab {view} {act} {took} onelsewhere={async (mac, id, digest) => { await switchTo(mac); open("agents", { kind: "session", id, digest }); }} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={() => (sheet = "settings")}
-      onopen={(id, digest) => open("agents", { kind: "session", id, digest })} onnew={() => (sheet = { kind: "new" })} />
+    <AgentsTab {view} {act} {took} onelsewhere={async (mac, id, digest) => { await switchTo(mac); showOnly("agents", { kind: "session", id, digest }); }} onorb={(r) => (macMenu = r)} oncomputers={(r) => (computerMenu = r)} ongear={openSettings}
+      onopen={(id, digest) => pushOn("agents", { kind: "session", id, digest })} onnew={() => (sheet = { kind: "new" })} onpulls={() => pushOn("agents", { kind: "pulls" })} />
   {/if}
 {/snippet}
 
@@ -438,14 +504,18 @@
 
 <style>
   .page.split { flex-direction: row; }
-  .list { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .list { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  /* A hidden list keeps its layout, and so its scroll, until it shows again. */
+  .list.covered { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+  .pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
+  .pane.away { visibility: hidden; pointer-events: none; }
   .split .list { flex: none; width: min(400px, 42%); border-right: 0.5px solid var(--hairline); }
   .detail { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .placeholder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text3); font: var(--pt-body); }
   .placeholder p { margin: 0; }
   .companion { height: 100%; display: flex; flex-direction: column; min-height: 0; position: relative; }
   .launch { flex: 1; background: var(--canvas); }
-  .page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .page { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
   :global(html.keyboard-open) .tabbar { display: none; }
   .alert-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
   .alert { width: 270px; background: rgba(37, 37, 37, 0.96); backdrop-filter: blur(30px); border-radius: 14px; overflow: hidden; text-align: center; }

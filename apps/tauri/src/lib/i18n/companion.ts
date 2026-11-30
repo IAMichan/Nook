@@ -301,4 +301,6 @@ export const table: Table = {
   "Behind {base}": { de: "Hinter {base}", fr: "En retard sur {base}", es: "Por detrás de {base}" },
   "Show {n} resolved threads": { de: "{n} gelöste Threads anzeigen", fr: "Afficher {n} fils résolus", es: "Mostrar {n} hilos resueltos" },
   "The branch {b} is deleted from the repository.": { de: "Der Branch {b} wird aus dem Repository gelöscht.", fr: "La branche {b} est supprimée du dépôt.", es: "La rama {b} se elimina del repositorio." },
+  // The composer's "+" (`PhotoButton`).
+  "Add a picture or a file": { de: "Bild oder Datei hinzufügen", fr: "Ajouter une image ou un fichier", es: "Añadir una imagen o un archivo" },
 };

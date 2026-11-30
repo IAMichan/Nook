@@ -8,9 +8,15 @@ import SwiftUI
 /// The Mac's pull request list, or a session's linked ones (`session`). With `CompanionFeature.pullActions` it is the
 /// Mac's page sized for a phone: the chips of what asks something of you, the search (with `label:`, `repo:`,
 /// `author:`, `branch:`…), the state, the order and the grouping in one menu, and rows that hold to show what you can do.
+/// A pull request opens on the same stack (beside the list in the iPad's sidebar).
 struct PullRequestListView: View {
     @EnvironmentObject private var client: CompanionClient
+    @Environment(\.openInDetail) private var openInDetail
     var session: String? = nil
+    /// Pushed on a tab of the phone (`PanelPages`): the bar's title and Back instead of the panel's header.
+    var pushed = false
+    /// The pull request pushed from this list. Not a value link: the tab's stack keeps a path of its own type.
+    @State private var opened: PullRoute?
     @State private var loaded = false
     @State private var query = ""
     @State private var attention: PullList.Attention?
@@ -24,6 +30,7 @@ struct PullRequestListView: View {
     private var state: PullList.State { PullList.State(rawValue: stateRaw) ?? .open }
     private var sort: PullList.Sort { PullList.Sort(rawValue: sortRaw) ?? .attention }
     private var grouping: PullList.Grouping { PullList.Grouping(rawValue: groupingRaw) ?? .involvement }
+    private var barTitled: Bool { pushed || session != nil }
     private var filtering: Bool { !query.isEmpty || attention != nil || state != .open }
 
     private func group(_ group: PullDigest.Group) -> [PullDigest] { list.filter { $0.group == group.rawValue } }
@@ -31,9 +38,9 @@ struct PullRequestListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                // The whole list has the panel's header, as Settings and every tab do; a session's own pull requests
-                // open inside that session and keep its bar.
-                if session == nil {
+                // The whole list has the panel's header in the iPad's sidebar, as every section does; pushed on the
+                // phone, and as a session's own pull requests, it has the bar's title and Back.
+                if !barTitled {
                     PanelHeader(title: "Pull requests", showsSettings: false)
                         .padding(.horizontal, -Theme.Spacing.xl)
                 }
@@ -77,11 +84,11 @@ struct PullRequestListView: View {
         .refreshable { await load() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if session != nil { ToolbarItem(placement: .principal) { SheetTitle(title: String(localized: "Pull requests")) } }
+            if barTitled { ToolbarItem(placement: .principal) { SheetTitle(title: String(localized: "Pull requests")) } }
         }
-        .toolbar(session == nil ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(barTitled ? .automatic : .hidden, for: .navigationBar)
         .screen()
-        .navigationDestination(for: PullRoute.self) { route in PullRequestDetailView(url: route.url) }
+        .navigationDestination(item: $opened) { route in PullRequestDetailView(url: route.url) }
         .confirmationDialog(asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible, presenting: asking) { ask in
             Button(ask.button, role: ask.kind.isDestructive && ask.kind != .merge ? .destructive : nil) {
@@ -210,8 +217,15 @@ struct PullRequestListView: View {
 
     private func rows(_ pulls: [PullDigest]) -> some View {
         ForEach(pulls) { pull in
-            OpenLink(value: PullRoute(url: pull.url)) { PullRow(pull: pull) }
-                .buttonStyle(RowPress())
+            let route = PullRoute(url: pull.url)
+            Group {
+                if let openInDetail {
+                    Button { openInDetail(route) } label: { PullRow(pull: pull).detailSelected(route) }
+                } else {
+                    Button { opened = route } label: { PullRow(pull: pull) }
+                }
+            }
+            .buttonStyle(RowPress())
                 .contextMenu { rowMenu(pull) }
         }
     }

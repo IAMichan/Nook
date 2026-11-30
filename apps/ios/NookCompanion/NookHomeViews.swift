@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeGlanceRow: View {
     @EnvironmentObject private var client: CompanionClient
     @EnvironmentObject private var router: TabRouter
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let home: HomeDigest
     /// A new chat that opens with this question (an event's "prepare me").
     let ask: (String) -> Void
@@ -69,7 +70,7 @@ struct HomeGlanceRow: View {
         let several = Dictionary(grouping: home.accounts, by: \.agent).filter { $0.value.count > 1 }.keys
         return Button {
             Haptics.tap()
-            router.sheet = .settings
+            router.open(.settings, compact: sizeClass != .regular)
         } label: {
             GlanceCard(symbol: "gauge.with.dots.needle.50percent", title: String(localized: "Limits")) {
                 ForEach(rows.prefix(3), id: \.0.id) { account, limit in

@@ -9,6 +9,11 @@ enum ChatRoute: Hashable {
     case archive
     /// The Mac's scheduled tasks (`ScheduledTasksView`).
     case scheduled
+    /// A session opened from the Nook tab (For you, a scheduled task's run): pushed there, so Back returns to the Nook
+    /// tab instead of leaving you on Agents.
+    case session(String)
+    /// A chat in your apps opened from the Nook tab's For you, pushed there for the same reason.
+    case inboxChat(String)
 }
 
 /// The screen a chat route opens: pushed on the phone, beside the list on the iPad (`CompanionSplitView`).
@@ -21,6 +26,8 @@ struct ChatDestination: View {
         case .open(let id): ChatView(conversationID: id)
         case .archive: NookArchiveView()
         case .scheduled: ScheduledTasksView()
+        case .session(let id): SessionDetailView(sessionID: id)
+        case .inboxChat(let id): InboxChatView(chatID: id)
         }
     }
 }
@@ -51,6 +58,8 @@ struct ChatListView: View {
     @State private var text = ""
     @State private var query = ""
     @State private var menu = NookChatMenuState()
+    /// Keeps the tab from asking the Mac again each time it comes back on screen (a tab switch, Back from a chat).
+    @State private var pacer = LoadPacer()
 
     private var listsLikeTheMac: Bool { client.can(CompanionFeature.nookChats) }
 
@@ -114,6 +123,7 @@ struct ChatListView: View {
             .animation(Theme.reveal, value: client.conversations)
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollsToTopOnReselect(.nook)
         .safeAreaInset(edge: .bottom) {
             if client.can(CompanionFeature.chat) {
                 ComposerDock {
@@ -136,7 +146,11 @@ struct ChatListView: View {
             }
         }
         .nookChatMenu($menu)
-        .task { await client.loadNookComposer(conversation: nil) }
+        .task {
+            await pacer.run("composer", every: .seconds(60), fresh: client.nookComposer != nil) {
+                await client.loadNookComposer(conversation: nil)
+            }
+        }
         .refreshable {
             await client.loadChats()
             await client.loadHome()
@@ -144,26 +158,23 @@ struct ChatListView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: ChatRoute.self) { route in ChatDestination(route: route) }
         .screen()
+        // Each look waits for its interval since the last one (`LoadPacer`), also across a tab switch or Back from a
+        // chat, so coming back shows what is kept at once instead of asking the Mac for all of it again.
         .task {
-            // A Mac that sends Nook's conversations by itself (`liveChats`) needs one look; otherwise every few seconds.
+            // A Mac that sends Nook's conversations by itself (`liveChats`) needs one look now and then; otherwise every
+            // few seconds.
             while !Task.isCancelled {
-                await client.loadChats()
+                await pacer.run("chats", every: client.chatsAreLive ? .seconds(60) : .seconds(5)) { await client.loadChats() }
                 repeat { try? await Task.sleep(for: .seconds(5)) } while !Task.isCancelled && client.chatsAreLive
             }
         }
         .task {
             // The home changes slowly (the next meeting, the limits, what plays): a look every minute while it shows.
-            while !Task.isCancelled {
-                await client.loadHome()
-                try? await Task.sleep(for: .seconds(60))
-            }
+            await pacer.loop("home", every: .seconds(60), fresh: client.home != nil) { await client.loadHome() }
         }
         .task {
-            // Scheduled tasks change slower still: a look when the tab shows, and every few minutes while it does.
-            while !Task.isCancelled {
-                await client.loadScheduledTasks()
-                try? await Task.sleep(for: .seconds(180))
-            }
+            // Scheduled tasks change slower still: a look every few minutes while the tab shows.
+            await pacer.loop("tasks", every: .seconds(180), fresh: client.scheduledTasks != nil) { await client.loadScheduledTasks() }
         }
     }
 
@@ -565,17 +576,17 @@ struct ChatView: View {
                     }
                     SessionComposer(text: $text, prompt: lines.isEmpty && waiting.isEmpty ? "Ask Nook" : "Ask a follow-up or reply…",
                                     canSend: client.brainReady, sending: sending && !likeTheMac,
-                                    allowsEmpty: !images.isEmpty, busy: busy, onStop: stop, onSend: {
+                                    allowsEmpty: !images.isEmpty, busy: busy, onStop: stop,
+                                    attach: likeTheMac
+                                        ? ComposerAttach(attachments: Binding(get: { InboxAttachments(images: images) },
+                                                                              set: { images = $0.images }))
+                                        : nil,
+                                    onSend: {
                         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         text = ""
                         scroll.scrollToEnd()
                         send(question)
                     }) {
-                        if likeTheMac {
-                            InboxAttachButton(attachments: Binding(get: { InboxAttachments(images: images) },
-                                                                   set: { images = $0.images }),
-                                              photos: true, files: false)
-                        }
                         // The Mac's model, access and sources, as under its Nook box.
                         NookComposerChoices(conversation: id)
                     }
@@ -771,9 +782,10 @@ struct NookComposerChoices: View {
     private func accessMenu(_ digest: NookComposerDigest) -> some View {
         let chosen = digest.accesses.first { $0.chosen }
         return ComposerDropdown(title: "What Nook may do by itself") {
-            // Its symbol says the level; the words are in the list.
-            ComposerPill(symbol: Self.accessSymbol(digest.access), text: "",
+            // Its symbol and its short name say the level (on the Mac the symbol alone, where a pointer shows its name).
+            ComposerPill(symbol: Self.accessSymbol(digest.access), text: chosen?.title ?? "",
                          tint: digest.access == "more" ? Theme.coral : nil)
+                .frame(maxWidth: 150)
         } content: {
             ForEach(digest.accesses) { level in
                 DropdownRow(symbol: Self.accessSymbol(level.id), title: level.title, detail: level.detail, chosen: level.chosen,
@@ -789,10 +801,10 @@ struct NookComposerChoices: View {
 
     private func scopeMenu(_ digest: NookComposerDigest) -> some View {
         ComposerDropdown(title: "Sources") {
-            // Only once you limited them do the sources say which.
-            ComposerPill(symbol: "line.3.horizontal.decrease", text: digest.restricted ? digest.scope : "",
+            // The sources in a few words ("All sources", or the ones you limited it to), so the choice says what it is.
+            ComposerPill(symbol: "line.3.horizontal.decrease", text: digest.scope,
                          tint: digest.restricted ? Theme.iris : nil)
-                .frame(maxWidth: 120)
+                .frame(maxWidth: 150)
         } content: {
             DropdownRow(symbol: "sparkles", title: String(localized: "Automatic: all relevant sources"), chosen: !digest.restricted) {
                 set(.automatic, "")

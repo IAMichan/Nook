@@ -189,6 +189,7 @@ struct DictationButton: View {
                 .foregroundStyle(listening ? Theme.coral : Theme.textSecondary)
         }
         .frame(width: 34, height: 34)
-        .contentShape(Circle())
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
     }
 }

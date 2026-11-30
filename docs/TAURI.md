@@ -291,7 +291,7 @@ game. Events can also be logged by hand.
 
 ## Companion and Android
 
-- Android as a companion, laid out and worded as the iPhone app (see COMPANION.md, *Android*): the companion is the whole app once paired; tabs, headers, cards, shelves, transcript in turns, docked approvals, composer with Steer now, New session, Nook chat, Chats with the WhatsApp skin, Settings; a kept live connection (`subscribe`, `watch`, `watchChat`) while in front. **Tauri:** ◐ (browser tests against a fake computer with Android phone emulation, unit tests, `cargo check` for aarch64-linux-android; not run on a real phone; pull requests, review, pictures and dictation added; still missing: see ANDROID-COMPANION-TODO.md). **Where:** `src/views/companion/`, `core/src/companion/client.rs`
+- Android as a companion, laid out and worded as the iPhone app (see COMPANION.md, *Android*): the companion is the whole app once paired; tabs, headers, cards, shelves, transcript in turns, docked approvals, the iPhone's one composer layout ("+" first, mic and Send last, choices on their own row, the session's queue in a tray on the box) with Steer now, bar titles that never run under the buttons, New session, Nook chat, Chats with the WhatsApp skin, Settings; a kept live connection (`subscribe`, `watch`, `watchChat`) while in front. **Tauri:** ◐ (browser tests against a fake computer with Android phone emulation, unit tests, `cargo check` for aarch64-linux-android; not run on a real phone; pull requests, review, pictures and dictation added; still missing: see ANDROID-COMPANION-TODO.md). **Where:** `src/views/companion/`, `core/src/companion/client.rs`
 
 - Android project, phone layout, Share with Nook, back button. **Tauri:** ◐ (APK only via CI). **Where:** `src-tauri/gen/android`
 

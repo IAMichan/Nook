@@ -26,6 +26,7 @@
   import Banner from "../../components/ui/Banner.svelte";
   import SessionComposer from "./ui/SessionComposer.svelte";
   import OfflineStrip from "./ui/OfflineStrip.svelte";
+  import { pacer } from "../../lib/companion-nav";
 
   let { view, inbox, conversations, archived = 0, took, onrefresh, onorb, oncomputers, ongear, onsession, onchat, onnook, ontab }: {
     view: ClientView;
@@ -66,18 +67,18 @@
   const fallback = [tr("Wat staat er vandaag in mijn agenda?", "What’s on my calendar today?"), tr("Vat mijn ongelezen mail samen.", "Summarize my unread mail."), tr("Wat hebben mijn agents vandaag gedaan?", "What did my agents do today?")];
 
   // The Mac's home (`home`): its For you rows, the agenda, the limits, what plays and its starters. Read when the tab
-  // shows and every minute after; the player's buttons answer with it.
+  // first shows and every minute after; a reconnect or a new view of the computer within that minute does not ask again
+  // (`pacer`, the iPhone's `LoadPacer`). The player's buttons answer with it.
   const homeAllowed = $derived(has(view, Feature.home) && may(view, "read"));
   async function loadHome() {
     if (!homeAllowed || view.phase !== "connected" || document.visibilityState !== "visible") return;
     const r = await companion.call({ op: "home" });
     if (r.response?.home) home = r.response.home;
   }
+  const connected = $derived(view.phase === "connected");
   $effect(() => {
-    if (!homeAllowed || view.phase !== "connected") return;
-    loadHome();
-    const timer = setInterval(loadHome, 60_000);
-    return () => clearInterval(timer);
+    if (!homeAllowed || !connected) return;
+    return pacer.loop("home", 60_000, () => home !== null, loadHome);
   });
   const music = $derived(has(view, Feature.music) && may(view, "music"));
   async function play(command: "playpause" | "next" | "previous") {

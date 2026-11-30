@@ -1,14 +1,18 @@
 <script lang="ts">
-  // The composer of every conversation (`SessionComposer`): a dark box with a light along its top edge, the field, and a
-  // round send button that turns into Stop while work runs and nothing is typed. With `controls` a row of quiet choices
-  // sits under the field.
+  // The composer of every conversation (`SessionComposer`), laid out as the phone's own messaging apps are and the same
+  // in every composer: the "+" for pictures and a file at the start of the line (`leading`, `PhotoButton`), the text
+  // beside it, and the microphone and the round send button at its end (Stop while work runs and nothing is typed), so
+  // where you type and how it goes out is always in the same place. The field is a finger high, grows with what you
+  // write up to `maxLines` and scrolls after that; the line's buttons stay at its bottom. With `controls` the turn's
+  // choices (model, mode, steer, sources) sit in a row of their own under the text, scrolling sideways when they do not
+  // fit instead of cutting their words.
   import type { Snippet } from "svelte";
   import { tr } from "../../../lib/i18n.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
   import DictationButton from "./DictationButton.svelte";
 
   let {
-    value = $bindable(""), placeholder, onsend, onstop, canSend = true, sending = false, minHeight = 32, controls, autofocus = false, attached = false,
+    value = $bindable(""), placeholder, onsend, onstop, canSend = true, sending = false, minHeight = 0, maxLines = 6, controls, leading, autofocus = false, attached = false,
   }: {
     value: string;
     placeholder: string;
@@ -17,8 +21,13 @@
     onstop?: () => void;
     canSend?: boolean;
     sending?: boolean;
+    /** Room for the text before you type: a few lines when starting a session; at least a finger high. */
     minHeight?: number;
+    /** How many lines the field grows to before it scrolls. */
+    maxLines?: number;
     controls?: Snippet;
+    /** The "+" at the start of the line (`PhotoButton`); left out where nothing but words can go. */
+    leading?: Snippet;
     autofocus?: boolean;
     /** A picture or file waits to go: Send works without words. */
     attached?: boolean;
@@ -26,6 +35,8 @@
   let field = $state<HTMLTextAreaElement | null>(null);
   let focused = $state(false);
   const typed = $derived(value.trim().length > 0 || attached);
+  /** A finger's width: the line's buttons and the line itself are never smaller. */
+  const TARGET = 44;
   $effect(() => { if (autofocus) field?.focus(); });
 
   function send() {
@@ -35,47 +46,44 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="box" class:focused class:withcontrols={!!controls} onclick={() => field?.focus()}>
+<div class="box" class:focused onclick={() => field?.focus()}>
+  <div class="line">
+    {#if leading}<span class="lead">{@render leading()}</span>{/if}
+    <textarea bind:this={field} bind:value {placeholder} rows="1" class:alone={!leading}
+      style:min-height="{Math.max(TARGET, minHeight)}px" style:max-height="calc({maxLines}lh + 24px)"
+      onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
+    <DictationButton bind:value />
+    {#if onstop && !typed}
+      <button class="send" aria-label={tr("Stop", "Stop")} onclick={(e) => { e.stopPropagation(); onstop?.(); }}><span class="disc on"><span class="stopsq"></span></span></button>
+    {:else}
+      <button class="send" disabled={!typed || !canSend || sending} aria-label={tr("Verstuur", "Send")} onclick={(e) => { e.stopPropagation(); send(); }}>
+        <span class="disc" class:on={typed && canSend}>{#if sending}<span class="spin"></span>{:else}<Ico name="arrow-up" size={15} stroke={3} />{/if}</span>
+      </button>
+    {/if}
+  </div>
   {#if controls}
-    <textarea bind:this={field} bind:value {placeholder} rows="1" style:min-height="{minHeight}px" onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
-    <div class="controls">
-      <span class="scrollrow">{@render controls()}</span>
-      {@render button()}
-    </div>
-  {:else}
-    <div class="line">
-      <textarea bind:this={field} bind:value {placeholder} rows="1" style:min-height="{minHeight}px" onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
-      {@render button()}
-    </div>
+    <!-- In line with the "+" above them. -->
+    <div class="controls">{@render controls()}</div>
   {/if}
 </div>
 
-{#snippet button()}
-  <DictationButton bind:value />
-  {#if onstop && !typed}
-    <button class="send on" aria-label={tr("Stop", "Stop")} onclick={(e) => { e.stopPropagation(); onstop?.(); }}><span class="stopsq"></span></button>
-  {:else}
-    <button class="send" class:on={typed && canSend} disabled={!typed || !canSend || sending} aria-label={tr("Verstuur", "Send")} onclick={(e) => { e.stopPropagation(); send(); }}>
-      {#if sending}<span class="spin"></span>{:else}<Ico name="arrow-up" size={14} stroke={3} />{/if}
-    </button>
-  {/if}
-{/snippet}
-
 <style>
-  .box { position: relative; background: var(--surface); border-radius: 16px; border: 1px solid var(--field-stroke); padding: 8px 8px 8px 16px; transition: border-color var(--reveal); }
-  .box.withcontrols { padding-top: 16px; }
+  .box { position: relative; background: var(--surface); border-radius: 16px; border: 1px solid var(--field-stroke); padding: 4px; transition: border-color var(--reveal); }
   .box::before { content: ""; position: absolute; inset: -1px; border-radius: 16px; padding: 1px; background: linear-gradient(rgba(255, 255, 255, 0.06), transparent 50%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; pointer-events: none; }
-  .box.focused { border-color: rgba(244, 243, 247, 0.28); }
-  .line { display: flex; align-items: flex-end; gap: 8px; }
-  textarea { flex: 1; min-width: 0; resize: none; max-height: 150px; field-sizing: content; padding: 5px 0; line-height: 1.4; }
-  .withcontrols textarea { width: 100%; box-sizing: border-box; max-height: 240px; }
-  .controls { display: flex; align-items: center; gap: 4px; margin: 12px 0 0 -8px; }
-  .controls :global(.pill) { flex: none; }
-  .scrollrow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .scrollrow::-webkit-scrollbar { display: none; }
-  .send { width: 34px; height: 34px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; background: var(--smoke) !important; color: var(--text3) !important; }
+  .box.focused { border-color: color-mix(in srgb, var(--iris) 35%, transparent); }
+  .line { display: flex; align-items: flex-end; }
+  .lead { display: inline-flex; flex: none; }
+  /* One line sits in the middle of the line's buttons (12 px above and below a 20 px line); room for more (a new
+     session) starts at the top. */
+  textarea { flex: 1; min-width: 0; box-sizing: border-box; resize: none; field-sizing: content; padding: 12px 4px 12px 0; line-height: 1.4; overflow-y: auto; caret-color: var(--iris); }
+  textarea.alone { padding-left: 12px; }
+  .controls { display: flex; align-items: center; gap: 4px; padding: 2px 4px 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .controls::-webkit-scrollbar { display: none; }
+  .controls > :global(*) { flex: none; }
+  .send { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 !important; background: transparent !important; }
   .send:disabled { opacity: 1 !important; }
-  .send.on { background: var(--iris) !important; color: var(--on-iris) !important; }
+  .disc { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--smoke); color: var(--text3); transition: background-color var(--reveal), color var(--reveal); }
+  .disc.on { background: var(--iris); color: var(--on-iris); }
   .stopsq { width: 11px; height: 11px; border-radius: 2px; background: var(--on-iris); }
   .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--text3); border-top-color: transparent; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

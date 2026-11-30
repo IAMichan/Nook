@@ -9089,6 +9089,35 @@
         }
       }
     },
+    "Message %@" : {
+      "comment" : "Placeholder of a composer: who the message goes to (a chat's name or an agent).",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachricht an %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje para %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message à %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bericht aan %@"
+          }
+        }
+      }
+    },
     "Message info" : {
       "localizations" : {
         "de" : {

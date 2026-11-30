@@ -84,14 +84,37 @@ fn inbox(app: &AppHandle, link: &WhatsAppLink, request: &CompanionRequest) -> Co
 }
 
 /// One chat's newest messages. The first time a chat opens its older messages come from the linked phone (once per
-/// chat while linked), as opening it on the computer does; after that this reads only what Nook holds.
-async fn inbox_chat(link: &WhatsAppLink, request: &CompanionRequest) -> CompanionResponse {
+/// chat while linked), as opening it on the computer does; after that this reads only what Nook holds. The phone never
+/// waits for that history when Nook already holds messages of the chat: they answer at once and the history follows on
+/// the next ask, as the Mac's `CompanionServer.inboxChat` does.
+async fn inbox_chat(link: &std::sync::Arc<WhatsAppLink>, request: &CompanionRequest) -> CompanionResponse {
     let Some(chat) = entry(link, request.item.as_deref()) else {
         return CompanionResponse::failure(&request.id, CompanionError::UnknownItem);
     };
-    link.load_history(&chat.id).await;
+    if link.is_connected() && first_open(&chat.id) {
+        let known = link.conversation(&chat.id).is_some_and(|c| !c.messages.is_empty());
+        if known {
+            let link = link.clone();
+            let id = chat.id.clone();
+            tauri::async_runtime::spawn(async move {
+                link.load_history(&id).await;
+            });
+        } else {
+            link.load_history(&chat.id).await;
+        }
+    }
     let lines = link.conversation(&chat.id).map(|c| inbox_digest::lines(&c)).unwrap_or_default();
     CompanionResponse { inbox_lines: json(&lines), inbox_typing: typing(), ..CompanionResponse::success(&request.id) }
+}
+
+/// True the first time the phone opens this chat since the app started: only then is its history fetched, so the
+/// phone asking again every few seconds never fetches page after page or waits on the gateway.
+fn first_open(chat: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static OPENED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let opened = OPENED.get_or_init(|| Mutex::new(HashSet::new()));
+    opened.lock().map(|mut set| set.insert(jid::normalized(chat))).unwrap_or(false)
 }
 
 /// Your own words to a chat, sent as the Chats tab sends them. WhatsApp's gateway takes no quote, so `replyTo` goes

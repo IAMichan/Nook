@@ -112,7 +112,18 @@ struct ConversationScroll<Content: View, Floating: View, Dock: View>: View {
                 .padding(.bottom, Theme.Spacing.md)
                 .animation(Theme.reveal, value: atEnd)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { dock(control) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                dock(control)
+                    // The dock grows and shrinks (the queue, sub-agents, a reply tray, a taller message): that changes
+                    // the room the conversation has, not its content, so the scroll view keeps its offset and the end
+                    // would slide under the dock and the floating "Working for…". While you read the end, it stays in
+                    // sight. On the next turn of the run loop: the scroll view takes the dock's new inset only after
+                    // this layout pass, and a scroll before that lands where the end was.
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        guard atEnd else { return }
+                        DispatchQueue.main.async { proxy.scrollTo(ConversationScrollEnd.id, anchor: .bottom) }
+                    }
+            }
         }
         // A conversation gets the whole height on the phone, as a chat app gives it: the tabs step aside while you read
         // and write, and come back with the list (the back button, or a swipe). What waits elsewhere still reaches you

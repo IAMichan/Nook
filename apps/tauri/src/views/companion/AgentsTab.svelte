@@ -18,14 +18,13 @@
   import EmptyState from "../../components/ui/EmptyState.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
   import Sheet from "../../components/ui/Sheet.svelte";
-  import PullRequests from "./PullRequests.svelte";
   import SnoozePicker from "./SnoozePicker.svelte";
   import WaitingRow from "./ui/WaitingRow.svelte";
   import SessionPrompt from "./SessionPrompt.svelte";
   import { placeOnPhone, ROW_MENU } from "../../lib/companion-sessions";
   import { sessionMenu } from "./session-menu";
 
-  let { view, act, took, onorb, oncomputers, ongear, onopen, onnew, onelsewhere }: {
+  let { view, act, took, onorb, oncomputers, ongear, onopen, onnew, onpulls, onelsewhere }: {
     view: ClientView;
     act: (f: () => Promise<ClientView>) => Promise<void>;
     took: (v: ClientView) => void;
@@ -35,6 +34,8 @@
     ongear: () => void;
     onopen: (id: string, digest?: SessionDigest) => void;
     onnew: () => void;
+    /** Pull requests, pushed on this tab with Back to the list (as the iPhone now opens them). */
+    onpulls: () => void;
     /** A session on another paired computer: that computer becomes active and the session opens. */
     onelsewhere?: (mac: string, id: string, digest: SessionDigest) => void;
   } = $props();
@@ -83,7 +84,6 @@
   let header = $state<HTMLDivElement | null>(null);
   let menu = $state<{ session: SessionDigest; anchor: DOMRect } | null>(null);
   let blocked = $state<string | null>(null);
-  let pulls = $state(false);
   let picking = $state<SessionDigest | null>(null);
   let open = $state<Record<string, boolean>>(readShelves());
 
@@ -140,7 +140,7 @@
     <div bind:this={header}>
       <PanelHeader title={tr("Agents", "Agents")} {view} onorb={() => header && onorb((header.querySelector(".orb") as HTMLElement).getBoundingClientRect())} {oncomputers} {ongear}>
         {#snippet buttons()}
-          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="git-pull-request" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); pulls = true; }} />{/if}
+          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="git-pull-request" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); onpulls(); }} />{/if}
           <IconButton icon="square-pen" label={tr("Nieuwe sessie", "New session")} onclick={newSession} />
         {/snippet}
       </PanelHeader>
@@ -236,9 +236,6 @@
 {#if picking}
   {@const target = picking}
   <Sheet onclose={() => (picking = null)}><SnoozePicker title={target.title} onclose={() => (picking = null)} onpick={async (at) => { const r = await companion.call({ op: "manage", session: target.id, item: "snoozeUntil", text: String(at) }); took(r.view); }} /></Sheet>
-{/if}
-{#if pulls}
-  <Sheet onclose={() => (pulls = false)}><PullRequests {view} {took} onclose={() => (pulls = false)} onstarted={(id) => { pulls = false; onopen(id); }} /></Sheet>
 {/if}
 {#if menu}<Menu sections={menuSections} anchor={menu.anchor} onclose={() => (menu = null)} />{/if}
 {#if prompt}

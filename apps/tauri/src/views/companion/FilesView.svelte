@@ -89,7 +89,7 @@
 
 <style>
   .files { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .t { font: var(--pt-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+  .t { font: var(--pt-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
   .scroll { flex: 1; overflow: auto; padding: 8px 16px 24px; }
   .entry { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 8px; text-align: left; color: var(--text3) !important; }
   .icon { color: var(--text2); display: inline-flex; }

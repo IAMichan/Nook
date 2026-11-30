@@ -582,7 +582,8 @@ struct InboxAttachButton: View {
     let files: Bool
     var tint: Color = Theme.textSecondary
     /// What the notice says when a file is too large: in a chat, to send it from the chat's own app.
-    var tooLargeNote: LocalizedStringKey = "A file from the phone can be at most 150 KB. Send larger files from the chat's own app."
+    var tooLargeNote: LocalizedStringKey = Self.chatNote
+    static let chatNote: LocalizedStringKey = "A file from the phone can be at most 150 KB. Send larger files from the chat's own app."
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing = false
@@ -592,11 +593,14 @@ struct InboxAttachButton: View {
     var body: some View {
         // The Mac chat composer's "+": the choices as tinted tiles, each opening its picker once the panel is gone.
         ComposerDropdown(title: "Attach") {
+            // A faint round tile, as the choices under the text have, in a finger-sized frame.
             Image(icon: "plus")
-                .font(Theme.font(17, .semibold))
+                .font(Theme.font(16, .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.paper.opacity(0.06)))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         } content: {
             DropdownTileGrid {
                 if photos {

@@ -218,10 +218,10 @@
   <div class="dock">
     <OfflineStrip {view} />
     {#if likeTheMac}<ImageTray {images} onremove={(i) => (images = images.filter((_, j) => j !== i))} />{/if}
-    <div class="withattach">
-      {#if likeTheMac}<PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />{/if}
-      <div class="grow"><SessionComposer bind:value={text} placeholder={tr("Vraag Nook", "Ask Nook")} onsend={send} onstop={busy ? stop : undefined} canSend={!offline || writingWaits(view)} attached={images.length > 0} /></div>
-    </div>
+    <!-- The shared composer: the "+" for pictures at the start of the line, as in a session and a chat. -->
+    <SessionComposer bind:value={text} placeholder={tr("Vraag Nook", "Ask Nook")} onsend={send} onstop={busy ? stop : undefined} canSend={!offline || writingWaits(view)} attached={images.length > 0}
+      leading={likeTheMac ? attach : undefined} />
+    {#snippet attach()}<PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />{/snippet}
   </div>
 </div>
 
@@ -240,13 +240,11 @@
 
 <style>
   .more { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--text2); }
-  .withattach { display: flex; align-items: flex-end; gap: 8px; }
-  .grow { flex: 1; min-width: 0; }
   .inline { align-self: flex-end; display: inline-flex; align-items: center; gap: 4px; margin-top: -16px; }
   .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .t { display: flex; flex-direction: column; align-items: center; max-width: 240px; min-width: 0; }
+  .t { display: flex; flex-direction: column; align-items: center; max-width: 100%; min-width: 0; }
   .t strong { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-  .t small { font: var(--pt-caption); color: var(--text3); }
+  .t small { font: var(--pt-caption); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .lines { display: flex; flex-direction: column; gap: 24px; }
   .user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 56px; }
   .bubble { background: var(--bubble); border-radius: 16px; padding: 12px; font: var(--pt-body); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

@@ -1,19 +1,23 @@
 <script lang="ts">
-  // Settings, as the iPhone's sheet (`SettingsView`): your Mac and how the phone reaches it, what this phone does, the
+  // Settings, as the iPhone's (`SettingsView`), pushed on the tab you were in with Back (`pushed`) or in a sheet: your Mac and how the phone reaches it, what this phone does, the
   // plan limits, pairing, and the versions. On Android it also offers Nook on this phone itself.
   import { onMount } from "svelte";
   import { companion, computerChoices, computerIcon, computerStatus, fallbackComputerName, has, may, resetsIn, routeWords, Feature, type ClientView, type NotifySettings, type UsageAccount } from "../../lib/companion";
   import { tr } from "../../lib/i18n.svelte";
   import { haptic } from "../../lib/haptics";
   import PanelHeader from "./ui/PanelHeader.svelte";
+  import NavBar from "./ui/NavBar.svelte";
   import ConnectionLine from "./ui/ConnectionLine.svelte";
   import SettingsRow from "./ui/SettingsRow.svelte";
   import Toggle from "../../components/ui/Toggle.svelte";
   import AgentMark from "./ui/AgentMark.svelte";
   import Dialog from "../../components/ui/Dialog.svelte";
 
-  let { view, took, onclose, onlocal, onswitch, onadd }: {
-    view: ClientView; took: (v: ClientView) => void; onclose: () => void; onlocal?: () => void; onswitch?: (id: string) => void; onadd?: () => void;
+  let { view, took, pushed = false, onclose, onlocal, onswitch, onadd }: {
+    view: ClientView; took: (v: ClientView) => void;
+    /** Pushed on a tab's stack: a bar with Back, and `onclose` goes back. */
+    pushed?: boolean;
+    onclose: () => void; onlocal?: () => void; onswitch?: (id: string) => void; onadd?: () => void;
   } = $props();
   const routeLine = $derived(view.phase === "connected" ? (routeWords(view.route)?.text ?? tr("Verbonden", "Connected")) : tr("Niet verbonden", "Not connected"));
   let steer = $state(readSteer());
@@ -91,9 +95,12 @@
   }
 </script>
 
-<div class="settings">
+<div class="settings" class:pushed>
+  {#if pushed}
+    <NavBar onback={onclose}>{#snippet center()}<strong class="navtitle">{tr("Instellingen", "Settings")}</strong>{/snippet}</NavBar>
+  {/if}
   <div class="scroll">
-    <PanelHeader title={tr("Instellingen", "Settings")} {view} onclose={onclose} />
+    {#if !pushed}<PanelHeader title={tr("Instellingen", "Settings")} {view} onclose={onclose} />{/if}
     <div class="groups">
       <ConnectionLine {view} />
       <section>
@@ -233,6 +240,9 @@
 
 <style>
   .settings { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 12px; }
+  .settings.pushed { padding-top: 0; }
+  .settings.pushed .groups { padding-top: 12px; }
+  .navtitle { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .scroll { flex: 1; overflow-y: auto; padding-bottom: 32px; }
   .groups { display: flex; flex-direction: column; gap: 24px; padding: 0 16px; }
   section { display: flex; flex-direction: column; gap: 6px; }

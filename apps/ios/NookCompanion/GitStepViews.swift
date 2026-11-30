@@ -12,7 +12,7 @@ struct GitStepCard: View {
     var refresh: Double = 0
     @State private var digest: GitQuickDigest?
     @State private var confirming: GitQuickDigest.Step?
-    @State private var pullRequest: PullRoute?
+    @Environment(\.openPullRequest) private var openPullRequestPage
     /// How the last step ended, for an hour after it did: later the branch's state says enough.
     private var outcome: GitQuickDigest.Outcome? {
         guard let outcome = digest?.outcome, Date().timeIntervalSince1970 - outcome.at < 3600 else { return nil }
@@ -62,12 +62,6 @@ struct GitStepCard: View {
             Button("Push anyway", role: .destructive) { start(step, confirmed: true) }
         } message: { _ in
             Text("This is the default branch: the changes go straight to it on the remote.")
-        }
-        .sheet(item: $pullRequest) { route in
-            NavigationStack { PullRequestDetailView(url: route.url) }
-                .environmentObject(client)
-                .preferredColorScheme(.dark)
-                .tint(Theme.paper)
         }
     }
 
@@ -122,10 +116,11 @@ struct GitStepCard: View {
 
     @Environment(\.openURL) private var openURL
 
-    /// In the app's own pull request page when the Mac shows pull requests to this phone, else in the browser.
+    /// In the app's own pull request page, pushed on the screen's stack (`pullRequestDestination`), when the Mac shows
+    /// pull requests to this phone; else in the browser.
     private func openPullRequest(_ link: String) {
-        if client.can(CompanionFeature.pullRequests), client.allows(.read) {
-            pullRequest = PullRoute(url: link)
+        if client.can(CompanionFeature.pullRequests), client.allows(.read), let openPullRequestPage {
+            openPullRequestPage(PullRoute(url: link))
         } else if let url = URL(string: link) {
             openURL(url)
         }
@@ -159,6 +154,23 @@ struct GitStepCard: View {
     }
 }
 
-extension PullRoute: Identifiable {
-    var id: String { url }
+extension EnvironmentValues {
+    /// Pushes a pull request's page on the screen's stack; set by `pullRequestDestination()`, nil elsewhere.
+    @Entry var openPullRequest: ((PullRoute) -> Void)? = nil
+}
+
+extension View {
+    /// Lets what is inside (a `GitStepCard`'s "View PR") push a pull request's page on this screen's stack. Put it on
+    /// the screen itself, outside any lazy stack, where a navigation destination is not seen.
+    func pullRequestDestination() -> some View { modifier(PullRequestDestination()) }
+}
+
+private struct PullRequestDestination: ViewModifier {
+    @State private var opened: PullRoute?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openPullRequest) { opened = $0 }
+            .navigationDestination(item: $opened) { route in PullRequestDetailView(url: route.url) }
+    }
 }

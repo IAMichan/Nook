@@ -42,6 +42,7 @@ struct SessionChangesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .principal) { SheetTitle(title: String(localized: "Changes")) } }
         .screen()
+        .pullRequestDestination()
         .task {
             await client.loadDiff(sessionID)
             loaded = true
