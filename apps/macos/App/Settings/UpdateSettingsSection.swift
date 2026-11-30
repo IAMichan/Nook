@@ -103,7 +103,8 @@ struct UpdateSettingsSection: View {
         switch updater.phase {
         case .available:
             if let release = updater.releaseUpdate {
-                return (tr("update.release.status.available", release.version.description), checked ?? "", .warning)
+                return (tr(release.downgrade ? "update.release.back.status" : "update.release.status.available", release.version.description),
+                        checked ?? "", .warning)
             }
             return (tr("update.settings.status.available", updater.available?.count ?? 0), checked ?? "", .warning)
         case .installing(let step):

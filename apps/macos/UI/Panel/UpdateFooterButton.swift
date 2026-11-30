@@ -25,7 +25,7 @@ struct UpdateFooterButton<Idle: View>: View {
         case .available:
             if let release = updater.releaseUpdate {
                 return Look(id: "available", symbol: "arrow.down.circle.fill", label: tr("update.button"), tint: NookTheme.paper,
-                            help: tr("update.release.button.help", release.version.description))
+                            help: tr(release.downgrade ? "update.release.back.status" : "update.release.button.help", release.version.description))
             }
             guard let update = updater.available else { return nil }
             return Look(id: "available", symbol: "arrow.down.circle.fill", label: tr("update.button"), tint: NookTheme.paper,

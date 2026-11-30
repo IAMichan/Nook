@@ -91,6 +91,8 @@ pub struct Candidate {
     changes: Vec<IncomingChange>,
     change_count: usize,
     size: u64,
+    /// A step back to an older regular release for a beta moved to Stable (`updates::check`).
+    downgrade: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -326,6 +328,7 @@ impl Updater {
                 changes: c.changes.clone(),
                 change_count: c.change_count,
                 size: c.installer.size,
+                downgrade: c.downgrade,
             }),
             manual: inner.manual.as_ref().map(|(version, page)| Manual { version: version.clone(), page: page.clone() }),
             last_checked: inner.last_checked,
@@ -422,6 +425,8 @@ async fn check(app: &AppHandle) {
                         inner.receipt = None;
                         inner.candidate = Some(candidate);
                     }
+                    // A step back is only for a copy Nook can install itself, after copying the data.
+                    ReleaseCheck::Available(candidate) if candidate.downgrade => {}
                     ReleaseCheck::Available(candidate) => {
                         inner.manual = Some((candidate.version.to_string(), candidate.page));
                     }
@@ -528,6 +533,20 @@ struct Prepared {
     receipt: UpdateReceipt,
     /// A .deb is installed before the restart; a retry does not install it again.
     installed: bool,
+    /// A step back to an older release: the data is copied first (`backup_before_going_back`).
+    downgrade: bool,
+}
+
+/// Copies the data before a step back to an older release (`updates::backup`). Runs right before the point of no
+/// return, after agents stopped, so the copy holds everything this version wrote.
+fn backup_before_going_back(build: &updates::ReleaseBuild) -> Result<PathBuf, String> {
+    updates::backup::make(&paths::support_directory(), &build.version.to_string(), Utc::now()).map_err(|e| {
+        trf(
+            "Nook kon je gegevens niet eerst kopiëren en gaat daarom niet terug: {error}",
+            "Nook could not copy your data first, so it does not go back: {error}",
+            &[("error", &e)],
+        )
+    })
 }
 
 /// Agents that are still working; a restart stops them (they can be resumed afterwards).
@@ -585,7 +604,7 @@ async fn install(app: &AppHandle) -> Result<(), String> {
                 changes: candidate.changes.clone(),
                 installed_at: Utc::now(),
             };
-            let prepared = Prepared { version, file, signature, receipt, installed: false };
+            let prepared = Prepared { version, file, signature, receipt, installed: false, downgrade: candidate.downgrade };
             updater.lock().prepared = Some(prepared.clone());
             prepared
         }
@@ -594,7 +613,11 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     // A .deb goes in now (pkexec asks for your password); the running Nook keeps its open copy until the restart.
     let prepared = if updater.kind == InstallKind::Deb && !prepared.installed {
         set_step(app, UpdateStep::Install, None);
-        install_deb(&prepared.file).await?;
+        // Installing the package is the point of no return here: the copy comes first.
+        if prepared.downgrade {
+            backup_before_going_back(&build)?;
+        }
+        install_deb(&prepared.file, prepared.downgrade).await?;
         let prepared = Prepared { installed: true, ..prepared };
         updater.lock().prepared = Some(prepared.clone());
         prepared
@@ -622,16 +645,37 @@ fn restart_into(app: &AppHandle, prepared: &Prepared) -> Result<(), String> {
     let updater = app.state::<Updater>();
     set_step(app, UpdateStep::Restart, None);
     let receipt_path = folder().join("receipt.json");
-    if let InstallKind::AppImage { path } = &updater.kind {
-        std::fs::rename(&prepared.file, path)
-            .map_err(|e| trf("Kon de AppImage niet vervangen: {error}", "Could not replace the AppImage: {error}", &[("error", &e)]))?;
-    }
-    write_json(&receipt_path, &UpdateReceipt { installed_at: Utc::now(), ..prepared.receipt.clone() });
     crate::workspace::shutdown(app);
     crate::connectors::shutdown(app);
     if let Some(workspace) = app.try_state::<crate::workspace::WorkspaceState>() {
         workspace.manager.flush();
     }
+    // A step back copies the data now, when nothing writes any more. A .deb was copied before it went in, so a copy
+    // that fails here only leaves that earlier one; everywhere else nothing has changed yet and Nook stays.
+    if prepared.downgrade {
+        if let Some(build) = &updater.build {
+            if let Err(e) = backup_before_going_back(build) {
+                if updater.kind != InstallKind::Deb {
+                    return Err(trf(
+                        "{error} Agents en WhatsApp zijn gestopt: start Nook opnieuw om verder te gaan.",
+                        "{error} Agents and WhatsApp were stopped: restart Nook to carry on.",
+                        &[("error", &e)],
+                    ));
+                }
+                log::warn!("{e}");
+            }
+        }
+    }
+    if let InstallKind::AppImage { path } = &updater.kind {
+        std::fs::rename(&prepared.file, path).map_err(|e| {
+            trf(
+                "Kon de AppImage niet vervangen: {error}. Agents en WhatsApp zijn gestopt: start Nook opnieuw om verder te gaan.",
+                "Could not replace the AppImage: {error}. Agents and WhatsApp were stopped: restart Nook to carry on.",
+                &[("error", &e)],
+            )
+        })?;
+    }
+    write_json(&receipt_path, &UpdateReceipt { installed_at: Utc::now(), ..prepared.receipt.clone() });
     // The new build is on trial from its first launch: the previous app and the database are kept for a rollback.
     if let (Some(build), Ok(exe)) = (&updater.build, std::env::current_exe()) {
         let target = match &updater.kind {
@@ -696,9 +740,9 @@ fn run_msi(_path: &Path) -> Result<(), String> {
 }
 
 /// Installs the .deb as root through pkexec (a system password dialog), and waits for it.
-async fn install_deb(path: &Path) -> Result<(), String> {
+async fn install_deb(path: &Path, downgrade: bool) -> Result<(), String> {
     let has_apt = Path::new("/usr/bin/apt-get").exists();
-    let command = updates::deb_command(&path.to_string_lossy(), has_apt);
+    let command = updates::deb_command(&path.to_string_lossy(), has_apt, downgrade);
     let output = tokio::process::Command::new(&command[0])
         .args(&command[1..])
         .stdin(std::process::Stdio::null())
@@ -843,7 +887,10 @@ pub async fn update_set_prefs(app: AppHandle, auto_check: Option<bool>, channel:
         if let Some(auto) = auto_check {
             inner.prefs.auto_check = auto;
         }
-        let channel = channel.map(|c| updater.policy.channel(c));
+        // An install under way keeps the channel it started on (as on the Mac): a step back to Stable that waits for a
+        // restart must not go ahead after you picked Beta again.
+        let busy = matches!(inner.phase, Some(Phase::Installing | Phase::ReadyToRestart));
+        let channel = channel.filter(|_| !busy).map(|c| updater.policy.channel(c));
         let changed = channel.is_some_and(|c| Some(c) != inner.prefs.channel);
         if channel.is_some() {
             inner.prefs.channel = channel;
@@ -888,11 +935,12 @@ pub fn companion_can_install(app: &AppHandle) -> bool {
     app.try_state::<Updater>().is_some_and(|u| u.checks() && u.kind.platform().is_some())
 }
 
-/// The update the phone's home shows; None when there is nothing to install.
+/// The update the phone's home shows; None when there is nothing to install. A step back to Stable is not offered
+/// there: it is chosen and started in Settings on this computer.
 pub fn companion_offer(app: &AppHandle) -> Option<nook_core::companion::home_digest::UpdateOffer> {
     let updater = app.try_state::<Updater>()?;
     let inner = updater.lock();
-    let candidate = inner.candidate.as_ref()?;
+    let candidate = inner.candidate.as_ref().filter(|c| !c.downgrade)?;
     let state = match inner.phase {
         Some(Phase::Installing) => "installing",
         Some(Phase::ReadyToRestart) => "readyToRestart",
@@ -929,7 +977,8 @@ pub fn companion_install(app: &AppHandle) -> &'static str {
     let phase = {
         let updater = app.state::<Updater>();
         let inner = updater.lock();
-        if inner.candidate.is_none() {
+        // A step back to Stable starts only from Settings here, never from the phone.
+        if inner.candidate.as_ref().is_none_or(|c| c.downgrade) {
             return "none";
         }
         inner.phase

@@ -230,6 +230,7 @@
     switch (update?.phase) {
       case "available": {
         const version = update.candidate?.version ?? update.manual?.version;
+        if (version && update.candidate?.downgrade) return { detail: tr("Terug naar stabiel {version} kan", "Back to stable {version} is ready", { version }), state: "warning" };
         if (version) return { detail: tr("Nook {version} is beschikbaar", "Nook {version} is available", { version }), state: "warning" };
         return { detail: tr("Update beschikbaar", "Update available"), state: "warning" };
       }

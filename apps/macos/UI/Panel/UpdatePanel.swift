@@ -128,8 +128,13 @@ struct UpdatePanel: View {
 
     private func releaseAvailable(_ release: ReleaseCandidate) -> some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
-            header(symbol: "arrow.down.circle.fill", tint: NookTheme.paper, title: tr("update.title"),
-                   detail: tr("update.release.subtitle", release.title), refreshable: true)
+            if release.downgrade {
+                header(symbol: "arrow.uturn.backward.circle", tint: NookTheme.amber, title: tr("update.release.back.title"),
+                       detail: tr("update.release.back.subtitle", release.title), refreshable: true)
+            } else {
+                header(symbol: "arrow.down.circle.fill", tint: NookTheme.paper, title: tr("update.title"),
+                       detail: tr("update.release.subtitle", release.title), refreshable: true)
+            }
             HStack(spacing: NookTheme.Spacing.sm) {
                 Text(verbatim: updater.release.map { "\($0.version)" } ?? "").foregroundStyle(NookTheme.textSecondary)
                 Image(icon: "arrow.right").font(NookTheme.font(9, .semibold)).foregroundStyle(NookTheme.textTertiary)
@@ -143,6 +148,9 @@ struct UpdatePanel: View {
             if !release.changes.isEmpty {
                 changeList(release.changes, total: release.changeCount,
                            github: updater.release.flatMap { GitHubRepository(remoteURL: "https://github.com/\($0.repository)") })
+            }
+            if release.downgrade {
+                note(tr("update.release.back.note"), symbol: "externaldrive.fill", tint: NookTheme.amber)
             }
             if updater.isTranslocated {
                 note(tr("update.translocated.note"), symbol: "folder.badge.questionmark", tint: NookTheme.amber)
@@ -162,7 +170,8 @@ struct UpdatePanel: View {
                         .disabled(updater.moving)
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    SmallPrimaryButton(title: tr("update.install"), systemName: "arrow.down.circle") { updater.install() }
+                    SmallPrimaryButton(title: tr(release.downgrade ? "update.release.back.button" : "update.install"),
+                                       systemName: release.downgrade ? "arrow.uturn.backward.circle" : "arrow.down.circle") { updater.install() }
                         .keyboardShortcut(.defaultAction)
                 }
             }

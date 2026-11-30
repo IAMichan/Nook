@@ -61,9 +61,10 @@ struct ReleaseVersion: Comparable, Hashable, Sendable, CustomStringConvertible {
     }
 }
 
-/// Which releases a downloaded build follows: Stable takes regular releases only, Beta also the pre-releases. Switching
-/// never offers a version older than the running one, because that build may already have migrated the database past
-/// what an older one understands; a beta that moves to Stable keeps running until the first regular release after it.
+/// Which releases a downloaded build follows: Stable takes regular releases only, Beta also the pre-releases. A beta that
+/// you move to Stable is offered the newest regular release, also when that is older than the beta: a step back
+/// (`ReleaseCandidate.downgrade`) that only happens when you install it, after Nook has copied its data
+/// (`DowngradeBackup`). Nothing else ever offers an older version.
 enum UpdateChannel: String, CaseIterable, Sendable {
     case stable, beta
 
@@ -190,6 +191,9 @@ struct ReleaseCandidate: Equatable, Sendable {
     var changes: [IncomingChange] = []
     /// How many there are in all; `changes` holds at most `ReleaseNotes.limit`.
     var changeCount = 0
+    /// An older regular release for a beta that was moved to Stable: going back, so it brings no changes, Nook copies
+    /// its data first, and it is only installed from Settings.
+    var downgrade = false
 }
 
 /// What the check found.
@@ -207,26 +211,43 @@ enum ReleaseSelection {
     static func signatureName(_ version: ReleaseVersion) -> String { archiveName(version) + ".sig" }
 
     /// The newest release after `build` on `channel` (the build's own when nil), with the assets the install needs. Only
-    /// versions above the running one count on any channel. A .zip over 1 GB or a signature over 1 KB is not what the
-    /// workflow makes and is skipped.
+    /// versions above the running one count, with one exception: a beta build on Stable without a newer regular release
+    /// is offered the newest older one as a step back (`downgrade`). A .zip over 1 GB or a signature over 1 KB is not
+    /// what the workflow makes and is skipped.
     static func check(_ releases: [GitHubRelease], for build: ReleaseBuild, channel: UpdateChannel? = nil) -> ReleaseCheck {
         let prereleases = (channel ?? build.defaultChannel).includesPrereleases
-        let newer = releases.compactMap { release -> (ReleaseVersion, GitHubRelease)? in
-            guard !release.draft, let version = ReleaseVersion(release.tag), version > build.version,
+        let listed = releases.compactMap { release -> (ReleaseVersion, GitHubRelease)? in
+            guard !release.draft, let version = ReleaseVersion(release.tag),
                   prereleases || (!version.isPrerelease && !release.prerelease) else { return nil }
             return (version, release)
         }
-        guard let newest = newer.max(by: { $0.0 < $1.0 }) else { return .upToDate }
-        let (version, release) = newest
+        let newer = listed.filter { $0.0 > build.version }
+        if let newest = newer.max(by: { $0.0 < $1.0 }) {
+            return offer(newest.0, newest.1, between: newer, for: build, downgrade: false)
+        }
+        // A beta moved to Stable: back to the newest regular release (`listed` holds only those on Stable).
+        if !prereleases, build.version.isPrerelease,
+           let back = listed.filter({ $0.0 < build.version }).max(by: { $0.0 < $1.0 }) {
+            return offer(back.0, back.1, between: [], for: build, downgrade: true)
+        }
+        return .upToDate
+    }
+
+    /// The candidate for `release`, or `.unsigned` when its files or this build's key are missing. `between` holds the
+    /// releases whose changes it brings.
+    private static func offer(_ version: ReleaseVersion, _ release: GitHubRelease, between: [(ReleaseVersion, GitHubRelease)],
+                              for build: ReleaseBuild, downgrade: Bool) -> ReleaseCheck {
         let archive = release.assets.first { $0.name == archiveName(version) && $0.size > 0 && $0.size < 1_000_000_000 }
         let signature = release.assets.first { $0.name == signatureName(version) && $0.size > 0 && $0.size < 1_024 }
+        // A step back is installed by Nook only, after it copied the data: never offered as a download by hand.
         guard build.publicKey != nil, let archive, let signature, isGitHubDownload(archive.url), isGitHubDownload(signature.url)
-        else { return .unsigned(version: version, page: release.page) }
+        else { return downgrade ? .upToDate : .unsigned(version: version, page: release.page) }
         let title = release.name.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Nook \(version)"
         // Every release between this build and the newest one: skipping a release must not hide what it brought.
-        let all = ReleaseNotes.changes(newer.sorted { $0.0 > $1.0 }.map(\.1))
+        let all = ReleaseNotes.changes(between.sorted { $0.0 > $1.0 }.map(\.1))
         return .available(ReleaseCandidate(version: version, title: title, page: release.page, archive: archive, signature: signature,
-                                           changes: Array(all.prefix(ReleaseNotes.limit)), changeCount: all.count))
+                                           changes: Array(all.prefix(ReleaseNotes.limit)), changeCount: all.count,
+                                           downgrade: downgrade))
     }
 
     /// Downloads come from GitHub over HTTPS (the signature is what makes them trusted; this keeps the URL honest).

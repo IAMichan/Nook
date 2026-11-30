@@ -68,20 +68,35 @@ final class ReleaseUpdateTests: XCTestCase {
         XCTAssertEqual(ReleaseSelection.check([release("v0.2.5", prerelease: true)], for: stable), .upToDate)
     }
 
-    func testAChosenChannelOverridesTheBuildsButNeverGoesBack() {
+    func testAChosenChannelOverridesTheBuildsAndStableTakesABetaBack() {
         let releases = [release("v0.3.0-beta.3"), release("v0.2.1"), release("v0.2.0")]
         let stable = ReleaseBuild(version: ReleaseVersion("0.2.0")!, publicKey: key)
         XCTAssertEqual(stable.defaultChannel, .stable)
         guard case .available(let beta) = ReleaseSelection.check(releases, for: stable, channel: .beta) else { return XCTFail() }
         XCTAssertEqual(beta.version, ReleaseVersion("0.3.0-beta.3"), "a regular release that opts into Beta gets betas")
+        XCTAssertFalse(beta.downgrade)
 
         let onBeta = ReleaseBuild(version: ReleaseVersion("0.3.0-beta.2")!, publicKey: key)
         XCTAssertEqual(onBeta.defaultChannel, .beta)
-        XCTAssertEqual(ReleaseSelection.check(releases, for: onBeta, channel: .stable), .upToDate,
-                       "a beta that moves to Stable is never offered the older 0.2.1")
+        guard case .available(let back) = ReleaseSelection.check(releases, for: onBeta, channel: .stable) else { return XCTFail() }
+        XCTAssertEqual(back.version, ReleaseVersion("0.2.1"), "a beta moved to Stable goes back to the newest regular release")
+        XCTAssertTrue(back.downgrade)
+        XCTAssertTrue(back.changes.isEmpty, "going back brings nothing new")
+        XCTAssertEqual(back.archive.name, "Nook-0.2.1-macOS.zip")
+
         guard case .available(let next) = ReleaseSelection.check(releases + [release("v0.3.0")], for: onBeta, channel: .stable)
         else { return XCTFail() }
-        XCTAssertEqual(next.version, ReleaseVersion("0.3.0"), "it takes the first regular release after it")
+        XCTAssertEqual(next.version, ReleaseVersion("0.3.0"), "a regular release after the beta is a normal update")
+        XCTAssertFalse(next.downgrade)
+
+        // Only a beta on Stable goes back: a regular release, or a beta on Beta, is never offered an older version.
+        XCTAssertEqual(ReleaseSelection.check(releases, for: ReleaseBuild(version: ReleaseVersion("0.2.2")!, publicKey: key), channel: .stable), .upToDate)
+        XCTAssertEqual(ReleaseSelection.check([release("v0.3.0-beta.1")], for: onBeta, channel: .beta), .upToDate)
+        XCTAssertEqual(ReleaseSelection.check([release("v0.3.0-beta.1")], for: onBeta, channel: .stable), .upToDate)
+        // A step back is never a download by hand: without a signature (or a key) it is not offered at all.
+        XCTAssertEqual(ReleaseSelection.check([release("v0.2.1", signed: false)], for: onBeta, channel: .stable), .upToDate)
+        XCTAssertEqual(ReleaseSelection.check(releases, for: ReleaseBuild(version: ReleaseVersion("0.3.0-beta.2")!, publicKey: nil),
+                                              channel: .stable), .upToDate)
     }
 
     func testNeverOffersWhatCannotBeChecked() {

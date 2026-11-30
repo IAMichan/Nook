@@ -21,7 +21,7 @@ export interface UpdateStatus {
   installKind: { kind: "windowsSetup" | "windowsMsi" | "appImage" | "deb" | "package" | "unsupported"; path?: string };
   step: UpdateStep | null;
   progress: number | null;
-  candidate: { version: string; title: string; page: string | null; changes: IncomingChange[]; changeCount: number; size: number } | null;
+  candidate: { version: string; title: string; page: string | null; changes: IncomingChange[]; changeCount: number; size: number; downgrade: boolean } | null;
   manual: { version: string; page: string | null } | null;
   lastChecked: string | null;
   checking: boolean;

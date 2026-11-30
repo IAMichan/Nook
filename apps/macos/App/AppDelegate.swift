@@ -305,7 +305,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let updater = AppUpdater.shared
         switch updater.phase {
         case .available:
-            if let release = updater.releaseUpdate { return (tr("update.menu.release", release.version.description), "arrow.down.circle") }
+            if let release = updater.releaseUpdate {
+                return release.downgrade ? (tr("update.release.back.menu", release.version.description), "arrow.uturn.backward.circle")
+                    : (tr("update.menu.release", release.version.description), "arrow.down.circle")
+            }
             return updater.available.map { (title: tr("update.menu.available", $0.count), icon: "arrow.down.circle") }
         case .installing: return (tr("update.menu.installing"), "arrow.triangle.2.circlepath")
         case .readyToRestart: return (tr("update.menu.restart"), "arrow.clockwise.circle")

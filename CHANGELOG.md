@@ -11,6 +11,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 ## Unreleased
 
 ### Changed
+- On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
+  the newest stable release, also when it is older than your beta. Nook copies your data to the Backups folder first.
+  Mac, Windows and Linux.
+- A Nook setup for Windows downloaded by hand now updates the installed copy in place: no more uninstalling first,
+  no folder to pick again, and your shortcuts stay. Only going back to an older version still asks.
 - Double Tap writes and edits in the browser through Nook's extension (version 1.7.0): asking it to write puts the text
   at your cursor in a mail, post or text box without the clipboard, asking it to change a part changes it in place
   (undone with ⌘Z there), and both read the whole page for context. It no longer needs the accessibility layer in a
