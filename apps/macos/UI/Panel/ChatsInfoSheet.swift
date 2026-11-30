@@ -62,7 +62,7 @@ struct ChatsInfoSheet: View {
                 sharedSection
                 ChatInfoPanel(name: entry.name, members: ChatInfoButton.sorted(entry.members ?? [], admins: entry.profile?.admins),
                               profile: profileWithPhone, isGroup: isGroup, appName: appName, showsTitle: false,
-                              showsNothing: false)
+                              showsNothing: false, face: { [thread = capture.inbox.threads[entry.id]] in thread?.face(ofMember: $0) })
                 if !isGroup { commonGroups }
                 chatActions
                 dangerActions

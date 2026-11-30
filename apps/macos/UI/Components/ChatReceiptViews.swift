@@ -199,6 +199,8 @@ struct ChatInfoPanel: View {
     var showsTitle = true
     /// "Nothing more" when the app said nothing; the chat's info has more of its own to show.
     var showsNothing = true
+    /// Each member's picture on this Mac, as the chat's app shows it (`InboxThread.face(ofMember:)`); nil when none.
+    var face: (String) -> String? = { _ in nil }
 
     private static let day: DateFormatter = {
         let formatter = DateFormatter()
@@ -294,7 +296,7 @@ struct ChatInfoPanel: View {
                     VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
                         ForEach(Array(members.enumerated()), id: \.offset) { _, member in
                             HStack(spacing: NookTheme.Spacing.md) {
-                                ChatPersonBadge(name: member)
+                                ChatSenderFace(name: member, picture: face(member), size: 22)
                                 Text(member)
                                     .font(NookTheme.TextStyle.body)
                                     .foregroundStyle(NookTheme.paper)

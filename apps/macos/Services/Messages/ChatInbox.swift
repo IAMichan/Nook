@@ -780,6 +780,16 @@ struct InboxThread: Codable, Equatable, Identifiable, Sendable {
         if let id = message.senderID, let path = faces[id] { return path }
         return message.sender.isEmpty ? nil : faces[message.sender]
     }
+    /// A group member's picture on this Mac, as their app shows it (`faces`): by their name, else by the id their
+    /// messages carry. Nil where the app gave none (the face then shows their photo in Contacts, else their initials).
+    func face(ofMember name: String) -> String? {
+        guard let faces, !name.isEmpty else { return nil }
+        if let path = faces[name] { return path }
+        for message in messages.reversed() where message.sender == name {
+            if let id = message.senderID, let path = faces[id] { return path }
+        }
+        return nil
+    }
     /// The kind the notice rules go by: what its app says, else a group when it looks like one, else a person's chat.
     var noticeKind: ChatKind { kind ?? (isGroup ? .group : .person) }
     /// A private chat with a bot or an app rather than a person, as its app says (`ChatProfile.bot`: Slack, Telegram,
