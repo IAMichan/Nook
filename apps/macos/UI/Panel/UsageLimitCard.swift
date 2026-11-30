@@ -182,7 +182,8 @@ struct UsageLimitCard: View {
         var profiles: [String: AgentProfile] = [:]
         var windows: [String: [QuotaLimit]] = [:]
         for provider in app.connectedProviders where workspace.executable(provider) != nil {
-            for profile in app.connectedProfiles(for: provider) {
+            // An account whose login ran out is no way on: the session would only fail there.
+            for profile in app.connectedProfiles(for: provider) where !workspace.accountsNeedingSignIn.contains(profile.id) {
                 let limits = app.quota.limits(for: profile)
                 windows[profile.id] = limits
                 let fraction = limits.map(\.percent).max().map { $0 / 100 }

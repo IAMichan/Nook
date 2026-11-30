@@ -24,4 +24,26 @@ final class AgentSignInFailureTests: XCTestCase {
             XCTAssertEqual(F.canSignInAgain(provider), provider != .acp, provider.rawValue)
         }
     }
+
+    func testClaudeLoginPastItsTimeLimitNeedsSignIn() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let status = { (expires: String) in #"{"loggedIn": true, "authMethod": "claude.ai", "loginExpiresAt": "\#(expires)"}"# }
+        XCTAssertEqual(AccountSignInCheck.claudeNeedsSignIn(status("2027-01-15T08:00:00.000Z"), now: now), true)
+        XCTAssertEqual(AccountSignInCheck.claudeNeedsSignIn(status("2027-01-15T08:00:00Z"),
+                                                            now: Date(timeIntervalSince1970: 1_700_000_000)), false)
+        XCTAssertEqual(AccountSignInCheck.claudeNeedsSignIn(#"{"loggedIn": false}"#, now: now), true)
+    }
+
+    func testUnclearStatusDoesNotHoldTheSession() {
+        XCTAssertNil(AccountSignInCheck.claudeNeedsSignIn(#"{"loggedIn": true, "authMethod": "apiKey"}"#))
+        XCTAssertNil(AccountSignInCheck.claudeNeedsSignIn("Unknown command: auth"))
+        XCTAssertNil(AccountSignInCheck.claudeNeedsSignIn(#"{"loggedIn": true, "loginExpiresAt": "soon"}"#))
+    }
+
+    func testOnlyAgentsThatSayTheirLoginStateAreAsked() {
+        for provider in RunProvider.allCases {
+            XCTAssertEqual(AccountSignInCheck.statusArguments(provider) != nil, provider == .claude, provider.rawValue)
+            XCTAssertNil(provider == .claude ? nil : AccountSignInCheck.needsSignIn(provider, output: #"{"loggedIn": false}"#))
+        }
+    }
 }
