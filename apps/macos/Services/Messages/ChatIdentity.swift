@@ -32,7 +32,7 @@ enum ChatHandle {
     static func isNumberID(_ text: String) -> Bool {
         guard let at = text.firstIndex(of: "@") else { return false }
         let host = text[text.index(after: at)...].lowercased()
-        return host.hasSuffix("whatsapp.net") || host == "c.us"
+        return host == "whatsapp.net" || host.hasSuffix(".whatsapp.net") || host == "c.us"
     }
 
     /// A number's key: its last nine digits. Nil for something with too few digits to be a number.

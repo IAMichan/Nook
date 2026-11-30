@@ -17,7 +17,15 @@ const env = (globalThis as { process?: { env: Record<string, string | undefined>
 
 /** What a file writes by hand, outside its scripts. */
 export function inlineValues(text: string): Counts {
-  const body = text.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Strip until nothing changes, so a removal can never join two halves into a new block that slips through.
+  let body = text;
+  for (let previous = ""; previous !== body; ) {
+    previous = body;
+    body = body
+      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
+      .replace(/<!--[\s\S]*?--!?>/g, "")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+  }
   const color = (body.match(/#[0-9a-fA-F]{3,8}\b(?![\w-])|\b(?:rgba?|hsla?)\(/g) ?? []).length;
   const font = (body.match(/font(?:-size)?\s*:[^;"}]*?\b\d+(?:\.\d+)?px/g) ?? []).length;
   const radius = (body.match(/(?:border-[\w-]*radius|radius)\s*:[^;"}]*/g) ?? [])
