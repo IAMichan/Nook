@@ -645,7 +645,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-130** Scheduled tasks that act on their own without a session (#1676); Nook Chat as a target is BR-15…BR-17 · M
 
-- [ ] **AG-131** Webhook filters, duplicate key, coalescing, deliveries log, public relay, deliveries kept across a quit (`WebhookRelay`, #1677) · M
+- [x] **AG-131** Webhook filters, duplicate key, coalescing, deliveries log, public relay, deliveries kept across a quit (`WebhookRelay`, #1677) · M
 
 - [x] **AG-132** Remote machines over SSH (`RemoteMachines`, `RemoteBridge`, `RemoteHostDiscovery`, `RemoteMachinesSettings`, #1533) · L Update 2026-11-27: machines (alias or user@host, port, key file) are kept in `machines.json` with a connection test that lists the agents found there (Settings › Devices › Machines), and a new session picks where it runs under the composer ("Runs on": this computer or a machine); the agent then runs there through `ssh` in a folder there, which Nook checks first (`core/src/workspace/remote.rs`, `manager_remote.rs`). Password logins (`remote_passwords.rs`, Nook as its own askpass program), worktrees and git over ssh (`Git::on`), hosts from `~/.ssh/config`, `known_hosts` and the tailnet (`remote_discovery.rs`), and Nook's browser/page/own-session tools forwarded over SSH with a per-session token (`remote_bridge.rs`, `src-tauri/src/workspace/bridge.rs`) are all in.
 
