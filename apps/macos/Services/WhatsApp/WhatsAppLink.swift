@@ -1369,22 +1369,26 @@ final class WhatsAppLink: ObservableObject {
         try? FileManager.default.removeItem(at: openedFilesFolder)
     }
 
-    /// A message's file on this Mac, fetched from the gateway only when the card shows it or you open it.
-    func download(message id: String, chat: String) async throws -> URL {
+    /// A message's file on this Mac, fetched from the gateway only when the card shows it or you open it. `archived`:
+    /// what the file is when the message is one only Nook's archive still holds (`fetchFile`).
+    func download(message id: String, chat: String, archived: WAMedia? = nil) async throws -> URL {
         if let saved = previews[id]?.file, FileManager.default.fileExists(atPath: saved.path) { return saved }
         let key = Self.fileKey(account: account, message: id)
         if let kept = await Task.detached(priority: .userInitiated, operation: { ChatMedia.kept(key: key) }).value { return kept }
-        let (message, file) = try await fetchFile(message: id, chat: chat)
-        let url = try await Self.save(file, media: message.media, key: key)
+        let (media, file) = try await fetchFile(message: id, chat: chat, archived: archived)
+        let url = try await Self.save(file, media: media, key: key)
         Log.connectors.info("WhatsApp: opened a file")
         return url
     }
 
-    /// A message's file from the gateway, checked: the message is known here, holds a file, and it is not too large.
-    private func fetchFile(message id: String, chat: String) async throws -> (WAMessage, WAFile) {
+    /// A message's file from the gateway, checked: the message holds a file, and it is not too large. The message is
+    /// one this link holds, or an older one only Nook's archive still holds (a chat's "Media, links and docs" goes back
+    /// months), whose kind of file the caller gives as `archived`: the gateway keeps the keys to every file it saw.
+    private func fetchFile(message id: String, chat: String, archived: WAMedia? = nil) async throws -> (WAMedia, WAFile) {
         guard let provider, isConnected else { throw NookError(statusLine) }
         let key = WAJID.normalized(chat)
-        guard let message = inbox.conversations[key]?.messages.first(where: { $0.id == id }), message.media.isOpenable else {
+        let held = inbox.conversations[key]?.messages.first(where: { $0.id == id })?.media
+        guard let media = held ?? archived, media.isOpenable else {
             throw NookError(tr("whatsapp.file.missing"))
         }
         let file: WAFile
@@ -1400,7 +1404,7 @@ final class WhatsAppLink: ObservableObject {
         }
         guard !file.data.isEmpty else { throw NookError(tr("whatsapp.file.failed")) }
         guard file.data.count <= WAFile.maxBytes else { throw NookError(tr("whatsapp.file.tooLarge")) }
-        return (message, file)
+        return (media, file)
     }
 
     /// Saves a fetched file under `key`, with a name the Mac recognizes, off the main thread: a video is megabytes.
@@ -1444,8 +1448,9 @@ final class WhatsAppLink: ObservableObject {
 
     /// Fetches these messages' files for the card and the chat (a photo, a video, a document), the last one first and
     /// `previewParallel` at a time across all that is asked of this link. One that failed is tried again after
-    /// `previewRetry`. True when at least one new file came in while the link stayed the same.
-    func loadPreviews(_ ids: [String], chat: String) async -> Bool {
+    /// `previewRetry`. True when at least one new file came in while the link stayed the same. `archived`: what the file
+    /// is of a message only Nook's archive still holds, by its id (`fetchFile`).
+    func loadPreviews(_ ids: [String], chat: String, archived: [String: WAMedia] = [:]) async -> Bool {
         let gen = generation
         let wanted = ids.filter { id in
             guard previews[id] == nil, !previewsLoading.contains(id) else { return false }
@@ -1459,7 +1464,7 @@ final class WhatsAppLink: ObservableObject {
             for id in wanted.reversed() {
                 group.addTask {
                     await self.previewTurn()
-                    let url = await self.fetchPreview(id, chat: chat)
+                    let url = await self.fetchPreview(id, chat: chat, archived: archived[id])
                     await self.previewTurnDone()
                     return (id, url)
                 }
@@ -1491,11 +1496,11 @@ final class WhatsAppLink: ObservableObject {
 
     /// One message's file: from this Mac when it was fetched before, else from the gateway and then kept here; nil when
     /// it could not be fetched.
-    private func fetchPreview(_ id: String, chat: String) async -> URL? {
+    private func fetchPreview(_ id: String, chat: String, archived: WAMedia? = nil) async -> URL? {
         let key = Self.fileKey(account: account, message: id)
         if let kept = await Task.detached(priority: .userInitiated, operation: { ChatMedia.kept(key: key) }).value { return kept }
-        guard let (message, file) = try? await fetchFile(message: id, chat: chat) else { return nil }
-        return try? await Self.save(file, media: message.media, key: key)
+        guard let (media, file) = try? await fetchFile(message: id, chat: chat, archived: archived) else { return nil }
+        return try? await Self.save(file, media: media, key: key)
     }
 
     /// The photo at most `side` pixels on its longest side, decoded straight to that size so a large photo costs little.

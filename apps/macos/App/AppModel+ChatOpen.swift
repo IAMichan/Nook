@@ -141,6 +141,23 @@ extension AppModel {
         ChatCaptureService.shared.refresh(entry.id)
     }
 
+    /// A shared file of the chat on this Mac for its "Media, links and docs" page, fetched as its tile comes into view:
+    /// also one of a message months back that only Nook's archive still holds. WhatsApp's gateway is asked for that one
+    /// file (it keeps the keys to every file it saw), the files a tile asked for last first; every other app's chat is
+    /// asked the way a bubble asks (`fetchChatFile`), and its page shows the file once the chat holds it. Nil until then.
+    func sharedChatFile(_ message: InboxMessage, in entry: ChatsEntry) async -> URL? {
+        guard let media = message.media, media.outOfReach != true else { return nil }
+        if let url = media.url { return url }
+        guard case .whatsApp(let key) = chatRoute(for: entry) else {
+            await fetchChatFile(message.id, in: entry)
+            return nil
+        }
+        let (link, jid) = WhatsAppAccounts.shared.route(key)
+        if let file = link.preview(message.id)?.file, FileManager.default.fileExists(atPath: file.path) { return file }
+        _ = await link.loadPreviews([message.id], chat: jid, archived: [message.id: WAMedia(media)])
+        return link.preview(message.id)?.file
+    }
+
     /// `fetchChatFile` for the chat of a message card.
     func fetchCardChatFile(_ message: String, card: NookCard) async {
         guard let id = Self.chatCardThread(card), let thread = ChatCaptureService.shared.loadedInbox.threads[id] else { return }

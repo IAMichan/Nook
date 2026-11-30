@@ -422,6 +422,20 @@ extension WAMedia {
         }
     }
 
+    /// The gateway's kind of file for one Nook kept as a chat's file (`ChatMedia`): what fetching a file of a message only
+    /// Nook's archive still holds needs (`WhatsAppLink.loadPreviews(_:chat:archived:)`).
+    init(_ media: ChatMedia) {
+        switch media.kind {
+        case .photo: self = .image
+        case .video: self = .video
+        case .gif: self = .gif
+        case .sticker: self = .sticker
+        case .audio: self = .audio(seconds: media.seconds.map(Int.init))
+        case .voice: self = .voice(seconds: media.seconds.map(Int.init))
+        case .file: self = .document(name: media.name)
+        }
+    }
+
     /// A file Nook can fetch from the gateway and open on this Mac.
     var isOpenable: Bool {
         switch self {
