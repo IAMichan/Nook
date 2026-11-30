@@ -2825,6 +2825,16 @@ final class ChatSenderFaceTests: XCTestCase {
         XCTAssertNil(thread.face(of: message("4", sender: "", mine: true)))
     }
 
+    /// The members in a group's info show the same pictures: by their name, else by the id their messages carry.
+    func testMemberFacesGoByNameThenByTheirMessagesID() {
+        var thread = InboxThread(id: "signal|team", app: "signal", name: "Team")
+        thread.messages = [message("1", sender: "Anna", senderID: "u1")]
+        thread.faces = ["u1": "/a.jpg", "Bob": "/b.jpg"]
+        XCTAssertEqual(thread.face(ofMember: "Anna"), "/a.jpg")
+        XCTAssertEqual(thread.face(ofMember: "Bob"), "/b.jpg")
+        XCTAssertNil(thread.face(ofMember: "Cleo"))
+    }
+
     func testAReadsFacesAddToWhatTheGroupHad() {
         var inbox = ChatInbox()
         var first = BridgedChat(app: "signal", name: "Team", messages: [message("1", sender: "Anna", senderID: "u1")], unread: nil)
