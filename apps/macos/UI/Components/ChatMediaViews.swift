@@ -120,7 +120,7 @@ extension ChatBubble {
 final class ChatFileThumbnails: @unchecked Sendable {
     static let shared = ChatFileThumbnails()
 
-    /// Up to 32 MB of pictures (a 960-pixel frame is about 3.7 MB); one that went is read back from disk.
+    /// Up to 32 MB of pictures (a 960-pixel frame is about 3.7 MB, a 560-pixel page about 1.7 MB); one that went is read back from disk.
     private let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 32 * 1024 * 1024
@@ -145,7 +145,7 @@ final class ChatFileThumbnails: @unchecked Sendable {
         if let image = cached(url) { return image }
         guard !lock.withLock({ failed[url.path].map { Date().timeIntervalSince($0) < Self.retry } ?? false }) else { return nil }
         // Made before, also on an earlier launch: read back from disk, which is far quicker than making it again.
-        if let stored = ChatPictureDisk.key(url, variant: kind == .video ? "frame-960" : "page", always: true),
+        if let stored = ChatPictureDisk.key(url, variant: kind == .video ? "frame-960" : "page-560", always: true),
            let image = await Task.detached(priority: .userInitiated, operation: { ChatPictureDisk.image(stored) }).value {
             cache.setObject(image, forKey: url.path as NSString, cost: DecodedImage.cost(image))
             return image
@@ -156,7 +156,7 @@ final class ChatFileThumbnails: @unchecked Sendable {
         }
         cache.setObject(image, forKey: url.path as NSString, cost: DecodedImage.cost(image))
         // Filed under the file as it is now: a video may have grown while it was waited for.
-        if let settled = ChatPictureDisk.key(url, variant: kind == .video ? "frame-960" : "page", always: true) {
+        if let settled = ChatPictureDisk.key(url, variant: kind == .video ? "frame-960" : "page-560", always: true) {
             ChatPictureDisk.store(image, key: settled)
         }
         return image
@@ -173,7 +173,8 @@ final class ChatFileThumbnails: @unchecked Sendable {
             guard let frame = try? await generator.image(at: .zero).image else { return nil }
             return NSImage(cgImage: frame, size: NSSize(width: frame.width, height: frame.height))
         case .file:
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 96, height: 128), scale: 2,
+            // Large enough for the page on top of a document's card (`ChatDocumentCard`, 280 points wide).
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 280, height: 380), scale: 2,
                                                        representationTypes: .thumbnail)
             return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
         default:
