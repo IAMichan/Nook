@@ -681,6 +681,7 @@ pub fn launch_with_extension(input: &CommandInput, extension_path: &Path) -> (La
         working_directory: input.working_directory.clone(),
         initial_input: rpc::turn_input(&input.prompt),
         keeps_input_open: true,
+        ..Default::default()
     };
     (spec, PiDriver::new(input))
 }
@@ -1118,7 +1119,7 @@ mod tests {
         let mut input = sample_input("hello");
         input.resume_session_id = Some("/tmp/s.jsonl".into());
         input.permission = PermissionPolicy::AcceptEdits;
-        input.bridge = Some(BridgeLaunch { script: "/h/.nook/nook-mcp".into() });
+        input.bridge = Some(BridgeLaunch { script: "/h/.nook/nook-mcp".into(), ..Default::default() });
         let (spec, _) = launch_with_extension(&input, Path::new("/sup/nook-pi-extension.ts"));
         assert_eq!(spec.executable, "/usr/local/bin/pi");
         assert!(spec.arguments.windows(2).any(|w| w == ["--mode", "rpc"]));
