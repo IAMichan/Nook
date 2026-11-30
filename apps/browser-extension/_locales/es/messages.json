@@ -53,6 +53,63 @@
   "activityEmpty": {
     "message": "Nada todavía."
   },
+  "activity_open": {
+    "message": "Abrió $1"
+  },
+  "activity_click": {
+    "message": "Hizo clic en $1"
+  },
+  "activity_clickAny": {
+    "message": "Hizo clic en un elemento"
+  },
+  "activity_type": {
+    "message": "Escribió en $1"
+  },
+  "activity_typeAny": {
+    "message": "Escribió en un campo"
+  },
+  "activity_fill": {
+    "message": "Double Tap rellenó $1"
+  },
+  "activity_fillAny": {
+    "message": "Double Tap rellenó un formulario"
+  },
+  "activity_key": {
+    "message": "Pulsó $1"
+  },
+  "activity_form": {
+    "message": "Double Tap miró el formulario"
+  },
+  "activity_scroll": {
+    "message": "Desplazó la página"
+  },
+  "activity_close": {
+    "message": "Cerró una pestaña"
+  },
+  "activity_read": {
+    "message": "Leyó la página"
+  },
+  "activity_find": {
+    "message": "Miró la página"
+  },
+  "activity_screenshot": {
+    "message": "Hizo una captura de pantalla"
+  },
+  "activity_console": {
+    "message": "Leyó la consola"
+  },
+  "activity_wait": {
+    "message": "Esperó a la página"
+  },
+  "activity_tabs": {
+    "message": "Miró tus pestañas"
+  },
+  "activityFailed": {
+    "message": "No funcionó"
+  },
+  "activityHint": {
+    "message": "Lo que Nook hizo en tus sitios durante esta sesión del navegador"
+  },
   "intro": {
     "message": "Pregunta a Nook sobre esta página o pídele que haga algo aquí. Nook lo hace paso a paso y te pregunta aquí antes de hacer clic, escribir o abrir algo."
   },
