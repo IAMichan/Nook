@@ -290,6 +290,16 @@ final class ScrollModelTests: XCTestCase {
         XCTAssertEqual(held.height(natural: 300, width: 600, key: 2, holds: true), 300)
     }
 
+    func testHeldHeightNeverHoldsMoreRoomThanItsMaximum() {
+        var held = HeldHeight()
+        _ = held.height(natural: 3000, width: 600, key: 1, holds: true)
+        // A long command shown while it ran folds to one line: the room stays under a view's height, the rows in sight.
+        XCTAssertEqual(held.height(natural: 1000, width: 600, key: 1, holds: true), 1000 + HeldHeight.maxRoom)
+        // And it does not come back as the next output grows.
+        XCTAssertEqual(held.height(natural: 1100, width: 600, key: 1, holds: true), 1000 + HeldHeight.maxRoom)
+        XCTAssertEqual(held.height(natural: 900, width: 600, key: 1, holds: true), 900 + HeldHeight.maxRoom)
+    }
+
     func testHeldHeightIsPerWidth() {
         var held = HeldHeight()
         _ = held.height(natural: 500, width: 600, key: 1, holds: true)

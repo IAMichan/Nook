@@ -178,7 +178,7 @@ struct TranscriptConversation: View {
                         // While the agent works, its last rows never get shorter: what folds away into "Ran 3 commands"
                         // leaves room instead of bouncing the conversation down, also once you scroll up (`AgentRunPanel`).
                         ConversationRows(items: rows, from: drawnFrom,
-                                         holdsHeight: (working || settling) && !finding,
+                                         holdsHeight: (working || settling) && !finding && waitingOn == nil,
                                          holdKey: Self.holdKey(turns: perTurn.count, open: open, start: start),
                                          glidesGrowth: (working || settling && !glidingEnd) && scroll.shouldFollowEnd && !finding,
                                          working: working) { row in

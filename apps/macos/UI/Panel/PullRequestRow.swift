@@ -16,7 +16,7 @@ struct PullRequestRowLink: Equatable {
 }
 
 /// One pull request in a list, on the Pull requests page and in the side panel alike, laid out as GitHub lists them:
-/// the state mark (with a small warning on it for a conflict), then two lines. On top the title and up to three labels
+/// the state mark (with a small warning on it for a conflict, and the project's icon on its corner), then two lines. On top the title and up to three labels
 /// in their own colors (in a session's own list the branches instead); under it the number, the author and when they
 /// opened it, their role in the repository, the repository, its place in a stack, the review and the checks that
 /// passed. At the end the lines added and removed over the number of comments.
@@ -301,8 +301,9 @@ struct PullRequestRow: View, Equatable {
     }
 
     /// GitHub's mark in the state's color; an open pull request that conflicts with its base wears the conflict mark.
+    /// The project's icon sits on its corner when the repository is a project on this Mac.
     private var stateMark: some View {
-        PullRequestStateIcon(glyph: item.stateGlyph, size: .header)
+        PullRequestProjectMark(glyph: item.stateGlyph, repository: item.repo)
             .nookTip(tr(stateKey))
     }
 

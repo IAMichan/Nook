@@ -408,18 +408,50 @@ export function sessionBranchRows(
   return rows;
 }
 
-export function foldBranchRows(
-  rows: SessionBranchRow[],
-  open: boolean,
-): { shown: SessionBranchRow[]; hiddenCount: number; hiddenPrCount: number } {
-  if (open || rows.length <= SHOWN_WHEN_FOLDED + 1) {
-    return { shown: rows, hiddenCount: 0, hiddenPrCount: 0 };
-  }
+/** How many earlier rows the open tray shows at once (`SessionBranches.pageSize` on macOS). */
+export const BRANCH_PAGE_SIZE = 8;
+
+export interface FoldedBranchRows {
+  shown: SessionBranchRow[];
+  hiddenCount: number;
+  hiddenPrCount: number;
+  /** While open: which page of earlier rows shows (0 the newest) of `pages`; `pageStart`..`pageEnd` (1-based, oldest
+   * first) of `earlierCount`. */
+  page: number;
+  pages: number;
+  earlierCount: number;
+  pageStart: number;
+  pageEnd: number;
+}
+
+/** The rows the tray shows: closed, the newest `SHOWN_WHEN_FOLDED`; open, those under one page of `BRANCH_PAGE_SIZE`
+ * earlier rows, page 0 the ones right before them (`SessionBranches.folded` on macOS). */
+export function foldBranchRows(rows: SessionBranchRow[], open: boolean, page = 0): FoldedBranchRows {
+  const all = { shown: rows, hiddenCount: 0, hiddenPrCount: 0, page: 0, pages: 1, earlierCount: 0, pageStart: 0, pageEnd: 0 };
+  if (rows.length <= SHOWN_WHEN_FOLDED + 1) return all;
   const split = rows.length - SHOWN_WHEN_FOLDED;
-  const hidden = rows.slice(0, split);
+  const earlier = rows.slice(0, split);
+  const newest = rows.slice(split);
+  if (!open) {
+    return {
+      ...all,
+      shown: newest,
+      hiddenCount: earlier.length,
+      hiddenPrCount: earlier.filter((r) => r.pullRequest !== null).length,
+    };
+  }
+  if (earlier.length <= BRANCH_PAGE_SIZE) return all;
+  const pages = Math.ceil(earlier.length / BRANCH_PAGE_SIZE);
+  const current = Math.min(Math.max(page, 0), pages - 1);
+  const end = earlier.length - current * BRANCH_PAGE_SIZE;
+  const start = Math.max(0, end - BRANCH_PAGE_SIZE);
   return {
-    shown: rows.slice(split),
-    hiddenCount: hidden.length,
-    hiddenPrCount: hidden.filter((r) => r.pullRequest !== null).length,
+    ...all,
+    shown: [...earlier.slice(start, end), ...newest],
+    page: current,
+    pages,
+    earlierCount: earlier.length,
+    pageStart: start + 1,
+    pageEnd: end,
   };
 }

@@ -617,6 +617,31 @@ final class PullRequestLinksTests: XCTestCase {
         XCTAssertEqual(SessionBranches.folded(Array(rows.suffix(4)), open: false).hidden, 0, "four rows stay open: folding one saves nothing")
     }
 
+    func testAnOpenTrayShowsEarlierBranchesOnePageAtATime() {
+        let rows = (0..<23).map { SessionBranches.Row(branch: "b\($0)", pullRequest: nil, isCurrent: $0 == 22) }
+        // 20 earlier rows, three pages of 8: the newest page first, the newest three rows always under it.
+        let first = SessionBranches.folded(rows, open: true)
+        XCTAssertEqual(first.pages, 3)
+        XCTAssertEqual(first.shown.map(\.branch), (12..<23).map { "b\($0)" })
+        XCTAssertEqual([first.pageStart, first.pageEnd, first.earlier], [13, 20, 20])
+        let last = SessionBranches.folded(rows, open: true, page: 2)
+        XCTAssertEqual(last.shown.map(\.branch), ["b0", "b1", "b2", "b3", "b20", "b21", "b22"])
+        XCTAssertEqual([last.pageStart, last.pageEnd], [1, 4])
+        XCTAssertEqual(SessionBranches.folded(rows, open: true, page: 9).page, 2, "a page past the end shows the oldest")
+        XCTAssertEqual(SessionBranches.folded(Array(rows.suffix(11)), open: true).pages, 1, "one page needs no pager")
+    }
+
+    func testOtherPullRequestsShowAPageAtATime() {
+        let items = Array(1...19)
+        let first = SessionBranches.page(items, page: 0)
+        XCTAssertEqual(first.items, Array(1...8))
+        XCTAssertEqual([first.pages, first.start, first.end], [3, 1, 8])
+        let last = SessionBranches.page(items, page: 7)
+        XCTAssertEqual(last.items, [17, 18, 19], "a page past the end shows the last")
+        XCTAssertEqual([last.page, last.start, last.end], [2, 17, 19])
+        XCTAssertEqual(SessionBranches.page(Array(1...8), page: 0).pages, 1, "one page needs no pager")
+    }
+
     func testOnlyACallThatMakesOrShowsAPullRequestLendsItsOutputLink() {
         XCTAssertTrue(PullRequestToolCall.showsPullRequest(tool: "Bash", command: ["gh pr create --fill"]))
         XCTAssertTrue(PullRequestToolCall.showsPullRequest(tool: "Bash", command: ["git push && gh pr view --json url"]))
