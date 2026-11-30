@@ -35,6 +35,8 @@ final class CompanionServer: ObservableObject {
     /// Phones that asked for every list of the Chats tab (`inbox` with `allow`, `CompanionFeature.chatActions`): they get
     /// the status updates and channels too, which an older phone would mix in with the chats.
     var inboxAllKinds: Set<String> = []
+    /// How the last git step from a phone ended, per session (`gitAct`), until the next one starts.
+    var gitOutcomes: [String: GitQuickDigest.Outcome] = [:]
     /// Phones being removed: told so, and refused from that moment on, while their key lives on just long enough to seal
     /// the message that tells them.
     private var revoking: Set<String> = []
@@ -846,6 +848,14 @@ final class CompanionServer: ObservableObject {
             return await setNookComposer(request, app: app)
         case .suggestionAct:
             return suggestionAct(request, app: app)
+        case .git:
+            return await gitQuick(request, app: app)
+        case .gitAct:
+            return await gitAct(request, app: app)
+        case .tasks:
+            return scheduledTasks(request, app: app)
+        case .taskAct:
+            return taskAct(request, app: app)
         case .home:
             return home(request, app: app)
         case .usage:

@@ -175,17 +175,10 @@ struct InboxListView: View {
                     }
                 }
             }
-            if apps.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Spacing.xs) {
-                        NookFilterChip(title: String(localized: "Every app"), selected: app == nil) { withAnimation(Theme.reveal) { app = nil } }
-                        ForEach(apps, id: \.id) { item in
-                            NookFilterChip(title: item.name, count: item.unread == 0 ? nil : item.unread, selected: app == item.id) {
-                                withAnimation(Theme.reveal) { app = app == item.id ? nil : item.id }
-                            }
-                        }
-                    }
-                }
+            // The apps in one menu chip at the start of the row instead of a second row of chips, so the top of the
+            // list stays one calm line. The chip names the app it shows, lit while it narrows the list.
+            .safeAreaInset(edge: .leading, spacing: Theme.Spacing.xs) {
+                if apps.count > 1 { appMenu }
             }
             if !kinds.isEmpty {
                 Picker("List", selection: $kind) {
@@ -194,6 +187,30 @@ struct InboxListView: View {
                 .pickerStyle(.segmented)
             }
         }
+    }
+
+    private var appMenu: some View {
+        let chosen = apps.first { $0.id == app }
+        return Menu {
+            Picker("App", selection: Binding(get: { app }, set: { value in withAnimation(Theme.reveal) { app = value } })) {
+                Text("Every app").tag(String?.none)
+                ForEach(apps, id: \.id) { item in
+                    Text(item.unread == 0 ? item.name : "\(item.name) · \(item.unread)").tag(Optional(item.id))
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.xs) {
+                Text(chosen?.name ?? String(localized: "Every app")).font(Theme.TextStyle.label)
+                Image(icon: "chevron.down").font(Theme.font(9, .bold)).opacity(0.7)
+            }
+            .foregroundStyle(chosen != nil ? Theme.onIris : Theme.textStrong)
+            .padding(.horizontal, Theme.Spacing.md + Theme.Spacing.xxs)
+            .padding(.vertical, Theme.Spacing.sm + 1)
+            .background(Theme.shape(Theme.Radius.control).fill(chosen != nil ? Theme.iris : Theme.smoke))
+            .contentShape(Theme.shape(Theme.Radius.control))
+        }
+        .accessibilityLabel(Text("App"))
+        .accessibilityValue(Text(chosen?.name ?? String(localized: "Every app")))
     }
 
     private var emptyNote: some View {

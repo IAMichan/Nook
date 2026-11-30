@@ -40,6 +40,29 @@ enum GitQuickAction: Equatable, Sendable {
     }
 }
 
+extension GitQuickAction {
+    /// The name the phone sends back for this step (`GitQuickDigest.Step.id`).
+    var wire: String {
+        switch self {
+        case .commit: return "commit"
+        case .commitPush: return "commitPush"
+        case .commitPushPR: return "commitPushPR"
+        case .push: return "push"
+        case .pushPR: return "pushPR"
+        case .createPR: return "createPR"
+        case .pull: return "pull"
+        case .branchCommitPushPR: return "branchCommitPushPR"
+        case .branchPushPR: return "branchPushPR"
+        }
+    }
+
+    init?(wire: String) {
+        let all: [GitQuickAction] = [.commit, .commitPush, .commitPushPR, .push, .pushPR, .createPR, .pull, .branchCommitPushPR, .branchPushPR]
+        guard let found = all.first(where: { $0.wire == wire }) else { return nil }
+        self = found
+    }
+}
+
 /// What the button needs to know about the branch.
 struct GitQuickState: Equatable, Sendable {
     var hasChanges: Bool
