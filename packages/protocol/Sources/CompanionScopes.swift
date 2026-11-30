@@ -61,6 +61,10 @@ enum CompanionScopes {
         .nookComposer: .scope(.nookChat), .nookComposerSet: .scope(.nookChat),
         // Running what Nook offers acts for you (an agent started, a reminder made), as managing a session does.
         .suggestionAct: .scope(.operate),
+        // A branch's state is part of reading a session; committing, pushing and opening a pull request act for you.
+        .git: .scope(.read), .gitAct: .scope(.operate),
+        // Scheduled tasks: reading the list; running, pausing or deleting one acts for you.
+        .tasks: .scope(.read), .taskAct: .scope(.operate),
     ]
 
     /// The scope each `CompanionFeature` belongs to; a feature not listed is about the connection and always offered.
@@ -74,6 +78,7 @@ enum CompanionScopes {
         CompanionFeature.liveChats: .chats, CompanionFeature.avatars: .chats, CompanionFeature.appIcons: .chats, CompanionFeature.chatActions: .chats, CompanionFeature.pullActions: .read, CompanionFeature.notifySettings: .read,
         CompanionFeature.liveConversation: .nookChat, CompanionFeature.nookChats: .nookChat,
         CompanionFeature.nookComposer: .nookChat, CompanionFeature.actionSuggestions: .operate,
+        CompanionFeature.gitQuick: .operate, CompanionFeature.scheduledTasks: .read,
     ]
 
     /// Whether `granted` allows `op`. An op missing from the table is refused: a new op must be given its scope.

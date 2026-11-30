@@ -12,6 +12,9 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Added
 
+- The iPhone companion can commit, push and open a pull request for a session, with the same one-tap step as the
+  Mac's commit row (the agent writes the message and the pull request on the Mac), and shows the Mac's scheduled tasks
+  on the Nook tab, where you run, pause or delete them.
 - Settings › Browser has a Passkeys row: on a build signed with Apple's browser entitlement it asks macOS once whether
   Nook may use your passkeys, and it says what is missing when they cannot work.
 - On Windows, the Chats tab shows Discord messages from Windows' own notifications, read-only, as the Mac does from
@@ -20,6 +23,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Changed
 
+- The iPhone companion is calmer: the home's glance cards (agenda, limits, music) sit one under the other instead of
+  running off the screen sideways, and the Chats tab picks an app from one menu chip instead of a second row of chips.
 - An extension that needs an app on your Mac (native messaging), such as Apple's iCloud Passwords, now says why it
   cannot work in Nook's browser, when you click it and in Settings › Browser, instead of opening an empty popup.
 - The chat list shows what is unread at a glance: a solid count, a bold name and a bright line, while read chats step back to grey. Muted chats get a slashed bell and a grey count, a photo, voice message, poll or call gets its icon in the line, and the account name only shows when an app has more than one account in the list. On the Mac and the iPhone.
