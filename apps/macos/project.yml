@@ -547,6 +547,8 @@ targets:
       - path: ../../packages/protocol/Sources/CompanionNookChats.swift
       - path: ../../packages/protocol/Sources/CompanionNookComposer.swift
       - path: ../../packages/protocol/Sources/CompanionSuggestions.swift
+      - path: ../../packages/protocol/Sources/CompanionGit.swift
+      - path: ../../packages/protocol/Sources/CompanionTasks.swift
       # The phone's Foundation-only logic: dictation languages, diagrams and math, comment positions in a diff, the iPad layout, the
       # Agents list by project, the composers' drafts.
       - path: ../ios/Core/DictationText.swift
@@ -688,6 +690,7 @@ targets:
       - path: Services/Workspace/Simulators.swift
       - path: Services/Workspace/DeviceHub.swift
       - path: Services/Workspace/RemoteMachines.swift
+      - path: Services/Workspace/MachineBalance.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
       - path: Services/Workspace/SettleActions.swift

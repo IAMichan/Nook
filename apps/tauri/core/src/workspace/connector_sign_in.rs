@@ -110,6 +110,7 @@ pub fn account_key(provider: RunProvider, profile_id: &str, machine: Option<&str
         RunProvider::Antigravity => "antigravity",
         // The profile id names the custom ACP agent, so each one keeps its own sign-ins.
         RunProvider::Acp => "acp",
+        RunProvider::Pi => "pi",
     };
     format!("{kind}|{profile_id}|{}", machine.unwrap_or(""))
 }

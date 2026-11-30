@@ -134,7 +134,7 @@ are the visible differences that no item listed yet; the rest were already cover
 
 - [ ] **UI-30** Chats page: collect notifications, read on open, read in the app on open, other apps, extra field, Giphy, Beeper import, chat notice rules, connector health · M
 
-- [ ] **UI-31** Devices › Machines (SSH machines, with AG-132) · L Update 2026-11-27: the Machines tab is there (add, edit, test, remove; `views/settings/Machines.svelte`); the password field and hosts found in `~/.ssh/config` wait for AG-132.
+- [x] **UI-31** Devices › Machines (SSH machines, with AG-132) · L Update 2026-11-27: the Machines tab is there (add, edit, test, remove; `views/settings/Machines.svelte`); the password field, balance levels, shared projects and hosts found in `~/.ssh/config`, `known_hosts` and the tailnet are there too.
 
 - [x] **UI-32** Privacy: privacy level, "what leaves this computer", forget screen text, apps Nook never reads, OS permissions overview (SV-75), the On this device source picker as its own subject · M Partly done (2026-11-20): "Forget what Nook just saw" (`screen_forget` empties the live screen cache). Open: the privacy level and "what leaves this computer" (no redaction step before a cloud AI on Windows yet; the four promises are not claimed until they hold), apps Nook never reads, the OS permissions overview and On this device as its own subject. Update 2026-11-20: Permissions overview for Windows (microphone and notifications from Windows' privacy switches, with Allow / Revoke… opening the Windows Settings page; `permissions_overview`). The privacy level and the four promises stay open. Update 2026-11-21: Privacy has the Mac's tab bar with two of its parts: Privacy (screen text, permissions, linked accounts) and Activity log (the log). Privacy level, Access and Only on this computer as the Mac splits them stay open. Update 2026-11-22: Privacy level as on the Mac: "What a cloud AI sees" Open / Balanced / Strict with its line, the local-brain note, "What leaves your computer" with the four promises, and Screen text; Access holds the permissions and linked accounts. Behavior: `brain::privacy_level` (unit-tested) filters what Nook gathered (context, screen text and every tool result in the answer loop) before an external brain gets it, and what Nook tools give a coding agent; Strict also keeps the screen and the clipboard on this computer (`Settings::kept_here`, also for agents). Still open: apps Nook never reads, and Only on this computer as its own subject. Done (2026-11-23): `views/settings/Privacy.svelte` now completes apps Nook never reads and the On this device source picker alongside Privacy level, What leaves your computer, Forget screen text, and OS permissions overview.
 
@@ -430,7 +430,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 ### 4.2 Agents and transports
 
-- [ ] **AG-20** Pi agent (`AgentKind.pi`, `PiRPC`, `WorkspaceManager+Pi`, `PiRPCTurnDriver`): `pi --mode rpc` driver in `core/src/workspace/driver.rs` · L
+- [x] **AG-20** Pi agent (`AgentKind.pi`, `PiRPC`, `WorkspaceManager+Pi`, `PiRPCTurnDriver`): `pi --mode rpc` driver in `core/src/workspace/driver.rs` · L
+  - Done: `AgentKind::Pi` (`pi`, `~/.pi/agent`, `PI_CODING_AGENT_DIR`, `@earendil-works/pi-coding-agent` install/update, `auth.json` account detection, `--session` resume, `.pi/agent/skills` / `.pi/skills`), `RunProvider::Pi` + `Transport::PiRpc`, `core/src/workspace/pi_rpc.rs` (`rpc` command builders, `PiModel`, atomic `nook-pi-extension.ts` installer for tool approvals and `nook-mcp` bridge registration, `PiStreamEvent` parser, `PiDriver` with streaming thinking/text, tool output updates, `edit`/`write` file-change tracking, `confirm` approvals without Always, `select`/`input`/`editor` dialogs as `AskUserQuestion`, `/compact` mapping, mid-turn steering with `UserMessageRead` receipts, `abort` interrupt suppression, `agent_end` 3s settle fallback, usage/cost/context-window accounting), frontend types/lists/colors/effort levels (`minimal`..`xhigh`), 5-language i18n, replay tests against all 5 `pi_*.ndjson` fixtures, and end-to-end fake-`pi` tests in `driver_tests.rs`.
 
 - [x] **AG-21** Own ACP agents (`CustomAgents`, `AcpAgentsSettings`, `AcpInstaller`): profile store, adapter install, Settings › Agents page · M
   - Done: `core/src/workspace/custom_agents.rs` (`CustomAgent`, `CustomAgents`, `AcpRegistry`, `AcpInstaller`) with lossy JSON profile store, ACP registry parsing (`npx`/`uvx` pinned packages and platform binary downloads with SHA-256 verification and safe archive unpacking), `AgentKind::Acp` and `RunProvider::Acp` wired through `acp.rs`/`driver.rs`/`manager.rs`, Tauri commands (`workspace_custom_acp_*`), and Settings › Coding agents › ACP agents (`AcpAgentsSection.svelte`) with registry search/install and manual command entry + executable check.
@@ -599,7 +600,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-103** Review comments on a diff line into the composer; stage or discard a hunk (`ReviewComments`, `HunkPatch`) · M Done (2026-11-23): `core/src/workspace/hunk.rs` (`workspace_apply_hunk`) parses unified diff hunks and builds single-hunk patches to stage (`git apply --cached --unidiff-zero`) or discard (`git apply --reverse --unidiff-zero`) a hunk from `views/agents/run/Changes.svelte` and `views/agents/UnifiedDiffView.svelte`, while `lib/workspace/review-comments.svelte.ts` collects inline diff review comments and sends them to the agent.
 
-- [ ] **AG-104** Linked pull requests, branch tray, PR badges and hover cards in rows (`LinkedPullRequests`, `RunBranchTray`, `PullRequestSync`) · M
+- [x] **AG-104** Linked pull requests, branch tray, PR badges and hover cards in rows (`LinkedPullRequests`, `RunBranchTray`, `PullRequestSync`) · M
 
 - [x] **AG-135** Forge rate-limit budget with AG-104: read `X-RateLimit-*` from every answer, slow background reads as a limit runs low and stop them under the last 10%, answer requests to a used-up limit locally until the reset, and read pull request status through GraphQL once REST runs low (`ForgeRateBudget`, `ForgeRateGate`, `GitHubPullRequestSnapshotQuery`) · S
 
@@ -633,7 +634,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-123** Skip approval for a PR the user asked for (#1602), PR news as a new turn (#1601), PR mentions · S Done (2026-11-26): `pr_links` (`asked_in_events`, `mentions_in_command`, `mentions_in_message`, `mentions_in_events`) in `nook-core`, skip-approval wired into `pull_request_create`, `tool: "prwatch"` emitted on PR watch news in `bridge/pulls.rs` with `lastTurn` turn-splitting tests, and session PR mentions group in `PullRequests.svelte`.
 
-- [ ] **AG-124** Other forges for session PRs: GitLab, Gitea, Bitbucket, Azure DevOps (`ForgeSettings`) · L
+- [x] **AG-124** Other forges for session PRs: GitLab, Gitea, Bitbucket, Azure DevOps (`ForgeSettings`) · L
 
 - [x] **AG-125** "Work on this PR" (`AppModel+PullRequestCheckout`) in `PullRequestView.svelte` · S Done (2026-11-23): "Work on this PR" checkout in a new worktree or local clone wired in `core/src/workspace/pr_checkout.rs`, `commands/workspace_tools.rs`, and `views/agents/pulls/PullRequestView.svelte`.
 
@@ -647,7 +648,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-131** Webhook filters, duplicate key, coalescing, deliveries log, public relay, deliveries kept across a quit (`WebhookRelay`, #1677) · M
 
-- [ ] **AG-132** Remote machines over SSH (`RemoteMachines`, `RemoteBridge`, `RemoteHostDiscovery`, `RemoteMachinesSettings`, #1533) · L Update 2026-11-27: machines (alias or user@host, port, key file) are kept in `machines.json` with a connection test that lists the agents found there (Settings › Devices › Machines), and a new session picks where it runs under the composer ("Runs on": this computer or a machine); the agent then runs there through `ssh` in a folder there, which Nook checks first (`core/src/workspace/remote.rs`, `manager_remote.rs`). Still open: password logins (`RemotePasswords`, askpass), a new worktree and git over ssh on the machine (diff, snapshots per turn), Nook's tools for the agent there (`RemoteBridge`), and finding hosts from `~/.ssh/config` (`RemoteHostDiscovery`).
+- [x] **AG-132** Remote machines over SSH (`RemoteMachines`, `RemoteBridge`, `RemoteHostDiscovery`, `RemoteMachinesSettings`, #1533) · L Update 2026-11-27: machines (alias or user@host, port, key file) are kept in `machines.json` with a connection test that lists the agents found there (Settings › Devices › Machines), and a new session picks where it runs under the composer ("Runs on": this computer or a machine); the agent then runs there through `ssh` in a folder there, which Nook checks first (`core/src/workspace/remote.rs`, `manager_remote.rs`). Password logins (`remote_passwords.rs`, Nook as its own askpass program), worktrees and git over ssh (`Git::on`), hosts from `~/.ssh/config`, `known_hosts` and the tailnet (`remote_discovery.rs`), and Nook's browser/page/own-session tools forwarded over SSH with a per-session token (`remote_bridge.rs`, `src-tauri/src/workspace/bridge.rs`) are all in.
 
 - [ ] **AG-133** Nook as a remote MCP server with tunnel and grants (`RemoteMCP*`, `RemoteMCPSettings`) · L
 
@@ -671,7 +672,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **CH-07** Chat history in Search everything (`ChatHistorySearch`, `NookSearch`, `SearchCenter`) · M
 
-- [ ] **CH-08** People and names across apps, no guessing between equal matches (`ChatIdentity`, `ChatHandle`, `ChatNames`, `ChatRecipients.pick`) · M
+- [x] **CH-08** People and names across apps, no guessing between equal matches (`ChatIdentity`, `ChatHandle`, `ChatNames`, `ChatRecipients.pick`) · M
 
 ### 5.2 Each chat app
 
@@ -697,7 +698,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [ ] **CH-19** Snapchat through a hidden web session (`SnapchatBridge`, `SnapchatWebSession`) · M
 
-- [ ] **CH-20** Beeper import (`BeeperImport`, `BeeperImporter`, `BeeperImportSection`); Beeper Desktop runs on Windows on localhost:23373 · M
+- [x] **CH-20** Beeper import (`BeeperImport`, `BeeperImporter`, `BeeperImportSection`); Beeper Desktop runs on Windows on localhost:23373 · M
 
 - [ ] **CH-21** Chat apps list in Settings with numbered linking steps per app (QR, phone code, website, token) (`ChatAppsCatalog`, `ChatAppStates`, `ChatAppSheet`, `ChatBridgeSettings`) · M
 
@@ -818,7 +819,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CH-71** Install GOWA from Settings (`WhatsAppGOWA`, `WhatsAppSettingsSection`) · M (`core/src/connectors/whatsapp/gowa_install.rs`, `commands/whatsapp.rs`, `WhatsApp.svelte`)
 
-- [ ] **CH-72** Recent WhatsApp fixes: re-read quiet chats that moved, fetch media on arrival, typing and group unread counts (15fab7633, bfd3f0639, a8c5b8907) · S
+- [x] **CH-72** Recent WhatsApp fixes: re-read quiet chats that moved, fetch media on arrival, typing and group unread counts (15fab7633, bfef83c4c, a8c5b8907) · S (`core/src/connectors/whatsapp/{mod,provider,link}.rs`, `commands/whatsapp.rs`, `chats/inbox.rs`, `whatsapp.svelte.ts`, `ChatDetail.svelte`)
 
 - [ ] **CH-73** WhatsApp Web inside Nook and `@chat` / `@open` (`EmbeddedApps`, `WhatsAppWeb`, `WhatsAppWebSender`) through WebView2; TAURI.md's "—" is wrong · M
 
@@ -963,7 +964,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [ ] **SV-61** Chat context in autocomplete, reply suggestion in an empty chat field (a2de49d80, 372f2bdba; with CH-61) · M
 
-- [ ] **SV-62** Learning from your writing (`CompletionLearning`, b51aadf82) · M
+- [x] **SV-62** Learning from your writing (`CompletionLearning`, b51aadf82) · M
 
 - [ ] **SV-63** Personal adapter training (`CompletionAdapter*`, `CompletionGGUFWriter`, `AutocompleteAdapterSection`) with llama.cpp finetune, or record as left out · L
 
@@ -1018,7 +1019,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [ ] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M
 
-- [ ] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
+- [x] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
 
 - [x] **CO-09** Per-phone app version and "phone too old" notice in Settings › iPhone · S
 

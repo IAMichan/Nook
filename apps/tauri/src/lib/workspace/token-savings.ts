@@ -93,6 +93,7 @@ const PROVIDER_DISPLAY_NAMES: Record<RunProvider, string> = {
   grok: "Grok",
   antigravity: "Antigravity",
   acp: "ACP",
+  pi: "Pi",
 };
 
 export function providerDisplayName(provider: RunProvider): string {

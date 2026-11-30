@@ -40,11 +40,12 @@ pub enum AgentKind {
     Cursor,
     Grok,
     Acp,
+    Pi,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 8] =
-        [Self::Claude, Self::Codex, Self::Gemini, Self::Antigravity, Self::Opencode, Self::Cursor, Self::Grok, Self::Acp];
+    pub const ALL: [AgentKind; 9] =
+        [Self::Claude, Self::Codex, Self::Gemini, Self::Antigravity, Self::Opencode, Self::Cursor, Self::Grok, Self::Acp, Self::Pi];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -56,6 +57,7 @@ impl AgentKind {
             Self::Cursor => "cursor",
             Self::Grok => "grok",
             Self::Acp => "acp",
+            Self::Pi => "pi",
         }
     }
 
@@ -73,6 +75,7 @@ impl AgentKind {
             Self::Cursor => "Cursor",
             Self::Grok => "Grok",
             Self::Acp => "ACP",
+            Self::Pi => "Pi",
         }
     }
 
@@ -94,6 +97,7 @@ impl AgentKind {
             "Cursor" => Some(Self::Cursor),
             "Grok" | "Grok Build" => Some(Self::Grok),
             "ACP" => Some(Self::Acp),
+            "Pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -109,6 +113,7 @@ impl AgentKind {
             Self::Cursor => "cursor-agent",
             Self::Grok => "grok",
             Self::Acp => "npx",
+            Self::Pi => "pi",
         }
     }
 
@@ -122,6 +127,7 @@ impl AgentKind {
             Self::Cursor => 0x9AA4B2,
             Self::Grok => 0xD9D9DE,
             Self::Acp => 0xB59CF5,
+            Self::Pi => 0x7FD1E8,
         }
     }
 
@@ -132,6 +138,7 @@ impl AgentKind {
             Self::Codex => Some("CODEX_HOME"),
             // Gemini CLI's variable stands in for your home folder: it keeps its data in `$GEMINI_CLI_HOME/.gemini`.
             Self::Gemini => Some("GEMINI_CLI_HOME"),
+            Self::Pi => Some("PI_CODING_AGENT_DIR"),
             _ => None,
         }
     }
@@ -158,13 +165,14 @@ impl AgentKind {
         value.to_string()
     }
 
-    /// Suggested folder for an extra account: `~/.claude-werk`, or for Gemini CLI `~/.gemini-werk/.gemini`.
+    /// Suggested folder for an extra account: `~/.claude-werk`, `~/.gemini-werk/.gemini`, or `~/.pi-werk/agent`.
     pub fn suggested_home(self, slug: &str) -> PathBuf {
         let home = home_dir();
         match self {
             Self::Claude => home.join(format!(".claude-{slug}")),
             Self::Codex => home.join(format!(".codex-{slug}")),
             Self::Acp => Self::Acp.default_home().join(slug),
+            Self::Pi => home.join(format!(".pi-{slug}")).join("agent"),
             _ => home.join(format!(".gemini-{slug}")).join(".gemini"),
         }
     }
@@ -183,7 +191,7 @@ impl AgentKind {
             Self::Antigravity => vec![Antigravity],
             Self::Opencode => vec![OpenCode],
             Self::Cursor => vec![Cursor],
-            Self::Grok | Self::Acp => vec![],
+            Self::Grok | Self::Acp | Self::Pi => vec![],
         }
     }
 
@@ -199,6 +207,7 @@ impl AgentKind {
                 Self::Cursor => "irm 'https://cursor.com/install?win32=true' | iex",
                 Self::Grok => "npm install -g @xai-official/grok",
                 Self::Acp => "",
+                Self::Pi => "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
             }
         } else {
             match self {
@@ -210,6 +219,7 @@ impl AgentKind {
                 Self::Cursor => "curl https://cursor.com/install -fsS | bash",
                 Self::Grok => "npm install -g @xai-official/grok",
                 Self::Acp => "",
+                Self::Pi => "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
             }
         }
     }
@@ -225,6 +235,7 @@ impl AgentKind {
             Self::Cursor => "cursor-agent login",
             Self::Grok => "grok",
             Self::Acp => "",
+            Self::Pi => "pi",
         }
     }
 
@@ -241,6 +252,11 @@ impl AgentKind {
             Self::Cursor => home.join(".cursor"),
             Self::Grok => home.join(".grok"),
             Self::Acp => crate::paths::dot_nook().join("acp"),
+            Self::Pi => std::env::var("PI_CODING_AGENT_DIR")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".pi").join("agent")),
         }
     }
 

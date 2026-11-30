@@ -90,3 +90,15 @@ them, on the same protocol:
 - Lineage: the *Lineage* menu and the strip of working sub-threads (`SessionDigest.lineage`, `history` with `items`).
 - Nook's composer choices: model, access and sources (`nookComposer`, `nookComposerSet`).
 - Find in a conversation, and the changed-files card under a turn (`apps/ios/Core/PhoneTurnChanges.swift`).
+
+### What the iPhone gained for the Mac's own work
+
+On the same protocol, the Android views still need:
+
+- The git step of a session: `git` and `gitAct` (`GitQuickDigest`), under the conversation and at the top of the changes,
+  with the question before a push to the default branch and *View PR* afterwards (`apps/ios/NookCompanion/GitStepViews.swift`).
+- Scheduled tasks: `tasks` and `taskAct` (`ScheduledTaskDigest`), the *Scheduled* row on the Nook tab and its page
+  (`apps/ios/NookCompanion/ScheduledTaskViews.swift`).
+- The calmer layout: the home's glance cards one under the other instead of a sideways row, and the Chats tab's apps in
+  one menu chip instead of a second row of chips.
+

@@ -367,11 +367,11 @@ struct CommandReceipts: Sendable {
         switch op {
         case .send, .answer, .decide, .stop, .start, .ask, .inboxSend, .manage, .chatStop, .music, .inboxMark, .inboxAct, .chatAct,
              .register, .unregister, .liveActivity, .requestUpdate, .installUpdate, .pullAct, .pullWork, .bindKey, .notifySet,
-             .nookComposerSet, .suggestionAct:
+             .nookComposerSet, .suggestionAct, .gitAct, .taskAct:
             return true
         case .hello, .list, .options, .timeline, .terminals, .files, .chats, .chat, .home, .usage, .inbox, .inboxChat, .subscribe, .ping, .watch, .diff,
              .pulls, .pull, .history, .fileData, .watchChat, .watchConversation, .avatars, .entry,
-             .inboxOlder, .inboxMedia, .inboxInfo, .inboxSearch, .chatSearch, .notifySettings, .nookComposer:
+             .inboxOlder, .inboxMedia, .inboxInfo, .inboxSearch, .chatSearch, .notifySettings, .nookComposer, .git, .tasks:
             return false
         }
     }

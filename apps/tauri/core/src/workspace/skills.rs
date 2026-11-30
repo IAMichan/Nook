@@ -36,6 +36,7 @@ fn places(provider: RunProvider) -> (&'static str, &'static str) {
         RunProvider::Grok => (".grok/skills", ".claude/skills"),
         // Custom ACP agents read shared `.agents/skills`.
         RunProvider::Acp => (".agents/skills", ".agents/skills"),
+        RunProvider::Pi => (".pi/agent/skills", ".pi/skills"),
     }
 }
 

@@ -66,6 +66,8 @@ pub fn run() {
             }
             // A new build that crashed before it proved healthy is rolled back here, before the database opens.
             update_runner::at_launch();
+            // ssh passwords you chose to keep live in the same secret store (`remote_passwords`).
+            nook_core::workspace::remote_passwords::RemotePasswords::shared().set_store(platform::secrets::system_store());
             app.manage(state::AppState::new(platform::secrets::system_store()));
             app.manage(commands::instructions::InstructionsState::load());
             app.manage(services::attention::Attention::load());
@@ -129,6 +131,7 @@ pub fn run() {
             platform::tray_live::tray_live,
             #[cfg(desktop)]
             platform::desktop::quit_nook,
+            #[cfg(desktop)]
             platform::desktop::quit_now,
             workspace::clones::clone_jobs,
             keybindings::keybindings_read,
@@ -234,6 +237,9 @@ pub fn run() {
             commands::companion::companion_remove_apns_key,
             commands::companion::companion_push_test,
             commands::companion::companion_set_relay,
+            commands::companion::companion_cloudflare_token_url,
+            commands::companion::companion_setup_own_relay,
+            commands::companion::companion_forget_own_relay,
             commands::companion::companion_test_relay,
             commands::companion::companion_set_keep_awake,
             commands::companion::companion_set_background,
@@ -291,6 +297,9 @@ pub fn run() {
             commands::connectors::gitlab_save,
             commands::connectors::gitlab_check,
             commands::connectors::gitlab_remove,
+            commands::connectors::forge_save,
+            commands::connectors::forge_check,
+            commands::connectors::forge_remove,
             commands::connectors::whatsapp_view,
             commands::connectors::whatsapp_save,
             commands::connectors::whatsapp_credential,
@@ -301,6 +310,11 @@ pub fn run() {
             commands::connectors::whatsapp_mark_read,
             commands::connectors::whatsapp_ignore,
             commands::connectors::whatsapp_unmute,
+            chats::beeper_import::beeper_import_status,
+            chats::beeper_import::beeper_import_save_token,
+            chats::beeper_import::beeper_import_run,
+            chats::beeper_import::beeper_import_finish,
+            chats::beeper_import::beeper_import_open_app,
             chats::helper::chat_helper_status,
             chats::inbox::chat_inbox_list,
             chats::inbox::chat_inbox_send_poll,
@@ -346,6 +360,7 @@ pub fn run() {
             chats::call::chat_call_open_app,
             commands::whatsapp::whatsapp_card,
             commands::whatsapp::whatsapp_card_load,
+            commands::whatsapp::whatsapp_presence,
             commands::whatsapp::whatsapp_avatars,
             commands::whatsapp::whatsapp_accounts,
             commands::whatsapp::whatsapp_account_add,
@@ -425,6 +440,8 @@ pub fn run() {
             commands::autocomplete::autocomplete_pause,
             commands::autocomplete::autocomplete_resume,
             commands::autocomplete::autocomplete_reset_stats,
+            commands::autocomplete::autocomplete_forget_sample,
+            commands::autocomplete::autocomplete_forget_samples,
             commands::autocomplete::autocomplete_models,
             commands::autocomplete::autocomplete_playground,
             commands::autocomplete::autocomplete_playground_cancel,
@@ -520,8 +537,18 @@ pub fn run() {
             commands::workspace::workspace_queue,
             commands::workspace::workspace_inspect,
             commands::workspace::workspace_start,
+            commands::machines::machines_discover,
+            commands::machines::machines_forget_project,
             commands::machines::machines_list,
+            commands::machines::machines_local_balance,
+            commands::machines::machines_lock,
+            commands::machines::machines_passwords,
+            commands::machines::machines_pick,
             commands::machines::machines_save,
+            commands::machines::machines_set_balance,
+            commands::machines::machines_set_local_balance,
+            commands::machines::machines_share_project,
+            commands::machines::machines_unlock,
             commands::machines::machines_remove,
             commands::machines::machines_test,
             commands::workspace::workspace_keep_scratch,
@@ -616,6 +643,11 @@ pub fn run() {
             commands::workspace::workspace_commit_all,
             commands::workspace::workspace_pull_request_draft,
             commands::workspace::workspace_create_pull_request,
+            commands::workspace::workspace_pr_sync_snapshot,
+            commands::workspace::workspace_pr_sync_refresh,
+            commands::workspace::workspace_pr_link_add,
+            commands::workspace::workspace_pr_link_remove,
+            commands::workspace::workspace_pr_mark_state,
             commands::workspace::workspace_continue_past,
             commands::workspace::workspace_tuning_scan,
             commands::workspace::workspace_tuning_set,
@@ -666,6 +698,7 @@ pub fn run() {
             commands::whatsapp::chat_delete,
             commands::whatsapp::chat_ask_nook,
             commands::workspace::workspace_side_chat,
+            #[cfg(desktop)]
             workspace::bridge::bridge_submit_secret,
             chats::inbox::chat_inbox_edit_message,
             chats::inbox::chat_inbox_delete_for_everyone,

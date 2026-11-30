@@ -53,6 +53,10 @@ struct ChatTranscript: View, Equatable {
     /// The newest message is in view (or nearly): a new one glides in. Scrolled back to read, nothing moves the chat;
     /// a button brings you back down instead.
     @State private var atBottom = true
+    /// A step of yours up (wheel, trackpad, a scroll key) since the chat was last at its newest message: only that lets
+    /// go of the newest message. The scroll view also moves up by itself, with no size change (messages wrapping anew,
+    /// a picture taking its size), and taking that for you left a chat that just opened stuck up in its history.
+    @State private var steppedUp = Unobserved(false)
     /// Messages from others that came in while you were scrolled back, counted on the button.
     @State private var missed = 0
     /// The oldest message drawn once you scrolled (nil: the newest `page`), or every message once older ones were
@@ -187,8 +191,17 @@ struct ChatTranscript: View, Equatable {
                         .id(Self.bottomID)
                 }
                 // Lets `reading` move the scroll view itself, and learn of your wheel and trackpad steps.
-                .readingScroller(reading) { deltaY in
-                    if deltaY > 0 { userScrolled() }
+                // While at the newest message it also puts the scroll view back there the moment it leaves it without you,
+                // before that frame is drawn (`ScrollModel.lostEnd`).
+                .readingScroller(reading, followsEnd: { atBottom && !steppedUp.value && !interacting.value && !drawingOlder }) { deltaY in
+                    // Kept until you head down or are back at the newest message: a wheel step glides on for a few frames
+                    // after it, and the end must not pull those back.
+                    if deltaY > 0 {
+                        steppedUp.value = true
+                        userScrolled()
+                    } else if deltaY < 0 {
+                        steppedUp.value = false
+                    }
                 }
                 .coordinateSpace(.named(Self.contentSpace))
             }
@@ -239,8 +252,16 @@ struct ChatTranscript: View, Equatable {
                     withTransaction(still) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                     return
                 }
-                if new.offset < old.offset - 0.5, new.content == old.content, new.container == old.container {
-                    userScrolled()
+                // Off the newest message without a step of yours: the scroll view moved by itself, and goes back. Async:
+                // a scroll made inside this report is put back by SwiftUI.
+                if atBottom, !steppedUp.value, !new.nearBottom, !interacting.value, !loadingOlder, !drawingOlder {
+                    DispatchQueue.main.async {
+                        guard atBottom, !steppedUp.value else { return }
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    }
+                    return
                 }
                 if new.nearTop, scrolledByUser { loadOlder(proxy, automatic: true) }
                 // Too few messages to scroll: there is no top to reach, so the older ones come in until the chat fills
@@ -248,13 +269,14 @@ struct ChatTranscript: View, Equatable {
                 if fills, !scrolledByUser, new.container > 0, new.content < new.container - 1 {
                     loadOlder(proxy, automatic: true, toEnd: true)
                 }
-                // Only you scroll away from the newest message: a message that came in and made the chat taller is
-                // not you reading back, so it does not stop the chat from following it down.
-                let moved = new.content == old.content && new.container == old.container
+                // Only you scroll away from the newest message, with a step up: a message that came in and made the chat
+                // taller is not you reading back, nor is the scroll view moving by itself, so neither stops the chat from
+                // following it down.
                 if new.nearBottom, !atBottom {
                     atBottom = true
+                    steppedUp.value = false
                     missed = 0
-                } else if !new.nearBottom, atBottom, moved {
+                } else if !new.nearBottom, atBottom, steppedUp.value || interacting.value {
                     atBottom = false
                 }
             }
@@ -346,6 +368,7 @@ struct ChatTranscript: View, Equatable {
                 guard !fills else { return }
                 openedAt = Date()
                 interacting.value = false
+                steppedUp.value = false
                 scrolledByUser = false
                 reachedStart = false
                 atBottom = true
@@ -2124,7 +2147,8 @@ private struct TranscriptScrollGeometry: Equatable {
     /// scrolling up runs on instead of stopping at the top to wait for it.
     var nearTop: Bool { offset + insetTop <= max(80, container) }
     /// The newest message is in view, give or take a line.
-    var nearBottom: Bool { content <= container || offset + container >= content - 60 }
+    /// Counts from under the room above (`insetTop`), as the scroll view's end does: `content - container - insetTop`.
+    var nearBottom: Bool { content <= container || offset + insetTop + container >= content - 60 }
 }
 
 /// "Deleted" beside the time of a message its writer deleted for everyone that still shows what it said, as "Edited"
