@@ -134,20 +134,37 @@ fn each_platform_takes_its_own_installer() {
 }
 
 #[test]
-fn a_chosen_channel_overrides_the_builds_but_never_goes_back() {
+fn a_chosen_channel_overrides_the_builds_and_stable_takes_a_beta_back() {
     let releases = [r("v0.3.0-beta.3"), r("v0.2.1"), r("v0.2.0")];
     let stable = build("0.2.0", Some(key()));
     assert_eq!(stable.default_channel(), UpdateChannel::Stable);
     let ReleaseCheck::Available(beta) = check(&releases, &stable, W, Some(UpdateChannel::Beta)) else { panic!() };
     assert_eq!(beta.version, v("0.3.0-beta.3"), "a regular release that opts into Beta gets betas");
+    assert!(!beta.downgrade);
 
     let on_beta = build("0.3.0-beta.2", Some(key()));
     assert_eq!(on_beta.default_channel(), UpdateChannel::Beta);
-    assert_eq!(check(&releases, &on_beta, W, Some(UpdateChannel::Stable)), ReleaseCheck::UpToDate, "never the older 0.2.1");
+    assert_eq!(check(&releases, &on_beta, W, None), check(&releases, &on_beta, W, Some(UpdateChannel::Beta)));
+    let ReleaseCheck::Available(back) = check(&releases, &on_beta, W, Some(UpdateChannel::Stable)) else { panic!() };
+    assert_eq!(back.version, v("0.2.1"), "a beta moved to Stable goes back to the newest regular release");
+    assert!(back.downgrade);
+    assert!(back.changes.is_empty() && back.change_count == 0, "going back brings nothing new");
+    assert_eq!(back.installer.name, "Nook-0.2.1-Windows-setup.exe");
+
     let mut more = releases.to_vec();
     more.push(r("v0.3.0"));
     let ReleaseCheck::Available(next) = check(&more, &on_beta, W, Some(UpdateChannel::Stable)) else { panic!() };
-    assert_eq!(next.version, v("0.3.0"), "it takes the first regular release after it");
+    assert_eq!(next.version, v("0.3.0"), "a regular release after the beta is a normal update");
+    assert!(!next.downgrade);
+
+    // Only a beta goes back: a regular release, or a beta on its own channel, never is offered an older version.
+    assert_eq!(check(&releases, &build("0.2.2", Some(key())), W, Some(UpdateChannel::Stable)), ReleaseCheck::UpToDate);
+    assert_eq!(check(&[r("v0.3.0-beta.1")], &on_beta, W, Some(UpdateChannel::Beta)), ReleaseCheck::UpToDate);
+    assert_eq!(check(&[r("v0.3.0-beta.1")], &on_beta, W, Some(UpdateChannel::Stable)), ReleaseCheck::UpToDate, "no regular release yet");
+    // A step back is never a download by hand: without a signature (or a key) it is not offered at all.
+    let unsigned = [release("v0.2.1", None, false, false)];
+    assert_eq!(check(&unsigned, &on_beta, W, Some(UpdateChannel::Stable)), ReleaseCheck::UpToDate);
+    assert_eq!(check(&releases, &build("0.3.0-beta.2", None), W, Some(UpdateChannel::Stable)), ReleaseCheck::UpToDate);
 }
 
 #[test]
@@ -315,8 +332,11 @@ fn packages_take_their_own_signed_file() {
 #[test]
 fn packages_install_quietly_and_start_nook_again() {
     assert_eq!(msi_args("C:\\u\\n.msi"), ["/i", "C:\\u\\n.msi", "/passive", "/norestart", "AUTOLAUNCHAPP=True"]);
-    assert_eq!(deb_command("/h/n.deb", true)[..3], ["pkexec", "apt-get", "install"]);
-    assert_eq!(deb_command("/h/n.deb", false), ["pkexec", "dpkg", "-i", "/h/n.deb"]);
+    assert_eq!(deb_command("/h/n.deb", true, false)[..3], ["pkexec", "apt-get", "install"]);
+    assert!(!deb_command("/h/n.deb", true, false).contains(&"--allow-downgrades".to_string()));
+    assert_eq!(deb_command("/h/n.deb", true, true).last().map(String::as_str), Some("/h/n.deb"));
+    assert!(deb_command("/h/n.deb", true, true).contains(&"--allow-downgrades".to_string()), "apt -y refuses a step back without it");
+    assert_eq!(deb_command("/h/n.deb", false, true), ["pkexec", "dpkg", "-i", "/h/n.deb"]);
 }
 
 #[test]

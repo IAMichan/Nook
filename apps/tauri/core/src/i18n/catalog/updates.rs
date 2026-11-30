@@ -75,6 +75,18 @@ pub const ROWS: &[Row] = &[
         "Impossible de remplacer l’AppImage : {error}",
         "No se pudo reemplazar la AppImage: {error}",
     ),
+    (
+        "Could not replace the AppImage: {error}. Agents and WhatsApp were stopped: restart Nook to carry on.",
+        "Das AppImage konnte nicht ersetzt werden: {error}. Agenten und WhatsApp wurden gestoppt: Starte Nook neu, um weiterzumachen.",
+        "Impossible de remplacer l’AppImage : {error}. Les agents et WhatsApp ont été arrêtés : redémarre Nook pour continuer.",
+        "No se pudo reemplazar la AppImage: {error}. Los agentes y WhatsApp se detuvieron: reinicia Nook para continuar.",
+    ),
+    (
+        "Nook could not copy your data first, so it does not go back: {error}",
+        "Nook konnte deine Daten nicht zuerst kopieren und geht deshalb nicht zurück: {error}",
+        "Nook n’a pas pu copier tes données d’abord, donc il ne revient pas en arrière : {error}",
+        "Nook no pudo copiar antes tus datos, así que no vuelve atrás: {error}",
+    ),
     ("Could not restart Nook: {error}", "Nook konnte nicht neu gestartet werden: {error}", "Impossible de redémarrer Nook : {error}", "No se pudo reiniciar Nook: {error}"),
 
     (

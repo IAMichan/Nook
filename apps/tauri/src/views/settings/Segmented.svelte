@@ -5,9 +5,11 @@
 <script lang="ts" generics="T extends string">
   // A choice of two to four on a Settings row, drawn as the Mac's segmented picker: the options side by side in one
   // capsule, the chosen one raised. ← and → move the choice, as in any radio group.
-  let { options, value, label, onchange }: { options: SegmentedOption<T>[]; value: T; label: string; onchange: (value: T) => void } = $props();
+  // `disabled` keeps the choice as it is, as the Mac's `.disabled` picker does.
+  let { options, value, label, onchange, disabled = false }: { options: SegmentedOption<T>[]; value: T; label: string; onchange: (value: T) => void; disabled?: boolean } = $props();
 
   function keys(e: KeyboardEvent) {
+    if (disabled) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const i = options.findIndex((o) => o.value === value);
@@ -17,10 +19,10 @@
   }
 </script>
 
-<div class="segmented" role="radiogroup" tabindex="-1" aria-label={label} onkeydown={keys}>
+<div class="segmented" role="radiogroup" tabindex="-1" aria-label={label} aria-disabled={disabled} onkeydown={keys}>
   {#each options as option (option.value)}
     <button type="button" role="radio" data-value={option.value} class:on={option.value === value} aria-checked={option.value === value}
-      tabindex={option.value === value ? 0 : -1} onclick={() => option.value !== value && onchange(option.value)}>{option.label}</button>
+      tabindex={option.value === value ? 0 : -1} {disabled} onclick={() => option.value !== value && onchange(option.value)}>{option.label}</button>
   {/each}
 </div>
 

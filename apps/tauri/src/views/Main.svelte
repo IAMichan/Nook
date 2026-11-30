@@ -565,7 +565,9 @@
   startUpdates();
   const updateState = $derived(footerState(updater.status));
   const updateLabel = $derived(({
-    available: tr("Update naar {version}", "Update to {version}", { version: updater.status?.candidate?.version ?? "" }),
+    available: updater.status?.candidate?.downgrade
+      ? tr("Terug naar stabiel {version}", "Back to stable {version}", { version: updater.status.candidate.version })
+      : tr("Update naar {version}", "Update to {version}", { version: updater.status?.candidate?.version ?? "" }),
     installing: tr("Bijwerken…", "Updating…"),
     ready: tr("Herstarten", "Restart"),
     failed: tr("Update mislukt", "Update failed"),
