@@ -123,4 +123,16 @@ describe("pull-requests helpers (AG-104)", () => {
     expect(expanded.shown.length).toBe(5);
     expect(expanded.hiddenCount).toBe(0);
   });
+
+  it("shows earlier branches one page at a time while open", () => {
+    const rows = Array.from({ length: 23 }, (_, i) => ({ branch: `b${i}`, pullRequest: null, isCurrent: i === 22 }));
+    const first = foldBranchRows(rows, true);
+    expect(first.pages).toBe(3);
+    expect(first.shown.map((r) => r.branch)).toEqual(Array.from({ length: 11 }, (_, i) => `b${i + 12}`));
+    expect([first.pageStart, first.pageEnd, first.earlierCount]).toEqual([13, 20, 20]);
+    const last = foldBranchRows(rows, true, 9);
+    expect(last.page).toBe(2);
+    expect(last.shown.map((r) => r.branch)).toEqual(["b0", "b1", "b2", "b3", "b20", "b21", "b22"]);
+    expect(foldBranchRows(rows.slice(12), true).pages).toBe(1);
+  });
 });

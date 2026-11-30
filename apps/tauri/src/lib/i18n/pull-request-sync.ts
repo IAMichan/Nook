@@ -48,6 +48,11 @@ export const table: Table = {
     fr: "Masquer les branches précédentes",
     es: "Ocultar ramas anteriores",
   },
+  "{a}–{b} of {n}": {
+    de: "{a}–{b} von {n}",
+    fr: "{a}–{b} sur {n}",
+    es: "{a}–{b} de {n}",
+  },
   "Earlier pull requests": {
     de: "Frühere Pull Requests",
     fr: "Pull requests précédentes",
