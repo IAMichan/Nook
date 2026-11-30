@@ -19,12 +19,13 @@ pub enum RunProvider {
     Cursor,
     Grok,
     Antigravity,
+    Acp,
     Pi,
 }
 
 impl RunProvider {
-    pub const ALL: [RunProvider; 8] =
-        [Self::Claude, Self::Codex, Self::Gemini, Self::Opencode, Self::Cursor, Self::Grok, Self::Antigravity, Self::Pi];
+    pub const ALL: [RunProvider; 9] =
+        [Self::Claude, Self::Codex, Self::Gemini, Self::Opencode, Self::Cursor, Self::Grok, Self::Antigravity, Self::Acp, Self::Pi];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -35,6 +36,7 @@ impl RunProvider {
             Self::Cursor => "cursor",
             Self::Grok => "grok",
             Self::Antigravity => "antigravity",
+            Self::Acp => "acp",
             Self::Pi => "pi",
         }
     }
@@ -48,6 +50,7 @@ impl RunProvider {
             Self::Cursor => "Cursor",
             Self::Grok => "Grok",
             Self::Antigravity => "Antigravity",
+            Self::Acp => "ACP",
             Self::Pi => "Pi",
         }
     }
@@ -62,6 +65,7 @@ impl RunProvider {
             Self::Cursor => K::Cursor,
             Self::Grok => K::Grok,
             Self::Antigravity => K::Antigravity,
+            Self::Acp => K::Acp,
             Self::Pi => K::Pi,
         }
     }
@@ -76,6 +80,7 @@ impl RunProvider {
             K::Cursor => Self::Cursor,
             K::Grok => Self::Grok,
             K::Antigravity => Self::Antigravity,
+            K::Acp => Self::Acp,
             K::Pi => Self::Pi,
         }
     }
@@ -88,7 +93,7 @@ impl RunProvider {
             K::Claude => Some(Self::Claude),
             K::Codex => Some(Self::Codex),
             K::Gemini => Some(Self::Gemini),
-            K::Opencode | K::Cursor | K::Grok | K::Antigravity | K::Pi => None,
+            K::Opencode | K::Cursor | K::Grok | K::Antigravity | K::Acp | K::Pi => None,
         }
     }
 
@@ -103,7 +108,7 @@ impl RunProvider {
             Self::Claude => Transport::ClaudeStream,
             Self::Codex => Transport::CodexAppServer,
             Self::Pi => Transport::PiRpc,
-            Self::Gemini | Self::Opencode | Self::Cursor | Self::Grok | Self::Antigravity => Transport::Acp,
+            Self::Gemini | Self::Opencode | Self::Cursor | Self::Grok | Self::Antigravity | Self::Acp => Transport::Acp,
         }
     }
 
@@ -191,7 +196,7 @@ impl RunProvider {
                 echoes_steers: true,
                 reports_prompt_cache_lifetime: false,
             },
-            Self::Opencode | Self::Cursor | Self::Grok | Self::Antigravity => ProviderCapabilities {
+            Self::Opencode | Self::Cursor | Self::Grok | Self::Antigravity | Self::Acp => ProviderCapabilities {
                 approvals: true,
                 interrupt: true,
                 streaming_text: true,
