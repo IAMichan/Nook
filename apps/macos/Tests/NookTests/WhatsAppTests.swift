@@ -960,6 +960,19 @@ final class WhatsAppTests: XCTestCase {
         XCTAssertFalse(WAMedia.location.isOpenable)
     }
 
+    /// A message only Nook's archive still holds is fetched by the kind of file the archive kept for it: every kind a
+    /// chat shows can be fetched again, a document with its own name.
+    func testArchivedFileKindsCanBeFetchedAgain() {
+        XCTAssertEqual(WAMedia(ChatMedia(kind: .photo)), .image)
+        XCTAssertEqual(WAMedia(ChatMedia(kind: .video)), .video)
+        XCTAssertEqual(WAMedia(ChatMedia(kind: .gif)), .gif)
+        XCTAssertEqual(WAMedia(ChatMedia(kind: .voice, seconds: 12.6)), .voice(seconds: 12))
+        XCTAssertEqual(WAMedia(ChatMedia(kind: .file, name: "plan.pdf")), .document(name: "plan.pdf"))
+        for kind in [ChatMedia.Kind.photo, .video, .gif, .sticker, .audio, .voice, .file] {
+            XCTAssertTrue(WAMedia(ChatMedia(kind: kind)).isOpenable, "\(kind)")
+        }
+    }
+
     func testReceiptsMoveYourTicksForwardOnly() {
         var inbox = WAInbox()
         let filters = WAFilters()

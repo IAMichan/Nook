@@ -40,7 +40,8 @@ struct ChatsInfoSheet: View {
             if sharedOpen {
                 ChatsSharedPage(entry: entry, items: shared ?? ChatSharedItems(), section: $section,
                                 canLoadOlder: capture.canLoadOlder(entry.id), loadOlder: loadOlder,
-                                open: openFile, back: { sharedOpen = false })
+                                open: openFile, fetch: { await app.sharedChatFile($0, in: entry) },
+                                back: { sharedOpen = false })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 info
@@ -52,6 +53,8 @@ struct ChatsInfoSheet: View {
         .animation(NookTheme.reveal, value: sharedOpen)
         .task(id: entry.id) { await reload() }
         .onChange(of: capture.inbox.threads[entry.id]?.messages.count) { _, _ in Task { await reload() } }
+        // A file the chat's app brought for a message the chat holds (asked for by a tile): the page shows it.
+        .onChange(of: filesHere) { _, _ in Task { await reload() } }
     }
 
     private var info: some View {
@@ -69,6 +72,11 @@ struct ChatsInfoSheet: View {
             }
             .padding(NookTheme.Spacing.lg)
         }
+    }
+
+    /// How many of the chat's messages have their file on this Mac.
+    private var filesHere: Int {
+        capture.inbox.threads[entry.id]?.messages.reduce(0) { $0 + ($1.media?.path == nil ? 0 : 1) } ?? 0
     }
 
     private func reload() async {
@@ -91,10 +99,16 @@ struct ChatsInfoSheet: View {
         sharedOpen = true
     }
 
-    /// A shared file: on this Mac in Quick Look, else fetched or shown in the chat's app (`AppModel.openChatFile`).
+    /// A shared file: on this Mac in Quick Look, else fetched first (also one only the archive still holds,
+    /// `AppModel.sharedChatFile`) or shown in the chat's app (`AppModel.openChatFile`).
     private func openFile(_ message: InboxMessage) {
-        let bubble = ChatBubble(message, time: "")
-        run { try await app.openChatFile(bubble, in: entry) }
+        run { [app, entry] in
+            var message = message
+            if message.media?.url == nil, let url = await app.sharedChatFile(message, in: entry) {
+                message.media?.path = url.path
+            }
+            try await app.openChatFile(ChatBubble(message, time: ""), in: entry)
+        }
     }
 
     /// The number the chat is known by shows as its number when its app gave none.
@@ -201,7 +215,7 @@ struct ChatsInfoSheet: View {
             if let media = shared?.media, !media.isEmpty {
                 HStack(spacing: NookTheme.Spacing.xs) {
                     ForEach(media.prefix(Self.previewsShown)) { file in
-                        ChatsSharedTile(file: file) { openFile(file.message) }
+                        ChatsSharedTile(file: file, fetch: { await app.sharedChatFile($0, in: entry) }, action: openFile)
                     }
                     ForEach(0..<max(0, Self.previewsShown - media.count), id: \.self) { _ in
                         Color.clear.aspectRatio(1, contentMode: .fit)

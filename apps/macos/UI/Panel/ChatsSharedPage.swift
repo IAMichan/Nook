@@ -30,6 +30,9 @@ struct ChatsSharedPage: View {
     let loadOlder: () async -> Bool
     /// Opens a message's file (`AppModel.openChatFile`); the chat shows a failure.
     let open: (InboxMessage) -> Void
+    /// A file Nook does not have yet, asked of the chat's app as its tile comes into view (`AppModel.sharedChatFile`):
+    /// also one of a message months back. Nil while it has not come.
+    let fetch: (InboxMessage) async -> URL?
     let back: () -> Void
 
     @State private var loadingOlder = false
@@ -93,7 +96,7 @@ struct ChatsSharedPage: View {
                     monthTitle(month.title)
                     LazyVGrid(columns: Self.columns, spacing: NookTheme.Spacing.xxs) {
                         ForEach(month.items) { file in
-                            ChatsSharedTile(file: file) { open(file.message) }
+                            ChatsSharedTile(file: file, fetch: fetch) { message in open(message) }
                         }
                     }
                 }
@@ -245,19 +248,36 @@ struct ChatsSharedPage: View {
 }
 
 /// A photo, video or GIF in the grid: square, its picture filling it; a video says how long it is. While the file is not
-/// on this Mac the tile shows what it is; a click asks the chat's app for it.
+/// on this Mac the tile shows what it is and asks the chat's app for it once it comes near the view, so scrolling back
+/// months fills in as you go; a click opens it (fetched first when it has not come yet).
 struct ChatsSharedTile: View {
     let file: ChatSharedItems.File
-    let action: () -> Void
+    let fetch: (InboxMessage) async -> URL?
+    /// Opens the message, with the file this tile fetched when its message had none.
+    let action: (InboxMessage) -> Void
     @State private var image: NSImage?
     @State private var hovering = false
+    /// The tile is in view or within a screen of it: only then is its file asked for.
+    @State private var near = false
+    /// The file the chat's app gave since the page opened, for a message that had none on this Mac.
+    @State private var fetched: URL?
 
     private var kind: ChatMedia.Kind { file.media.shownKind }
 
+    /// The file on this Mac: the message's own, else the one fetched for this tile.
+    private var fileURL: URL? { file.media.url ?? fetched }
+
+    /// The message with the file fetched for it, so opening it needs no second fetch.
+    private var message: InboxMessage {
+        guard file.media.url == nil, let fetched else { return file.message }
+        var message = file.message
+        message.media?.path = fetched.path
+        return message
+    }
+
     /// The picture when it was decoded before (in the chat, or the last time this page was open): shown at once.
     private var cached: NSImage? {
-        guard let path = file.media.path else { return nil }
-        let url = URL(fileURLWithPath: path)
+        guard let url = file.media.path.map({ URL(fileURLWithPath: $0) }) ?? fetched else { return nil }
         return kind == .video ? ChatFileThumbnails.shared.cached(url) : ChatMediaImages.cached(url, side: ChatsSharedTile.side)
     }
 
@@ -265,7 +285,7 @@ struct ChatsSharedTile: View {
     static let side: CGFloat = 240
 
     var body: some View {
-        Button(action: action) {
+        Button { action(message) } label: {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -293,7 +313,12 @@ struct ChatsSharedTile: View {
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
         .accessibilityLabel(file.media.label)
-        .task(id: file.media.path) { await load() }
+        .chatNearView($near)
+        .task(id: near) {
+            guard near, file.media.url == nil, fetched == nil else { return }
+            fetched = await fetch(file.message)
+        }
+        .task(id: fileURL) { await load() }
     }
 
     @ViewBuilder
@@ -319,7 +344,7 @@ struct ChatsSharedTile: View {
     }
 
     private func load() async {
-        guard let url = file.media.url else { image = nil; return }
+        guard let url = fileURL else { image = nil; return }
         switch kind {
         case .video:
             image = await ChatFileThumbnails.shared.image(url, kind: .video)
