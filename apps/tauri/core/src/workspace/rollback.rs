@@ -180,7 +180,8 @@ pub fn can_roll_back(provider: RunProvider) -> bool {
         | RunProvider::Cursor
         | RunProvider::Grok
         | RunProvider::Antigravity
-        | RunProvider::Acp | RunProvider::Pi => false,
+        | RunProvider::Acp
+        | RunProvider::Pi => false,
     }
 }
 
