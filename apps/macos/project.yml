@@ -224,6 +224,7 @@ targets:
       - path: Core/I18n+Energy.swift
       - path: Core/I18n+AutoModel.swift
       - path: Core/I18n+AgentAsks.swift
+      - path: Core/I18n+WebSources.swift
       - path: Core/I18n+WhatsAppAccounts.swift
       - path: Core/I18n+Privacy.swift
       - path: Core/I18n+AccessOverview.swift
@@ -655,6 +656,7 @@ targets:
       - path: Services/Workspace/PiExtension.swift
       - path: Services/Workspace/TimelinePresentation.swift
       - path: Services/Workspace/CanonicalTool.swift
+      - path: Services/Workspace/WebSources.swift
       - path: Services/Workspace/TextClip.swift
       - path: Services/Workspace/TokenNumbers.swift
       - path: Services/Workspace/AgentProgress.swift

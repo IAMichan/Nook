@@ -197,8 +197,15 @@ extension AgentRunPanel {
                                         }
                                         let final: Bool = memo.finalAnswers.contains(event.id) && event.id != lastAnswer
                                         let inReply: Bool = event.kind == .assistant && final
-                                        eventRow(event, final: final,
-                                                 extras: inReply ? card : nil, answerable: memo.answerable == event.id)
+                                        // The web pages the turn looked at, right under its answer, above what it changed.
+                                        let sources = inReply ? memo.webSources[event.id] : nil
+                                        let extras: AnyView? = sources.map { sources in
+                                            AnyView(VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
+                                                TurnWebSources(sources: sources).equatable()
+                                                if let card { card }
+                                            })
+                                        } ?? (inReply ? card : nil)
+                                        eventRow(event, final: final, extras: extras, answerable: memo.answerable == event.id)
                                         let cardBelow: Bool = !inReply && event.id != lastAnswer
                                         if cardBelow, let card { card }
                                         if event.id == workingUnder { TranscriptWorkingLine(since: run.turnStartedAt) }

@@ -414,6 +414,7 @@ struct TranscriptConversation: View {
     /// agent and on every keystroke in the composer under it, and most rows stay the same.
     private func row(_ row: TranscriptRow, ruled: Bool = true) -> some View {
         TranscriptRowView(row: row, answers: row.id == derived.answerable, cards: derived.rowCards[row.id] ?? [:],
+                          sources: derived.rowSources[row.id] ?? [:],
                           checks: derived.foldChecks[row.id] ?? [],
                           open: open.isEmpty ? [] : open.intersection(derived.rowOpenKeys[row.id] ?? []), ruled: ruled, directory: directory,
                           side: sideLink, live: row.id == "live" ? shown : [], compacting: row.id == "live" && compacting,
@@ -544,6 +545,8 @@ private struct TranscriptRowView: View, Equatable {
     let answers: Bool
     /// The changed-files cards under the answers in this row, by answer id.
     let cards: [String: TurnDiff]
+    /// The web pages each turn looked at, under the answers in this row, by answer id.
+    let sources: [String: [WebSource]]
     /// The tests and builds a fold holds.
     let checks: [VerificationCheck]
     let open: Set<String>
@@ -562,7 +565,7 @@ private struct TranscriptRowView: View, Equatable {
     static func == (lhs: TranscriptRowView, rhs: TranscriptRowView) -> Bool {
         lhs.row == rhs.row && lhs.answers == rhs.answers && lhs.ruled == rhs.ruled && lhs.directory == rhs.directory
             && lhs.side.shownFile == rhs.side.shownFile && (lhs.onReply == nil) == (rhs.onReply == nil)
-            && lhs.open == rhs.open && lhs.cards == rhs.cards && lhs.checks == rhs.checks && lhs.live == rhs.live
+            && lhs.open == rhs.open && lhs.cards == rhs.cards && lhs.sources == rhs.sources && lhs.checks == rhs.checks && lhs.live == rhs.live
             && lhs.found == rhs.found && lhs.compacting == rhs.compacting
     }
 
@@ -616,6 +619,8 @@ private struct TranscriptRowView: View, Equatable {
             // Only the final answer of a turn has the footer (copy and time).
             TranscriptReply(text: message.text, date: message.updated ?? message.date, footer: isFinal,
                             onChoose: answers ? onReply : nil) {
+                // The web pages the turn looked at, right under its answer.
+                if let sources = sources[message.id] { TurnWebSources(sources: sources).equatable() }
                 // What the turn changed, under its answer: a click opens the diff beside the conversation.
                 if let turn = cards[message.id] {
                     TurnChangesCard(turn: turn, directory: directory) { file in
@@ -690,7 +695,9 @@ private struct TranscriptRowView: View, Equatable {
         // Nook runs does.
         let command = tasks == nil && file == nil ? TranscriptPresentation.fullCommand(step) : nil
         let output = tasks == nil && file == nil ? step.output : nil
-        let opens = tasks != nil || command != nil || output != nil
+        let web: (() -> WebStep?)? = WebSources.isWeb(step.name)
+            ? { WebSources.step(tool: step.name, input: AgentActivity.input(step.input) ?? [:], output: step.output) } : nil
+        let opens = tasks != nil || command != nil || output != nil || (web != nil && step.input != nil)
         let text = TranscriptStepText.parts(step)
         return VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
             TranscriptWorkLine(symbol: TranscriptSymbols.symbol(step.name), label: text.verb, detail: text.detail, mono: text.mono,
@@ -701,7 +708,7 @@ private struct TranscriptRowView: View, Equatable {
             // Why it failed, right under it, then what it opens to.
             TranscriptStepDetail(error: step.state == .failed ? step.error : nil, open: open.contains(key), command: command,
                                  output: output, failed: step.state == .failed, tasks: tasks,
-                                 commandSyntax: step.command != nil ? .shell : nil)
+                                 commandSyntax: step.command != nil ? .shell : nil, web: web)
         }
     }
 
@@ -739,6 +746,8 @@ private final class TranscriptDerived {
     private(set) var answerable: String?
     /// The changed-files cards under the answers each row holds, by the row's id (a fold's by the fold's).
     private(set) var rowCards: [String: [String: TurnDiff]] = [:]
+    /// The web pages each finished turn looked at, under its last answer, by the row's id and the answer's id.
+    private(set) var rowSources: [String: [String: [WebSource]]] = [:]
     /// The keys of `open` each row reads (its fold, group, steps and thoughts), by the row's id, so opening one of them
     /// draws that row again and not every row.
     private(set) var rowOpenKeys: [String: Set<String>] = [:]
@@ -776,6 +785,7 @@ private final class TranscriptDerived {
             foldChecks = known.foldChecks
             answerable = known.answerable
             rowCards = known.rowCards
+            rowSources = known.rowSources
             rowOpenKeys = known.rowOpenKeys
         }
         if let key, key.working == working, key.held == held, key.directory == directory, key.messages == messages { return }
@@ -802,6 +812,8 @@ private final class TranscriptDerived {
         let cards = Dictionary(turns.filter { !(working && $0.id == lastPrompt) }.compactMap { turn in turn.answerID.map { ($0, turn) } },
                                uniquingKeysWith: { first, _ in first })
         rowCards = [:]
+        rowSources = [:]
+        let sources = Self.webSources(messages, working: working)
         for row in rows {
             let answers: [TranscriptRow]
             switch row {
@@ -810,8 +822,42 @@ private final class TranscriptDerived {
             }
             for case let .assistant(message, _) in answers {
                 if let card = cards[message.id] { rowCards[row.id, default: [:]][message.id] = card }
+                if let found = sources[message.id] { rowSources[row.id, default: [:]][message.id] = found }
             }
         }
+    }
+
+    /// The web pages of each turn (from your message to the next), under its last answer, by the answer's id; the turn
+    /// at work gets them when it is done.
+    private static func webSources(_ messages: [AgentChatMessage], working: Bool) -> [String: [WebSource]] {
+        var result: [String: [WebSource]] = [:]
+        var steps: [[WebSource]] = []
+        var answer: AgentChatMessage?
+        func close() {
+            if let answer {
+                let found = WebSources.turn(steps, answer: answer.text)
+                if !found.isEmpty { result[answer.id] = found }
+            }
+            steps = []
+            answer = nil
+        }
+        for message in messages {
+            switch message.kind {
+            case .user where !message.queued:
+                close()
+            case .tools:
+                for step in message.steps where WebSources.isWeb(step.name) {
+                    steps.append(WebSources.sources(tool: step.name, input: AgentActivity.input(step.input) ?? [:],
+                                                    output: step.output))
+                }
+            case .assistant:
+                answer = message
+            default:
+                break
+            }
+        }
+        if !working { close() }
+        return result
     }
 
     private func remember(_ path: String) {

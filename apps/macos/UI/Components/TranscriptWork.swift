@@ -146,6 +146,9 @@ struct TranscriptStepDetail: View {
     var tasks: [RunTaskStep]? = nil
     /// The language of `command` when the step knows it (a shell command); else JSON arguments are recognised.
     var commandSyntax: SyntaxLanguage? = nil
+    /// A web search or fetch: opened, its pages and what came back in words instead of raw input and output
+    /// (`WebSources.step`). Read only while the step is open.
+    var web: (() -> WebStep?)? = nil
 
     /// Arguments written as a JSON object or list show in JSON's colors.
     static func syntax(of input: String) -> SyntaxLanguage? {
@@ -165,7 +168,11 @@ struct TranscriptStepDetail: View {
                 .padding(.leading, TranscriptStyle.workIndent)
                 .padding(.bottom, NookTheme.Spacing.xxs)
         }
-        if open, let tasks, !tasks.isEmpty {
+        if open, let step = web?() {
+            WebStepDetail(step: step)
+                .padding(.leading, TranscriptStyle.workIndent)
+                .padding(.bottom, NookTheme.Spacing.xs)
+        } else if open, let tasks, !tasks.isEmpty {
             TaskListRows(steps: tasks)
                 .padding(NookTheme.Spacing.md + NookTheme.Spacing.xxs)
                 .roundedBackground(NookTheme.field, radius: NookTheme.Radius.card)
@@ -366,7 +373,8 @@ enum TranscriptStepText {
         case .tasks: return (tr("agents.step.tasks"), "", false)
         case .plan: return (tr("agents.step.plan"), "", false)
         case .webSearch: return (tr("agents.step.searchedWeb"), summary, false)
-        case .webFetch: return (tr("agents.step.fetched"), summary, true)
+        // The page as you would read its address: "docs.github.com/en/copilot", not the whole URL.
+        case .webFetch: return (tr("agents.step.fetched"), WebSources.webURL(summary).map { WebSources.display($0) } ?? summary, true)
         case .skill: return (tr("agents.step.skill"), summary, true)
         default: break
         }

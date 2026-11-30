@@ -452,7 +452,12 @@ enum CodexAppServerMapper {
                               finished: finished, failed: (item["success"] as? Bool) == false,
                               input: CodexToolResult.arguments(item), output: finished ? CodexToolResult.text(item) : nil)]
         case "webSearch":
-            return [.toolCall(id: id, name: "web_search", detail: (item["query"] as? String) ?? "", finished: finished, failed: false)]
+            // Its action names the page it opened or looked in, which the step then lists (`WebSources`).
+            var input: [String: Any] = [:]
+            if let query = item["query"] as? String, !query.isEmpty { input["query"] = query }
+            if let action = item["action"] as? [String: Any] { input["action"] = action }
+            return [.toolCall(id: id, name: "web_search", detail: (item["query"] as? String) ?? "", finished: finished, failed: false,
+                              input: input.isEmpty ? nil : JSONBox(input))]
         case "collabAgentToolCall":
             // Codex's subagents: spawning one, and every report of their state.
             var events: [CodexStreamEvent] = []

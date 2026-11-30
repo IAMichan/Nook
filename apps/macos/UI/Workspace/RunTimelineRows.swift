@@ -596,8 +596,17 @@ struct ToolRow: View {
             // Why it failed, right under it, then what it opens to.
             TranscriptStepDetail(error: step.error, open: expanded && file == nil, command: tasks == nil ? input : nil,
                                  output: tasks == nil ? step.output : nil, failed: failed, tasks: tasks,
-                                 commandSyntax: step.command != nil ? .shell : nil)
+                                 commandSyntax: step.command != nil ? .shell : nil, web: webStep)
         }
+    }
+
+    /// A web search or fetch, read when the step is open: its pages and what came back.
+    private var webStep: (() -> WebStep?)? {
+        let tool = event.tool ?? ""
+        guard WebSources.isWeb(tool) else { return nil }
+        let detail = event.detail
+        let output = event.output
+        return { WebSources.step(tool: tool, input: AgentActivity.input(detail) ?? [:], output: output) }
     }
 }
 
@@ -611,6 +620,7 @@ struct CodeBlock: View {
     /// The text's own height: the block is as tall as it, up to `maxHeight`, and scrolls beyond that.
     @State private var height: CGFloat = 0
     private let maxHeight: CGFloat = 260
+    @Environment(\.pullRequestLinksBeside) private var beside
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
@@ -632,6 +642,11 @@ struct CodeBlock: View {
             }
             .frame(height: min(max(height, 14), maxHeight))
             .clipped()
+            // A web address in the text is a link: it opens beside the session, as one in the answer does.
+            .environment(\.openURL, OpenURLAction { url in
+                WebSourceOpener.open(url, beside: beside)
+                return .handled
+            })
         }
         .padding(10)
         .cardBackground(WS.code, stroke: WS.border, radius: NookTheme.Radius.control)
@@ -643,9 +658,37 @@ struct CodeBlock: View {
             Text(TerminalColors.attributed(text, base: failed ? NookTheme.coralSoft : NookTheme.textStrong))
         } else if !failed, let syntax, let colored = CodeBlockStyle.highlighted(text, syntax: syntax) {
             Text(colored)
+        } else if let linked = Self.linked(text, failed: failed) {
+            Text(linked)
         } else {
             Text(text).foregroundStyle(failed ? NookTheme.coralSoft : NookTheme.textStrong)
         }
+    }
+
+    private static let linkCache = BoundedCache<String, AttributedString>(limit: 60)
+
+    /// The text with its web addresses as links; nil when it has none (or is too long to look through on each draw).
+    static func linked(_ text: String, failed: Bool) -> AttributedString? {
+        guard text.contains("http"), text.utf16.count <= CodeBlockStyle.colorLimit else { return nil }
+        let key = (failed ? "1" : "0") + text
+        if let hit = linkCache.value(for: key) { return hit.characters.isEmpty ? nil : hit }
+        let ranges = WebSources.addressRanges(in: text)
+        guard !ranges.isEmpty else {
+            linkCache.set(AttributedString(), for: key)
+            return nil
+        }
+        var result = AttributedString(text)
+        result.foregroundColor = failed ? NookTheme.coralSoft : NookTheme.textStrong
+        for found in ranges {
+            guard let range = Range(found.range, in: text),
+                  let start = AttributedString.Index(range.lowerBound, within: result),
+                  let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+            result[start..<end].link = found.url
+            result[start..<end].foregroundColor = NookTheme.blue
+            result[start..<end].underlineStyle = .single
+        }
+        linkCache.set(result, for: key)
+        return result
     }
 }
 
