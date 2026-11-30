@@ -138,11 +138,33 @@ enum RenderedPage {
           const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(handler);
           if (!handler) return;
           const vhRe = /(?:^|[^a-z])(?:d|s|l)?v[hb]\\b/i, pctRe = /%/, pxRe = /[0-9]px\\b/i;
-          let queued = false, lastWidth = 0, lastHeight = 0, initialWidth = 0, initialHeight = 0;
+          let queued = false, lastWidth = 0, lastHeight = 0, initialWidth = 0, initialHeight = 0, reachedAt = 0, widened = false;
+          // Content wider than the page and centered in it (`justify-content: center`, `margin: auto` on a flex child)
+          // sticks out on the left as well, and no scrolling reaches that side. Widen the page by what sticks out, so all
+          // of it lies to the right: the zoom then fits the page's real width, and where it cannot, scrolling sideways
+          // shows every part. Once per viewport width, so content that sticks out by itself never widens it in a loop.
+          const reachLeft = (root, body) => {
+            if (root.clientWidth === reachedAt) return;
+            reachedAt = root.clientWidth;
+            if (widened) { root.style.removeProperty("min-width"); widened = false; }
+            let left = 0;
+            for (const el of body.getElementsByTagName("*")) {
+              const r = el.getBoundingClientRect();
+              if (r.width <= 1 || r.height <= 1 || r.left >= left) continue;
+              const position = getComputedStyle(el).position;
+              if (position === "absolute" || position === "fixed") continue;
+              left = r.left;
+            }
+            left += window.scrollX;
+            if (left > -1) return;
+            root.style.setProperty("min-width", Math.ceil(root.scrollWidth - left) + "px", "important");
+            widened = true;
+          };
           const report = () => {
             queued = false;
             const root = document.documentElement, body = document.body;
             if (!root || !body || root.clientWidth <= 0) return;
+            reachLeft(root, body);
             if (initialWidth <= 0) { initialWidth = root.clientWidth; initialHeight = root.clientHeight; }
             lastWidth = root.clientWidth;
             lastHeight = root.clientHeight;
