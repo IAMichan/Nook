@@ -246,6 +246,12 @@ struct Inner {
     prepare_tasks: HashMap<Uuid, tokio::task::AbortHandle>,
     /// Last `git fetch` time per normalized `(repo_root, base_branch)` key so fetches happen at most once per 2 minutes.
     remote_base_refreshed: HashMap<String, DateTime<Utc>>,
+    /// MCP connectors each session's agent reported as needing sign-in (`connectorSignIns` on the Mac, AG-31).
+    connector_sign_ins: HashMap<Uuid, Vec<super::connector_sign_in::ConnectorSignIn>>,
+    /// Active sign-in status polling tasks per `(run_id, server_name)`.
+    connector_checks: HashMap<Uuid, HashMap<String, tokio::task::AbortHandle>>,
+    /// Pending replies to control requests sent over a live running agent process, keyed by `request_id`.
+    control_replies: HashMap<String, ControlReplySender>,
     /// Sessions currently running an automatic idle/size `/compact` turn (`idleCompacting` on macOS, AG-32).
     idle_compacting: HashSet<Uuid>,
     /// Shared `opencode serve` hosts keyed by `executable|profile_id` (`openCodeHosts`, AG-22).
@@ -264,7 +270,13 @@ struct Inner {
     opencode_idle_close: HashMap<Uuid, tokio::task::AbortHandle>,
     /// Grace-period stop timers for idle OpenCode server hosts.
     opencode_host_stops: HashMap<String, tokio::task::AbortHandle>,
+    /// `$HOME` per remote machine where Nook's MCP server (`nook-mcp`) has been installed in this run.
+    pub(super) remote_homes: HashMap<String, String>,
+    /// Per-session token proving that an incoming remote bridge connection belongs to that session.
+    pub(super) bridge_tokens: HashMap<Uuid, String>,
 }
+
+type ControlReplySender = tokio::sync::oneshot::Sender<(Option<Value>, Option<String>)>;
 
 impl Inner {
     /// Whether `id` currently has an active turn driver (either a child process or an OpenCode server turn).
@@ -315,6 +327,9 @@ pub struct Manager {
     /// Optional predicate for `ws.openCodeServer` (defaults to `true`, AG-22).
     open_code_server: Mutex<Option<OpenCodeServerEnabled>>,
 }
+
+#[path = "manager_remote.rs"]
+mod remote_start;
 
 /// Verzamelt events en stuurt ze pas als de mutex los is.
 #[derive(Default)]
@@ -435,6 +450,23 @@ impl Manager {
             }
         }
         (self.hooks.executable)(provider)
+    }
+
+    /// Git for this session's folder: here, or for a session on another machine over ssh there
+    /// (`sessionGit(for:)` on the Mac).
+    pub fn git_for(&self, run: &WorkspaceRun) -> Option<Git> {
+        match &run.remote {
+            Some(target) => Some(Git::on(target.clone())),
+            None => self.git.clone(),
+        }
+    }
+
+    /// The program a turn of `run` starts: on another machine the agent's own command there, else the one found here.
+    fn turn_executable(&self, run: &WorkspaceRun) -> Option<String> {
+        if run.remote.is_some() {
+            return Some(remote_start::remote_program(run.provider));
+        }
+        self.resolve_executable(run.provider, &run.profile_id)
     }
 
     fn resolve_account_arguments(&self, profile_id: &str) -> Vec<String> {
@@ -882,6 +914,10 @@ impl Manager {
         if let Some(problem) = config.problem() {
             return Err(problem.message().into());
         }
+        // Another machine over SSH: its folder is a path there, checked there.
+        if !config.machine_id.trim().is_empty() {
+            return self.start_remote(config);
+        }
         let project = paths::normalize(&config.project_path);
         let verdict = paths::verdict(&project);
         if verdict != Verdict::Ok {
@@ -971,6 +1007,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            other_projects: vec![],
+            remote: None,
         };
         if worktree.is_none() && rollback::can_roll_back(run.provider) {
             run.checkpoints.push(RunCheckpoint { r#ref: String::new(), date: Utc::now(), conversation: Some(ConversationMark::empty()) });
@@ -1367,6 +1405,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            other_projects: vec![],
+            remote: None,
         };
         let mut out = Out::default();
         {
@@ -1482,10 +1522,11 @@ impl Manager {
             self.enqueue(id, &clean);
             return Ok(());
         }
-        let executable = self.resolve_executable(run.provider, &run.profile_id).ok_or_else(|| {
+        let executable = self.turn_executable(&run).ok_or_else(|| {
             trf("{agent} staat niet op deze computer.", "{agent} is not on this computer.", &[("agent", &run.provider.display_name())])
         })?;
-        if paths::verdict(&run.working_directory) != Verdict::Ok {
+        // A folder on another machine is not on this computer; the agent there finds it, or says it is gone.
+        if run.remote.is_none() && paths::verdict(&run.working_directory) != Verdict::Ok {
             let message = trf(
                 "De werkmap bestaat niet meer: {dir}",
                 "The working folder no longer exists: {dir}",
@@ -1678,12 +1719,18 @@ impl Manager {
         if self.wait_for_capacity(id, &prompt, &executable, show_prompt) {
             return;
         }
-        if self.uses_opencode_server(id, &executable) {
+        // Does this version of the agent have its server? Asked once per program, before the lock. Not for an agent on
+        // another machine: its program is not here to ask, and an unknown answer uses the server.
+        let remote = self.run(id).and_then(|r| r.remote);
+        let executable = match &remote {
+            Some(_) => self.run(id).map(|r| remote_start::remote_program(r.provider)).unwrap_or(executable),
+            None => executable,
+        };
+        if remote.is_none() && self.uses_opencode_server(id, &executable) {
             self.launch_opencode_turn(id, prompt, executable, show_prompt);
             return;
         }
-        // Does this version of the agent have its server? Asked once per program, before the lock.
-        if let Some(provider) = self.run(id).map(|r| r.provider) {
+        if let Some(provider) = self.run(id).filter(|_| remote.is_none()).map(|r| r.provider) {
             driver::warm(provider, &executable);
         }
         // Resolve OTLP telemetry outside the mutex (may read settings/secrets/env).
@@ -1708,7 +1755,7 @@ impl Manager {
             let codex_rollback = run.pending_rollback.clone().filter(|p| p.is_codex());
             let account_environment = (self.hooks.account_environment)(&run.profile_id);
             let config_dir = account_environment.get("CLAUDE_CONFIG_DIR").map(String::as_str);
-            let tool_search = if run.provider == RunProvider::Claude {
+            let tool_search = if run.provider == RunProvider::Claude && run.remote.is_none() {
                 let files = super::token_savings::ClaudeToolSearch::settings_files(&run.working_directory, config_dir);
                 let env_val = std::env::var("ENABLE_TOOL_SEARCH").ok();
                 let user_val = super::token_savings::ClaudeToolSearch::user_value(&files).or(env_val);
@@ -1720,6 +1767,21 @@ impl Manager {
                 super::tuning::AppliedTuning::load_from(&super::tuning::AppliedTuning::file())
             } else {
                 super::tuning::AppliedTuning::default()
+            };
+            let local_bridge = (self.hooks.bridge)();
+            let remote_bridge = match &run.remote {
+                Some(target) if local_bridge.is_some() => match Self::remote_bridge_for_locked(&mut s, id, target) {
+                    Some(b) => Some(b),
+                    None => {
+                        self.prepare_remote_bridge_async(target.clone());
+                        None
+                    }
+                },
+                _ => None,
+            };
+            let bridge = match &run.remote {
+                Some(_) => remote_bridge.as_ref().map(|(b, _, _)| b.clone()),
+                None => local_bridge,
             };
             let input = CommandInput {
                 provider: run.provider,
@@ -1737,7 +1799,7 @@ impl Manager {
                 account_environment,
                 run_id: id.to_string(),
                 profile_id: run.profile_id.clone(),
-                bridge: (self.hooks.bridge)(),
+                bridge,
                 effort: run.effort.clone(),
                 tool_search,
                 tuning,
@@ -1780,7 +1842,15 @@ impl Manager {
                     }
                     let mut spec = planned.spec;
                     spec.arguments.extend(self.resolve_account_arguments(&run.profile_id));
-                    let spec = command::apply_telemetry(run.provider, &telemetry, spec);
+                    // On another machine: the same agent through ssh, under that machine's own login of the agent. No
+                    // telemetry receiver there: an endpoint on this computer is usually not reachable from it.
+                    let spec = match &run.remote {
+                        Some(target) => {
+                            let (forward, token) = remote_bridge.map(|(_, f, t)| (f, Some(t))).unwrap_or_else(|| (Vec::new(), None));
+                            super::remote::wrap_with_bridge(spec, target, &executable, &Default::default(), &forward, token)
+                        }
+                        None => command::apply_telemetry(run.provider, &telemetry, spec),
+                    };
                     (spec, planned.driver, used_claude_rollback)
                 }
                 Err(message) => {
@@ -1854,7 +1924,13 @@ impl Manager {
             let generation = s.generation;
             s.processes.insert(
                 id,
-                Proc { generation, pid, input: spec.keeps_input_open.then(|| tx.clone()), kill: Some(kill_tx), driver: turn_driver.take() },
+                Proc {
+                    generation,
+                    pid,
+                    input: (spec.keeps_input_open && !spec.closes_input_after_start).then(|| tx.clone()),
+                    kill: Some(kill_tx),
+                    driver: turn_driver.take(),
+                },
             );
             s.fork_next.remove(&id);
             s.turns.insert(id, TurnState { started: Some(Utc::now()), ..Default::default() });
@@ -1896,9 +1972,17 @@ impl Manager {
         let traffic = super::traffic::Recorder::open(&id.to_string(), pid).map(Arc::new);
         // Schrijven naar stdin: eerst de eerste regels, dan wat Nook later stuurt (antwoorden, onderbreken).
         if let Some(mut stdin) = stdin {
+            let secret = spec.secret_input.clone();
             let initial = spec.initial_input.clone();
+            let close_after = spec.closes_input_after_start;
             let traffic = traffic.clone();
             self.runtime.spawn(async move {
+                // The remote bridge token goes first and never enters the traffic recorder.
+                if let Some(line) = secret {
+                    if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                        return;
+                    }
+                }
                 for line in initial {
                     if let Some(t) = &traffic {
                         t.line(true, &line);
@@ -1908,6 +1992,9 @@ impl Manager {
                     }
                 }
                 let _ = stdin.flush().await;
+                if close_after {
+                    return;
+                }
                 while let Some(msg) = rx.recv().await {
                     match msg {
                         Input::Line(l) => {
@@ -2030,6 +2117,28 @@ impl Manager {
                                 &mut out,
                             );
                         }
+                        driver::DriverEvent::ConnectorsNeedingSignIn(names) => {
+                            Self::note_connectors_needing_sign_in_locked(&mut s, id, names, &mut out);
+                        }
+                        driver::DriverEvent::ControlReply { request_id, response, error } => {
+                            if let Some(tx) = s.control_replies.remove(&request_id) {
+                                let _ = tx.send((response, error));
+                            }
+                        }
+                        driver::DriverEvent::ToolOutput { id: call, output } => {
+                            if let Some(event) = s.turns.get(&id).and_then(|t| t.tool_events.get(&call)).copied() {
+                                Self::mutate(&mut s, id, event, &mut out, |e| {
+                                    e.output = Some(RunEvent::clip(&output));
+                                });
+                            }
+                        }
+                        driver::DriverEvent::ScheduleSettle => {
+                            let manager = self.clone();
+                            self.runtime.spawn(async move {
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                                manager.handle_driver_settle(id, generation);
+                            });
+                        }
                     }
                 }
             }
@@ -2077,6 +2186,52 @@ impl Manager {
         };
         for tool in tools {
             self.recap.note(|r, now| r.tool_use(&tool, now));
+        }
+        self.emit(out);
+        if finished {
+            self.turn_did_finish(id);
+        }
+    }
+
+    fn handle_driver_settle(self: &Arc<Self>, id: Uuid, generation: u64) {
+        let mut out = Out::default();
+        let mut finished = false;
+        let mut close_input = false;
+        {
+            let mut s = self.lock();
+            if s.processes.get(&id).map(|p| p.generation) != Some(generation) {
+                return;
+            }
+            let Some(step) = s.processes.get_mut(&id).and_then(|p| p.driver.as_mut()).map(|d| d.settle()) else {
+                return;
+            };
+            if step.events.is_empty() && step.replies.is_empty() {
+                return;
+            }
+            if let Some(input) = s.processes.get(&id).and_then(|p| p.input.clone()) {
+                for reply in step.replies {
+                    let _ = input.send(Input::Line(reply));
+                }
+            }
+            for event in step.events {
+                if let driver::DriverEvent::Claude(event) = event {
+                    let (done, close) = Self::handle_claude(&mut s, id, event, &mut out);
+                    finished |= done;
+                    close_input |= close;
+                }
+            }
+            if close_input {
+                if let Some(input) = s.processes.get(&id).and_then(|p| p.input.as_ref()) {
+                    let _ = input.send(Input::Close);
+                }
+                let manager = self.clone();
+                self.runtime.spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    if manager.same_process(id, generation) {
+                        manager.force_kill(id);
+                    }
+                });
+            }
         }
         self.emit(out);
         if finished {
@@ -2147,7 +2302,12 @@ impl Manager {
         let mut e = RunEvent::new(EventKind::FileChange, shown).with_tool(kind).with_detail(path);
         e.state = None;
         Self::append(s, id, e, out);
-        Self::update(s, id, |r| r.last_change_at = Some(Utc::now()));
+        Self::update(s, id, |r| {
+            r.last_change_at = Some(Utc::now());
+            if let Some(next) = super::session_projects::SessionProjects::adding(path, &base, &r.other_projects) {
+                r.other_projects = next;
+            }
+        });
     }
 
     fn tool_event(s: &mut Inner, id: Uuid, call: &str, name: &str, input: &Value, nested: bool, out: &mut Out) {
@@ -2386,7 +2546,7 @@ impl Manager {
                         usage.cache_write_tokens = Some(m.values().map(|t| t.cache_write).sum());
                     }
                 }
-                usage.context_tokens = turn.and_then(|t| t.last_context);
+                usage.context_tokens = usage.context_tokens.or_else(|| turn.and_then(|t| t.last_context));
                 if usage.duration_seconds.is_none() {
                     if let Some(started) = turn.and_then(|t| t.started) {
                         usage.duration_seconds = Some((Utc::now() - started).num_milliseconds() as f64 / 1000.0);
@@ -2488,6 +2648,14 @@ impl Manager {
                 }
             }
             ClaudeEvent::ChainEntry(uuid) => Self::note_conversation_head(s, id, &uuid),
+            ClaudeEvent::ConnectorsNeedingSignIn(names) => {
+                Self::note_connectors_needing_sign_in_locked(s, id, names, out);
+            }
+            ClaudeEvent::ControlReply { request_id, response, error } => {
+                if let Some(tx) = s.control_replies.remove(&request_id) {
+                    let _ = tx.send((response, error));
+                }
+            }
         }
         (false, false)
     }
@@ -2870,8 +3038,11 @@ impl Manager {
         self.start_waiting_turns();
         self.maybe_compact_for_size(id, turn_compacted);
         let mark = Self::conversation_mark(&run);
-        if run.isolation == IsolationMode::Worktree && run.worktree_path.as_deref().is_some_and(|p| Path::new(p).exists()) {
-            if let Some(git) = self.git.clone() {
+        // A worktree on another machine is not on this computer to look at; git there says whether it is still there.
+        if run.isolation == IsolationMode::Worktree
+            && run.worktree_path.as_deref().is_some_and(|p| run.remote.is_some() || Path::new(p).exists())
+        {
+            if let Some(git) = self.git_for(&run) {
                 let index = run.checkpoints.len();
                 let dir = run.working_directory.clone();
                 let manager = self.clone();
@@ -2957,7 +3128,7 @@ impl Manager {
             self.emit(out);
             (run, prompt, carried)
         };
-        let Some(executable) = self.resolve_executable(run.provider, &run.profile_id) else {
+        let Some(executable) = self.turn_executable(&run) else {
             self.lock().recovering.remove(&id);
             return false;
         };
@@ -3410,7 +3581,7 @@ impl Manager {
                     context_tokens: run.usage.context_tokens,
                     cache: run.prompt_cache.clone(),
                     holds_for_you: holds,
-                    is_remote: false,
+                    is_remote: run.remote.is_some(),
                 };
                 if let Some(fire) = super::token_savings::IdleCompaction::fire_date(&candidate, now) {
                     if fire <= now {
@@ -3602,6 +3773,8 @@ impl Manager {
             if let Some(handle) = s.prepare_tasks.remove(&id) {
                 handle.abort();
             }
+            Self::forget_connector_sign_ins_locked(&mut s, id);
+            s.bridge_tokens.remove(&id);
             s.git.remove(&id);
             s.dirty_runs = true;
             s.dirty_queues = true;
@@ -3609,7 +3782,7 @@ impl Manager {
         };
         self.close_opencode_session(id);
         self.store.delete_events(id);
-        if let (Some(root), Some(git)) = (&run.repo_root, &self.git) {
+        if let (Some(root), Some(git)) = (&run.repo_root, self.git_for(&run)) {
             if !run.checkpoints.is_empty() {
                 git.remove_checkpoints(root, &id.to_string());
             }
@@ -3644,8 +3817,8 @@ impl Manager {
     }
 
     pub fn refresh_git(self: &Arc<Self>, id: Uuid) {
-        let Some(git) = self.git.clone() else { return };
         let Some(run) = self.run(id).filter(|r| r.repo_root.is_some()) else { return };
+        let Some(git) = self.git_for(&run) else { return };
         {
             let mut s = self.lock();
             s.git.entry(id).or_default().loading = true;
@@ -3689,7 +3862,7 @@ impl Manager {
 
     pub fn diff(&self, id: Uuid, file: &git::FileChange) -> Result<String, String> {
         let run = self.run(id).ok_or(tr("Deze sessie bestaat niet meer.", "This session no longer exists."))?;
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         git.diff(&run.working_directory, file).map_err(|e| e.0)
     }
 
@@ -3698,7 +3871,7 @@ impl Manager {
         if run.status.is_active() {
             return Err(tr("Kan niet terwijl de agent werkt.", "Not possible while the agent works.").into());
         }
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         let sha = git.commit(&run.working_directory, message, paths).map_err(|e| e.0)?;
         let mut out = Out::default();
         {
@@ -3718,7 +3891,7 @@ impl Manager {
 
     pub fn push(self: &Arc<Self>, id: Uuid) -> Result<String, String> {
         let run = self.run(id).ok_or(tr("Deze sessie bestaat niet meer.", "This session no longer exists."))?;
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         let dir = &run.working_directory;
         let branch = git.current_branch(dir).ok_or(tr("Er is geen branch uitgecheckt.", "No branch is checked out."))?;
         let remotes = git.remotes(dir);
@@ -3742,7 +3915,7 @@ impl Manager {
         if run.status.is_active() {
             return Err(tr("Kan niet terwijl de agent werkt.", "Not possible while the agent works.").into());
         }
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         let dir = &run.working_directory;
         let name = super::models::branch_name(topic, Uuid::new_v4());
         let cut = git.start_branch(dir, &name, &Self::push_remote(git, dir)).map_err(|e| e.0)?;
@@ -3772,7 +3945,7 @@ impl Manager {
     /// Alleen het nieuwe werk in de nieuwe pull request: de commits na `cut` op de basis van de sessie.
     pub fn move_onto_base(self: &Arc<Self>, id: Uuid, cut: &str) -> Result<bool, String> {
         let run = self.run(id).ok_or(tr("Deze sessie bestaat niet meer.", "This session no longer exists."))?;
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         let dir = &run.working_directory;
         let remote = Self::push_remote(git, dir);
         let base = git
@@ -3799,7 +3972,7 @@ impl Manager {
         if run.status.is_active() {
             return Err(tr("Kan niet terwijl de agent werkt.", "Not possible while the agent works.").into());
         }
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         git.pull_fast_forward(&run.working_directory).map_err(|e| e.0)?;
         self.note(id, tr("Gepulld (alleen fast-forward)", "Pulled (fast-forward only)"));
         self.refresh_git(id);
@@ -3872,7 +4045,12 @@ impl Manager {
             RunEvent::new(EventKind::System, tr("/clear wacht tot de agent gestopt is.", "/clear waits until the agent has stopped."))
         };
         if self.run(id).is_some() {
-            Self::append(&mut self.lock(), id, event, &mut out);
+            let mut s = self.lock();
+            if cleared {
+                Self::forget_connector_sign_ins_locked(&mut s, id);
+            }
+            Self::append(&mut s, id, event, &mut out);
+            drop(s);
             self.emit(out);
         }
         cleared
@@ -3905,6 +4083,603 @@ impl Manager {
             .get(&id)
             .and_then(|p| p.pid)
             .or_else(|| s.opencode_links.get(&id).and_then(|l| s.opencode_hosts.get(&l.host)).and_then(|h| h.pid()))
+    }
+
+    // MARK: Connector sign-in (AG-31)
+
+    /// Connectors waiting for the user to sign in, keyed by session id (`connectorSignIns` on the Mac).
+    pub fn connector_sign_ins(&self) -> HashMap<Uuid, Vec<super::connector_sign_in::ConnectorSignIn>> {
+        self.lock().connector_sign_ins.clone()
+    }
+
+    /// Connectors waiting for the user to sign in for one session.
+    pub fn connector_sign_ins_for(&self, id: Uuid) -> Vec<super::connector_sign_in::ConnectorSignIn> {
+        self.lock().connector_sign_ins.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// Records the connectors that need sign-in for `id` (empty clears them) and propagates newly connected servers
+    /// to sibling sessions on the same agent account.
+    pub fn note_connectors_needing_sign_in(&self, id: Uuid, names: Vec<String>) {
+        let mut out = Out::default();
+        {
+            let mut s = self.lock();
+            Self::note_connectors_needing_sign_in_locked(&mut s, id, names, &mut out);
+        }
+        self.emit(out);
+    }
+
+    fn note_connectors_needing_sign_in_locked(s: &mut Inner, id: Uuid, names: Vec<String>, out: &mut Out) {
+        let current = s.connector_sign_ins.get(&id).cloned().unwrap_or_default();
+        let merged = super::connector_sign_in::merge_sign_ins(&names, &current);
+        let connected: Vec<super::connector_sign_in::ConnectorSignIn> =
+            current.iter().filter(|c| c.waiting && !names.contains(&c.name)).cloned().collect();
+        for done in &connected {
+            if let Some(handle) = s.connector_checks.get_mut(&id).and_then(|m| m.remove(&done.name)) {
+                handle.abort();
+            }
+            Self::append(
+                s,
+                id,
+                RunEvent::new(
+                    EventKind::System,
+                    trf(
+                        "{title} is verbonden. De agent kan hem vanaf het volgende bericht gebruiken.",
+                        "{title} is connected. The agent can use it from your next message.",
+                        &[("title", &done.title)],
+                    ),
+                ),
+                out,
+            );
+        }
+        if merged != current {
+            if merged.is_empty() {
+                s.connector_sign_ins.remove(&id);
+            } else {
+                s.connector_sign_ins.insert(id, merged);
+            }
+            out.push(ManagerEvent::Changed);
+        }
+        if !connected.is_empty() {
+            let connected_names: Vec<String> = connected.into_iter().map(|c| c.name).collect();
+            Self::share_connector_sign_ins_locked(s, id, &connected_names, out);
+        }
+    }
+
+    /// Removes newly connected servers from sibling sessions of the same agent & account, and reconnects them on any
+    /// sibling process that is currently open (`shareConnectorSignIns` on the Mac).
+    fn share_connector_sign_ins_locked(s: &mut Inner, id: Uuid, names: &[String], out: &mut Out) {
+        let Some(source) = s.runs.iter().find(|r| r.id == id).cloned() else { return };
+        let account = super::connector_sign_in::account_key(source.provider, &source.profile_id, None);
+        let siblings: Vec<(Uuid, RunProvider, Vec<String>)> = s
+            .connector_sign_ins
+            .iter()
+            .filter(|(other, _)| **other != id)
+            .filter_map(|(other, list)| {
+                let run = s.runs.iter().find(|r| r.id == *other)?;
+                if super::connector_sign_in::account_key(run.provider, &run.profile_id, None) != account {
+                    return None;
+                }
+                let signed_in: Vec<String> = list.iter().map(|c| c.name.clone()).filter(|n| names.contains(n)).collect();
+                (!signed_in.is_empty()).then_some((*other, run.provider, signed_in))
+            })
+            .collect();
+        for (other, provider, signed_in) in siblings {
+            for name in &signed_in {
+                if let Some(handle) = s.connector_checks.get_mut(&other).and_then(|m| m.remove(name)) {
+                    handle.abort();
+                }
+            }
+            if let Some(list) = s.connector_sign_ins.get_mut(&other) {
+                list.retain(|c| !signed_in.contains(&c.name));
+                if list.is_empty() {
+                    s.connector_sign_ins.remove(&other);
+                }
+            }
+            out.push(ManagerEvent::Changed);
+            Self::reconnect_connectors_locked(s, other, provider, &signed_in);
+        }
+    }
+
+    fn reconnect_connectors_locked(s: &mut Inner, id: Uuid, provider: RunProvider, names: &[String]) {
+        let Some(proc) = s.processes.get_mut(&id) else { return };
+        let Some(input) = proc.input.clone() else { return };
+        match provider {
+            RunProvider::Claude => {
+                for name in names {
+                    let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+                    let _ = input.send(Input::Line(parsers::claude_mcp_reconnect(&req_id, name)));
+                }
+            }
+            RunProvider::Codex => {
+                if let Some(lines) = proc.driver.as_mut().and_then(|d| d.reconnect_connectors(names)) {
+                    for line in lines {
+                        let _ = input.send(Input::Line(line));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Hides the given connectors in `id`: cancels any active sign-in wait so the banner above the composer disappears.
+    pub fn hide_connector_sign_ins(&self, id: Uuid, names: &[String]) {
+        let mut changed = false;
+        {
+            let mut s = self.lock();
+            for name in names {
+                if let Some(handle) = s.connector_checks.get_mut(&id).and_then(|m| m.remove(name)) {
+                    handle.abort();
+                }
+                if let Some(list) = s.connector_sign_ins.get_mut(&id) {
+                    if let Some(item) = list.iter_mut().find(|c| c.name == *name) {
+                        if item.waiting {
+                            item.waiting = false;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            self.emit(Out(vec![ManagerEvent::Changed]));
+        }
+    }
+
+    fn forget_connector_sign_ins_locked(s: &mut Inner, id: Uuid) {
+        if let Some(checks) = s.connector_checks.remove(&id) {
+            for (_, handle) in checks {
+                handle.abort();
+            }
+        }
+        s.connector_sign_ins.remove(&id);
+    }
+
+    fn set_connector_waiting(&self, id: Uuid, name: &str, waiting: bool) {
+        let mut changed = false;
+        {
+            let mut s = self.lock();
+            if let Some(list) = s.connector_sign_ins.get_mut(&id) {
+                if let Some(item) = list.iter_mut().find(|c| c.name == name) {
+                    if item.waiting != waiting {
+                        item.waiting = waiting;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.emit(Out(vec![ManagerEvent::Changed]));
+        }
+    }
+
+    /// Asks the session's agent for a connector's sign-in URL, opens it with `open_url`, and polls every 4 seconds (up
+    /// to 5 minutes) until the connector connects (`signInConnector` on the Mac, AG-31).
+    pub async fn sign_in_connector(self: &Arc<Self>, id: Uuid, name: String, open_url: Arc<dyn Fn(&str) + Send + Sync>) {
+        self.sign_in_connector_with_timing(id, name, open_url, Duration::from_secs(300), Duration::from_secs(4)).await;
+    }
+
+    async fn sign_in_connector_with_timing(
+        self: &Arc<Self>,
+        id: Uuid,
+        name: String,
+        open_url: Arc<dyn Fn(&str) + Send + Sync>,
+        wait_limit: Duration,
+        poll_interval: Duration,
+    ) {
+        let Some(run) = self.run(id) else { return };
+        match run.provider {
+            RunProvider::Claude => {
+                self.sign_in_claude_connector(id, &run, name, open_url, wait_limit, poll_interval).await;
+            }
+            RunProvider::Codex => {
+                self.sign_in_codex_connector(id, &run, name, open_url, wait_limit, poll_interval).await;
+            }
+            _ => {}
+        }
+    }
+
+    fn control_command_input(&self, run: &WorkspaceRun, executable: String) -> CommandInput {
+        CommandInput {
+            provider: run.provider,
+            executable,
+            prompt: String::new(),
+            model: run.model.clone(),
+            mode: run.mode,
+            permission: run.permission,
+            instructions: run.instructions.clone(),
+            working_directory: run.working_directory.clone(),
+            resume_session_id: run.provider_session_id.clone(),
+            fork_session: false,
+            resume_at: None,
+            pending_rollback: None,
+            account_environment: (self.hooks.account_environment)(&run.profile_id),
+            run_id: run.id.to_string(),
+            profile_id: run.profile_id.clone(),
+            bridge: (self.hooks.bridge)(),
+            effort: run.effort.clone(),
+            tool_search: None,
+            tuning: super::tuning::AppliedTuning::default(),
+            omit_agent_credits: super::token_savings::omit_agent_credits(),
+        }
+    }
+
+    async fn send_live_claude_control(
+        &self,
+        id: Uuid,
+        make: impl FnOnce(&str) -> String,
+    ) -> Option<Result<(Option<Value>, Option<String>), String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+        let sent = {
+            let mut s = self.lock();
+            if let Some(input) = s.processes.get(&id).and_then(|p| p.input.clone()) {
+                s.control_replies.insert(req_id.clone(), tx);
+                input.send(Input::Line(make(&req_id))).is_ok()
+            } else {
+                false
+            }
+        };
+        if !sent {
+            self.lock().control_replies.remove(&req_id);
+            return None;
+        }
+        let reply = match tokio::time::timeout(Duration::from_secs(30), rx).await {
+            Ok(Ok(pair)) => Ok(pair),
+            Ok(Err(_)) => Err(tr("de agent draait niet", "the agent is not running").into()),
+            Err(_) => {
+                self.lock().control_replies.remove(&req_id);
+                Err(tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").into())
+            }
+        };
+        Some(reply)
+    }
+
+    async fn send_live_codex_sign_in(&self, id: Uuid, server: &str) -> Option<Result<(Option<Value>, Option<String>), String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+        let sent = {
+            let mut s = self.lock();
+            if let Some(proc) = s.processes.get_mut(&id) {
+                let input = proc.input.clone();
+                if let (Some(input), Some(lines)) = (input, proc.driver.as_mut().and_then(|d| d.sign_in_connector(&req_id, server))) {
+                    s.control_replies.insert(req_id.clone(), tx);
+                    lines.into_iter().all(|l| input.send(Input::Line(l)).is_ok())
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if !sent {
+            self.lock().control_replies.remove(&req_id);
+            return None;
+        }
+        let reply = match tokio::time::timeout(Duration::from_secs(30), rx).await {
+            Ok(Ok(pair)) => Ok(pair),
+            Ok(Err(_)) => Err(tr("de agent draait niet", "the agent is not running").into()),
+            Err(_) => {
+                self.lock().control_replies.remove(&req_id);
+                Err(tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").into())
+            }
+        };
+        Some(reply)
+    }
+
+    async fn send_live_codex_check(&self, id: Uuid) -> Option<Vec<String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+        let sent = {
+            let mut s = self.lock();
+            if let Some(proc) = s.processes.get_mut(&id) {
+                let input = proc.input.clone();
+                if let (Some(input), Some(lines)) = (input, proc.driver.as_mut().and_then(|d| d.check_connectors(&req_id))) {
+                    s.control_replies.insert(req_id.clone(), tx);
+                    lines.into_iter().all(|l| input.send(Input::Line(l)).is_ok())
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if !sent {
+            self.lock().control_replies.remove(&req_id);
+            return None;
+        }
+        let result = tokio::time::timeout(Duration::from_secs(30), rx).await.ok().and_then(Result::ok);
+        self.lock().control_replies.remove(&req_id);
+        let (Some(resp), None) = result? else { return None };
+        let names = super::connector_sign_in::parse_codex_needs_auth(&resp);
+        self.note_connectors_needing_sign_in(id, names.clone());
+        Some(names)
+    }
+
+    async fn sign_in_claude_connector(
+        self: &Arc<Self>,
+        id: Uuid,
+        run: &WorkspaceRun,
+        name: String,
+        open_url: Arc<dyn Fn(&str) + Send + Sync>,
+        wait_limit: Duration,
+        poll_interval: Duration,
+    ) {
+        let mut idle: Option<IdleClaudeControl> = None;
+        let reply = if let Some(live) = self.send_live_claude_control(id, |req| parsers::claude_mcp_authenticate(req, &name)).await {
+            live
+        } else {
+            let Some(executable) = (self.hooks.executable)(RunProvider::Claude) else {
+                self.connector_sign_in_failed(id, &name, tr("de agent draait niet", "the agent is not running").into(), false, None).await;
+                return;
+            };
+            let input = self.control_command_input(run, executable);
+            match IdleClaudeControl::spawn(&input) {
+                Ok(mut proc) => {
+                    let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+                    let res = proc.request(&req_id, &parsers::claude_mcp_authenticate(&req_id, &name), Duration::from_secs(30)).await;
+                    idle = Some(proc);
+                    res
+                }
+                Err(_) => Err(tr("de agent draait niet", "the agent is not running").into()),
+            }
+        };
+
+        let (response, error) = match reply {
+            Ok(pair) => pair,
+            Err(message) => {
+                self.connector_sign_in_failed(id, &name, message, false, None).await;
+                return;
+            }
+        };
+        let auth_url = response
+            .as_ref()
+            .and_then(|v| v.get("authUrl"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .map(str::to_string);
+        if error.is_some() || auth_url.is_none() {
+            let recheck = error.is_some();
+            let reason = error.unwrap_or_else(|| tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").into());
+            let mut idle_for_recheck = idle;
+            let rechecked = if recheck { self.check_claude_connectors(id, idle_for_recheck.as_mut()).await } else { None };
+            self.connector_sign_in_failed(id, &name, reason, false, rechecked).await;
+            return;
+        }
+        let link = auth_url.unwrap();
+        // A claude.ai connector is connected externally: Claude Code learns of it when it reconnects.
+        let reconnects = response.as_ref().and_then(|v| v.get("callbackExpected")).and_then(Value::as_bool) != Some(true);
+        open_url(&link);
+        self.wait_for_claude_connector(id, name, reconnects, idle, wait_limit, poll_interval);
+    }
+
+    fn wait_for_claude_connector(
+        self: &Arc<Self>,
+        id: Uuid,
+        name: String,
+        reconnects: bool,
+        mut idle: Option<IdleClaudeControl>,
+        wait_limit: Duration,
+        poll_interval: Duration,
+    ) {
+        self.set_connector_waiting(id, &name, true);
+        let manager = self.clone();
+        let server = name.clone();
+        let rounds = (wait_limit.as_millis() / poll_interval.as_millis().max(1)).max(1) as u64;
+        let _guard = self.runtime.enter();
+        let handle = self
+            .runtime
+            .spawn(async move {
+                for _ in 0..rounds {
+                    tokio::time::sleep(poll_interval).await;
+                    let still_waiting =
+                        manager.lock().connector_sign_ins.get(&id).is_some_and(|list| list.iter().any(|c| c.name == server && c.waiting));
+                    if !still_waiting {
+                        return;
+                    }
+                    if reconnects {
+                        if let Some(proc) = idle.as_mut() {
+                            let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+                            let _ = proc.request(&req_id, &parsers::claude_mcp_reconnect(&req_id, &server), Duration::from_secs(15)).await;
+                        } else {
+                            let _ = manager.send_live_claude_control(id, |req| parsers::claude_mcp_reconnect(req, &server)).await;
+                        }
+                    }
+                    let _ = manager.check_claude_connectors(id, idle.as_mut()).await;
+                }
+                manager.set_connector_waiting(id, &server, false);
+                if let Some(checks) = manager.lock().connector_checks.get_mut(&id) {
+                    checks.remove(&server);
+                }
+            })
+            .abort_handle();
+        let mut s = self.lock();
+        let entry = s.connector_checks.entry(id).or_default();
+        if let Some(prev) = entry.insert(name, handle) {
+            prev.abort();
+        }
+    }
+
+    async fn check_claude_connectors(&self, id: Uuid, idle: Option<&mut IdleClaudeControl>) -> Option<Vec<String>> {
+        let reply = if let Some(proc) = idle {
+            let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+            proc.request(&req_id, &parsers::claude_mcp_status(&req_id), Duration::from_secs(15)).await.ok()
+        } else if let Some(live) = self.send_live_claude_control(id, parsers::claude_mcp_status).await {
+            live.ok()
+        } else {
+            let run = self.run(id)?;
+            let executable = (self.hooks.executable)(RunProvider::Claude)?;
+            let input = self.control_command_input(&run, executable);
+            let mut proc = IdleClaudeControl::spawn(&input).ok()?;
+            let req_id = format!("nook-mcp-{}", &Uuid::new_v4().to_string()[..8]);
+            proc.request(&req_id, &parsers::claude_mcp_status(&req_id), Duration::from_secs(15)).await.ok()
+        };
+        let (Some(resp), None) = reply? else { return None };
+        let rows = resp.get("mcpServers")?;
+        let names = super::connector_sign_in::parse_claude_needs_auth(rows);
+        self.note_connectors_needing_sign_in(id, names.clone());
+        Some(names)
+    }
+
+    async fn sign_in_codex_connector(
+        self: &Arc<Self>,
+        id: Uuid,
+        run: &WorkspaceRun,
+        name: String,
+        open_url: Arc<dyn Fn(&str) + Send + Sync>,
+        wait_limit: Duration,
+        poll_interval: Duration,
+    ) {
+        let mut idle: Option<IdleCodexControl> = None;
+        let reply = if let Some(live) = self.send_live_codex_sign_in(id, &name).await {
+            live
+        } else {
+            let Some(executable) = (self.hooks.executable)(RunProvider::Codex) else {
+                self.connector_sign_in_failed(id, &name, tr("de agent draait niet", "the agent is not running").into(), false, None).await;
+                return;
+            };
+            let input = self.control_command_input(run, executable);
+            match IdleCodexControl::spawn(&input).await {
+                Ok(mut proc) => {
+                    let res = proc.request("mcpServer/oauth/login", serde_json::json!({"name": name}), Duration::from_secs(30)).await;
+                    idle = Some(proc);
+                    res
+                }
+                Err(_) => Err(tr("de agent draait niet", "the agent is not running").into()),
+            }
+        };
+
+        let (response, error) = match reply {
+            Ok(pair) => pair,
+            Err(message) => {
+                self.connector_sign_in_failed(id, &name, message, false, None).await;
+                return;
+            }
+        };
+        let auth_url = response
+            .as_ref()
+            .and_then(|v| v.get("authorizationUrl"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .map(str::to_string);
+        if error.is_some() || auth_url.is_none() {
+            let recheck = error.is_some();
+            let reason = error.unwrap_or_else(|| tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").into());
+            let mut idle_for_recheck = idle;
+            let rechecked = if recheck { self.check_codex_connectors(id, idle_for_recheck.as_mut()).await } else { None };
+            self.connector_sign_in_failed(id, &name, reason, false, rechecked).await;
+            return;
+        }
+        let link = auth_url.unwrap();
+        open_url(&link);
+        self.wait_for_codex_connector(id, name, idle, wait_limit, poll_interval);
+    }
+
+    fn wait_for_codex_connector(
+        self: &Arc<Self>,
+        id: Uuid,
+        name: String,
+        mut idle: Option<IdleCodexControl>,
+        wait_limit: Duration,
+        poll_interval: Duration,
+    ) {
+        self.set_connector_waiting(id, &name, true);
+        let manager = self.clone();
+        let server = name.clone();
+        let rounds = (wait_limit.as_millis() / poll_interval.as_millis().max(1)).max(1) as u64;
+        let _guard = self.runtime.enter();
+        let handle = self
+            .runtime
+            .spawn(async move {
+                for _ in 0..rounds {
+                    tokio::time::sleep(poll_interval).await;
+                    let still_waiting =
+                        manager.lock().connector_sign_ins.get(&id).is_some_and(|list| list.iter().any(|c| c.name == server && c.waiting));
+                    if !still_waiting {
+                        return;
+                    }
+                    let _ = manager.check_codex_connectors(id, idle.as_mut()).await;
+                }
+                manager.set_connector_waiting(id, &server, false);
+                if let Some(checks) = manager.lock().connector_checks.get_mut(&id) {
+                    checks.remove(&server);
+                }
+            })
+            .abort_handle();
+        let mut s = self.lock();
+        let entry = s.connector_checks.entry(id).or_default();
+        if let Some(prev) = entry.insert(name, handle) {
+            prev.abort();
+        }
+    }
+
+    async fn check_codex_connectors(&self, id: Uuid, idle: Option<&mut IdleCodexControl>) -> Option<Vec<String>> {
+        if let Some(proc) = idle {
+            let thread = proc.thread_id.clone()?;
+            let (Some(resp), None) = proc
+                .request(
+                    "mcpServerStatus/list",
+                    serde_json::json!({"threadId": thread, "detail": "toolsAndAuthOnly"}),
+                    Duration::from_secs(15),
+                )
+                .await
+                .ok()?
+            else {
+                return None;
+            };
+            let names = super::connector_sign_in::parse_codex_needs_auth(&resp);
+            self.note_connectors_needing_sign_in(id, names.clone());
+            return Some(names);
+        }
+        if let Some(names) = self.send_live_codex_check(id).await {
+            return Some(names);
+        }
+        let run = self.run(id)?;
+        let executable = (self.hooks.executable)(RunProvider::Codex)?;
+        let input = self.control_command_input(&run, executable);
+        let mut proc = IdleCodexControl::spawn(&input).await.ok()?;
+        let thread = proc.thread_id.clone()?;
+        let (Some(resp), None) = proc
+            .request("mcpServerStatus/list", serde_json::json!({"threadId": thread, "detail": "toolsAndAuthOnly"}), Duration::from_secs(15))
+            .await
+            .ok()?
+        else {
+            return None;
+        };
+        let names = super::connector_sign_in::parse_codex_needs_auth(&resp);
+        self.note_connectors_needing_sign_in(id, names.clone());
+        Some(names)
+    }
+
+    async fn connector_sign_in_failed(&self, id: Uuid, name: &str, error: String, _recheck: bool, rechecked_names: Option<Vec<String>>) {
+        self.set_connector_waiting(id, name, false);
+        let title = super::connector_sign_in::connector_title(name);
+        let event = if let Some(names) = rechecked_names.filter(|list| !list.iter().any(|n| n == name)) {
+            let _ = names;
+            RunEvent::new(
+                EventKind::System,
+                trf(
+                    "{title} hoeft niet meer: de agent heeft deze connector niet meer, of een andere connector doet hetzelfde.",
+                    "{title} is no longer needed: the agent dropped this connector, or another connector covers the same service.",
+                    &[("title", &title)],
+                ),
+            )
+        } else {
+            RunEvent::new(
+                EventKind::Error,
+                trf(
+                    "Inloggen bij {title} lukte niet: {error}",
+                    "Signing in to {title} did not work: {error}",
+                    &[("title", &title), ("error", &error)],
+                ),
+            )
+        };
+        let mut out = Out::default();
+        if self.run(id).is_some() {
+            Self::append(&mut self.lock(), id, event, &mut out);
+            self.emit(out);
+        }
     }
 
     pub fn git(&self) -> Option<&Git> {
@@ -4161,7 +4936,7 @@ impl Manager {
             .find(|(_, c)| c.date <= before && !c.r#ref.is_empty())
             .map(|(i, c)| (i, c.clone()))
             .ok_or(tr("Geen eerder punt gevonden.", "No earlier point found."))?;
-        let git = self.git.as_ref().ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
+        let git = &self.git_for(&run).ok_or(tr("Git is niet gevonden.", "Git was not found."))?;
         git.restore(&run.working_directory, &checkpoint.r#ref).map_err(|e| e.0)?;
         let mut out = Out::default();
         let removed_refs = {
@@ -4222,7 +4997,7 @@ impl Manager {
             removed_refs
         };
         if !removed_refs.is_empty() {
-            if let Some(git) = &self.git {
+            if let Some(git) = self.git_for(&run) {
                 git.remove_checkpoint_refs(&run.working_directory, &removed_refs);
             }
         }
@@ -4438,6 +5213,11 @@ impl Manager {
             s.capacity.clear();
             for (_, handle) in s.prepare_tasks.drain() {
                 handle.abort();
+            }
+            for (_, checks) in s.connector_checks.drain() {
+                for (_, handle) in checks {
+                    handle.abort();
+                }
             }
             cut
         };
@@ -4725,6 +5505,152 @@ impl Manager {
         out.push(ManagerEvent::Changed);
         self.emit(out);
         Ok(new_id)
+    }
+}
+
+/// A short-lived Claude Code stream-json child process used for MCP connector sign-in and status polling while no turn
+/// is running. Kept alive across the polling loop so OAuth flows with `callbackExpected: true` keep their local callback
+/// listener running, and terminated immediately via `kill_on_drop(true)` when dropped.
+struct IdleClaudeControl {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+}
+
+impl IdleClaudeControl {
+    fn spawn(input: &CommandInput) -> Result<Self, String> {
+        let spec = command::spec(input);
+        let base: BTreeMap<String, String> = std::env::vars().collect();
+        let env = command::environment(&base, &spec.executable, &spec.extra_environment);
+        let mut cmd = tokio::process::Command::new(&spec.executable);
+        cmd.args(&spec.arguments)
+            .current_dir(&spec.working_directory)
+            .env_clear()
+            .envs(&env)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let stdin = child.stdin.take().ok_or_else(|| "missing stdin".to_string())?;
+        let stdout = child.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
+        Ok(Self { _child: child, stdin, stdout: BufReader::new(stdout).lines() })
+    }
+
+    async fn request(&mut self, request_id: &str, line: &str, timeout: Duration) -> Result<(Option<Value>, Option<String>), String> {
+        self.stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        self.stdin.flush().await.map_err(|e| e.to_string())?;
+        let target = request_id.to_string();
+        let fut = async {
+            while let Ok(Some(raw)) = self.stdout.next_line().await {
+                for event in parsers::parse_claude(&raw) {
+                    if let ClaudeEvent::ControlReply { request_id, response, error } = event {
+                        if request_id == target {
+                            return Ok((response, error));
+                        }
+                    }
+                }
+            }
+            Err(tr("de agent draait niet", "the agent is not running").to_string())
+        };
+        tokio::time::timeout(timeout, fut)
+            .await
+            .map_err(|_| tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").to_string())?
+    }
+}
+
+/// A short-lived `codex app-server` child process used for MCP connector sign-in and status polling while no turn is
+/// running, terminated via `kill_on_drop(true)` when dropped.
+struct IdleCodexControl {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    next_id: i64,
+    thread_id: Option<String>,
+}
+
+impl IdleCodexControl {
+    async fn spawn(input: &CommandInput) -> Result<Self, String> {
+        let mut extra = input.account_environment.clone();
+        extra.insert("NOOK_RUN_ID".into(), input.run_id.clone());
+        let base: BTreeMap<String, String> = std::env::vars().collect();
+        let env = command::environment(&base, &input.executable, &extra);
+        let mut cmd = tokio::process::Command::new(&input.executable);
+        cmd.arg("app-server")
+            .current_dir(&input.working_directory)
+            .env_clear()
+            .envs(&env)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let stdin = child.stdin.take().ok_or_else(|| "missing stdin".to_string())?;
+        let stdout = child.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
+        let mut this = Self { _child: child, stdin, stdout: BufReader::new(stdout).lines(), next_id: 1, thread_id: None };
+        let (_, init_err) = this
+            .request(
+                "initialize",
+                serde_json::json!({
+                    "clientInfo": {"name": "nook", "title": "Nook", "version": env!("CARGO_PKG_VERSION")},
+                    "capabilities": {"experimentalApi": true}
+                }),
+                Duration::from_secs(15),
+            )
+            .await?;
+        if let Some(err) = init_err {
+            return Err(err);
+        }
+        let notif = format!("{}\n", serde_json::json!({"method": "initialized", "params": {}}));
+        this.stdin.write_all(notif.as_bytes()).await.map_err(|e| e.to_string())?;
+        this.stdin.flush().await.map_err(|e| e.to_string())?;
+
+        let mut params = serde_json::json!({"cwd": input.working_directory});
+        let method = if let Some(resume) = input.resume_session_id.as_ref().filter(|s| !s.is_empty()) {
+            params["threadId"] = serde_json::json!(resume);
+            params["excludeTurns"] = serde_json::json!(true);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        let (thread_res, _) = this.request(method, params, Duration::from_secs(15)).await?;
+        this.thread_id = thread_res
+            .as_ref()
+            .and_then(|v| v.pointer("/thread/id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| input.resume_session_id.clone());
+        Ok(this)
+    }
+
+    async fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<(Option<Value>, Option<String>), String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let line = format!("{}\n", serde_json::json!({"id": id, "method": method, "params": params}));
+        self.stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        self.stdin.flush().await.map_err(|e| e.to_string())?;
+        let fut = async {
+            while let Ok(Some(raw)) = self.stdout.next_line().await {
+                if let Some(driver::Message::Response { id: reply_id, result, error }) = driver::parse(&raw) {
+                    if reply_id == id {
+                        let resp = error.is_none().then_some(result);
+                        return Ok((resp, error));
+                    }
+                }
+            }
+            Err(tr("de agent draait niet", "the agent is not running").to_string())
+        };
+        tokio::time::timeout(timeout, fut)
+            .await
+            .map_err(|_| tr("de agent gaf geen inlogpagina", "the agent gave no sign-in page").to_string())?
     }
 }
 
@@ -5080,6 +6006,8 @@ read rest
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            other_projects: vec![],
+            remote: None,
         };
         {
             let mut s = manager.lock();
@@ -5120,6 +6048,147 @@ read rest
         };
         let err = rt.block_on(manager.start_setup_scripts(id, &root.to_string_lossy(), &[blocking_script]));
         assert!(err.is_some(), "closing a blocking setup script terminal before exit code must fail setup");
+
+        manager.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn connector_sign_in_lifecycle_and_sharing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("nook-connector-signin-{}", Uuid::new_v4()));
+        let project = root.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let flag = root.join("connected.flag");
+        let script = root.join("fake-claude-mcp");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+FLAG="{flag}"
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"user"'*)
+      printf '{{"type":"system","subtype":"init","session_id":"s-mcp","model":"claude-sonnet-4-6","mcp_servers":[{{"name":"claude.ai Supabase","status":"needs-auth"}},{{"name":"nook","status":"connected"}}]}}\n'
+      printf '{{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s-mcp"}}\n'
+      exit 0
+      ;;
+    *'"subtype":"mcp_authenticate"'*)
+      req=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      case "$line" in
+        *'"serverName":"plugin:work:dropped"'*)
+          printf '{{"type":"control_response","response":{{"subtype":"error","request_id":"%s","error":"Server not found"}}}}\n' "$req"
+          ;;
+        *)
+          printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"authUrl":"https://claude.ai/connect/supabase","callbackExpected":false}}}}}}\n' "$req"
+          ;;
+      esac
+      ;;
+    *'"subtype":"mcp_reconnect"'*)
+      req=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      touch "$FLAG"
+      printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{}}}}}}\n' "$req"
+      ;;
+    *'"subtype":"mcp_status"'*)
+      req=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      if [ -f "$FLAG" ]; then
+        printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"mcpServers":[{{"name":"claude.ai Supabase","status":"connected"}}]}}}}}}\n' "$req"
+      else
+        printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"mcpServers":[{{"name":"claude.ai Supabase","status":"needs-auth"}}]}}}}}}\n' "$req"
+      fi
+      ;;
+  esac
+done
+"#,
+                flag = flag.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let exec = script.to_string_lossy().into_owned();
+        let manager = Manager::new(
+            root.join("store"),
+            Hooks {
+                executable: Box::new(move |_| Some(exec.clone())),
+                account_environment: Box::new(|_| BTreeMap::new()),
+                bridge: Box::new(|| None),
+                worktree_root: Box::new(String::new),
+                auto_resume_limited: Box::new(|| false),
+            },
+            rt.handle().clone(),
+            |_| {},
+        );
+
+        let cfg = NewRunConfig { task: "hi".into(), project_path: project.to_string_lossy().into(), ..Default::default() };
+        let id = manager.start(cfg.clone(), false).unwrap();
+        assert!(rt.block_on(manager.wait_idle(id, Duration::from_secs(5))));
+
+        // System/init reported claude.ai Supabase as needs-auth.
+        let list = manager.connector_sign_ins_for(id);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "claude.ai Supabase");
+        assert_eq!(list[0].title, "Supabase");
+        assert_eq!(list[0].icon_domain.as_deref(), Some("supabase.com"));
+        assert!(!list[0].waiting);
+
+        // Create a sibling session on the same agent/account that also lists Supabase.
+        let cfg2 = NewRunConfig { task: "hi2".into(), project_path: project.to_string_lossy().into(), ..Default::default() };
+        let sibling = manager.start(cfg2, false).unwrap();
+        assert!(rt.block_on(manager.wait_idle(sibling, Duration::from_secs(5))));
+        manager.note_connectors_needing_sign_in(sibling, vec!["claude.ai Supabase".into(), "claude.ai Figma".into()]);
+        assert_eq!(manager.connector_sign_ins_for(sibling).len(), 2);
+
+        // Sign in on the first session: opens authUrl, polls mcp_reconnect + mcp_status, clears both sessions!
+        let opened: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+        let opened_cb = opened.clone();
+        rt.block_on(manager.sign_in_connector_with_timing(
+            id,
+            "claude.ai Supabase".into(),
+            Arc::new(move |u| opened_cb.lock().unwrap().push(u.to_string())),
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+        ));
+        assert_eq!(opened.lock().unwrap().as_slice(), &["https://claude.ai/connect/supabase"]);
+
+        // Wait briefly for the polling task to complete and mark Supabase connected.
+        rt.block_on(async {
+            for _ in 0..40 {
+                if manager.connector_sign_ins_for(id).is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        assert!(manager.connector_sign_ins_for(id).is_empty());
+        // Sibling session automatically dropped Supabase too while keeping Figma.
+        let sibling_left = manager.connector_sign_ins_for(sibling);
+        assert_eq!(sibling_left.len(), 1);
+        assert_eq!(sibling_left[0].name, "claude.ai Figma");
+        // Connected notice was added to the timeline.
+        let timeline = manager.timeline(id);
+        assert!(timeline.iter().any(|e| e.kind == EventKind::System && e.text.contains("Supabase")));
+
+        // Hiding a connector clears waiting state.
+        manager.note_connectors_needing_sign_in(sibling, vec!["claude.ai Figma".into()]);
+        manager.set_connector_waiting(sibling, "claude.ai Figma", true);
+        assert!(manager.connector_sign_ins_for(sibling)[0].waiting);
+        manager.hide_connector_sign_ins(sibling, &["claude.ai Figma".into()]);
+        assert!(!manager.connector_sign_ins_for(sibling)[0].waiting);
+
+        // Recheck after auth error when connector disappeared logs a System "no longer needed" note instead of Error.
+        manager.note_connectors_needing_sign_in(id, vec!["plugin:work:dropped".into()]);
+        rt.block_on(manager.sign_in_connector_with_timing(
+            id,
+            "plugin:work:dropped".into(),
+            Arc::new(|_| {}),
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+        ));
+        let timeline_after = manager.timeline(id);
+        assert!(timeline_after.iter().any(|e| e.kind == EventKind::System && e.text.contains("dropped")));
 
         manager.shutdown();
         let _ = std::fs::remove_dir_all(root);

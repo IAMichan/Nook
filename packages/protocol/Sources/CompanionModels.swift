@@ -194,6 +194,13 @@ enum CompanionOp: String, Codable, Sendable, CaseIterable {
     /// What Nook could do next (`CompanionFeature.actionSuggestions`, `CompanionSuggestions.swift`): run the steps on
     /// offer for a conversation, or put them away (`item` its key, `text` a `SuggestionAct`).
     case suggestionAct
+    /// The Mac's one git step for a session (`CompanionFeature.gitQuick`, `CompanionGit.swift`): what its branch needs
+    /// (`session`; `gitQuick` in the answer), and starting one of those steps (`item` the step, `allow` true confirms a
+    /// push to the default branch; `gitQuick` in the answer with the step under way).
+    case git, gitAct
+    /// Scheduled tasks (`CompanionFeature.scheduledTasks`, `CompanionTasks.swift`): the list (`tasks` in the answer), and
+    /// running, pausing, resuming or deleting one (`item` its id, `text` a `ScheduledTaskAct`; the list in the answer).
+    case tasks, taskAct
 }
 
 /// What the phone may do to a session besides answering it, as the Mac's Agents list offers it. The Mac lists the ones
@@ -325,7 +332,11 @@ enum CompanionFeature {
     /// mode and model (`SessionDigest.controls`), the messages in line (`SessionDigest.queued`), and effort, access,
     /// base branch and files for a new session (`LaunchOptions`, `LaunchRequest`).
     static let agentsTab = "agentsTab"
-    static let all = [agentsTab, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
+    /// The Mac answers `git` and takes `gitAct`: a session's commit, push and pull request from the phone.
+    static let gitQuick = "gitQuick"
+    /// The Mac answers `tasks` and takes `taskAct`: its scheduled tasks on the phone.
+    static let scheduledTasks = "scheduledTasks"
+    static let all = [agentsTab, gitQuick, scheduledTasks, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
                       steer, liveTimeline, diff, images, clock, revoke, foreground, resume, pullRequests, attachments, history,
                       compression, filePreview, liveChats, avatars, fullTranscript, appIcons, liveConversation, deviceKey, chatActions, nookChats, pullActions, notifySettings,
                       nookComposer, actionSuggestions]
@@ -580,6 +591,10 @@ struct CompanionResponse: Codable, Equatable, Sendable {
     var nookComposer: NookComposerDigest? = nil
     /// The steps on offer after `suggestionAct`, as they are now (nil once put away).
     var suggestion: ActionSuggestionDigest? = nil
+    /// What a session's branch needs, for `git` and after `gitAct` (`CompanionFeature.gitQuick`).
+    var gitQuick: GitQuickDigest? = nil
+    /// The scheduled tasks of `tasks`, and of `taskAct` after the change (`CompanionFeature.scheduledTasks`).
+    var tasks: [ScheduledTaskDigest]? = nil
 
     static func failure(_ id: String, _ error: CompanionError, message: String? = nil) -> CompanionResponse {
         CompanionResponse(id: id, ok: false, error: error, message: message)

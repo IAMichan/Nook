@@ -255,6 +255,11 @@ struct SessionDetailView: View {
             }
             // How the session ended when it needs a next step: a usage limit, a failed turn, or settled.
             if waiting.isEmpty, session.items.isEmpty { SessionEndCard(session: session) }
+            // The branch's next step once the agent is done (commit, push, pull request), as the Mac's commit row.
+            if waiting.isEmpty, session.items.isEmpty, session.attention != "working", client.takesGitSteps {
+                GitStepCard(sessionID: session.id, refresh: session.updated)
+                    .padding(.top, Theme.Spacing.sm)
+            }
         }
         .padding(.horizontal, Theme.Spacing.xl)
         .padding(.bottom, Theme.Spacing.lg)

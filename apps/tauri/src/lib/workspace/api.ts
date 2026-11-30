@@ -2,8 +2,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { tr } from "../i18n.svelte";
+import type { RemoteTarget } from "./machines";
 
-export type RunProvider = "claude" | "codex" | "gemini" | "opencode" | "cursor" | "grok" | "antigravity";
+export type RunProvider = "claude" | "codex" | "gemini" | "opencode" | "cursor" | "grok" | "antigravity" | "pi";
 export type ExecutionMode = "agent" | "plan";
 export type PermissionPolicy = "ask" | "acceptEdits" | "bypass";
 export type IsolationMode = "folder" | "worktree";
@@ -78,6 +79,10 @@ export interface WorkspaceRun {
   tasks?: { text: string; status: "pending" | "active" | "done" | "cancelled" }[] | null;
   /** Claude Code: how long the prompt cache of the session's last request stays warm (`IdleCompaction`, AG-32). */
   promptCache?: PromptCacheWindow | null;
+  /** Other repository roots this session edited besides its own project (`SessionProjects`, #1549, AG-113). */
+  otherProjects?: string[];
+  /** The machine the agent runs on over SSH, with its folder there; absent on this computer (`RemoteTarget`). */
+  remote?: RemoteTarget | null;
 }
 
 export type ContextLevel = "normal" | "warning" | "critical";
@@ -225,6 +230,8 @@ export interface WorkspaceSettings {
   suggestNextPrompt?: boolean;
   /// Per-kind text generator choice (`"titles"`, `"gitText"`, `"nextPrompt"` -> `"agent"` or `"api:<provider>:<model>"`).
   textGenerators?: Record<string, string>;
+  /// MCP connector server names hidden from the sign-in banner above the composer (AG-31).
+  dismissedConnectorSignIns?: string[];
   /// Summarize long idle Claude Code sessions shortly before their prompt cache expires (`ws.idleCompaction`, AG-32).
   idleCompaction?: boolean;
   /// Summarize a session once its context crosses this size in tokens (`ws.autoCompactTokens`, 0 = off, AG-32).
@@ -232,6 +239,14 @@ export interface WorkspaceSettings {
 }
 
 export type CommitStyle = "standard" | "conventional" | "repository" | "custom";
+
+/// An MCP connector (server) a session's agent cannot use until the user signs in (`ConnectorSignIn` on the Mac, AG-31).
+export interface ConnectorSignIn {
+  name: string;
+  title: string;
+  iconDomain: string | null;
+  waiting: boolean;
+}
 
 /// Answer to a quick side question (`/btw`, `/side`, AG-61) asked while a session keeps running.
 export interface SideChatReply {
@@ -315,6 +330,7 @@ export interface WorkspaceOverview {
   providers: ProviderInfo[];
   settings: WorkspaceSettings;
   worktreeSetups?: Record<string, WorktreeSetupProgress>;
+  connectorSignIns?: Record<string, ConnectorSignIn[]>;
 }
 
 export type PathVerdict = "ok" | "missing" | "notDirectory" | "unreadable" | "forbidden";
@@ -348,6 +364,8 @@ export interface NewRunConfig {
   worktreeRoot: string;
   instructions: string;
   effort: string | null;
+  /** The saved machine to run on (`RemoteMachine.id`); empty or absent runs it on this computer. */
+  machineId?: string;
 }
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "untracked" | "conflicted" | "typeChanged";
@@ -488,6 +506,8 @@ export const workspaceApi = {
     invoke<void>("workspace_apply_hunk", { run: run(id), file, index, action }),
   commit: (id: string, message: string, paths: string[]) => invoke<string>("workspace_commit", { run: run(id), message, paths }),
   clone: (url: string, near: string | null) => invoke<string>("workspace_clone", { url, near }),
+  /** Creates a new empty Git repository project from a name (`AddProjectSource`, #1482, AG-113). */
+  createProject: (name: string, near?: string | null) => invoke<string>("workspace_create_project", { name, near: near ?? null }),
   publishPlan: (folder: string) => invoke<PublishPlan | null>("workspace_publish_plan", { folder }),
   publishRepository: (folder: string, name: string, owner: string | null, isPrivate: boolean) =>
     invoke<string>("workspace_publish_repository", { folder, name, owner, isPrivate }),
@@ -522,6 +542,10 @@ export const workspaceApi = {
   setGoal: (id: string, goal: string | null) => invoke<string | null>("workspace_set_goal", { run: run(id), goal }),
   /** Context window breakdown and compaction pressure for a session (AG-65 & AG-66). */
   contextUsage: (id: string) => invoke<ContextUsage | null>("workspace_context_usage", { run: run(id) }),
+  /** Start browser sign-in for an MCP connector reported by this session's agent (AG-31). */
+  signInConnector: (id: string, name: string) => invoke<void>("workspace_connector_sign_in", { run: run(id), name }),
+  /** Hide MCP connectors from the sign-in banner above the composer and stop any active wait (AG-31). */
+  hideConnectorSignIns: (id: string, names: string[]) => invoke<void>("workspace_connector_hide", { run: run(id), names }),
   /** Quick side question (`/btw`, `/side`, AG-61) answered with recent timeline context while the main agent keeps running. */
   sideChat: (id: string, question: string) => invoke<SideChatReply>("workspace_side_chat", { run: run(id), question }),
   /** "Turn into project": a session's folder without a project becomes a favorite project. */
@@ -583,9 +607,9 @@ export const modeHelp: Record<ExecutionMode, string> = {
   get plan() { return tr("Alleen lezen en een plan maken; er wordt niets aangepast.", "Only read and make a plan; nothing is changed."); },
 };
 
-/// Redeneerniveaus (EffortLevels op de Mac): Codex via `model_reasoning_effort`, Claude Code via `--effort`; low,
-/// medium and high are the levels every model accepts.
+/// Redeneerniveaus (EffortLevels op de Mac): Codex via `model_reasoning_effort`, Claude Code via `--effort`, Pi via `--thinking`.
 export function effortLevels(provider: RunProvider): string[] {
+  if (provider === "pi") return ["minimal", "low", "medium", "high", "xhigh"];
   return provider === "codex" || provider === "claude" ? ["low", "medium", "high"] : [];
 }
 

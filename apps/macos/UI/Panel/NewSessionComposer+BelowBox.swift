@@ -11,6 +11,8 @@ extension NewSessionComposer {
 
     private var belowBoxRow: some View {
         HStack(spacing: NookTheme.Spacing.sm) {
+            // Where the agent runs: this Mac or a machine over SSH (`runsOnPicker`), first, as it decides the rest.
+            runsOnPicker
             if let remoteMachine {
                 // On another machine: its folder, or a new worktree there (~/.nook/worktrees); git runs there over ssh.
                 ComposerPill(symbol: "network", dot: nil, text: tr("ws.remote.via", remoteMachine.host), showsChevron: false)
@@ -95,6 +97,15 @@ extension NewSessionComposer {
         } else if let remoteMachine {
             // On another machine the agent uses that machine's own login; what needs this Mac stays off.
             Text(tr("ws.remote.notice", remoteMachine.name))
+                .font(NookTheme.TextStyle.detail)
+                .foregroundStyle(NookTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, NookTheme.Spacing.md)
+        } else if startsAutomatically {
+            // "Automatic": say where it may go, or that it stays here until the project is shared with a machine.
+            let shared = MachineBalance.sharedMachines(RemoteMachines.load(), project: config.projectPath)
+                .filter { $0.balanceLevel != .manualOnly }.map(\.name)
+            Text(shared.isEmpty ? tr("ws.remote.autoNone") : tr("ws.remote.autoNotice", shared.joined(separator: ", ")))
                 .font(NookTheme.TextStyle.detail)
                 .foregroundStyle(NookTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

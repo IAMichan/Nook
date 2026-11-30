@@ -116,4 +116,40 @@ pub const ROWS: &[Row] = &[
         "Le serveur OpenCode s'est arrêté.",
         "El servidor de OpenCode se detuvo.",
     ),
+    (
+        "That isn't a pull request link or number.",
+        "Das ist kein Pull-Request-Link oder keine Nummer.",
+        "Ce n'est pas un lien ni un numéro de pull request.",
+        "No es un enlace ni un número de pull request.",
+    ),
+    (
+        "This session isn't in a repository with a remote.",
+        "Diese Sitzung befindet sich nicht in einem Repository mit Remote.",
+        "Cette session ne se trouve pas dans un dépôt avec un remote.",
+        "Esta sesión no está en un repositorio con un remoto.",
+    ),
+    (
+        "Give the project a name.",
+        "Gib dem Projekt einen Namen.",
+        "Donnez un nom au projet.",
+        "Ponle un nombre al proyecto.",
+    ),
+    (
+        "{name} already exists and is not empty.",
+        "{name} existiert bereits und ist nicht leer.",
+        "{name} existe déjà et n'est pas vide.",
+        "{name} ya existe y no está vacía.",
+    ),
+    (
+        "Retrying after an error…",
+        "Neuer Versuch nach einem Fehler …",
+        "Nouvelle tentative après une erreur…",
+        "Reintentando tras un error…",
+    ),
+    (
+        "An extension asks for an answer.",
+        "Eine Erweiterung bittet um eine Antwort.",
+        "Une extension demande une réponse.",
+        "Una extensión pide una respuesta.",
+    ),
 ];

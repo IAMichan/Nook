@@ -25,6 +25,7 @@ struct SessionChangesView: View {
                     }
                 } else {
                     DiffTotals(files: files)
+                    if client.takesGitSteps { GitStepCard(sessionID: sessionID, refresh: Double(files.count)) }
                     ForEach(files) { file in
                         DiffFileCard(file: file, open: open.contains(file.path), comment: comment) {
                             withAnimation(Theme.reveal) {

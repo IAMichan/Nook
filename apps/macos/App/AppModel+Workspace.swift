@@ -410,6 +410,20 @@ extension AppModel {
         }
         // A turn ran into a limit: the limits shown are read again now (at most once a minute), so they say so.
         workspace.onLimitReached = { [weak self] in self?.refreshQuotas(maxAge: 60) }
+        // Before a switch goes on at another account on its own: does that account's login still work?
+        workspace.signInCheck = { [weak self] provider, profileID in
+            guard let self, let arguments = AccountSignInCheck.statusArguments(provider),
+                  let executable = self.history.executables[provider.kind] else { return nil }
+            let profile = self.profiles.profile(id: profileID) ?? .defaultProfile(provider.kind)
+            let environment = AgentCommand.environment(base: ProcessInfo.processInfo.environment, executable: executable,
+                                                       extra: profile.environment)
+            return await Task.detached(priority: .userInitiated) {
+                guard let output = try? ProcessRunner.run(executable, arguments, in: NookPaths.brainScratchDirectory.path,
+                                                          environment: environment, timeout: 15),
+                      !output.timedOut else { return nil }
+                return AccountSignInCheck.needsSignIn(provider, output: output.stdout)
+            }.value
+        }
         // A turn stopped on a limit without saying when it resets: the account's own full windows say it.
         workspace.limitResetHint = { [weak self] run in
             guard let self, let profile = self.profiles.profile(id: run.profileID) else { return nil }
@@ -682,6 +696,7 @@ extension AppModel {
                 if self.history.profileAccounts[profile.id] != before {
                     self.history.refresh(minimumInterval: 0)
                     self.refreshQuotas()
+                    self.workspace.noteSignedIn(profile.id)
                     return
                 }
             }
