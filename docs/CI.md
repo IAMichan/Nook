@@ -140,6 +140,10 @@ the pull request by a maintainer (issue templates only label the issue). The sho
   `minor` and `major` release `main`; `stable` releases the current version without its suffix, built from its newest
   beta, so a regular release only ships code beta users already ran. Run `stable` on that beta's tag (*Use workflow
   from* › *Tags*); the beta must be on `main`.
+- **Runs named after their version.** A run started by hand or by the schedule only plans: it picks the tag and starts
+  a second run with that tag as input, named after it (`Nook v0.1.4-beta.2`), which builds and publishes. The run list
+  shows which version each build made, and which beta tag to pick for a stable release. A build run whose tag was
+  released by another run while it waited fails instead of releasing it twice; start a new release then.
 - **Fresh beta.** With the variable `NOOK_FRESH_BETA=true`, a daily schedule releases the next beta, but only when
   `main` changed something besides docs since the newest release and that release is at least 20 hours old.
 - **Launch check.** Before anything is published, the app is started from the final `.dmg` with an empty home folder
