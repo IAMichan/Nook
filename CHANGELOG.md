@@ -20,13 +20,14 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
   with "Without asking" in the model menu.
 
-## [0.1.4-beta.1] - 2026-11-27
+## [0.1.4] - 2026-11-30
 
 ### Added
 
 - The iPhone companion can commit, push and open a pull request for a session, with the same one-tap step as the
   Mac's commit row (the agent writes the message and the pull request on the Mac), and shows the Mac's scheduled tasks
   on the Nook tab, where you run, pause or delete them.
+
 - Settings › Browser has a Passkeys row: on a build signed with Apple's browser entitlement it asks macOS once whether
   Nook may use your passkeys, and it says what is missing when they cannot work.
 
@@ -38,6 +39,7 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 - The iPhone companion is calmer: the home's glance cards (agenda, limits, music) sit one under the other instead of
   running off the screen sideways, and the Chats tab picks an app from one menu chip instead of a second row of chips.
+
 - An extension that needs an app on your Mac (native messaging), such as Apple's iCloud Passwords, now says why it
   cannot work in Nook's browser, when you click it and in Settings › Browser, instead of opening an empty popup.
 
@@ -51,6 +53,7 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 - An agent conversation that asks you something no longer shows an empty view with its messages far above it: the
   room it keeps under the rows while the agent works is let go while it waits on you, and never more than a short gap.
+
 - Agent conversations, agent transcripts and Nook's chat no longer bounce up and down while you read or scroll back
   through them as an agent works. Their rows are now all drawn for real instead of guessed by a lazy list, and older
   rows are drawn above as you scroll up, so nothing above what you read moves.
@@ -581,7 +584,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
-[0.1.4-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4-beta.1
+[0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3
 [0.1.2-beta.2]: https://github.com/IAMichan/Nook/releases/tag/v0.1.2-beta.2
 [0.1.2-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.2-beta.1
