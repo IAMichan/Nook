@@ -224,6 +224,28 @@ enum GitHubPullRequests {
         return nil
     }
 
+    /// The name GitHub uses now for `repo` ("owner/name"), which differs from the asked one after a rename or a transfer:
+    /// git keeps working through GitHub's redirect, so a clone's remote can keep the old name for years. A background
+    /// read: nil when GitHub is not connected, the limit is low, or no account can see the repository.
+    static func currentName(repo: String) async -> String? {
+        guard isAvailable, let url = URL(string: "https://api.github.com/repos/\(repo)"),
+              ForgeRateBudget.shared.allowsBackground() else { return nil }
+        for token in tokens {
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+            request.setValue("Nook", forHTTPHeaderField: "User-Agent")
+            // The old name answers with a redirect to the repository, which is followed with the token (`RedirectCredentials`).
+            guard let (data, response) = try? await ConditionalFetch.data(for: request, session: ConnectorHTTP.session),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let name = object["full_name"] as? String else { continue }
+            return name
+        }
+        return nil
+    }
+
     /// The open pull requests of a repository (newest first, at most 30), for the `#` list in a message. Asked with the first
     /// account that can see the repository; empty when GitHub is not connected.
     static func openPullRequests(repo: String) async -> [(number: Int, title: String)] {
