@@ -1437,14 +1437,9 @@ pub fn parse_pr_url(raw: &str) -> Option<PullRequestRef> {
             let repo_name = segments.get(git_idx + 1)?;
             let (org, project) = if host == "dev.azure.com" && git_idx >= 2 {
                 (segments[0], segments[1])
-            } else if let Some(org) = host.strip_suffix(".visualstudio.com") {
-                if git_idx >= 1 && !org.is_empty() {
-                    (org, segments[git_idx - 1])
-                } else {
-                    return None;
-                }
             } else {
-                return None;
+                let org = host.strip_suffix(".visualstudio.com").filter(|o| git_idx >= 1 && !o.is_empty())?;
+                (org, segments[git_idx - 1])
             };
             let repo = format!("{org}/{project}/_git/{repo_name}");
             return Some(PullRequestRef {
