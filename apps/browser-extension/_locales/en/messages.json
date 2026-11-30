@@ -104,6 +104,9 @@
   "activity_tabs": {
     "message": "Looked at your tabs"
   },
+  "activity_steps": {
+    "message": "Took $1 steps"
+  },
   "activityFailed": {
     "message": "Did not work"
   },
@@ -337,5 +340,56 @@
   },
   "approvalDeny": {
     "message": "Don't allow"
+  },
+  "contextQuestion": {
+    "message": "Look at what I added."
+  },
+  "contextTitle": {
+    "message": "Added to your question"
+  },
+  "contextRemove": {
+    "message": "Remove"
+  },
+  "contextAddTab": {
+    "message": "Add a tab to your question (@)"
+  },
+  "contextTabsTitle": {
+    "message": "Add a tab to your question"
+  },
+  "contextThisTab": {
+    "message": "this tab"
+  },
+  "contextNoTabs": {
+    "message": "No other tabs Nook may read."
+  },
+  "pickAdded": {
+    "message": "Added $1 to your question (and copied it)"
+  },
+  "agentSend": {
+    "message": "Send to a coding agent on your Mac"
+  },
+  "agentTitle": {
+    "message": "Send to a session on your Mac"
+  },
+  "agentLoading": {
+    "message": "Loading sessions…"
+  },
+  "agentNone": {
+    "message": "No sessions on your Mac yet."
+  },
+  "agentWorking": {
+    "message": "working"
+  },
+  "agentWaiting": {
+    "message": "waiting for you"
+  },
+  "agentSent": {
+    "message": "Sent to $1"
+  },
+  "agentQueued": {
+    "message": "Queued for $1: it gets it after its current turn"
+  },
+  "agentFailed": {
+    "message": "Could not send: $1"
   }
 }

@@ -7,8 +7,9 @@
   import Composer from '@nook/web-ui/Composer.svelte';
   import ModelPicker from '@nook/web-ui/ModelPicker.svelte';
   import { Draft } from '@nook/web-ui/draft.svelte';
+  import AgentMark from '@nook/web-ui/AgentMark.svelte';
 
-  let { panel, onsend, onstop, onbrain, onchoosebrain, onaccess } = $props();
+  let { panel, onsend, onstop, onbrain, onchoosebrain, onaccess, onremovecontext, ontabs, onaddtab, onagents, onsendagent } = $props();
 
   const t = (key) => globalThis.chrome?.i18n?.getMessage(key) || key;
   const draft = new Draft();
@@ -66,9 +67,51 @@
   }
 
   function send({ text, images }) {
-    onsend(text || t('imageQuestion'), images);
+    onsend(text || (images.length ? t('imageQuestion') : t('contextQuestion')), images);
   }
+
+  // MARK: Context and hand-over
+
+  /** The menu open above the composer: the tabs to add ("@"), or the sessions to hand the draft to. */
+  let menu = $state(null);
+  let root = $state();
+
+  function toggle(which) {
+    menu = menu === which ? null : which;
+    if (menu === 'tabs') ontabs?.();
+    if (menu === 'agents') onagents?.();
+  }
+
+  function addTab(tab) {
+    onaddtab?.(tab);
+    menu = null;
+    composer?.focus();
+  }
+
+  /** Hands what is in the field (and what was added) to a session on the Mac; the field empties once it went. */
+  async function handOver(session) {
+    menu = null;
+    if (await onsendagent?.(session, draft.text.trim())) draft.clear();
+  }
+
+  const canHandOver = $derived(panel.connected && (!!draft.text.trim() || panel.context.length > 0));
+
+  /** Typing "@" at the start of a word opens the tabs, as an @ in Nook's own composer offers what to mention. */
+  $effect(() => {
+    const text = draft.text;
+    if (text.endsWith('@') && (text.length === 1 || /\s@$/.test(text)) && menu !== 'tabs') {
+      draft.text = text.slice(0, -1);
+      toggle('tabs');
+    }
+  });
+
+  const stateLabel = { working: t('agentWorking'), waiting: t('agentWaiting') };
 </script>
+
+<svelte:window
+  onclick={(e) => menu && !root?.contains(e.target) && (menu = null)}
+  onkeydown={(e) => menu && e.key === 'Escape' && ((menu = null), e.stopPropagation())}
+/>
 
 <div class="panel-composer">
   <Composer
@@ -83,6 +126,73 @@
     onsend={send}
     onstop={panel.canStop ? onstop : undefined}
   >
+    {#snippet top()}
+      {#if panel.context.length}
+        <div class="context" aria-label={t('contextTitle')}>
+          {#each panel.context as item (item.id)}
+            <span class="chip" title={item.title}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                {#if item.kind === 'tab'}
+                  <rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2 6h12" />
+                {:else if item.kind === 'point'}
+                  <circle cx="8" cy="8" r="4.5" /><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" />
+                {:else}
+                  <path d="M3 3l4 10 1.5-4.5L13 7Z" />
+                {/if}
+              </svg>
+              <span class="chip-label">{item.title || item.site}</span>
+              <button type="button" onclick={() => onremovecontext?.(item.id)} title={t('contextRemove')} aria-label={t('contextRemove')}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7" /></svg>
+              </button>
+            </span>
+          {/each}
+        </div>
+      {/if}
+    {/snippet}
+    {#snippet extras()}
+      <div class="pop" bind:this={root}>
+        <button type="button" class="tool" class:open={menu === 'tabs'} onclick={() => toggle('tabs')} disabled={!panel.connected}
+                title={t('contextAddTab')} aria-label={t('contextAddTab')} aria-haspopup="menu" aria-expanded={menu === 'tabs'}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6" /><path d="M10.6 8v1.2a1.9 1.9 0 0 0 3.8 0V8a6.4 6.4 0 1 0-2.5 5.1" /></svg>
+        </button>
+        <button type="button" class="tool" class:open={menu === 'agents'} onclick={() => toggle('agents')} disabled={!canHandOver}
+                title={t('agentSend')} aria-label={t('agentSend')} aria-haspopup="menu" aria-expanded={menu === 'agents'}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="7.5" rx="1.5" /><path d="M1 13h14M8 5v3.2M6.6 6.8 8 8.2l1.4-1.4" /></svg>
+        </button>
+        {#if menu}
+          <div class="pop-menu" role="menu">
+            {#if menu === 'tabs'}
+              <div class="pop-title">{t('contextTabsTitle')}</div>
+              {#each panel.tabs as tab (tab.id)}
+                <button type="button" role="menuitem" class="pop-row" onclick={() => addTab(tab)}>
+                  <span class="pop-label">{tab.title}</span>
+                  <span class="pop-detail">{tab.active ? t('contextThisTab') : tab.site}</span>
+                </button>
+              {:else}
+                <p class="pop-empty">{t('contextNoTabs')}</p>
+              {/each}
+            {:else}
+              <div class="pop-title">{t('agentTitle')}</div>
+              {#if panel.agents === null}
+                <p class="pop-empty">{t('agentLoading')}</p>
+              {:else}
+                {#each panel.agents as session (session.id)}
+                  <button type="button" role="menuitem" class="pop-row" onclick={() => handOver(session)}>
+                    <AgentMark name={session.agent} size={14} letter />
+                    <span class="pop-label">{session.title}</span>
+                    <span class="pop-detail" class:busy={session.state === 'working'} class:waits={session.state === 'waiting'}>
+                      {stateLabel[session.state] ?? session.folder}
+                    </span>
+                  </button>
+                {:else}
+                  <p class="pop-empty">{panel.agentsError || t('agentNone')}</p>
+                {/each}
+              {/if}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/snippet}
     {#snippet controls()}
       {#if panel.brain}
         <ModelPicker
@@ -135,6 +245,7 @@
 <style>
   /* The shared composer in the panel's tokens (sidepanel.css), which follow the look Nook sends. */
   .panel-composer {
+    position: relative;
     --nc-surface: var(--composer);
     --nc-surface-focus: var(--composer);
     --nc-line: var(--field-stroke);
@@ -158,6 +269,98 @@
     --nc-error: var(--coral);
     font: var(--body)/1.45 var(--sans);
   }
+
+  /* What was added to the next question: one chip per item above the field, each with its own ×. */
+  .context { display: flex; flex-wrap: wrap; gap: var(--space-xs); padding: 0 var(--space-xs) var(--space-sm); }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    max-width: 100%;
+    height: 24px;
+    padding: 0 2px 0 var(--space-sm);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-chip);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: var(--detail);
+  }
+  .chip > svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .chip-label { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+  .chip button {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+  }
+  .chip button:hover { background: var(--row-hover); color: var(--text-strong); }
+  .chip button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+  /* The "@" and hand-over buttons beside send, and the menu they open above the composer. */
+  .pop { position: static; display: flex; align-items: center; gap: 2px; }
+  .tool {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+  }
+  .tool:hover:not(:disabled), .tool.open { background: var(--row-hover); color: var(--paper); }
+  .tool:disabled { opacity: .45; cursor: default; }
+  .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .pop-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 20;
+    max-height: min(320px, 60vh);
+    overflow-y: auto;
+    padding: var(--space-xs);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+    color: var(--text-strong);
+    box-shadow: 0 12px 32px rgb(0 0 0 / .28);
+  }
+  .pop-title { padding: var(--space-sm) var(--space-md) var(--space-xs); color: var(--text-tertiary); font-size: var(--label); font-weight: 500; }
+  .pop-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    width: 100%;
+    min-height: 30px;
+    margin: 0;
+    padding: var(--space-sm) var(--space-md);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-strong);
+    font: inherit;
+    font-size: var(--control);
+    text-align: left;
+    cursor: pointer;
+  }
+  .pop-row:hover, .pop-row:focus-visible { background: var(--row-hover); outline: none; }
+  .pop-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pop-detail { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: var(--caption); }
+  .pop-detail.busy { color: var(--blue); }
+  .pop-detail.waits { color: var(--amber); }
+  .pop-empty { margin: 0; padding: var(--space-sm) var(--space-md) var(--space-md); color: var(--text-tertiary); font-size: var(--detail); }
 
   /* The access under the models: as the Mac's access panel, the levels side by side in a well, the one in use filled,
      and under them what the one shown allows. */

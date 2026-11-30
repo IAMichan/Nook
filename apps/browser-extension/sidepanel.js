@@ -76,7 +76,12 @@ const composer = mountComposer($('composer'), {
   onstop: () => stopAnswer(),
   onbrain: () => loadBrain(),
   onchoosebrain: (id) => chooseBrain(id),
-  onaccess: (trusted) => setAccess(trusted)
+  onaccess: (trusted) => setAccess(trusted),
+  onremovecontext: (id) => setContext(context.filter((item) => item.id !== id)),
+  ontabs: () => loadContextTabs(),
+  onaddtab: (tab) => addContext({ id: `tab-${tab.id}`, kind: 'tab', tab: tab.id, title: tab.title, site: tab.site }),
+  onagents: () => loadAgents(),
+  onsendagent: (session, text) => sendToAgent(session, text)
 });
 const locale = chrome.i18n.getUILanguage?.() || undefined;
 const transcript = mountTranscript($('transcript'), {
@@ -304,11 +309,68 @@ async function pick() {
   if (!starting) return;
   picking = false;
   $('pick').classList.remove('active');
-  if (reply?.ok && reply.name) pickNote(t('pickCopied', reply.name));
+  // What was picked is in the composer now (the `picked` message says so); the clipboard has it as well.
+  if (reply?.ok && reply.added) pickNote(t('pickAdded', reply.name));
+  else if (reply?.ok && reply.name) pickNote(t('pickCopied', reply.name));
   else if (reply?.ok) pickNote('');
   else pickNote(t(/^pick\w+$/.test(reply?.error || '') ? reply.error : 'pickFailed'), true);
 }
 $('pick').addEventListener('click', pick);
+
+// MARK: - Context
+
+// What the user adds to the next question (or hands to a coding agent) besides the page in front: elements picked with
+// the crosshair or the shortcut, spots in a PDF, and other tabs from the composer's "@" menu. Shown as chips above the
+// field; they go with the next question and are cleared after it.
+let context = [];
+
+function setContext(next) {
+  context = next.slice(-8);
+  renderComposer();
+}
+
+function addContext(item) {
+  if (context.some((known) => known.id === item.id)) return;
+  setContext([...context, item]);
+}
+
+/** What the background needs of each item: a tab only by its number (it reads the tab as the question goes). */
+function contextPayload() {
+  return context.map(({ kind, title, url, text, image, tab }) => ({ kind, title, url, text, image, tab }));
+}
+
+async function loadContextTabs() {
+  const reply = await trySend({ type: 'contextTabs', windowId });
+  const added = new Set(context.filter((item) => item.kind === 'tab').map((item) => item.tab));
+  composer.set({ tabs: reply?.ok ? reply.tabs.filter((tab) => !added.has(tab.id)) : [] });
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type !== 'picked' || !message.item) return;
+  addContext(message.item);
+  pickNote(t('pickAdded', message.item.title || ''));
+});
+
+// MARK: - Handing over to a coding agent
+
+/** The sessions on the Mac the composer's hand-over menu offers; null while Nook has not answered. */
+async function loadAgents() {
+  composer.set({ agents: null });
+  const reply = await trySend({ type: 'agents' });
+  composer.set({ agents: reply?.ok && Array.isArray(reply.sessions) ? reply.sessions : [], agentsError: reply?.ok ? '' : failure(reply) });
+}
+
+/** Sends the user's words, the page in front and what they added to a session on the Mac, as their own message there. */
+async function sendToAgent(session, text) {
+  const reply = await trySend({ type: 'sendToAgent', session: session.id, text, context: contextPayload(), windowId });
+  if (!reply?.ok) {
+    pickNote(t('agentFailed', failure(reply)), true);
+    return false;
+  }
+  setContext([]);
+  pickNote(t(reply.queued ? 'agentQueued' : 'agentSent', session.title));
+  return true;
+}
 
 // MARK: - Activity
 
@@ -452,7 +514,8 @@ function renderComposer() {
     history: questionsAsked(messages),
     conversation,
     brain,
-    access
+    access,
+    context
   });
 }
 
@@ -469,7 +532,9 @@ async function ask(text, images = []) {
   latest = [...latest, { fromNook: false, text }, { fromNook: true, text: '', streaming: true }];
   messages = withEarlier(older, latest);
   renderMessages();
-  const reply = await trySend({ type: 'ask', text, images, conversation, windowId });
+  const added = contextPayload();
+  setContext([]);
+  const reply = await trySend({ type: 'ask', text, images, conversation, windowId, context: added });
   if (asked !== chatEpoch) return;
   if (!reply?.ok) {
     latest = [...latest.slice(0, -1), { fromNook: true, text: failure(reply), failed: true }];

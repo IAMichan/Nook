@@ -104,6 +104,9 @@
   "activity_tabs": {
     "message": "Deine Tabs angesehen"
   },
+  "activity_steps": {
+    "message": "$1 Schritte ausgeführt"
+  },
   "activityFailed": {
     "message": "Hat nicht geklappt"
   },
@@ -337,5 +340,56 @@
   },
   "approvalDeny": {
     "message": "Nicht erlauben"
+  },
+  "contextQuestion": {
+    "message": "Sieh dir an, was ich hinzugefügt habe."
+  },
+  "contextTitle": {
+    "message": "Zu deiner Frage hinzugefügt"
+  },
+  "contextRemove": {
+    "message": "Entfernen"
+  },
+  "contextAddTab": {
+    "message": "Tab zu deiner Frage hinzufügen (@)"
+  },
+  "contextTabsTitle": {
+    "message": "Tab zu deiner Frage hinzufügen"
+  },
+  "contextThisTab": {
+    "message": "dieser Tab"
+  },
+  "contextNoTabs": {
+    "message": "Keine anderen Tabs, die Nook lesen darf."
+  },
+  "pickAdded": {
+    "message": "$1 zu deiner Frage hinzugefügt (und kopiert)"
+  },
+  "agentSend": {
+    "message": "An einen Coding-Agenten auf deinem Mac senden"
+  },
+  "agentTitle": {
+    "message": "An eine Sitzung auf deinem Mac senden"
+  },
+  "agentLoading": {
+    "message": "Sitzungen werden geladen…"
+  },
+  "agentNone": {
+    "message": "Noch keine Sitzungen auf deinem Mac."
+  },
+  "agentWorking": {
+    "message": "arbeitet"
+  },
+  "agentWaiting": {
+    "message": "wartet auf dich"
+  },
+  "agentSent": {
+    "message": "An $1 gesendet"
+  },
+  "agentQueued": {
+    "message": "Für $1 eingereiht: kommt nach dem laufenden Zug"
+  },
+  "agentFailed": {
+    "message": "Senden fehlgeschlagen: $1"
   }
 }

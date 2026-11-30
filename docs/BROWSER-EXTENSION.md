@@ -63,6 +63,7 @@ not know `look` yet leaves the panel in Nook's own theme.
 | `chrome_type` | Types into a field (or picks an option); `submit` sends the form | yes, with the exact text |
 | `chrome_key` | Presses a key (Enter, Escape, Tab, arrows…) | yes |
 | `chrome_close` | Closes a tab Nook opened (only those in Nook's group) | yes |
+| `chrome_steps` | Several clicks, typing, keys, scrolls and waits on one page in a row (at most 8), without a round trip between them | yes, once for the run |
 
 Coding agents also reach these tools without `nook_use`: Nook's own browser tools (`browser_open`, `browser_read`,
 `browser_screenshot`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_wait_for`) take `in: "user"` to work
@@ -126,8 +127,9 @@ the browser keeps extensions off.
   a picture of the area around it with the spot marked by a crosshair (as `PdfPointCapture` draws it), so an agent sees
   where it is. Pasting text only (in a terminal with ⌘V) leaves the picture out; paste it as an image where the agent
   takes pictures.
-- **It is yours alone.** Nothing selected goes to Nook: it only goes to your clipboard. That is why it works while Nook
-  is paused, and on local files once the browser's "Allow access to file URLs" is on for
+- **It is yours alone.** What you select goes to your clipboard, and as a chip into the side panel's composer (when the
+  panel is open), where it waits for your next question or hand-over; nothing goes to Nook until you send. That is why
+  it works while Nook is paused, and on local files once the browser's "Allow access to file URLs" is on for
   the extension. The browser's own pages and its web store stay off limits.
 
 How: `page/pick.js` is injected only when you start selecting. It outlines and takes the element (or the spot) and
@@ -152,6 +154,32 @@ old, so the page may still do that.
   sign-in fields are gone and the page settled (or you press **Continue**), Nook goes on with its task by itself. It
   waits up to 5 minutes and never sees what you type. Meanwhile the extension gives that command more time in Nook
   (`{"kind": "extend"}` to `BrowserExtensionHub`, only for the browser that runs it, at most 6 minutes at a time).
+
+## What goes along with a question
+
+A question from the side panel takes the page in front along (its title, address, your selection and up to 16,000
+characters of its text, `pageForQuestion`), so "summarize this" needs no tool round. Besides that page you can add:
+
+- **What you picked.** Every element or PDF spot you select with the crosshair or the shortcut lands as a chip above
+  the field (`picked` from the service worker). It goes with your next question as its snippet (selector, markup,
+  text), a PDF spot with its picture.
+- **Other tabs.** The **@** button (or typing `@` at the start of a word) lists the open tabs Nook may read, the
+  window's own first. A tab you add is read as the question goes (`questionContext`, up to 8,000 characters each), so
+  you can ask "compare this with the docs tab".
+
+At most 8 items go along, after which the chips clear. On the Mac they arrive as `context` (`ContextItem`) and go in
+front of the page as screen content, under the same privacy setting as the page itself (`BrowserExtensionPanel.reading`
+and `note`): a browser you keep on your Mac stays there. A tab you paused Nook on, or switched off for its site, is left
+out.
+
+## Handing over to a coding agent
+
+The second button beside send hands what is in the composer to a session on your Mac. It lists the 15 newest sessions
+that are not archived, of every agent, each with its logo and whether it is working or waiting for you
+(`BrowserExtensionHandOver`). Picking one sends your words, the page in front (title, address, your selection) and what
+you added (picked elements, PDF spots, tabs) to that session as your own message. It waits for the session's current
+turn instead of cutting into it (`deliver` with `queue`), and the side panel says whether it was sent or queued. Nothing
+goes without that click, and every hand-over lands in the audit log.
 
 ## A task from the side panel
 
@@ -185,6 +213,14 @@ Nook does, and every step lands in the audit log.
   not final) and runs it. So one "Always" per site is enough, and the side panel's access and Nook's card share one
   list. Only an extension of 1.5 or newer gets `ask.trusted` (`BrowserTask.firstTrustedVersion`); with an older one
   every step asks in Nook as before.
+- **Several steps at once.** When the page already shows what comes next (fill in a field, press Enter, wait for the
+  results), the brain takes them together with `chrome_steps`: one approval line for the whole run (*Type "shoes" →
+  Press Enter → Wait for "Results"*) and no trip to Nook between the steps; only the last step looks at the page after
+  (`runSteps`). The first step is approved as any step is. Each later step is checked as it comes: one that pays,
+  sends, deletes or books, typing that submits a form (unless the approval already said so), or a page that moved to
+  another site stops the run before that step, and the brain then takes it on its own. Every step lands in the
+  activity list. Only an extension of 1.7 or newer knows `steps` (`BrowserTask.firstStepsVersion`); with an older one
+  the tool is not offered.
 - **Only from the side panel, only a new extension.** Steps from anywhere else (Nook Chat on the Mac, Think Along)
   come without `ask`; they passed Nook's own approval card already. An extension older than 1.4 does not
   know `ask` and would run a step without asking, so its side panel's requests go the old way: a plan to run on the Mac

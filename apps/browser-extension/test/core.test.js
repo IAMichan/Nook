@@ -294,3 +294,26 @@ test('opening an address that is already open finds that tab', () => {
   assert.equal(tabShowing(tabs, 'http://localhost:3000/', { front: 2 }), null);
   assert.equal(tabShowing(tabs, null), null);
 });
+
+test('a run of steps is checked step by step before anything happens', () => {
+  const ok = { method: 'steps', params: { steps: [
+    { method: 'type', text: 'Search', value: 'shoes' },
+    { method: 'key', key: 'Enter' },
+    { method: 'wait', text: 'Results' }
+  ] } };
+  assert.equal(commandError(ok, {}), null);
+  assert.match(commandError({ method: 'steps', params: { steps: [] } }, {}), /needs steps/);
+  assert.match(commandError({ method: 'steps', params: { steps: [{ method: 'open', url: 'https://a.b' }] } }, {}), /Step 1: method/);
+  assert.match(commandError({ method: 'steps', params: { steps: [{ method: 'click' }] } }, {}), /Step 1 \(click\)/);
+  assert.match(commandError({ method: 'steps', params: { steps: Array(9).fill({ method: 'key', key: 'Tab' }) } }, {}), /at most 8/);
+  const line = activityLine(ok, { ok: true });
+  assert.equal(line.kind, 'steps');
+  assert.equal(line.target, '3');
+});
+
+test('activity lines carry a kind and target the side panel translates', () => {
+  const line = activityLine({ method: 'open', params: { url: 'example.com' } }, { ok: true });
+  assert.equal(line.kind, 'open');
+  assert.equal(line.target, 'example.com');
+  assert.equal(activityLine({ method: 'scroll', params: {} }, { ok: true }).target, '');
+});

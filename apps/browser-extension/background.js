@@ -6,7 +6,7 @@ import {
   ACT_METHODS, GROUP_TITLE, HOST_NAME, PROTOCOL_VERSION, activityLine, approvalCard, approvalDecision, browserName,
   approvalNeeded, cleanLook, commandError, consoleText, mustAsk, pointOfNoReturn,
   describeTabs, driverOf, elementsCopy, isAnswering, isBlocked, isRestricted, looksLikePdf, mayPick, normalizeURL, panelMessageAllowed, tabShowing,
-  pdfCrop, pdfPointCopy, questionImages, reconnectDelay, serial, siteOf
+  clip, pdfCrop, pdfPointCopy, questionImages, reconnectDelay, serial, siteOf
 } from './lib/core.js';
 
 const REQUEST_TIMEOUT = 20_000;
@@ -15,6 +15,10 @@ const ACTIVITY_LIMIT = 40;
 /** As much page text as goes along with a question from the side panel (BrowserExtensionPanel.textLimit in Nook). */
 const PAGE_TEXT_LIMIT = 16_000;
 const PAGE_READ_TIMEOUT = 1_500;
+/** What one question takes along besides the page: at most this many items, each with at most this much text. */
+const CONTEXT_MAX = 8;
+const CONTEXT_TEXT_LIMIT = 8_000;
+const CONTEXT_READ_TIMEOUT = 2_500;
 
 let port = null;
 let attempt = 0;
@@ -245,7 +249,8 @@ async function run(command) {
   }
   const site = siteOf(outcome.url || tab?.url || '');
   // A step Nook only asked about (`ask.trusted`) and that did not run is no activity: Nook asks the user and sends it again.
-  if (command.method !== 'tabs' && !outcome.approval) {
+  // A run of steps lists each of its steps itself (`runSteps`).
+  if (command.method !== 'tabs' && !outcome.approval && !(command.method === 'steps' && outcome.listed)) {
     await remember(activityLine(command, { ok: !!outcome.ok, site, error: outcome.ok ? undefined : outcome.error, element: outcome.element }));
   }
   try {
@@ -281,6 +286,8 @@ async function perform(method, params, tab, command) {
       if (result.ok) await settle(tab.id);
       return result;
     }
+    case 'steps':
+      return runSteps(params, tab, command);
     case 'click': case 'type': case 'key': {
       await use(tab);
       // Listening for a page or a tab the action opens starts before the action: a link can open one before the page
@@ -305,7 +312,8 @@ async function perform(method, params, tab, command) {
       if (after.navigated) text += ' A new page loaded.';
       const login = await signInWait(after.tabId, command, text, after.state);
       if (login) return login;
-      const look = await glance(after.tabId, after.state);
+      // In a run of steps only the last one looks at the page: the steps between go on without waiting for it.
+      const look = params._quiet ? '' : await glance(after.tabId, after.state);
       if (look) text += '\n\n' + look;
       return { ...result, text };
     }
@@ -616,6 +624,100 @@ async function pageForQuestion(tab) {
 }
 
 /**
+ * Several small steps on one page in a row (`steps`), approved once as a whole: click, type, key, scroll and wait, each
+ * as its own command would, but without a trip to Nook between them, and only the last one looking at the page after.
+ * A step after the first stops the run before it when it would pay, send, delete or book (`pointOfNoReturn`; typing
+ * that submits only when the approval said so), or when the page moved to another site: Nook then sends that step on
+ * its own, so the user approves it by itself. Every step lands in the activity list.
+ */
+async function runSteps(params, tab, command) {
+  const steps = params.steps;
+  const site = siteOf(tab?.url || tab?.pendingUrl || '');
+  const done = [];
+  let last = null;
+  const stopped = (index, why) => ({
+    ok: true,
+    listed: true,
+    text: [`Stopped before step ${index + 1} of ${steps.length}: ${why}`, ...done, last?.text ? `\n${last.text}` : ''].filter(Boolean).join('\n')
+  });
+  for (const [index, step] of steps.entries()) {
+    const { method, ...rest } = step;
+    let current = tab;
+    if (index > 0) {
+      // A click may have opened another tab: the next step goes where Nook works now.
+      current = await targetTab({});
+      const url = current.url || current.pendingUrl || '';
+      if (!(await mayRead(current.id))) return stopped(index, 'Nook may not use the page it is on now.');
+      if (siteOf(url) !== site) return stopped(index, `the page moved to ${siteOf(url) || url}. Take the remaining steps one at a time.`);
+      if (ACT_METHODS.has(method)) {
+        const submitsAsApproved = method === 'type' && rest.submit === true && command.ask?.submits === true;
+        const words = await stepWords({ method, params: rest }, current);
+        if ((pointOfNoReturn(words) || (method === 'type' && rest.submit === true)) && !submitsAsApproved) {
+          return stopped(index, 'it sends, pays, deletes or books something. Call it on its own, so the user approves it by itself.');
+        }
+      }
+    }
+    const quiet = index < steps.length - 1;
+    let result;
+    try {
+      result = await perform(method, quiet ? { ...rest, _quiet: true } : rest, current, command);
+    } catch (error) {
+      result = { ok: false, error: String(error?.message || error) };
+    }
+    const stepCommand = { method, params: rest };
+    await remember(activityLine(stepCommand, {
+      ok: !!result.ok, site: siteOf(result.url || current?.url || ''), error: result.ok ? undefined : result.error, element: result.element
+    }));
+    const first = String(result.ok ? result.text || 'Done.' : result.error || 'Failed.').split('\n')[0];
+    if (!result.ok) {
+      return { ...result, listed: true, error: [`Step ${index + 1} of ${steps.length} (${method}) failed: ${first}`, ...done].join('\n') };
+    }
+    done.push(`${index + 1}. ${method}: ${first}`);
+    last = result;
+  }
+  return { ...last, ok: true, listed: true, text: [`Took ${steps.length} steps:`, ...done, '', last?.text || ''].join('\n').trim() };
+}
+
+/**
+ * What the user added to a question in the composer, as Nook gets it: picked elements and PDF spots as they were
+ * picked, and other tabs read now (their text, as `pageForQuestion` reads the page in front). A tab Nook may not read
+ * (paused, switched off for its site, one of the browser's own pages) or that does not answer in time is left out.
+ */
+async function questionContext(raw) {
+  const items = (Array.isArray(raw) ? raw : []).slice(0, CONTEXT_MAX);
+  const images = [];
+  const context = (await Promise.all(items.map(async (item) => {
+    const kind = String(item?.kind || '');
+    if (kind === 'tab') {
+      const tabId = Number(item.tab);
+      if (!Number.isInteger(tabId) || !(await mayRead(tabId))) return null;
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      const read = await withTimeout(agent(tabId, 'read', { limit: CONTEXT_TEXT_LIMIT, plain: true }), CONTEXT_READ_TIMEOUT);
+      if (!tab || !read?.ok || !read.text) return null;
+      return { kind, title: clip(tab.title || '', 300), url: tab.url || '', text: clip(read.text, CONTEXT_TEXT_LIMIT) };
+    }
+    if (kind !== 'element' && kind !== 'point') return null;
+    const text = clip(String(item.text || ''), CONTEXT_TEXT_LIMIT);
+    if (!text) return null;
+    const image = typeof item.image === 'string' ? item.image.match(/^data:(image\/[a-z]+);base64,(.+)$/) : null;
+    if (image) images.push({ mediaType: image[1], base64: image[2] });
+    return { kind, title: clip(String(item.title || ''), 300), url: String(item.url || '').slice(0, 4000), text };
+  }))).filter(Boolean);
+  return { context, images };
+}
+
+/** The tabs the user can add to a question: every normal tab Nook may read, the window's own first. */
+async function contextTabs(windowId) {
+  const [tabs, { paused, blocked }] = await Promise.all([chrome.tabs.query({}), settings()]);
+  if (paused) return [];
+  return tabs
+    .filter((tab) => !isRestricted(tab.url || '') && !isBlocked(tab.url || '', blocked))
+    .sort((a, b) => (b.windowId === windowId) - (a.windowId === windowId) || (b.lastAccessed || 0) - (a.lastAccessed || 0))
+    .slice(0, 40)
+    .map((tab) => ({ id: tab.id, title: clip(tab.title || tab.url || '', 120), site: siteOf(tab.url || ''), active: !!tab.active && tab.windowId === windowId }));
+}
+
+/**
  * The strip on the page (page/presence.js): `busy` while Nook acts there (with a Stop button, and the user's own clicks
  * and keys on that page held back for a while), `signIn` while the user signs in, `release` when Nook is done.
  * `by`: the coding agent that takes the step (`command.by`): the glow takes its logo's colors and the strip its name.
@@ -892,6 +994,13 @@ async function trustFromNook(command, tab) {
 
 /** What a step touches, in the page's own words (the button's text), for `pointOfNoReturn`. */
 async function stepWords(command, tab) {
+  // A run of steps is approved by its first one: the steps after it are checked one by one as they come (`runSteps`).
+  if (command.method === 'steps') {
+    const [first] = command.params?.steps || [];
+    if (!first) return '';
+    const { method, ...params } = first;
+    return stepWords({ method, params }, tab);
+  }
   const params = command.params || {};
   let words = typeof params.text === 'string' ? params.text : '';
   if (tab && ['click', 'type', 'key'].includes(command.method) && await mayRead(tab.id)) {
@@ -937,11 +1046,30 @@ async function handlePanel(message) {
     }
     case 'ask': {
       const tab = await activeTab(message.windowId);
-      const page = await pageForQuestion(tab);
-      // Pictures from the composer (pasted, dropped or picked) go along; the Mac scales them for the model.
-      const images = questionImages(message.images);
+      const [page, added] = await Promise.all([pageForQuestion(tab), questionContext(message.context)]);
+      // Pictures from the composer (pasted, dropped or picked) go along, with the picture of a spot picked in a PDF;
+      // the Mac scales them for the model.
+      const images = questionImages([...(Array.isArray(message.images) ? message.images : []), ...added.images]);
       const question = { kind: 'ask', text: String(message.text || ''), conversation: message.conversation || null, page };
+      if (added.context.length) question.context = added.context;
       return request(images.length ? { ...question, images } : question);
+    }
+    // The tabs the composer's "@" menu offers as context: those Nook may read, the one in front first.
+    case 'contextTabs':
+      return { ok: true, tabs: await contextTabs(message.windowId) };
+    // Handing over to a coding agent on the Mac: its sessions, and sending one the user's words with what they added.
+    case 'agents':
+      return request({ kind: 'agents' });
+    case 'sendToAgent': {
+      const tab = await activeTab(message.windowId);
+      const page = tab && !isRestricted(tab.url) ? { title: tab.title || '', url: tab.url || '', tab: tab.id } : null;
+      if (page && await mayRead(tab.id)) {
+        const seen = await withTimeout(agent(tab.id, 'read', { limit: 1, plain: true }), PAGE_READ_TIMEOUT);
+        if (seen?.ok && seen.selection) page.selection = seen.selection;
+      }
+      const added = await questionContext(message.context);
+      return request({ kind: 'sendToAgent', session: String(message.session || '').slice(0, 64), text: String(message.text || ''),
+        page, context: added.context });
     }
     case 'look':
       return { ok: true, look: await refreshLook() };
@@ -1036,8 +1164,19 @@ async function pickElements(tab, url) {
   const picked = await pickScript(tab.id, 'element');
   const copied = elementsCopy(url, picked);
   if (!copied) return { ok: true, stopped: true };
+  offerPicked({ kind: 'element', title: copied.name, url, text: copied.text });
   const ok = await pickScript(tab.id, 'copy', [copied.text, null, copied.name]);
-  return ok ? { ok: true, name: copied.name } : { ok: false, error: 'pickNotCopied', text: copied.text };
+  return ok ? { ok: true, name: copied.name, added: true } : { ok: true, name: copied.name, added: true, notCopied: true };
+}
+
+/**
+ * What the user picked also goes to the side panel's composer, as context for the next question or for a coding
+ * agent on the Mac (also when it was picked with the keyboard shortcut). A panel that is closed simply misses it: the
+ * clipboard still has it.
+ */
+function offerPicked(item) {
+  chrome.runtime.sendMessage({ type: 'picked', item: { ...item, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } })
+    .catch(() => {});
 }
 
 async function pickPoint(tab, url) {
@@ -1047,8 +1186,9 @@ async function pickPoint(tab, url) {
   // The picture shows the PDF as the window does; a tab no longer in front gives no picture, only the text.
   const [front] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
   const image = front?.id === tab.id ? await pdfPicture(tab.windowId, point).catch(() => null) : null;
+  offerPicked({ kind: 'point', title: copied.name, url, text: copied.text, ...(image ? { image } : {}) });
   const ok = await pickScript(tab.id, 'copy', [copied.text, image, copied.name]);
-  return ok ? { ok: true, name: copied.name } : { ok: false, error: 'pickNotCopied', text: copied.text };
+  return ok ? { ok: true, name: copied.name, added: true } : { ok: true, name: copied.name, added: true, notCopied: true };
 }
 
 /** The iris Nook marks what you selected with (PdfPointCapture.markColor). */

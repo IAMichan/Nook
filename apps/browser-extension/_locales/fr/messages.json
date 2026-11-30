@@ -104,6 +104,9 @@
   "activity_tabs": {
     "message": "A regardé vos onglets"
   },
+  "activity_steps": {
+    "message": "A effectué $1 étapes"
+  },
   "activityFailed": {
     "message": "N’a pas marché"
   },
@@ -337,5 +340,56 @@
   },
   "approvalDeny": {
     "message": "Ne pas autoriser"
+  },
+  "contextQuestion": {
+    "message": "Regarde ce que j’ai ajouté."
+  },
+  "contextTitle": {
+    "message": "Ajouté à votre question"
+  },
+  "contextRemove": {
+    "message": "Retirer"
+  },
+  "contextAddTab": {
+    "message": "Ajouter un onglet à votre question (@)"
+  },
+  "contextTabsTitle": {
+    "message": "Ajouter un onglet à votre question"
+  },
+  "contextThisTab": {
+    "message": "cet onglet"
+  },
+  "contextNoTabs": {
+    "message": "Aucun autre onglet que Nook peut lire."
+  },
+  "pickAdded": {
+    "message": "$1 ajouté à votre question (et copié)"
+  },
+  "agentSend": {
+    "message": "Envoyer à un agent de code sur votre Mac"
+  },
+  "agentTitle": {
+    "message": "Envoyer à une session sur votre Mac"
+  },
+  "agentLoading": {
+    "message": "Chargement des sessions…"
+  },
+  "agentNone": {
+    "message": "Aucune session sur votre Mac pour l’instant."
+  },
+  "agentWorking": {
+    "message": "en cours"
+  },
+  "agentWaiting": {
+    "message": "vous attend"
+  },
+  "agentSent": {
+    "message": "Envoyé à $1"
+  },
+  "agentQueued": {
+    "message": "En file pour $1 : après son tour en cours"
+  },
+  "agentFailed": {
+    "message": "Envoi impossible : $1"
   }
 }

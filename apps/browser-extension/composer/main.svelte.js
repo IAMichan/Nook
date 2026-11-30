@@ -15,8 +15,11 @@ export function questionsAsked(messages) {
  * Mounts the composer in `target`. `onsend(text, images)` gets the question and its pictures
  * (`[{ mediaType, base64 }]`); `onstop` stops Nook's answer; `onbrain` asks for the newest models when the model menu
  * opens; `onchoosebrain(id)` picks one; `onaccess(trusted)` lets Nook act on the site in front without asking, or not.
+ * `onremovecontext(id)` takes an added item off; `ontabs` asks for the tabs the "@" menu offers and `onaddtab(tab)` adds
+ * one; `onagents` asks for the sessions on the Mac and `onsendagent(session, text)` hands the draft to one (resolves
+ * true when it went).
  */
-export function mountComposer(target, { onsend, onstop, onbrain, onchoosebrain, onaccess }) {
+export function mountComposer(target, callbacks) {
   const panel = $state({
     connected: false,
     busy: false,
@@ -25,11 +28,18 @@ export function mountComposer(target, { onsend, onstop, onbrain, onchoosebrain, 
     conversation: null,
     brain: null,
     /** The site in front and whether Nook acts there without asking (`{ site, trusted }`); null on no site. */
-    access: null
+    access: null,
+    /** What the user added to the next question: `{ id, kind: 'element' | 'point' | 'tab', title, site? }`. */
+    context: [],
+    /** The tabs the "@" menu offers (`{ id, title, site, active }`). */
+    tabs: [],
+    /** The sessions on the Mac the hand-over menu offers; null while loading. */
+    agents: null,
+    agentsError: ''
   });
-  const component = mount(PanelComposer, { target, props: { panel, onsend, onstop, onbrain, onchoosebrain, onaccess } });
+  const component = mount(PanelComposer, { target, props: { panel, ...callbacks } });
   return {
-    /** Changes what the composer shows: `connected`, `busy`, `canStop`, `history`, `conversation`, `brain`, `access`. */
+    /** Changes what the composer shows (any of `panel`'s fields above). */
     set(values) {
       Object.assign(panel, values);
     },

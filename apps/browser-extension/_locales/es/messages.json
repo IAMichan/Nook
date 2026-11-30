@@ -104,6 +104,9 @@
   "activity_tabs": {
     "message": "Miró tus pestañas"
   },
+  "activity_steps": {
+    "message": "Dio $1 pasos"
+  },
   "activityFailed": {
     "message": "No funcionó"
   },
@@ -337,5 +340,56 @@
   },
   "approvalDeny": {
     "message": "No permitir"
+  },
+  "contextQuestion": {
+    "message": "Mira lo que he añadido."
+  },
+  "contextTitle": {
+    "message": "Añadido a tu pregunta"
+  },
+  "contextRemove": {
+    "message": "Quitar"
+  },
+  "contextAddTab": {
+    "message": "Añadir una pestaña a tu pregunta (@)"
+  },
+  "contextTabsTitle": {
+    "message": "Añadir una pestaña a tu pregunta"
+  },
+  "contextThisTab": {
+    "message": "esta pestaña"
+  },
+  "contextNoTabs": {
+    "message": "No hay otras pestañas que Nook pueda leer."
+  },
+  "pickAdded": {
+    "message": "$1 añadido a tu pregunta (y copiado)"
+  },
+  "agentSend": {
+    "message": "Enviar a un agente de código en tu Mac"
+  },
+  "agentTitle": {
+    "message": "Enviar a una sesión en tu Mac"
+  },
+  "agentLoading": {
+    "message": "Cargando sesiones…"
+  },
+  "agentNone": {
+    "message": "Aún no hay sesiones en tu Mac."
+  },
+  "agentWorking": {
+    "message": "trabajando"
+  },
+  "agentWaiting": {
+    "message": "te espera"
+  },
+  "agentSent": {
+    "message": "Enviado a $1"
+  },
+  "agentQueued": {
+    "message": "En cola para $1: tras su turno actual"
+  },
+  "agentFailed": {
+    "message": "No se pudo enviar: $1"
   }
 }

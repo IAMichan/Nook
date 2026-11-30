@@ -45,7 +45,9 @@ final class BrowserExtensionConnector: ContextSource {
 
     var tools: [ToolSpec] {
         guard isActive else { return [] }
-        return BrowserExtensionTools.all.map(spec)
+        // chrome_steps only while a browser's extension knows it; an older one would refuse the command.
+        let steps = service.connected.contains { BrowserTask.takesSteps(extensionVersion: $0.version) }
+        return BrowserExtensionTools.all.filter { steps || $0.method != "steps" }.map(spec)
     }
 
     private func spec(_ definition: BrowserExtensionTools.Definition) -> ToolSpec {
@@ -146,7 +148,7 @@ final class BrowserExtensionConnector: ContextSource {
             return outcome.text
         case "screenshot":
             return try saveScreenshot(outcome)
-        case "click", "type", "key", "open", "scroll":
+        case "click", "type", "key", "open", "scroll", "steps":
             // What the page shows after the step names its elements for the next step's approval line.
             if let now = outcome.text.range(of: "Now: ") {
                 BrowserExtensionRefs.shared.learn(String(outcome.text[now.lowerBound...]), tab: params["tab"] as? Int, merge: true)
