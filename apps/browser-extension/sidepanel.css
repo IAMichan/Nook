@@ -446,43 +446,96 @@ button.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--amber) 1
 
 /* MARK: Activity */
 
-.activity { padding: 0 var(--pad-xl); }
+/* What Nook did on the user's sites: a quiet header with a count, opening onto a list of steps, each with a mark,
+   the step, where it happened (or why it failed) and its time, as the steps in Nook's own timeline. */
+.activity { padding: 0 var(--pad-lg); }
 .activity summary {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  padding: var(--pad-md) 0;
+  margin: var(--space-xs) 0;
+  padding: var(--space-sm) var(--space-sm);
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   cursor: pointer;
   font-size: var(--label);
   font-weight: 500;
   list-style: none;
+  user-select: none;
+  transition: background-color .15s var(--ease), color .15s var(--ease);
 }
 .activity summary::-webkit-details-marker { display: none; }
-.activity summary::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
+.activity summary .chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   transition: transform .2s var(--ease);
 }
-.activity details[open] summary::before { transform: rotate(45deg); }
-.activity summary:hover { color: var(--text-strong); }
-.activity summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-chip); }
-.activity ul { list-style: none; margin: 0 0 var(--pad-md); padding: 0; max-height: 160px; overflow-y: auto; }
+.activity details[open] summary .chevron { transform: rotate(90deg); }
+.activity summary:hover { background: var(--row-hover); color: var(--text-strong); }
+.activity summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.activity-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 var(--space-sm);
+  border-radius: 999px;
+  background: var(--graphite);
+  color: var(--text-tertiary);
+  font-size: var(--caption);
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Nothing yet: the header says so in passing and does not open. */
+.activity .nothing summary { cursor: default; }
+.activity .nothing summary:hover { background: transparent; color: var(--text-secondary); }
+.activity .nothing summary .chevron { opacity: .35; }
+.activity .nothing .activity-count { background: transparent; padding: 0; font-weight: 400; }
+
+.activity ul {
+  list-style: none;
+  margin: 0 0 var(--pad-md);
+  padding: var(--space-xs);
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--well);
+}
 .activity li {
   display: flex;
+  align-items: flex-start;
   gap: var(--space-md);
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) var(--space-sm);
   border-radius: var(--radius-chip);
   font-size: var(--detail);
-  color: var(--text-secondary);
+  color: var(--text-strong);
 }
 .activity li:hover { background: var(--row-hover); }
-.activity li.failed { color: var(--coral); }
-.activity time { color: var(--text-tertiary); flex: none; font-size: var(--caption); line-height: 1.6; font-variant-numeric: tabular-nums; }
+.activity li .mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-chip);
+  background: var(--graphite);
+  color: var(--text-tertiary);
+}
+.activity li .mark svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.activity li .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.35; }
+.activity li .what, .activity li .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity li .where { color: var(--text-tertiary); font-size: var(--caption); }
+.activity li.failed .mark { background: color-mix(in srgb, var(--coral) 14%, transparent); color: var(--coral); }
+.activity li.failed .where { color: var(--coral); }
+.activity time { flex: none; color: var(--text-tertiary); font-size: var(--caption); line-height: 20px; font-variant-numeric: tabular-nums; }
 
 /* MARK: Composer */
 

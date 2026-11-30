@@ -53,6 +53,63 @@
   "activityEmpty": {
     "message": "Nothing yet."
   },
+  "activity_open": {
+    "message": "Opened $1"
+  },
+  "activity_click": {
+    "message": "Clicked $1"
+  },
+  "activity_clickAny": {
+    "message": "Clicked an element"
+  },
+  "activity_type": {
+    "message": "Typed into $1"
+  },
+  "activity_typeAny": {
+    "message": "Typed into a field"
+  },
+  "activity_fill": {
+    "message": "Double Tap filled in $1"
+  },
+  "activity_fillAny": {
+    "message": "Double Tap filled in a form"
+  },
+  "activity_key": {
+    "message": "Pressed $1"
+  },
+  "activity_form": {
+    "message": "Double Tap looked at the form"
+  },
+  "activity_scroll": {
+    "message": "Scrolled the page"
+  },
+  "activity_close": {
+    "message": "Closed a tab"
+  },
+  "activity_read": {
+    "message": "Read the page"
+  },
+  "activity_find": {
+    "message": "Looked at the page"
+  },
+  "activity_screenshot": {
+    "message": "Took a screenshot"
+  },
+  "activity_console": {
+    "message": "Read the console"
+  },
+  "activity_wait": {
+    "message": "Waited for the page"
+  },
+  "activity_tabs": {
+    "message": "Looked at your tabs"
+  },
+  "activityFailed": {
+    "message": "Did not work"
+  },
+  "activityHint": {
+    "message": "Show what Nook did on your sites in this browser session"
+  },
   "intro": {
     "message": "Ask Nook about this page, or ask it to do something here. Nook does it step by step and asks you here before it clicks, types or opens anything."
   },

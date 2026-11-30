@@ -53,6 +53,63 @@
   "activityEmpty": {
     "message": "Nog niets."
   },
+  "activity_open": {
+    "message": "$1 geopend"
+  },
+  "activity_click": {
+    "message": "Op $1 geklikt"
+  },
+  "activity_clickAny": {
+    "message": "Op een element geklikt"
+  },
+  "activity_type": {
+    "message": "In $1 getypt"
+  },
+  "activity_typeAny": {
+    "message": "In een veld getypt"
+  },
+  "activity_fill": {
+    "message": "Double Tap vulde $1 in"
+  },
+  "activity_fillAny": {
+    "message": "Double Tap vulde een formulier in"
+  },
+  "activity_key": {
+    "message": "$1 ingedrukt"
+  },
+  "activity_form": {
+    "message": "Double Tap bekeek het formulier"
+  },
+  "activity_scroll": {
+    "message": "Door de pagina gescrold"
+  },
+  "activity_close": {
+    "message": "Een tabblad gesloten"
+  },
+  "activity_read": {
+    "message": "De pagina gelezen"
+  },
+  "activity_find": {
+    "message": "Op de pagina gekeken"
+  },
+  "activity_screenshot": {
+    "message": "Een screenshot gemaakt"
+  },
+  "activity_console": {
+    "message": "De console gelezen"
+  },
+  "activity_wait": {
+    "message": "Op de pagina gewacht"
+  },
+  "activity_tabs": {
+    "message": "Je tabbladen bekeken"
+  },
+  "activityFailed": {
+    "message": "Lukte niet"
+  },
+  "activityHint": {
+    "message": "Laat zien wat Nook in deze browsersessie op je sites deed"
+  },
   "intro": {
     "message": "Vraag Nook iets over deze pagina, of vraag het hier iets te doen. Nook doet het stap voor stap en vraagt het je hier voordat het klikt, typt of iets opent."
   },
