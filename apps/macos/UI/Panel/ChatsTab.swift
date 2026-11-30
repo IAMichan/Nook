@@ -2479,7 +2479,8 @@ private struct ChatsDetail: View, Equatable {
 
     /// One field for every chat: what you type goes to a chat Nook can write in (WhatsApp, Telegram, an app the chat helper links),
     /// or is copied for the app of any other chat; "@nook …" lets Nook write the message first, into this field, for
-    /// you to read before it goes anywhere. Where Nook can write, the field takes more than text, as the app's own does:
+    /// you to read before it goes anywhere; "@agent …" opens the new-session composer with this chat as context instead.
+    /// Where Nook can write, the field takes more than text, as the app's own does:
     /// photos, videos, GIFs, stickers, files, a voice message, a poll, a place, a contact, an emoji.
     @ViewBuilder
     private func footer(bubbles: [ChatBubble]) -> some View {
@@ -2528,6 +2529,10 @@ private struct ChatsDetail: View, Equatable {
             }
             .tags { app.chatTagPeople(route, name: entry.name) }
             .completes { .chat(entry.name, bubbles: bubbles) }
+            // "@agent …": the new-session composer with the task and this chat, as far back as chosen.
+            .handsToAgent(lines: { AppModel.agentLines(bubbles, contact: entry.name) }) { [entry, appName] instruction, lines in
+                app.handChatToAgent(app: appName, chat: entry.name, instruction: instruction, lines: lines)
+            }
             .suggestsReply(ChatReplySuggestion.turn(chat: entry.id, bubbles: bubbles)) {
                 let transcript = ChatBubble.transcript(Array(bubbles.suffix(30)), contact: entry.name)
                 return await app.suggestChatReply(app: appName, chat: entry.name, transcript: transcript)

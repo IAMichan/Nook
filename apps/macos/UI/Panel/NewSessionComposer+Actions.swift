@@ -44,6 +44,21 @@ extension NewSessionComposer {
         }
     }
 
+    /// "@agent …" in a chat: its task and the chat (as a reference with its messages) fill the box, for you to choose the
+    /// project, the agent and the rest before you start it. Words you had typed here go to the stash first, so nothing is lost.
+    func applyChatRequest() {
+        guard let request = promptLinks.pendingChat else { return }
+        promptLinks.pendingChat = nil
+        for (id, text) in request.excerpts { composerModel.keep(id, text: text) }
+        if hasTask, task.text != request.text {
+            ComposerDraftStore.shared.pushToStash(task.text)
+            ToastCenter.shared.success(tr("ws.new.draftStashed"))
+        }
+        setTask(request.text)
+        linkNotice = tr("chats.agent.attached")
+        DispatchQueue.main.async { focused = true }
+    }
+
     /// A project's "+" in the Agents list (or an unsent draft's row) opens the composer on that folder's own draft.
     func applyRequestedProject() {
         guard let request = promptLinks.pendingProject, request.id != appliedProjectRequest else { return }

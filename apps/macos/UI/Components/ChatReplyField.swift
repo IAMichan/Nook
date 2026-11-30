@@ -6,7 +6,9 @@ import SwiftUI
 /// writes, and once its message is in the field, a panel above the field shows it as Nook's draft: stop it, go back to
 /// your request, or steer it (shorter, friendlier, more formal, other words, or a change you type) before you send it.
 /// While a message is on its way, the same place shows it going out, and briefly that it arrived. With `extras` it takes
-/// more than text, as a chat app's field does: files, a poll, a place, a voice message.
+/// more than text, as a chat app's field does: files, a poll, a place, a voice message. Where the host lets it
+/// (`handsToAgent`), "@agent …" opens the new-session composer with the task and this chat attached, as far back as you
+/// choose in the panel above the field.
 struct ChatReplyField: View {
     @Binding var text: String
     /// The status line above the field: Nook writing, the draft ready, or why something failed. The host may set it too
@@ -87,6 +89,12 @@ struct ChatReplyField: View {
     private var actionSource: (place: ChatActionSuggestion.Place, lines: () -> [ChatActionSuggestion.Line])?
     /// Who the message goes to and what they said last, for the grey rest of the sentence (`ComposerCompleter`).
     private var situation: () -> ComposerCompletion.Situation = { ComposerCompletion.Situation() }
+    /// "@agent …": the chat's messages, and what opens the new-session composer with the task and the chosen ones; nil
+    /// leaves "@agent" out.
+    private var agentLines: (() -> [ChatAgentHandoff.Line])?
+    private var openAgent: ((_ instruction: String, _ lines: [ChatAgentHandoff.Line]) -> Void)?
+    /// How far back the chat goes along with "@agent", kept for the next time, in every chat.
+    @AppStorage("chats.agent.scope") private var agentScope = ChatAgentHandoff.Scope.standard
 
     init(text: Binding<String>, notice: Binding<String?>, focus: FocusState<Bool>.Binding, placeholder: String,
          sendSymbol: String, sendLabel: String, outgoing: ChatSending? = nil, recipient: String? = nil,
@@ -191,11 +199,30 @@ struct ChatReplyField: View {
         return copy
     }
 
+    /// "@agent …" opens the new-session composer with the task and this chat's messages (`lines`, oldest first), as far
+    /// back as chosen above the field. `enabled` false leaves "@agent" out (a card that is no chat).
+    func handsToAgent(_ enabled: Bool = true, lines: @escaping () -> [ChatAgentHandoff.Line],
+                      open: @escaping (_ instruction: String, _ lines: [ChatAgentHandoff.Line]) -> Void) -> Self {
+        guard enabled else { return self }
+        var copy = self
+        copy.agentLines = lines
+        copy.openAgent = open
+        return copy
+    }
+
     /// Writes the message for what was asked after "@nook", reporting each lookup on the way.
     typealias Writer = (_ instruction: String, _ onLookup: @escaping @MainActor (ChatDraft.Lookup) -> Void) async throws -> ChatDraftResult
 
     /// Nothing to send: no text, nothing else waiting, and no "@nook …".
-    private var empty: Bool { !asksNook && !hasExtra && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { !asksNook && !asksAgent && !hasExtra && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// "@agent …" at the start of the field, where the host hands chats to agents: nothing goes to the chat.
+    private var asksAgent: Bool { openAgent != nil && ChatAgentHandoff.instruction(in: text) != nil }
+
+    /// The messages "@agent" takes with the scope chosen now.
+    private var agentContext: [ChatAgentHandoff.Line] {
+        ChatAgentHandoff.lines(agentLines?() ?? [], scope: agentScope)
+    }
 
     /// "@nook …" at the start of the field: Nook writes the message instead of sending what is typed.
     private var asksNook: Bool { ChatDraft.instruction(in: text) != nil }
@@ -220,7 +247,7 @@ struct ChatReplyField: View {
     private var busy: Bool { outgoing.map { !$0.sent } ?? false }
 
     /// Something else has the field: no suggested answer is written or shown meanwhile.
-    private var occupied: Bool { drafting || showsDraft || outgoing != nil || quote != nil || menu.isOpen }
+    private var occupied: Bool { drafting || showsDraft || asksAgent || outgoing != nil || quote != nil || menu.isOpen }
 
     /// The suggested answer on screen now: only in the empty field with nothing else going on in it.
     private var suggestedReply: String? {
@@ -250,8 +277,15 @@ struct ChatReplyField: View {
                            rewrite: { rewrite(steer) })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+            // "@agent …": how far back the chat goes along, and what Return does.
+            if outgoing == nil, !showsDraft, asksAgent {
+                let context = agentContext
+                ChatAgentHandoffPanel(scope: $agentScope, count: context.count, from: context.first?.date,
+                                      task: ChatAgentHandoff.instruction(in: text) ?? "", open: handToAgent)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             // What Nook could do for what was said, while its own draft is not on screen.
-            if outgoing == nil, !showsDraft, let act, let actionSource {
+            if outgoing == nil, !showsDraft, !asksAgent, let act, let actionSource {
                 ActionSuggestionBar(turn: actionTurn, busy: drafting, place: actionSource.place, lines: actionSource.lines,
                                     act: act, adjust: { AppModel.shared.adjustSuggestedAction($0) })
             }
@@ -307,6 +341,7 @@ struct ChatReplyField: View {
             }
         }
         .animation(NookTheme.reveal, value: showsDraft)
+        .animation(NookTheme.reveal, value: asksAgent)
         .animation(NookTheme.reveal, value: drafting)
         .animation(NookTheme.reveal, value: outgoing)
         // What each button under the field does, above it on hover (`composerTip`).
@@ -444,7 +479,8 @@ struct ChatReplyField: View {
             } else if empty, !busy, let idleAccessory {
                 idleAccessory
             } else {
-                ChatSendButton(symbol: asksNook ? "sparkles" : sendSymbol, label: buttonLabel + " (↩)",
+                ChatSendButton(symbol: asksAgent ? ChatAgentHandoffPanel.symbol : asksNook ? "sparkles" : sendSymbol,
+                               label: buttonLabel + " (↩)",
                                tint: NookTheme.primary, ready: !busy && !empty) { submit() }
             }
         }
@@ -463,6 +499,7 @@ struct ChatReplyField: View {
     static let buttonSide: CGFloat = 32
 
     private var buttonLabel: String {
+        if asksAgent { return tr("chats.agent.button") }
         if steering { return tr("chats.draft.steer.button") }
         return asksNook ? tr("chats.draft.button") : sendLabel
     }
@@ -484,6 +521,13 @@ struct ChatReplyField: View {
                                       symbol: choice.isNook ? "sparkles" : "text.bubble",
                                       payload: .command(ComposerCommand(name: choice.insertion, insertion: choice.insertion, action: .insert)))
         }
+        // "@agent": the new-session composer with this chat, under Nook's own lines.
+        let agent = openAgent != nil && ChatAgentHandoff.offers(text)
+            ? [ComposerSuggestion(id: "agent", title: ChatAgentHandoff.command, detail: tr("chats.agent.detail"),
+                                  symbol: ChatAgentHandoffPanel.symbol,
+                                  payload: .command(ComposerCommand(name: ChatAgentHandoff.command,
+                                                                    insertion: ChatAgentHandoff.command + " ", action: .insert)))]
+            : []
         var people: [ComposerSuggestion] = []
         if ChatDraft.instruction(in: text) == nil, let query = ChatTags.typing(in: text) {
             people = ChatTags.matches(query, in: tagPeople()).map { person in
@@ -493,7 +537,7 @@ struct ChatReplyField: View {
                                           payload: .command(ComposerCommand(name: "tag:" + person.id, insertion: insertion, action: .insert)))
             }
         }
-        menu.show(nook + people)
+        menu.show(nook + agent + people)
     }
 
     /// A line of the menu fills the field; Return then lets Nook write.
@@ -590,7 +634,8 @@ struct ChatReplyField: View {
             completer.cancel()
             return completer.warm(situation: situation(), hint: placeholder)
         }
-        guard focused, old != new, !drafting, !busy, !menu.isOpen, ChatDraft.instruction(in: new) == nil, completer.suggestsItself,
+        guard focused, old != new, !drafting, !busy, !menu.isOpen, ChatDraft.instruction(in: new) == nil,
+              ChatAgentHandoff.instruction(in: new) == nil, completer.suggestsItself,
               let selection = ComposerFieldStyle.focusedSelection(expecting: new), selection.length == 0,
               let caretIndex = String.Index(exactUTF16: selection.location, in: new) else { return completer.cancel() }
         let caret = selection.location
@@ -625,7 +670,9 @@ struct ChatReplyField: View {
     /// the host to send.
     private func submit() {
         guard !busy, !drafting else { return }
-        if let instruction = ChatDraft.instruction(in: text) {
+        if asksAgent {
+            handToAgent()
+        } else if let instruction = ChatDraft.instruction(in: text) {
             if steering, let steered {
                 steerDraft(steered, with: instruction)
             } else {
@@ -636,6 +683,16 @@ struct ChatReplyField: View {
             drafted = nil
             send()
         }
+    }
+
+    /// "@agent …": the new-session composer opens with the task and the chosen messages, and the field empties. Nothing
+    /// goes to the chat.
+    private func handToAgent() {
+        guard let openAgent, let instruction = ChatAgentHandoff.instruction(in: text) else { return }
+        let lines = agentContext
+        notice = nil
+        text = ""
+        openAgent(instruction, lines)
     }
 
     /// Nook writes the message from the chat and what you asked, and puts it in the field; sending stays your own click.

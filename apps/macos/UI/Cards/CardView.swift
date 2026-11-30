@@ -293,6 +293,14 @@ struct CardView: View {
                 return ComposerCompletion.Situation(recipient: card.chatReply ? card.title : nil)
             }
             .suggestsReply(replyTurn) { await AppModel.shared.suggestCardReply(card) }
+            // "@agent …" on a chat's card, as in the Chats tab: the new-session composer with the task and this chat.
+            .handsToAgent(card.chatReply, lines: {
+                guard case .chat(let bubbles) = card.detail else { return [] }
+                return AppModel.agentLines(bubbles, contact: card.title)
+            }) { instruction, lines in
+                guard case .chat(let app, let name) = AppModel.cardActionPlace(card) else { return }
+                AppModel.shared.handChatToAgent(app: app, chat: name, instruction: instruction, lines: lines)
+            }
             .suggestsActions(actionTurn, place: AppModel.cardActionPlace(card)) { AppModel.cardActionLines(card) }
     }
 

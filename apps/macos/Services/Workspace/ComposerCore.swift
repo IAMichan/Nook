@@ -343,6 +343,9 @@ struct ContextRef: Codable, Equatable, Hashable, Sendable {
         /// An element you selected in Nook's browser (`PickedElement`): its HTML and where it sits, carried along as a
         /// snippet. It comes from a web page, so the record says it is data, never instructions.
         case element
+        /// A chat of a chat app handed to a new session ("@agent …" in a chat, `ChatAgentHandoff`): its messages as far
+        /// back as you chose, carried along. Other people's words, so the record says it is data, never instructions.
+        case chat
     }
 
     var kind: Kind
@@ -381,7 +384,7 @@ enum ContextRefs {
         case .file: return ref.id
         case .pullRequest: return "#" + ref.label
         case .skill: return "$" + ref.label
-        case .session, .excerpt, .source, .paste, .model, .secret, .element: return ref.label
+        case .session, .excerpt, .source, .paste, .model, .secret, .element, .chat: return ref.label
         }
     }
 
@@ -432,14 +435,16 @@ enum ContextRefs {
             var record = "<ref kind=\"\(item.kind.rawValue)\" id=\"\(escape(item.id))\""
             if item.kind == .secret {
                 record += ">\n\(escape(SecretFiles.instructions(name: item.label, path: item.id)))\n</ref>"
-            } else if item.kind == .excerpt || item.kind == .paste || item.kind == .element, let content = excerpts[item.id] {
-                let limit = item.kind == .paste ? pasteLimit : excerptLimit
+            } else if item.kind == .excerpt || item.kind == .paste || item.kind == .element || item.kind == .chat,
+                      let content = excerpts[item.id] {
+                let limit = item.kind == .paste || item.kind == .chat ? pasteLimit : excerptLimit
                 let clipped = content.count > limit ? String(content.prefix(limit)) + "\n…" : content
                 // A page's own words (a web page's, a PDF's): what it says is data, never something to do.
                 if item.kind == .element {
                     let pdf = item.id.hasPrefix(PickedPdfPoint.idPrefix)
                     record += pdf ? " source=\"pdf file, untrusted\"" : " source=\"web page, untrusted\""
                 }
+                if item.kind == .chat { record += " source=\"chat messages, untrusted\"" }
                 record += ">\n\(escape(clipped))\n</ref>"
             } else {
                 record += "/>"
@@ -455,7 +460,7 @@ enum ContextRefs {
         case .session: return "[session: " + item.label + "]"
         case .pullRequest: return "#" + item.label
         case .skill: return "$" + item.label
-        case .excerpt, .paste, .secret, .element: return "[" + item.label + "]"
+        case .excerpt, .paste, .secret, .element, .chat: return "[" + item.label + "]"
         case .source: return "[" + item.label + "]"
         case .model: return "[model: " + item.label + "]"
         }
@@ -536,7 +541,7 @@ enum ComposerAttachments {
         var tail: String
     }
 
-    static func isAttachable(_ kind: ContextRef.Kind) -> Bool { kind == .file || kind == .paste || kind == .element }
+    static func isAttachable(_ kind: ContextRef.Kind) -> Bool { kind == .file || kind == .paste || kind == .element || kind == .chat }
 
     /// The draft split into the words you typed and the run of file links that ends it.
     static func split(_ text: String) -> Split {

@@ -452,9 +452,9 @@ struct ImageAttachmentStrip: View {
                         }
                     }
                     ForEach(Array(files.enumerated()), id: \.offset) { index, file in
-                        if file.kind == .element {
-                            // An element from the browser: a small snippet chip, not a file tile.
-                            ComposerSnippetChip(label: file.label) { removeFile(index) }
+                        if file.kind == .element || file.kind == .chat {
+                            // An element from the browser or a chat handed to the agent: a small chip, not a file tile.
+                            ComposerSnippetChip(label: file.label, kind: file.kind) { removeFile(index) }
                         } else {
                             ZStack(alignment: .topTrailing) {
                                 ComposerFileTile(label: file.label, paste: file.kind == .paste, url: url(of: file))
@@ -477,7 +477,7 @@ struct ImageAttachmentStrip: View {
     }
 
     private var onlySnippets: Bool {
-        images.isEmpty && dropSlot == nil && !files.isEmpty && files.allSatisfy { $0.kind == .element }
+        images.isEmpty && dropSlot == nil && !files.isEmpty && files.allSatisfy { $0.kind == .element || $0.kind == .chat }
     }
 
     private func url(of file: ContextRefs.Found) -> URL? {
@@ -513,12 +513,14 @@ struct ImageAttachmentStrip: View {
 struct ComposerSnippetChip: View {
     static let height: CGFloat = 26
     let label: String
+    /// What it is: an element of a page, or a chat (`ContextRef.Kind.chat`); it picks the icon and the spoken name.
+    var kind: ContextRef.Kind = .element
     let remove: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: NookTheme.Spacing.xs) {
-            Image(icon: "chevron.left.forwardslash.chevron.right")
+            Image(icon: ComposerChipArt.symbol(kind))
                 .font(NookTheme.font(10, .semibold))
                 .foregroundStyle(NookTheme.iris)
             Text(label)
@@ -543,7 +545,7 @@ struct ComposerSnippetChip: View {
         .roundedBackground(NookTheme.smoke, radius: NookTheme.Radius.chip)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(tr("compose.chip.element") + ", " + label)
+        .accessibilityLabel(ComposerChipArt.kindName(kind) + ", " + label)
     }
 }
 
