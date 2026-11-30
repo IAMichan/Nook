@@ -663,7 +663,6 @@ read rest
     assert!(!calls.contains("--version") && !calls.contains("serve") && calls.contains("acp"), "{calls}");
 }
 
-
 const PI_RPC: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 echo "perm=$NOOK_PI_PERMISSION args=$*" >> "$here/pi.log"
