@@ -731,6 +731,13 @@ yet.
 
 ## Open gaps
 
+- **A Nook computer as a machine** (WORKSPACE-AGENTS.md, *A Nook computer as a machine*). Nook on Windows and Linux can
+  be the machine and the Mac adds it with its code. Not yet: the Mac as the machine (it refuses `machine` and `tunnel`;
+  macOS's own Remote Login is the way there), Nook on Windows or Linux adding such a computer itself (the Rust client in
+  `core/src/companion/machine.rs` is there, an ssh `ProxyCommand` for it is not), `nook-host` as the machine (it has no
+  `MachineHost`), and Android, which runs no sessions. Every coding agent works there alike: the tunnel carries SSH,
+  and each agent starts over SSH as on any machine.
+
 - **Safeguards on other platforms.** Trusting a local dev server's own certificate in the browser
   (`LocalCertificateTrust`), saying when one of Nook's own databases cannot be opened (`SQLiteRecovery`, for
   `NookStore`, `ChatStore` and `RunEventLog`, every SQLite file Nook writes), and "Hold ⌘Q to quit" (`QuitHold`) exist

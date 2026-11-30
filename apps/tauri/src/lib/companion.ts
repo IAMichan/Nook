@@ -85,6 +85,10 @@ export interface CompanionInfo {
   computerName: string;
   hosts: string[];
   devices: PairedDeviceView[];
+  /** Other computers that run sessions here over SSH, paired with a machine code. */
+  machines: PairedDeviceView[];
+  /** The open machine code (`nook://machine`) for another computer, while it is open. */
+  machinePairing: { url: string; qrSvg: string; host: string; until: string } | null;
   /** What the phone that pairs next may do, chosen before the code is shown. */
   pendingScopes: CompanionScope[];
   pairing: { url: string; qrSvg: string; host: string; until: string } | null;
@@ -120,6 +124,24 @@ export interface PairedDeviceView {
   behind: boolean;
   /** What it may do (`CompanionScope` names). */
   scopes: CompanionScope[];
+  /** Another computer paired with a machine code, not a phone. */
+  machine: boolean;
+}
+
+/** This computer as a machine for another computer's sessions (`machine_host::MachineStatus`). */
+export interface MachineHostStatus {
+  /** This platform can be a machine (Windows, Linux). */
+  supported?: boolean;
+  /** Windows: WSL has a Linux distribution. */
+  wsl?: boolean;
+  distro?: string | null;
+  /** The user SSH logs in as there. */
+  user?: string;
+  /** A tunnel can open now. */
+  ready?: boolean;
+  agents?: string[];
+  /** What is missing, when it is not ready. */
+  message?: string | null;
 }
 
 /** What a paired phone may do (`CompanionScope`), in the Mac's order. */
@@ -206,6 +228,11 @@ export const companion = {
   info: () => invoke<CompanionInfo>("companion_info"),
   setEnabled: (enabled: boolean) => invoke<CompanionInfo>("companion_set_enabled", { enabled }),
   beginPairing: (host?: string) => invoke<CompanionInfo>("companion_begin_pairing", { host }),
+  /** A machine code for another computer that runs its sessions here over SSH; turns the companion on when it is off. */
+  beginMachinePairing: (host?: string) => invoke<CompanionInfo>("companion_begin_machine_pairing", { host }),
+  machineStatus: () => invoke<MachineHostStatus>("companion_machine_status"),
+  /** Installs what this computer needs (WSL and its SSH server on Windows); rejects with what you still have to do. */
+  machineSetUp: () => invoke<MachineHostStatus>("companion_machine_set_up"),
   cancelPairing: () => invoke<CompanionInfo>("companion_cancel_pairing"),
   removeDevice: (id: string) => invoke<CompanionInfo>("companion_remove_device", { id }),
   /** What a paired phone may do (`device`), or the phone that pairs next (`device` null). */

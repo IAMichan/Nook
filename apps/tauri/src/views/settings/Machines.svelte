@@ -11,6 +11,7 @@
   import { tip } from "../../components/ui/tip";
   import SettingNote from "./SettingNote.svelte";
   import MachinePasswordField from "./MachinePasswordField.svelte";
+  import ThisMachine from "./ThisMachine.svelte";
 
   let machines = $state<RemoteMachine[]>([]);
   /** The machine being edited, or "new" for the form to add one; null with the form closed. */
@@ -276,6 +277,9 @@
     </form>
   {/if}
 </div>
+
+<!-- This computer as a machine for the Mac's sessions, through Nook (Windows with WSL, Linux). -->
+<ThisMachine />
 
 <!-- This computer takes part in "Automatic" too, with a level of its own. -->
 <h3>{tr("Automatisch verdelen", "Automatic")}</h3>

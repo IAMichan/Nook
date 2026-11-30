@@ -252,6 +252,7 @@ targets:
       - path: Core/I18n+SourceControl.swift
       - path: Core/I18n+ForgeWork.swift
       - path: Core/I18n+Remote.swift
+      - path: Core/I18n+NookMachines.swift
       - path: Core/I18n+ChatMedia.swift
       - path: Core/I18n+ChatRead.swift
       - path: Core/I18n+ChatAgentHandoff.swift
@@ -696,6 +697,7 @@ targets:
       - path: Services/Workspace/Simulators.swift
       - path: Services/Workspace/DeviceHub.swift
       - path: Services/Workspace/RemoteMachines.swift
+      - path: Services/Workspace/NookMachines.swift
       - path: Services/Workspace/MachineBalance.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift

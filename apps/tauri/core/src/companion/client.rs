@@ -89,7 +89,7 @@ impl HostResolver for DnsResolver {
 }
 
 /// A request, sealed and framed; signed with `signer` (the private device key) for a computer that holds its public half.
-fn sealed_frame(link: &PairingLink, req: &CompanionRequest, signer: Option<&[u8]>) -> Result<Vec<u8>, ClientError> {
+pub(crate) fn sealed_frame(link: &PairingLink, req: &CompanionRequest, signer: Option<&[u8]>) -> Result<Vec<u8>, ClientError> {
     let device_id = PairedDevice::identifier(&link.key);
     let plain = serde_json::to_vec(req).map_err(|_| ClientError::BadResponse)?;
     let mut sealed = seal::seal(&plain, &link.key, &device_id, Direction::Request);
@@ -100,7 +100,7 @@ fn sealed_frame(link: &PairingLink, req: &CompanionRequest, signer: Option<&[u8]
     FrameReader::frame(&sealed).ok_or(ClientError::BadResponse)
 }
 
-fn open_frame(link: &PairingLink, frame: &[u8]) -> Result<CompanionResponse, ClientError> {
+pub(crate) fn open_frame(link: &PairingLink, frame: &[u8]) -> Result<CompanionResponse, ClientError> {
     let opened = seal::open(frame, &link.key, Direction::Response).map_err(|_| ClientError::BadResponse)?;
     let json = transport::unpack(&opened)?;
     serde_json::from_slice(&json).map_err(|_| ClientError::BadResponse)
@@ -311,7 +311,15 @@ impl Pairing {
     fn from_stored(s: StoredPairing) -> Option<Pairing> {
         let key = base64url_decode(&s.key).filter(|k| k.len() == KEY_LENGTH)?;
         Some(Pairing {
-            link: PairingLink { host: s.host, port: s.port, key, mac_name: s.mac_name, alternates: s.alternates, relay: s.relay },
+            link: PairingLink {
+                host: s.host,
+                port: s.port,
+                key,
+                mac_name: s.mac_name,
+                alternates: s.alternates,
+                relay: s.relay,
+                machine: false,
+            },
             endpoints: s.endpoints,
             last_route: s.last_route,
             outbox: s.outbox,
@@ -616,7 +624,8 @@ impl CompanionClient {
     /// keeps the device. A code of a computer this phone already knows replaces that pairing; another becomes the
     /// active one, beside the others (at most `MAX_MACS`).
     pub async fn pair(&self, text: &str, device_name: &str) -> ClientSnapshot {
-        let Some(parsed) = PairingLink::parse(text) else {
+        // A machine code pairs another computer to run sessions on, not a phone.
+        let Some(parsed) = PairingLink::parse(text).filter(|l| !l.machine) else {
             self.lock().notice = Some("Dat is geen geldige koppelcode.".into());
             return self.snapshot();
         };

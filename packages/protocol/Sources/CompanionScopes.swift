@@ -35,6 +35,8 @@ enum CompanionScopes {
     static let table: [CompanionOp: Requirement] = [
         .hello: .always, .list: .always, .subscribe: .always, .ping: .always,
         .register: .always, .unregister: .always, .liveActivity: .always, .requestUpdate: .always, .bindKey: .always,
+        // Only a computer paired as a machine gets an answer (checked where they are handled, `PairedDevice.machine`).
+        .machine: .always, .tunnel: .always,
         .timeline: .scope(.read), .home: .scope(.read), .usage: .scope(.read), .watch: .scope(.read), .diff: .scope(.read),
         .pulls: .scope(.read), .pull: .scope(.read), .history: .scope(.read), .entry: .scope(.read),
         .decide: .scope(.approve), .answer: .scope(.approve),

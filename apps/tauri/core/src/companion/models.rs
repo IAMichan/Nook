@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 pub const BONJOUR_TYPE: &str = "_nookcompanion._tcp";
 pub const LINK_SCHEME: &str = "nook";
 pub const LINK_HOST: &str = "pair";
+/// The host of a code that pairs another computer as a machine to run sessions on (`nook://machine?…`), so a phone
+/// never takes one for its own pairing code.
+pub const MACHINE_LINK_HOST: &str = "machine";
 pub const MAX_FRAME: usize = 256 * 1024;
 /// Hoeveel de klok van een aanvraag mag afwijken.
 pub const FRESHNESS: f64 = 60.0;
@@ -30,6 +33,8 @@ pub struct PairingLink {
     pub alternates: Vec<String>,
     /// The relay the computer keeps a connection to (`&r=`), to reach it from anywhere.
     pub relay: Option<String>,
+    /// A code for another computer that runs sessions here over SSH (`nook://machine`), not for a phone.
+    pub machine: bool,
 }
 
 /// Most alternate addresses a code carries, so the QR code stays easy to scan.
@@ -38,7 +43,8 @@ pub const MAX_ALTERNATES: usize = 6;
 impl PairingLink {
     pub fn url(&self) -> String {
         let mut url = format!(
-            "{LINK_SCHEME}://{LINK_HOST}?h={}&p={}&k={}&n={}",
+            "{LINK_SCHEME}://{}?h={}&p={}&k={}&n={}",
+            if self.machine { MACHINE_LINK_HOST } else { LINK_HOST },
             percent_encode(&self.host),
             self.port,
             base64url_encode(&self.key),
@@ -63,7 +69,8 @@ impl PairingLink {
         let query = query.split('#').next().unwrap_or("");
         // `nook://pair` met eventueel een lege of `/`-pad, zoals URLComponents het leest.
         let host = authority.split('/').next().unwrap_or("");
-        if host != LINK_HOST {
+        let machine = host == MACHINE_LINK_HOST;
+        if host != LINK_HOST && !machine {
             return None;
         }
         let mut q: Vec<(String, String)> = Vec::new();
@@ -99,7 +106,7 @@ impl PairingLink {
             }
         }
         let relay = get("r").and_then(|r| super::transport::normalize_relay(&r));
-        Some(PairingLink { host, port, key, mac_name: if name.is_empty() { "Mac".into() } else { name }, alternates, relay })
+        Some(PairingLink { host, port, key, mac_name: if name.is_empty() { "Mac".into() } else { name }, alternates, relay, machine })
     }
 }
 
@@ -262,13 +269,29 @@ pub enum CompanionOp {
     /// them (`notify` in the answer), and change them for every paired phone (`notify` in the request).
     NotifySettings,
     NotifySet,
+    /// A computer paired as a machine (`PairedDevice::machine`, `nook://machine`) asks whether sessions can run here over
+    /// SSH: `text` is its SSH public key, which this computer adds to the login there. `machine` in the answer.
+    Machine,
+    /// The same machine turns this connection into a tunnel to the SSH server here: after the answer, the bytes on the
+    /// connection are SSH's own (already encrypted and authenticated by it), passed through both ways until either side
+    /// closes. The asking side sends nothing more before the answer.
+    Tunnel,
 }
 
 impl CompanionOp {
     /// The ops the phone side may send through `CompanionClient::call`: everything but pairing and push registration,
     /// which the client does itself.
     pub fn callable(self) -> bool {
-        !matches!(self, CompanionOp::Hello | CompanionOp::Register | CompanionOp::Unregister | CompanionOp::Subscribe | CompanionOp::Ping)
+        !matches!(
+            self,
+            CompanionOp::Hello
+                | CompanionOp::Register
+                | CompanionOp::Unregister
+                | CompanionOp::Subscribe
+                | CompanionOp::Ping
+                | CompanionOp::Machine
+                | CompanionOp::Tunnel
+        )
     }
 }
 
@@ -882,6 +905,24 @@ pub struct CompanionResponse {
     pub conversations_found: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversations_archived: Option<i64>,
+    /// What `machine` found: who logs in over SSH here and whether it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineDigest>,
+}
+
+/// This computer as a machine for another one's sessions (`CompanionOp::Machine`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MachineDigest {
+    /// The user SSH logs in as (in WSL on Windows).
+    pub user: String,
+    /// Whether a tunnel can open now (the SSH server is installed).
+    pub ready: bool,
+    /// The coding agents found on its PATH, the way a session's login shell finds them.
+    pub agents: Vec<String>,
+    /// What is missing, in words, when it is not ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 impl CompanionResponse {
@@ -1013,6 +1054,35 @@ impl FrameReader {
             self.buffer.drain(..4 + length);
         }
         frames
+    }
+
+    /// Takes in `data` and returns the first whole frame, leaving everything after it unread (`take_rest`): for a
+    /// connection where only the first message is a frame and the rest is a tunnel's.
+    pub fn first_frame(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+        if self.overflowed {
+            return None;
+        }
+        self.buffer.extend_from_slice(data);
+        if self.buffer.len() < 4 {
+            return None;
+        }
+        let length = u32::from_be_bytes([self.buffer[0], self.buffer[1], self.buffer[2], self.buffer[3]]) as usize;
+        if length > MAX_FRAME {
+            self.overflowed = true;
+            self.buffer.clear();
+            return None;
+        }
+        if self.buffer.len() < 4 + length {
+            return None;
+        }
+        let frame = self.buffer[4..4 + length].to_vec();
+        self.buffer.drain(..4 + length);
+        Some(frame)
+    }
+
+    /// What came after the last whole frame: on a connection that became a tunnel, the first bytes of the tunnel.
+    pub fn take_rest(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.buffer)
     }
 
     pub fn frame(payload: &[u8]) -> Option<Vec<u8>> {
@@ -1190,9 +1260,17 @@ pub struct PairedDevice {
     pub protocol_version: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_version: Option<String>,
+    /// Another computer paired with a machine code (`nook://machine`): it runs sessions here over SSH (`Machine`,
+    /// `Tunnel`) and may do nothing a phone does. `None` (false) for a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<bool>,
 }
 
 impl PairedDevice {
+    pub fn is_machine(&self) -> bool {
+        self.machine == Some(true)
+    }
+
     pub fn identifier(key: &[u8]) -> String {
         Sha256::digest(key)[..8].iter().map(|b| format!("{b:02x}")).collect()
     }

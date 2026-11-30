@@ -10,6 +10,15 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::companion::{self, Companion};
 
+/// The machine status type on every platform (a phone has none to show, `Default`).
+mod companion_machine {
+    #[cfg(desktop)]
+    pub use crate::companion::machine_host::MachineStatus;
+    #[cfg(not(desktop))]
+    #[derive(Debug, Clone, Default, serde::Serialize)]
+    pub struct MachineStatus {}
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceView {
@@ -26,6 +35,8 @@ pub struct DeviceView {
     outdated: bool,
     /// It works, but cannot use what this Nook added since (`CompanionCompatibility.phoneBehind`).
     behind: bool,
+    /// Another computer paired with a machine code: it runs sessions here over SSH, not a phone.
+    machine: bool,
 }
 
 #[derive(Serialize)]
@@ -49,8 +60,13 @@ pub struct CompanionInfo {
     computer_name: String,
     /// Waar een telefoon deze computer kan vinden: `naam.local` en de adressen in het lokale netwerk.
     hosts: Vec<String>,
+    /// The paired phones.
     devices: Vec<DeviceView>,
+    /// Other computers that run sessions here over SSH (paired with a machine code).
+    machines: Vec<DeviceView>,
     pairing: Option<PairingView>,
+    /// The open machine code (`nook://machine`), for another computer to run sessions here.
+    machine_pairing: Option<PairingView>,
     /// What the phone that pairs next may do (`CompanionScope` names), chosen next to the code.
     pending_scopes: Vec<String>,
     push: Option<PushView>,
@@ -117,14 +133,40 @@ fn info(c: &Companion) -> CompanionInfo {
     let mut hosts = vec![companion::local_host_name()];
     hosts.extend(companion::reach::interface_addresses().into_iter().map(|(_, ip)| ip.to_string()));
     let chosen = c.pairing_host.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let pairing = match (store.active_pending(now), store.pending_until(now), &c.server.state()) {
+    let open = match (store.active_pending(now), store.pending_until(now), &c.server.state()) {
         (Some(key), Some(until), nook_core::companion::server::ServerState::Listening { port }) => {
             let host = chosen.unwrap_or_else(|| hosts[0].clone());
-            let url = c.server.link(&host, *port, key).url();
-            Some(PairingView { qr_svg: qr_svg(&url), url, host, until })
+            let machine = store.pending_is_machine(now);
+            let url = nook_core::companion::models::PairingLink { machine, ..c.server.link(&host, *port, key) }.url();
+            Some((machine, PairingView { qr_svg: qr_svg(&url), url, host, until }))
         }
         _ => None,
     };
+    let (machine_pairing, pairing) = match open {
+        Some((true, view)) => (Some(view), None),
+        Some((false, view)) => (None, Some(view)),
+        None => (None, None),
+    };
+    let (machines, devices): (Vec<DeviceView>, Vec<DeviceView>) = store
+        .devices()
+        .into_iter()
+        .map(|d| {
+            // A phone that never said its version is not called out of date (as on the Mac).
+            let known = d.protocol_version.is_some();
+            DeviceView {
+                machine: d.is_machine(),
+                scopes: scopes::names(&d.granted_scopes()),
+                outdated: known && !nook_core::companion::phone_supported(d.protocol_version),
+                behind: known && nook_core::companion::phone_behind(d.protocol_version),
+                id: d.id,
+                name: d.name,
+                paired_at: d.paired_at,
+                last_seen: d.last_seen,
+                push: d.push_token.is_some(),
+                app_version: d.app_version,
+            }
+        })
+        .partition(|d| d.machine);
     CompanionInfo {
         server: true,
         client: companion::client_enabled(),
@@ -132,26 +174,10 @@ fn info(c: &Companion) -> CompanionInfo {
         state: Some(c.server.state()),
         computer_name: c.server.name().into(),
         hosts,
-        devices: store
-            .devices()
-            .into_iter()
-            .map(|d| {
-                // A phone that never said its version is not called out of date (as on the Mac).
-                let known = d.protocol_version.is_some();
-                DeviceView {
-                    scopes: scopes::names(&d.granted_scopes()),
-                    outdated: known && !nook_core::companion::phone_supported(d.protocol_version),
-                    behind: known && nook_core::companion::phone_behind(d.protocol_version),
-                    id: d.id,
-                    name: d.name,
-                    paired_at: d.paired_at,
-                    last_seen: d.last_seen,
-                    push: d.push_token.is_some(),
-                    app_version: d.app_version,
-                }
-            })
-            .collect(),
+        devices,
+        machines,
         pairing,
+        machine_pairing,
         pending_scopes: scopes::names(&store.pending_scopes()),
         push: Some(PushView {
             settings: store.push(),
@@ -189,7 +215,9 @@ fn info(_: &Companion) -> CompanionInfo {
         computer_name: companion::device_name(),
         hosts: Vec::new(),
         devices: Vec::new(),
+        machines: Vec::new(),
         pairing: None,
+        machine_pairing: None,
         pending_scopes: Vec::new(),
         push: None,
         away: None,
@@ -239,6 +267,56 @@ pub fn companion_begin_pairing(companion: State<'_, Companion>, host: Option<Str
     #[cfg(not(desktop))]
     {
         let _ = (companion, host);
+        Err(NO_SERVER.into())
+    }
+}
+
+/// Opens a machine code (`nook://machine`, five minutes, once) for another computer that runs its sessions here over
+/// SSH. The companion is turned on for it when it is off: the code is answered by its server.
+#[tauri::command]
+pub async fn companion_begin_machine_pairing(companion: State<'_, Companion>, host: Option<String>) -> Result<CompanionInfo, String> {
+    #[cfg(desktop)]
+    {
+        if !companion.server.store().enabled() {
+            companion.server.store().set_enabled(true);
+            let state = companion.server.apply().await;
+            companion.announcer.apply(&state, companion.server.name());
+        }
+        let host = host.filter(|h| nook_core::companion::valid_host(h)).unwrap_or_else(companion::local_host_name);
+        companion.server.machine_link(&host).ok_or("The companion is not listening.")?;
+        *companion.pairing_host.lock().unwrap_or_else(|e| e.into_inner()) = Some(host);
+        companion::apply_relay(&companion);
+        Ok(info(&companion))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (companion, host);
+        Err(NO_SERVER.into())
+    }
+}
+
+/// How this computer is as a machine for another computer's sessions: WSL, the SSH server there, the user and agents.
+#[tauri::command]
+pub async fn companion_machine_status() -> companion_machine::MachineStatus {
+    #[cfg(desktop)]
+    {
+        tauri::async_runtime::spawn_blocking(companion::machine_host::status).await.unwrap_or_default()
+    }
+    #[cfg(not(desktop))]
+    {
+        companion_machine::MachineStatus::default()
+    }
+}
+
+/// Sets this computer up as a machine (WSL and its SSH server on Windows); what the user still has to do as the error.
+#[tauri::command]
+pub async fn companion_machine_set_up() -> Result<companion_machine::MachineStatus, String> {
+    #[cfg(desktop)]
+    {
+        tauri::async_runtime::spawn_blocking(companion::machine_host::set_up).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(desktop))]
+    {
         Err(NO_SERVER.into())
     }
 }

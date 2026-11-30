@@ -22,6 +22,8 @@ struct RemoteMachinesSection: View {
     /// Machines whose last test was turned away for want of a password.
     @State private var askPassword: Set<String> = []
     @State private var localBalance = LocalBalance.level()
+    /// The sheet that adds a computer with Nook by its machine code (`AddNookMachineSheet`).
+    @State private var addingNook = false
 
     var body: some View {
         // The explanation while there is no machine, the list once there is; never an empty list under a heading.
@@ -31,6 +33,7 @@ struct RemoteMachinesSection: View {
             } else {
                 list
             }
+            nookComputer
         }
         .sheet(item: $adding) { adding in
             AddMachineSheet(start: adding.start) { machine, outcome in
@@ -39,6 +42,14 @@ struct RemoteMachinesSection: View {
                 ToastCenter.shared.success(tr("connection.added", machine.name))
                 // The sheet's last step tested it already; otherwise test it now.
                 if let outcome { record(machine, outcome) } else { test(machine) }
+            }
+        }
+        .sheet(isPresented: $addingNook) {
+            AddNookMachineSheet { machine in
+                RemoteMachines.upsert(machine)
+                machines = RemoteMachines.load()
+                ToastCenter.shared.success(tr("connection.added", machine.name))
+                test(machine)
             }
         }
         // Again once the last machine is removed: the explanation then offers what Nook found.
@@ -66,6 +77,7 @@ struct RemoteMachinesSection: View {
                                                          detail: tr("confirm.removeMachine.detail")) {
                                   RemoteMachines.remove(id: machine.id)
                                   RemotePasswords.shared.set(nil, for: machine.id)
+                                  if let pairing = machine.nookMachine { MachineTunnels.shared.forget(pairing) }
                                   machines = RemoteMachines.load()
                               },
                               startsOpen: askPassword.contains(machine.id)) {
@@ -126,6 +138,18 @@ struct RemoteMachinesSection: View {
             Text(tr("remote.balance.title"))
         } footer: {
             SettingNote(tr("remote.balance.footer"))
+        }
+    }
+
+    /// A Windows or Linux computer with Nook: added with the machine code it shows, no ssh set up by hand.
+    private var nookComputer: some View {
+        Section {
+            LabeledContent {
+                Button(tr("nookMachine.add")) { addingNook = true }
+                    .controlSize(.small)
+            } label: {
+                SettingLabel(tr("nookMachine.title"), detail: tr("nookMachine.detail"))
+            }
         }
     }
 
@@ -399,5 +423,64 @@ private struct AddMachineSheet: View {
         guard let result = try? ProcessRunner.run(tool, ["status", "--json"], timeout: 4),
               result.status == 0, !result.timedOut else { return [] }
         return RemoteHostDiscovery.tailscale(result.stdoutData)
+    }
+}
+
+/// Adding a Windows or Linux computer with Nook by its machine code (Settings › Devices › Machines there): paste the
+/// code, and Nook pairs, gives that computer its SSH key and reaches it through its own tunnel (`MachineTunnels`), at
+/// home straight and on the go through the relay. No Tailscale, port or ssh config by hand.
+private struct AddNookMachineSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let add: (RemoteMachine) -> Void
+    @State private var code = ""
+    @State private var check: SetupCheckState = .idle
+    @State private var added: RemoteMachine?
+
+    private var cleanCode: String { code.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validCode: Bool { PairingLink.parse(cleanCode)?.machine == true }
+
+    var body: some View {
+        SetupSheet(title: tr("nookMachine.addTitle"), subtitle: tr("nookMachine.addSubtitle"), width: 460) {
+            SettingsTile(.machines, size: 40)
+        } content: {
+            SetupStep(number: 1, title: tr("nookMachine.step.open"), done: true) {
+                SettingNote(tr("nookMachine.step.open.detail"))
+            }
+            SetupStep(number: 2, title: tr("nookMachine.step.code"), done: validCode) {
+                TextField(tr("nookMachine.code"), text: $code, prompt: Text("nook://machine?…").foregroundStyle(NookTheme.textTertiary))
+                    .settingsField()
+                    .font(NookTheme.TextStyle.code)
+                    .onChange(of: code) { _, _ in if added == nil { check = .idle } }
+                if !cleanCode.isEmpty, !validCode {
+                    SettingNote(tr("nookMachine.error.notCode"), tone: .warning)
+                }
+            }
+            SetupCheckStep(number: 3, detail: tr("nookMachine.check.detail"), state: check, check: connect, disabled: !validCode || added != nil)
+        } footer: {
+            Spacer()
+            if added == nil {
+                Button(tr("button.cancel")) { dismiss() }
+                    .sheetCancelButton()
+            }
+            Button(tr("nookMachine.done")) { dismiss() }
+                .sheetPrimaryButton()
+                .disabled(added == nil)
+        }
+    }
+
+    /// Pairs, then adds the machine at once: the code works once, so a paired computer is never left out.
+    private func connect() {
+        let text = cleanCode
+        check = .checking
+        Task {
+            switch await MachineTunnels.shared.pair(code: text) {
+            case .success(let machine):
+                added = machine
+                add(machine)
+                check = .passed(tr("nookMachine.check.passed", machine.name, machine.host))
+            case .failure(let failure):
+                check = .failed(failure.text)
+            }
+        }
     }
 }

@@ -51,6 +51,8 @@ pub struct RelaySettings {
 struct Pending {
     key: Vec<u8>,
     until: DateTime<Utc>,
+    /// A machine code (`nook://machine`): what pairs with it is another computer, not a phone.
+    machine: bool,
 }
 
 pub struct CompanionStore {
@@ -229,11 +231,25 @@ impl CompanionStore {
     /// Opent een koppelvenster en geeft de sleutel om te tonen. De sleutel wordt pas een toestel als de telefoon
     /// bewijst dat ze hem heeft.
     pub fn begin_pairing(&self, now: DateTime<Utc>) -> Vec<u8> {
+        self.begin(now, false)
+    }
+
+    /// Opens a pairing window for another computer that runs sessions here (`nook://machine`).
+    pub fn begin_machine_pairing(&self, now: DateTime<Utc>) -> Vec<u8> {
+        self.begin(now, true)
+    }
+
+    fn begin(&self, now: DateTime<Utc>, machine: bool) -> Vec<u8> {
         let mut key = vec![0u8; KEY_LENGTH];
         rand::rngs::SysRng.try_fill_bytes(&mut key).expect("de systeemgenerator geeft willekeurige bytes");
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Pending { key: key.clone(), until: now + Duration::seconds(PAIRING_WINDOW) });
+            Some(Pending { key: key.clone(), until: now + Duration::seconds(PAIRING_WINDOW), machine });
         key
+    }
+
+    /// Whether the open pairing window is for a machine.
+    pub fn pending_is_machine(&self, now: DateTime<Utc>) -> bool {
+        self.active_pending(now).is_some() && self.pending.lock().ok().and_then(|p| p.as_ref().map(|p| p.machine)).unwrap_or(false)
     }
 
     pub fn cancel_pairing(&self) {
@@ -261,21 +277,29 @@ impl CompanionStore {
     /// De telefoon bewees de sleutel: vanaf nu is het een toestel.
     pub fn complete_pairing(&self, name: &str, now: DateTime<Utc>) -> Option<PairedDevice> {
         let key = self.active_pending(now)?;
+        let machine = self.pending_is_machine(now);
         let id = PairedDevice::identifier(&key);
         self.secrets.write(&account(&id), &base64url_encode(&key)).ok()?;
         let clean: String = name.chars().filter(|c| !is_control(*c)).take(60).collect();
         let device = PairedDevice {
             id: id.clone(),
-            name: if clean.trim().is_empty() { "Telefoon".into() } else { clean },
+            name: if !clean.trim().is_empty() {
+                clean
+            } else if machine {
+                "Mac".into()
+            } else {
+                "Telefoon".into()
+            },
             paired_at: now,
             last_seen: Some(now),
             push_token: None,
             push_production: None,
             push_service: None,
-            scopes: Some(scopes::names(&self.pending_scopes())),
+            scopes: Some(if machine { Vec::new() } else { scopes::names(&self.pending_scopes()) }),
             device_key: None,
             protocol_version: None,
             app_version: None,
+            machine: machine.then_some(true),
         };
         self.with(
             |s| {

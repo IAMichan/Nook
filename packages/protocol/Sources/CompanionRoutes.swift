@@ -371,7 +371,9 @@ struct CommandReceipts: Sendable {
             return true
         case .hello, .list, .options, .timeline, .terminals, .files, .chats, .chat, .home, .usage, .inbox, .inboxChat, .subscribe, .ping, .watch, .diff,
              .pulls, .pull, .history, .fileData, .watchChat, .watchConversation, .avatars, .entry,
-             .inboxOlder, .inboxMedia, .inboxInfo, .inboxSearch, .chatSearch, .notifySettings, .nookComposer, .git, .tasks:
+             .inboxOlder, .inboxMedia, .inboxInfo, .inboxSearch, .chatSearch, .notifySettings, .nookComposer, .git, .tasks,
+             // Adding the same SSH key again changes nothing; every tunnel is a new one.
+             .machine, .tunnel:
             return false
         }
     }
