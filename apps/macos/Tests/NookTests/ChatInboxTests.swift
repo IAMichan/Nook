@@ -1995,6 +1995,21 @@ final class ChatInboxTests: XCTestCase {
                        "one account alone keeps its names")
     }
 
+    func testTeamsAccountsAreNamedForTheSidebar() {
+        typealias Linked = TeamsData.LinkedAccount
+        XCTAssertEqual(TeamsData.accountNames([Linked(key: "a", label: "contoso.com", email: "anna@contoso.com")]), [:],
+                       "one account: its chats name none")
+        XCTAssertEqual(TeamsData.accountNames([Linked(key: "a", label: "contoso.com", email: "anna@contoso.com"),
+                                               Linked(key: "b", label: "uni.edu", email: "anna@uni.edu")]),
+                       ["a": "contoso.com", "b": "uni.edu"])
+        XCTAssertEqual(TeamsData.accountNames([Linked(key: "web:1", label: "Anna de Vries", email: "anna@contoso.com"),
+                                               Linked(key: "web:2", label: "Anna de Vries", email: "anna@fabrikam.com")]),
+                       ["web:1": "anna@contoso.com", "web:2": "anna@fabrikam.com"], "the same name in two organizations")
+        XCTAssertEqual(TeamsData.accountNames([Linked(key: "web:1", label: "Anna de Vries", email: "Anna@contoso.com"),
+                                               Linked(key: "g", label: "contoso.com", email: "anna@contoso.com")]), [:],
+                       "one address through the website and Graph is one account")
+    }
+
     // MARK: Nook's chat helper
 
     func testNetworksGoToTheirApps() {

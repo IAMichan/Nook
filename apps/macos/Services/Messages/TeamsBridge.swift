@@ -264,6 +264,18 @@ final class TeamsBridge: ObservableObject, ChatHistoryBridge {
         var result: [BridgedChat] = []
         var failure: Error?
         let linked = TeamsWebSession.shared.accounts
+        // With more than one account linked, each chat says which one it is in: the Chats sidebar lists them under Teams.
+        let names = TeamsData.accountNames(
+            linked.map { TeamsData.LinkedAccount(key: Self.webID($0.id), label: $0.label, email: $0.session.email ?? "") }
+                + accounts.map { TeamsData.LinkedAccount(key: $0.id, label: $0.label, email: $0.email) })
+        let named = { (key: String, chats: [BridgedChat]) -> [BridgedChat] in
+            guard let name = names[key] else { return chats }
+            return chats.map { chat in
+                var chat = chat
+                chat.account = name
+                return chat
+            }
+        }
         for key in problems.keys where key.hasPrefix(Self.webID("")) && !linked.contains(where: { Self.webID($0.id) == key }) {
             note(key, nil)
         }
@@ -280,7 +292,7 @@ final class TeamsBridge: ObservableObject, ChatHistoryBridge {
         }
         let distinct = TeamsData.uniquelyNamed(TeamsData.distinguish(lists.map { $0.chats }, labels: lists.map { $0.account.label }))
         for (index, entry) in lists.enumerated() {
-            result += await readWeb(distinct[index], account: entry.account)
+            result += named(Self.webID(entry.account.id), await readWeb(distinct[index], account: entry.account))
         }
         guard let client = Self.clientID, !accounts.isEmpty else {
             if result.isEmpty, let failure {
@@ -311,10 +323,10 @@ final class TeamsBridge: ObservableObject, ChatHistoryBridge {
             isWorking = false
             throw failure
         }
-        let named = TeamsData.uniquelyNamed(TeamsData.distinguish(listed.map { $0.chats }, labels: listed.map { $0.account.label }))
+        let unique = TeamsData.uniquelyNamed(TeamsData.distinguish(listed.map { $0.chats }, labels: listed.map { $0.account.label }))
         for (index, entry) in listed.enumerated() {
-            for chat in named[index] { sources[ChatInbox.key(app: app, chat: chat.name)] = .graph(account: entry.account.id, chat: chat) }
-            result += await read(named[index], account: entry.account, bearer: entry.bearer)
+            for chat in unique[index] { sources[ChatInbox.key(app: app, chat: chat.name)] = .graph(account: entry.account.id, chat: chat) }
+            result += named(entry.account.id, await read(unique[index], account: entry.account, bearer: entry.bearer))
         }
         isWorking = true
         return result
