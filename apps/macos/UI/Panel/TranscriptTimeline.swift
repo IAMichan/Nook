@@ -101,6 +101,11 @@ struct TranscriptConversation: View {
         compactingSince.map { !HookCompaction.finished(shown, since: $0) } ?? false
     }
 
+    /// How long the compaction runs, for its live line. Its hooks give no end to learn from, so there is no estimate.
+    private var compactionProgress: WorkProgress? {
+        compacting ? compactingSince.map { WorkProgress(reported: nil, started: $0, expected: nil) } : nil
+    }
+
     /// What a screen reader is told about the conversation (`AgentAnnouncer`); only built while one listens.
     private var announcement: AgentAnnouncementSnapshot {
         guard AgentAnnouncer.listening else { return .idle }
@@ -197,7 +202,7 @@ struct TranscriptConversation: View {
                         }
                         // A compaction between turns (your /compact while the agent waits): the line under the last turn.
                         if compacting && !working {
-                            TranscriptLiveLine(activity: .compacting).id("compacting")
+                            TranscriptLiveLine(activity: .compacting, progress: compactionProgress).id("compacting")
                         }
                         if let footer {
                             Text(footer)
@@ -417,7 +422,7 @@ struct TranscriptConversation: View {
                           sources: derived.rowSources[row.id] ?? [:],
                           checks: derived.foldChecks[row.id] ?? [],
                           open: open.isEmpty ? [] : open.intersection(derived.rowOpenKeys[row.id] ?? []), ruled: ruled, directory: directory,
-                          side: sideLink, live: row.id == "live" ? shown : [], compacting: row.id == "live" && compacting,
+                          side: sideLink, live: row.id == "live" ? shown : [], compactingSince: row.id == "live" && compacting ? compactingSince : nil,
                           // Only the row with the match, or the fold around it, draws again as the choice moves.
                           found: foundMatch.flatMap { $0.rowID == row.id || $0.containers.contains(row.id) ? $0.rowID : nil },
                           onReply: onReply,
@@ -555,8 +560,9 @@ private struct TranscriptRowView: View, Equatable {
     let side: SessionSideLink
     /// The whole conversation, for the live line only (what the agent does now and its task list); empty for other rows.
     let live: [AgentChatMessage]
-    /// The live line's agent compacts the conversation (`HookCompaction`); false for other rows.
-    let compacting: Bool
+    /// Since when the live line's agent compacts the conversation (`HookCompaction`); nil for other rows.
+    let compactingSince: Date?
+    private var compacting: Bool { compactingSince != nil }
     /// The row of the find bar's chosen match, lit up (it can sit inside a fold this row holds).
     let found: String?
     let onReply: ((String) -> Void)?
@@ -566,7 +572,7 @@ private struct TranscriptRowView: View, Equatable {
         lhs.row == rhs.row && lhs.answers == rhs.answers && lhs.ruled == rhs.ruled && lhs.directory == rhs.directory
             && lhs.side.shownFile == rhs.side.shownFile && (lhs.onReply == nil) == (rhs.onReply == nil)
             && lhs.open == rhs.open && lhs.cards == rhs.cards && lhs.sources == rhs.sources && lhs.checks == rhs.checks && lhs.live == rhs.live
-            && lhs.found == rhs.found && lhs.compacting == rhs.compacting
+            && lhs.found == rhs.found && lhs.compactingSince == rhs.compactingSince
     }
 
     var body: some View {
@@ -661,7 +667,8 @@ private struct TranscriptRowView: View, Equatable {
                 ?? (thought == nil ? TranscriptPresentation.activity(live) : .thinking(""))
             VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
                 if let thought { thinking(thought) }
-                TranscriptLiveLine(activity: activity, tasks: TranscriptPresentation.tasks(live), help: step.map(Self.label))
+                TranscriptLiveLine(activity: activity, tasks: TranscriptPresentation.tasks(live), help: step.map(Self.label),
+                                   progress: compactingSince.map { WorkProgress(reported: nil, started: $0, expected: nil) })
             }
         case .interrupted(_, let seconds):
             TranscriptWorkLine(symbol: "stop.circle",

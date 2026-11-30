@@ -332,7 +332,7 @@ struct TranscriptLiveLine: View {
     /// Opens the terminal with the command that runs; nil when no command runs.
     var openConsole: (() -> Void)? = nil
     var help: String? = nil
-    /// How far the step that runs is, when Nook can tell (`WorkProgress`).
+    /// How far the step (or the compaction) that runs is, when Nook can tell (`WorkProgress`).
     var progress: WorkProgress? = nil
 
     var body: some View {
@@ -352,6 +352,7 @@ struct TranscriptLiveLine: View {
                                        live: true, link: openConsole == nil ? nil : "sidebar.right", action: openConsole)
                         .nookTip(help ?? "")
                     if let progress, activity.isStep { WorkProgressMark(progress: progress) }
+                    if let progress, activity == .compacting { CompactionProgressMark(progress: progress) }
                 }
             }
         }

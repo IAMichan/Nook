@@ -210,7 +210,7 @@ final class RunTimelineDerived {
         answerable = active ? nil : events.last(where: { $0.kind == .assistant }).flatMap { finalAnswers.contains($0.id) ? $0.id : nil }
         outputs = SessionOutputs.collect(all, tasks: run.tasks, directory: run.workingDirectory)
         outputSignatures = outputs.map(SessionOutputs.signature)
-        progress = WorkProgress.running(in: all)
+        progress = WorkProgress.running(in: all, compaction: CompactionDurations.expected(provider: run.provider.rawValue))
         let progress = progress
         func withProgress(_ agent: SubagentInfo) -> SubagentInfo {
             var agent = agent

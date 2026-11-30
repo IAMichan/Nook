@@ -220,6 +220,42 @@ struct WorkProgressMark: View {
     }
 }
 
+/// How far a compaction of the conversation is: how long it runs, and when Nook knows how long the earlier ones took,
+/// a bar that fills over that time with the expected total ("0:12 / ~50 s"). No agent reports how far its summary is,
+/// so this is an estimate (`CompactionDurations`). Both run on the system's timer, nothing is drawn again per second.
+struct CompactionProgressMark: View {
+    let progress: WorkProgress
+
+    var body: some View {
+        HStack(spacing: NookTheme.Spacing.xs) {
+            if let end = progress.estimatedEnd, end > progress.started {
+                ProgressView(timerInterval: progress.started...end, countsDown: false, label: { EmptyView() },
+                             currentValueLabel: { EmptyView() })
+                    .progressViewStyle(.linear)
+                    .controlSize(.mini)
+                    .tint(NookTheme.iris.opacity(0.7))
+                    .labelsHidden()
+                    .frame(width: WorkProgressMark.width)
+            }
+            Text(timerInterval: progress.started...Date.distantFuture, countsDown: false)
+                .font(NookTheme.mono(10.5))
+                .foregroundStyle(NookTheme.textTertiary)
+                .monospacedDigit()
+                .fixedSize()
+            if let expected = progress.expected {
+                Text(tr("ws.progress.compaction.expected", WorkProgressMark.duration(expected)))
+                    .font(NookTheme.mono(10.5))
+                    .foregroundStyle(NookTheme.textTertiary)
+                    .fixedSize()
+            }
+        }
+        .nookTip(progress.expected.map { tr("ws.progress.compaction.help", WorkProgressMark.duration($0)) } ?? "")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(progress.expected.map { tr("ws.progress.compaction.help", WorkProgressMark.duration($0)) }
+                            ?? tr("ws.activity.compacting"))
+    }
+}
+
 /// The Subagents tab in a session's side (or bottom) panel: every subagent the agent started, apart from its plans and
 /// files, each with what it was asked, how it went about it and what it answered.
 struct SessionSubagentsPanel: View {

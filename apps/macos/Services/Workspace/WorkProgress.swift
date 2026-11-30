@@ -8,6 +8,9 @@ import Foundation
 //   output file Claude Code writes for a command in the background.
 // - Expected: the same work ran before in this session (the same command line, a subagent of the same kind) and Nook
 //   knows how long it took (`RunEvent.ended`). The view fills a bar over that time, marked as an estimate.
+// - A compaction of the conversation: no agent reports how far its summary is, so its bar fills over how long the
+//   earlier compactions of this session took, else over the recent ones of the same agent (`CompactionDurations`). It
+//   always has a progress, so its live line shows at least how long it runs.
 //
 // The same for every coding agent: it reads only RunEvents. Foundation only, so the tests use it directly.
 
@@ -66,6 +69,7 @@ struct WorkProgress: Equatable, Sendable {
 
     /// What makes two runs the same work: the command line (spaces folded), or a subagent's kind. Nil for other steps.
     static func key(_ event: RunEvent) -> String? {
+        if CompactionProgress.isCompaction(event) { return "compaction" }
         guard event.kind == .tool, !event.text.hasPrefix("↳") else { return nil }
         if Subagents.isLaunch(event) {
             let input = AgentActivity.input(event.detail) ?? [:]
@@ -103,8 +107,12 @@ struct WorkProgress: Equatable, Sendable {
         return median >= shortestEstimate ? median : nil
     }
 
-    /// How far a running command or subagent in `events` is; nil when nothing says.
-    static func of(_ event: RunEvent, in events: [RunEvent]) -> WorkProgress? {
+    /// How far a running command, subagent or compaction in `events` is; nil when nothing says. `compaction`: how long a
+    /// compaction of this agent usually takes, for one with no earlier compaction in this session.
+    static func of(_ event: RunEvent, in events: [RunEvent], compaction: TimeInterval? = nil) -> WorkProgress? {
+        if CompactionProgress.isRunning(event) {
+            return WorkProgress(reported: nil, started: event.date, expected: expected(for: event, in: events) ?? compaction)
+        }
         guard event.kind == .tool, event.state == .running || event.state == nil else { return nil }
         let reported = Subagents.isLaunch(event) ? nil : reported(in: event.output)
         let expected = expected(for: event, in: events)
@@ -112,21 +120,46 @@ struct WorkProgress: Equatable, Sendable {
         return WorkProgress(reported: reported, started: event.date, expected: expected)
     }
 
-    /// The progress of every running command and subagent in `events` that has one, by event id.
-    static func running(in events: [RunEvent]) -> [UUID: WorkProgress] {
+    /// The progress of every running command, subagent and compaction in `events` that has one, by event id.
+    static func running(in events: [RunEvent], compaction: TimeInterval? = nil) -> [UUID: WorkProgress] {
         var result: [UUID: WorkProgress] = [:]
-        for event in events where event.kind == .tool && event.state == .running {
-            if let progress = of(event, in: events) { result[event.id] = progress }
+        for event in events where (event.kind == .tool || CompactionProgress.isCompaction(event)) && event.state == .running {
+            if let progress = of(event, in: events, compaction: compaction) { result[event.id] = progress }
         }
         return result
     }
 }
 
 extension RunEvent {
-    /// Notes when a tool call ended, as it settles: how long it took tells how long the same work will take next time
-    /// (`WorkProgress.expected`). `wasRunning` is whether it ran before this change.
+    /// Notes when a tool call or a compaction ended, as it settles: how long it took tells how long the same work will
+    /// take next time (`WorkProgress.expected`). `wasRunning` is whether it ran before this change.
     mutating func noteEnd(wasRunning: Bool, at now: Date = Date()) {
-        guard wasRunning, kind == .tool, ended == nil, state != .running, state != .pending, state != nil else { return }
+        guard wasRunning, kind == .tool || CompactionProgress.isCompaction(self), ended == nil, state != .running, state != .pending, state != nil else { return }
         ended = now
+    }
+}
+
+/// How long the recent compactions of each coding agent took, on this Mac: the estimate for a compaction that is the
+/// first of its session (often the one after you come back to a session that sat for a while).
+enum CompactionDurations {
+    static let defaultsKey = "compactionDurations"
+    /// The newest this many per agent count.
+    static let kept = 8
+
+    /// A finished compaction of `provider` took `seconds`.
+    static func record(_ seconds: TimeInterval, provider: String, defaults: UserDefaults = .standard) {
+        guard seconds > 0, seconds < 3_600 else { return }
+        var all = defaults.dictionary(forKey: defaultsKey) as? [String: [Double]] ?? [:]
+        all[provider] = Array(((all[provider] ?? []) + [seconds]).suffix(kept))
+        defaults.set(all, forKey: defaultsKey)
+    }
+
+    /// The median of the recent compactions of `provider`; nil when there were none, or they were quick.
+    static func expected(provider: String, defaults: UserDefaults = .standard) -> TimeInterval? {
+        let durations = ((defaults.dictionary(forKey: defaultsKey) as? [String: [Double]])?[provider] ?? []).sorted()
+        guard !durations.isEmpty else { return nil }
+        let middle = durations.count / 2
+        let median = durations.count % 2 == 1 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2
+        return median >= WorkProgress.shortestEstimate ? median : nil
     }
 }
