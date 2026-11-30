@@ -395,6 +395,7 @@ targets:
       - path: Core/ProviderKeys.swift
       - path: App/ConversationList.swift
       - path: Core/ListSelection.swift
+      - path: Core/BranchList.swift
       - path: Core/LineDiff.swift
       - path: Core/ArchivePurge.swift
       - path: Core/NookLook.swift
