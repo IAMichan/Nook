@@ -770,7 +770,12 @@ mod tests {
     use super::*;
 
     fn links(votes: &[(&str, bool)]) -> Links {
-        Links { whatsapp: true, helper: false, votes: votes.iter().map(|(id, can)| (id.to_string(), *can)).collect() }
+        Links {
+            whatsapp: true,
+            helper: false,
+            votes: votes.iter().map(|(id, can)| (id.to_string(), *can)).collect(),
+            wa_typing: Default::default(),
+        }
     }
 
     #[test]
