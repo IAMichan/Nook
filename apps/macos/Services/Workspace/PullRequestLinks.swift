@@ -880,12 +880,41 @@ enum SessionBranches {
     /// How many rows stay open when the list is folded: the newest earlier branch and the current one.
     static let shownWhenFolded = 3
 
-    /// The rows the tray shows: all while `open` or while there are few, otherwise the newest `shownWhenFolded`, with the
-    /// count of the folded ones and of their pull requests.
-    static func folded(_ rows: [Row], open: Bool) -> (shown: [Row], hidden: Int, hiddenPullRequests: Int) {
-        guard !open, rows.count > shownWhenFolded + 1 else { return (rows, 0, 0) }
-        let hidden = rows.dropLast(shownWhenFolded)
-        return (Array(rows.suffix(shownWhenFolded)), hidden.count, hidden.count(where: { $0.pullRequest != nil }))
+    /// How many earlier rows the open tray shows at once, so a session with dozens of branches does not grow the tray
+    /// past the conversation: the rest are a page away.
+    static let pageSize = 8
+
+    /// What the tray shows of a session's branches. `hidden` and `hiddenPullRequests` count what the closed fold keeps
+    /// out of view; while open, `page` of `pages` says which page of the earlier rows shows (0 the newest), and
+    /// `pageStart`...`pageEnd` (1-based, oldest first) which of the `earlier` rows those are.
+    struct Fold: Equatable {
+        var shown: [Row]
+        var hidden = 0
+        var hiddenPullRequests = 0
+        var page = 0
+        var pages = 1
+        var earlier = 0
+        var pageStart = 0
+        var pageEnd = 0
+    }
+
+    /// The rows the tray shows: while closed the newest `shownWhenFolded` (all while there are few), with the count of
+    /// the folded ones and of their pull requests. While open the newest `shownWhenFolded` too, under one page of
+    /// `pageSize` earlier rows: page 0 the ones right before them, each next page further back.
+    static func folded(_ rows: [Row], open: Bool, page: Int = 0) -> Fold {
+        guard rows.count > shownWhenFolded + 1 else { return Fold(shown: rows) }
+        let earlier = Array(rows.dropLast(shownWhenFolded))
+        let newest = Array(rows.suffix(shownWhenFolded))
+        guard open else {
+            return Fold(shown: newest, hidden: earlier.count, hiddenPullRequests: earlier.count(where: { $0.pullRequest != nil }))
+        }
+        guard earlier.count > pageSize else { return Fold(shown: rows) }
+        let pages = (earlier.count + pageSize - 1) / pageSize
+        let page = min(max(page, 0), pages - 1)
+        let end = earlier.count - page * pageSize
+        let start = max(0, end - pageSize)
+        return Fold(shown: Array(earlier[start..<end]) + newest, page: page, pages: pages,
+                    earlier: earlier.count, pageStart: start + 1, pageEnd: end)
     }
 
     /// Which request a link names, whatever its URL looks like: a watch, a link you added and a branch's list can spell the
