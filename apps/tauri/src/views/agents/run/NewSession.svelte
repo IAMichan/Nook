@@ -7,6 +7,9 @@
   import AntigravitySetup from "./AntigravitySetup.svelte";
   import ComposerContext from "./ComposerContext.svelte";
   import PromptTools from "./PromptTools.svelte";
+  import RunsOnPicker from "./RunsOnPicker.svelte";
+  import MachinePasswordField from "../../settings/MachinePasswordField.svelte";
+  import { machinesApi, folderFor, isValidRemoteFolder, machineFolderLabel, rememberFolder, rememberedFolder, sharedMachines, type RemoteMachine } from "../../../lib/workspace/machines";
   import { prompts } from "../../../lib/workspace/prompts.svelte";
   import { compose, project as project_, type ContextRef } from "../../../lib/workspace/context-refs";
   // Een sessie starten (`NewSessionComposer` op de Mac): één vraag, één veld en een paar rustige keuzes eronder.
@@ -59,6 +62,46 @@
   let prepared = false;
   /// The folder whose choices the composer shows.
   let folderApplied = "";
+  /// Where the agent runs ("Runs on"): this computer (null) or a machine over SSH, with the folder typed for it there.
+  let machines = $state<RemoteMachine[]>([]);
+  let machine = $state<RemoteMachine | null>(null);
+  let remoteFolder = $state("");
+  /// On a machine: the branch a new worktree starts from there; empty is the branch that folder is on.
+  let remoteBase = $state("");
+  /// For each machine that logs in with a password: whether Nook has it in this run.
+  let unlocked = $state<Record<string, boolean>>({});
+  const needsPassword = $derived(!!machine?.passwordLogin && !unlocked[machine.id]);
+  /// "Automatic" under "Runs on": Nook picks this computer or a machine the project is shared with as it starts
+  /// (`balance` in the core); kept for the next session.
+  let automatic = $state((() => { try { return localStorage.getItem("nook.runsOn.automatic") === "1"; } catch { return false; } })());
+  function setAutomatic(on: boolean) {
+    automatic = on;
+    try { localStorage.setItem("nook.runsOn.automatic", on ? "1" : "0"); } catch { /* a convenience only */ }
+  }
+
+  $effect(() => {
+    const load = () => machinesApi.list().then(async (list) => {
+      unlocked = await machinesApi.passwords().then((p) => Object.fromEntries(Object.entries(p).map(([id, s]) => [id, s.unlocked]))).catch(() => ({}));
+      machines = list;
+      // A machine removed in Settings while it was chosen: back to this computer.
+      if (machine && !list.some((m) => m.id === machine!.id)) machine = null;
+      else if (machine) machine = list.find((m) => m.id === machine!.id) ?? machine;
+    }).catch(() => {});
+    load();
+    const un = machinesApi.onChanged(load);
+    return () => { un.then((f) => f()); };
+  });
+
+  /// Picks where the agent runs; a machine starts in the folder you last used there.
+  function pickMachine(m: RemoteMachine | null) {
+    setAutomatic(false);
+    // The project's folder there when it is shared with this machine, else the folder used there last.
+    const shared = m && !machine && !noProject ? folderFor(m, config.projectPath) : null;
+    machine = m;
+    error = null;
+    if (m) remoteFolder = shared || rememberedFolder(m.id) || remoteFolder || "~";
+    requestAnimationFrame(() => textarea?.focus());
+  }
 
   const settings = $derived(workspace.settings);
   const runnable = $derived(workspace.providers.filter((p) => p.supported));
@@ -118,7 +161,8 @@
   // Comparing models (`ModelComparison`): the same prompt to more models, each in a worktree of its own.
   let extras = $state<ComparisonTarget[]>([]);
   const primaryTarget = $derived<ComparisonTarget>({ provider: config.provider, profileId: config.profileId, model: config.model });
-  const comparing = $derived(extras.length > 0 && !noProject);
+  // Not on another machine: each model would need a worktree there, which this app cannot make yet (AG-132).
+  const comparing = $derived(extras.length > 0 && !noProject && !machine);
   function targetName(t: ComparisonTarget): string {
     const agent = workspace.provider(t.provider)?.name ?? t.provider;
     const model = t.model ? catalog.find(t.provider, t.model)?.name ?? t.model : tr("standaard", "default");
@@ -147,6 +191,14 @@
   );
   const blockingReason = $derived.by((): string | null => {
     if (!config.task.trim() && !attached.length && !pictures.length) return tr("Schrijf eerst een opdracht.", "Write a task first.");
+    if (machine) {
+      // On another machine: the agent must be there, not here; ssh and the folder are checked as it starts.
+      if (needsPassword) return tr("Typ eerst het wachtwoord van {machine}.", "Type the password for {machine} first.", { machine: machine.name });
+      if (!isValidRemoteFolder(remoteFolder)) return tr("Typ de map op {machine}: vanaf / of ~/.", "Type the folder on {machine}: from / or ~/.", { machine: machine.name });
+      if (!policies.includes(config.permission)) return tr("Deze agent ondersteunt die rechten niet.", "This agent doesn't support that permission.");
+      if (!provider?.supported) return tr("Nook kan {agent} op dit platform niet zelf aansturen; dat kan op een computer.", "Nook can't drive {agent} itself on this platform; it can on a computer.", { agent: provider?.name ?? config.provider });
+      return null;
+    }
     if (noProject) {
       // A folder of its own is made when it starts: only the agent has to be able to run.
       if (!policies.includes(config.permission)) return tr("Deze agent ondersteunt die rechten niet.", "This agent doesn't support that permission.");
@@ -391,7 +443,7 @@
       attached = [];
       pictures = [];
       mentions = [];
-      try { localStorage.removeItem(draftKey(config.projectPath)); } catch { /* nothing kept */ }
+      try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
       config.task = "";
     }
     if (outcome.started.length) {
@@ -400,10 +452,39 @@
     }
   }
 
+  /// Whether "Automatic" decides where this session starts: a project on this computer, not "No project" and not while
+  /// comparing models, which needs worktrees here.
+  const startsAutomatically = $derived(automatic && !machine && !noProject && !!config.projectPath && !comparing && !isScratch(config.projectPath));
+  const autoShared = $derived(startsAutomatically ? sharedMachines(machines, config.projectPath) : []);
+
   async function start(background = false) {
     if (starting || blockingReason) return;
     starting = true;
     error = null;
+    if (startsAutomatically && autoShared.length) {
+      // "Automatic": this computer, or the shared machine with the most room for its level.
+      try {
+        const place = await machinesApi.pick(config.projectPath, config.provider, !!provider?.executable);
+        if (place) {
+          const task = project_(compose(config.task, attached, mentions), pictures);
+          const id = await workspaceApi.start({ ...config, task, projectPath: place.folder, baseBranch: "", branchName: "", machineId: place.machineId }, false);
+          toast.success(tr("Gestart op {machine}", "Started on {machine}", { machine: place.name }));
+          attached = [];
+          pictures = [];
+          mentions = [];
+          try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
+          config.task = "";
+          await workspace.refresh();
+          if (!background) onstarted(id);
+          starting = false;
+          return;
+        }
+      } catch (e) {
+        error = String(e);
+        starting = false;
+        return;
+      }
+    }
     if (comparing) {
       try {
         await startComparison(project_(compose(config.task, attached, mentions), pictures), background);
@@ -415,11 +496,18 @@
     }
     try {
       const task = project_(compose(config.task, attached, mentions), pictures);
-      const id = await workspaceApi.start({ ...config, task, projectPath: noProject ? "" : config.projectPath, branchName: "" }, allowShared);
+      const id = machine
+        ? await workspaceApi.start({ ...config, task, projectPath: remoteFolder.trim(), baseBranch: config.isolation === "worktree" ? remoteBase.trim() : "", branchName: "", machineId: machine.id }, false)
+        : await workspaceApi.start({ ...config, task, projectPath: noProject ? "" : config.projectPath, branchName: "", machineId: "" }, allowShared);
+      if (machine) {
+        rememberFolder(machine.id, remoteFolder);
+        // The project on this computer is now shared with the machine: "Automatic" may start it there.
+        if (!noProject && config.projectPath && !isScratch(config.projectPath)) machinesApi.shareProject(machine.id, config.projectPath, remoteFolder.trim()).catch(() => {});
+      }
       attached = [];
       pictures = [];
       mentions = [];
-      try { localStorage.removeItem(draftKey(config.projectPath)); } catch { /* nothing kept */ }
+      try { localStorage.removeItem(draftKey(config.projectPath, machine)); } catch { /* nothing kept */ }
       config.task = "";
       await workspace.refresh();
       if (background) toast.success(tr("Sessie gestart", "Session started"));
@@ -447,10 +535,11 @@
 
   // A draft per folder (`ComposerDraftStore` on the Mac): what you typed for a project waits there when you switch to
   // another one and back, and survives closing the window; starting the session clears it.
-  const draftKey = (folder: string) => `nook.newSession.draft:${noProject ? "" : cleanProjectPath(folder)}`;
+  const draftKey = (folder: string, on: RemoteMachine | null) =>
+    on ? `nook.newSession.draft:machine:${on.id}` : `nook.newSession.draft:${noProject ? "" : cleanProjectPath(folder)}`;
   let draftFolder = "";
   $effect(() => {
-    const key = draftKey(config.projectPath);
+    const key = draftKey(config.projectPath, machine);
     const text = config.task;
     if (key !== draftFolder) {
       // Another folder: its own draft comes back, unless you were typing one already.
@@ -496,7 +585,20 @@
   <!-- The question and the way out of a project under it (`NewSessionComposer.heading`): "or start without a project";
        without one, the question drops the folder and "No project ⌄" opens the projects to pick one again. -->
   <div class="heading-wrap">
-    {#if noProject}
+    {#if machine}
+      <!-- On another machine (`NewSessionComposer.remoteRow`): the folder there is typed, there is no folder panel for it. -->
+      <h2 class="heading">{tr("Wat zullen we bouwen in", "What should we build in")} <span class="project static">{machineFolderLabel(machine, remoteFolder)}</span><span class="qmark">?</span></h2>
+      <label class="remote">
+        <Ico name="server" size={14} />
+        <span class="remote-label">{tr("Map op {machine}:", "Folder on {machine}:", { machine: machine.name })}</span>
+        <input bind:value={remoteFolder} placeholder="~/code/app" spellcheck="false" autocomplete="off" aria-label={tr("Map op {machine}:", "Folder on {machine}:", { machine: machine.name })} />
+        <button class="ghost" title={tr("Terug naar deze computer", "Back to this computer")} aria-label={tr("Terug naar deze computer", "Back to this computer")} onclick={() => pickMachine(null)}>✕</button>
+      </label>
+      {#if needsPassword}
+        <!-- A machine that logs in with a password asks for it once, before its first session in this run of Nook. -->
+        <div class="remote"><MachinePasswordField {machine} onunlocked={() => (unlocked = { ...unlocked, [machine!.id]: true })} /></div>
+      {/if}
+    {:else if noProject}
       <h2 class="heading">{tr("Waar zullen we aan werken?", "What should we work on?")}</h2>
       <span class="pop">
         <button class="sub on" onclick={(e) => { stop(e); menu = menu === "project" ? "" : "project"; }}>{tr("Geen project", "No project")} <Ico name="chevron-down" size={10} stroke={2.5} /></button>
@@ -581,7 +683,7 @@
        effort live in the picker's footer, as `ModelPickerOptions`), the microphone and the round send button. -->
   <PromptTools bind:this={promptTools} bind:draft={config.task} {textarea} />
   <div class="box">
-    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject ? null : (project?.path ?? null)} provider={config.provider} bind:attached bind:pictures bind:mentions />
+    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject || machine ? null : (project?.path ?? null)} provider={config.provider} bind:attached bind:pictures bind:mentions />
     <textarea bind:this={textarea} bind:value={config.task} rows="2" placeholder={tr("Beschrijf wat de agent moet doen. Enter start de sessie.", "Describe what the agent should do. Return starts the session.")} onkeydown={keydown} oninput={listInput}></textarea>
     <div class="bar">
       <Dropdown width={260} label={tr("Meer opties", "More options")}>
@@ -610,7 +712,7 @@
         onmode={(m) => { config.mode = m; remember(); }}
         onpermission={(p) => { config.permission = p; remember(); }}
         oneffort={(l) => { config.effort = l; remember(); }} />
-      {#if !noProject}
+      {#if !noProject && !machine}
         <!-- "Compare": the same prompt to more models at once, each in a worktree of its own (`ModelComparison`). -->
         <Dropdown width={280} label={tr("Vergelijk modellen", "Compare models")}>
           {#snippet trigger({ toggle, open })}
@@ -648,9 +750,9 @@
   </div>
 
   <!-- Under the box, tucked against it (`ComposerTray`): where the agent works and from which branch. -->
-  {#if !noProject && (!project || project.repoRoot || project.currentBranch)}
   <div class="below">
-    {#if !project || project.repoRoot}
+    <RunsOnPicker {machines} chosen={machine} {automatic} onpick={pickMachine} onautomatic={() => { pickMachine(null); setAutomatic(true); }} />
+    {#if machine || (!noProject && (!project || project.repoRoot))}
       <Dropdown width={300} below label={tr("Waar de agent werkt", "Where the agent works")}>
         {#snippet trigger({ toggle, open })}
           <button class="pill" onclick={toggle} aria-expanded={open} title={worktreeAllowed ? "" : worktreeBlocked}>
@@ -662,12 +764,21 @@
           <DropdownRow symbol="folder" title={tr("Huidige map", "Current folder")} detail={tr("In de map zelf, op de branch die er nu staat.", "In the folder itself, on the branch that's checked out now.")}
             chosen={config.isolation === "folder"} onclick={() => { close(); config.isolation = "folder"; remember(); }} />
           <DropdownRow symbol="layers" title={tr("Nieuwe worktree", "New worktree")} detail={tr("De agent krijgt een eigen map en branch. Je eigen checkout en branch blijven precies zoals ze zijn.", "The agent gets its own folder and branch. Your own checkout and branch stay exactly as they are.")}
-            chosen={config.isolation === "worktree"} disabledReason={worktreeAllowed ? undefined : worktreeBlocked} onclick={() => { close(); config.isolation = "worktree"; remember(); }} />
+            chosen={config.isolation === "worktree"} disabledReason={machine || worktreeAllowed ? undefined : worktreeBlocked} onclick={() => { close(); config.isolation = "worktree"; remember(); }} />
         {/snippet}
       </Dropdown>
     {/if}
     <span class="spacer"></span>
-    {#if config.isolation === "worktree" && project?.branches.length}
+    {#if machine}
+      {#if config.isolation === "worktree"}
+        <!-- The branches here mean nothing there: a worktree starts from the branch that folder is on, unless you type one. -->
+        <label class="pill branch"><Ico name="git-branch" size={15} /><input class="base" bind:value={remoteBase} placeholder={tr("huidige branch daar", "current branch there")} aria-label={tr("Basis-branch", "Base branch")} /></label>
+      {:else}
+        <span class="pill static faint-pill">{tr("via SSH · {host}", "via SSH · {host}", { host: machine.host })}</span>
+      {/if}
+    {:else if noProject}
+      <!-- A folder of its own: no branch to show. -->
+    {:else if config.isolation === "worktree" && project?.branches.length}
       <Dropdown width={280} below align="right" label={tr("Basis-branch", "Base branch")} onopen={() => (branchQuery = "")}>
         {#snippet trigger({ toggle, open })}
           <button class="pill branch" onclick={toggle} aria-expanded={open}><Ico name="git-branch" size={15} /><span>{tr("Vanaf {branch}", "From {branch}", { branch: config.baseBranch })}</span><Ico name="chevron-down" size={10} stroke={2.5} /></button>
@@ -687,12 +798,19 @@
       <span class="pill static branch"><Ico name="git-branch" size={15} /><span>{project.currentBranch}</span></span>
     {/if}
   </div>
-  {/if}
 
   {#if config.provider === "antigravity"}<AntigravitySetup />{/if}
 
   {#if error}
     <p class="err">{error}</p>
+  {:else if startsAutomatically}
+    <p class="faint small">
+      {autoShared.length
+        ? tr("Nook kiest bij het starten waar hij draait: deze computer of {machines}.", "Nook picks where it runs as it starts: this computer or {machines}.", { machines: autoShared.map((m) => m.name).join(", ") })
+        : tr("Dit project staat nog op geen andere machine, dus hij start op deze computer. Start het één keer op een machine om het daar te delen.", "This project is not on another machine yet, so it starts on this computer. Start it once on a machine to share it there.")}
+    </p>
+  {:else if machine}
+    <p class="faint small">{tr("De agent gebruikt zijn eigen login op {machine}. Hij moet daar geïnstalleerd zijn, en ssh moet er met een sleutel in kunnen.", "The agent uses its own login on {machine}. It must be installed there, and ssh must get in with a key.", { machine: machine.name })}</p>
   {:else if sharing.length && config.isolation === "folder"}
     <p class="note">
       {tr("Er werkt al een sessie in deze map: {sessions}. Twee agents in dezelfde map kunnen elkaars werk overschrijven.", "A session is already working in this folder: {sessions}. Two agents in the same folder can overwrite each other's work.", { sessions: sharing.map((r) => r.title).join(", ") })}
@@ -722,6 +840,14 @@
   .qmark { margin-left: calc(-1 * var(--space-6)); }
   .project { background: none; border: none; padding: 0; font: inherit; color: var(--paper); text-decoration: underline dashed var(--text3); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
   .project:hover { background: none; }
+  .project.static { text-decoration: none; }
+  /* The folder on a machine, typed (`NewSessionComposer.remoteRow`). */
+  .remote { display: flex; align-items: center; gap: var(--space-8); width: 100%; max-width: 640px; font: var(--text-body); color: var(--text3); }
+  .remote-label { color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  .remote input { flex: 1; min-width: 140px; font: var(--text-code); }
+  .remote .ghost { flex: none; }
+  .faint-pill { color: var(--text3); }
+  .base { width: 140px; padding: 0; border: 0; background: none; box-shadow: none; font: var(--text-control); color: var(--paper); }
   .clone { display: flex; gap: var(--space-6); }
   .clone input { flex: 1; }
   .box { position: relative; z-index: 1; border: 1px solid var(--field-stroke); border-radius: var(--radius-composer); background: var(--composer); padding: var(--space-16) var(--space-8) var(--space-8) var(--space-16); display: flex; flex-direction: column; gap: var(--space-8); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--paper) 6%, transparent); }

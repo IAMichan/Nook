@@ -35,6 +35,8 @@ final class CompanionServer: ObservableObject {
     /// Phones that asked for every list of the Chats tab (`inbox` with `allow`, `CompanionFeature.chatActions`): they get
     /// the status updates and channels too, which an older phone would mix in with the chats.
     var inboxAllKinds: Set<String> = []
+    /// How the last git step from a phone ended, per session (`gitAct`), until the next one starts.
+    var gitOutcomes: [String: GitQuickDigest.Outcome] = [:]
     /// Phones being removed: told so, and refused from that moment on, while their key lives on just long enough to seal
     /// the message that tells them.
     private var revoking: Set<String> = []
@@ -56,7 +58,7 @@ final class CompanionServer: ObservableObject {
         // second, so at most two looks a second (an agent's words reach the phone as they are written, not in
         // one-second jumps), and only what changed is sent. Without a live phone `pushChanges` returns at once.
         // The chats follow too (`pushChats`): a new message, someone typing, or Nook writing in one of its conversations.
-        watch = app.workspace.objectWillChange.merge(with: app.workspace.timelines.objectWillChange, app.hub.objectWillChange,
+        watch = app.workspace.objectWillChange.merge(with: app.workspace.timelines.objectWillChange, app.hub.changes,
                                                      ChatCaptureService.shared.objectWillChange, ChatTypingCenter.shared.objectWillChange,
                                                      app.chat.objectWillChange, ChatActionSuggestions.shared.objectWillChange)
             .throttle(for: .milliseconds(500), scheduler: RunLoop.main, latest: true)
@@ -846,6 +848,14 @@ final class CompanionServer: ObservableObject {
             return await setNookComposer(request, app: app)
         case .suggestionAct:
             return suggestionAct(request, app: app)
+        case .git:
+            return await gitQuick(request, app: app)
+        case .gitAct:
+            return await gitAct(request, app: app)
+        case .tasks:
+            return scheduledTasks(request, app: app)
+        case .taskAct:
+            return taskAct(request, app: app)
         case .home:
             return home(request, app: app)
         case .usage:

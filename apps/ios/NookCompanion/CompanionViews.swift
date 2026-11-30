@@ -100,7 +100,7 @@ struct RootView: View {
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
-        // `-NookDemoShow agents|chats|session|chat` with `-NookDemo`: opens that screen of the demo.
+        // `-NookDemoShow agents|chats|session|chat|scheduled` with `-NookDemo`: opens that screen of the demo.
         .task {
             // After the launch screen, so the tab's stack is in place to push onto.
             try? await Task.sleep(for: .seconds(1.5))
@@ -110,6 +110,7 @@ struct RootView: View {
                 router.tab = .agents
                 try? await Task.sleep(for: .seconds(1))
                 client.openSession = UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s2"
+            case "scheduled": router.tab = .nook; chatPath = [.scheduled]
             case "pulls": router.tab = .pulls
             case "settings": router.tab = .settings
             case "chats": router.tab = .chats

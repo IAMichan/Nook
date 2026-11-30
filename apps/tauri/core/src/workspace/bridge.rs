@@ -679,7 +679,7 @@ pub fn describe_tool(tool: &str, input: &Value) -> Option<(String, Option<String
 }
 
 /// Wie de brug aanroept: een sessie die Nook draait, of een agent in een terminal die de brug zelf koppelde.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeCaller {
     /// Het id van de sessie in Nook, of `None` voor een agent in een terminal.
@@ -689,6 +689,9 @@ pub struct BridgeCaller {
     pub directory: String,
     pub mode: Option<ExecutionMode>,
     pub permission: Option<PermissionPolicy>,
+    /// A session on another machine: only `remote_bridge::allows` applies to it.
+    #[serde(default)]
+    pub remote: bool,
 }
 
 impl BridgeCaller {
@@ -884,17 +887,38 @@ pub fn terminal_tail(text: &str, lines: usize, limit: usize) -> String {
 pub const INSTRUCTIONS: &str = "You are running inside Nook, a desktop app the user is watching while you work. Nook's workspace is available through the `nook` MCP tools: start long-running processes such as dev servers or watchers with terminal_run (the user sees them in Nook's terminal; check their output with terminal_read), open local or https pages in Nook's browser with browser_open and verify them with browser_read (its text and console), and when the work is committed and ready, propose a pull request with pull_request_create (the user approves it in Nook). You can check or watch a pull request with get_pull_request_status and watch_pull_request, search/organize/inspect other sessions with session_search, session_organize and session_questions, manage scheduled tasks with schedule_task / list_scheduled_tasks / update_scheduled_task / run_scheduled_task_now (changes always ask the user), and ask the user for API keys or tokens safely with request_secret (delivered as an owner-only file by default so the value stays out of chat history). nook_tools and nook_use reach Nook's own tools and connectors (actions wait for the user's approval), chat_list, chat_read and chat_send reach the user's chat apps, nook_chat_list, nook_chat_read and nook_chat_send reach Nook Chat, and take_over_screen lets you read the user's screen for a while. Always open pull requests that way, never with `gh pr create --web` or by opening GitHub's page in the user's browser; when `gh` reports a rate limit, call pull_request_create, which uses GitHub's API instead. Short commands whose output you need right away can still run in your own shell.";
 
 /// Hoe een sessie die Nook draait de brug krijgt: de MCP-server op de opdrachtregel van de agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BridgeLaunch {
     /// Pad van `nook-mcp`.
     pub script: String,
+    /// More variables for the server: on another machine the socket ssh forwards and the file with the session's token
+    /// (`remote_bridge`).
+    pub env: std::collections::BTreeMap<String, String>,
+    /// The session runs on another machine: it gets the tools for that, and the instructions that say so.
+    pub remote: bool,
 }
 
 impl BridgeLaunch {
+    /// The server's environment: the session's id and what `env` adds.
+    pub fn server_env(&self, run_id: &str) -> std::collections::BTreeMap<String, String> {
+        let mut env = self.env.clone();
+        env.insert("NOOK_RUN_ID".into(), run_id.into());
+        env
+    }
+
+    /// What the agent is told about Nook's tools: all of them here, the few for another machine there.
+    pub fn instructions(&self) -> &'static str {
+        if self.remote {
+            super::remote_bridge::INSTRUCTIONS
+        } else {
+            INSTRUCTIONS
+        }
+    }
+
     /// Claude Code: de server als `--mcp-config` (naast je eigen servers) en zijn tools vooraf toegestaan, omdat Nook
     /// zelf over elke aanroep beslist.
     pub fn claude_arguments(&self, run_id: &str) -> Vec<String> {
-        let config = json!({"mcpServers": {SERVER_NAME: {"type": "stdio", "command": self.script, "args": ["--agent", "claude-code"], "env": {"NOOK_RUN_ID": run_id}}}});
+        let config = json!({"mcpServers": {SERVER_NAME: {"type": "stdio", "command": self.script, "args": ["--agent", "claude-code"], "env": self.server_env(run_id)}}});
         vec!["--mcp-config".into(), config.to_string(), "--allowedTools".into(), format!("mcp__{SERVER_NAME}")]
     }
 
@@ -907,7 +931,10 @@ impl BridgeLaunch {
             "-c".into(),
             format!("{prefix}.args=[{}, {}]", toml("--agent"), toml("codex")),
             "-c".into(),
-            format!("{prefix}.env={{ NOOK_RUN_ID = {} }}", toml(run_id)),
+            format!(
+                "{prefix}.env={{ {} }}",
+                self.server_env(run_id).iter().map(|(k, v)| format!("{k} = {}", toml(v))).collect::<Vec<_>>().join(", ")
+            ),
             "-c".into(),
             format!("{prefix}.tool_timeout_sec=900"),
         ]
@@ -978,6 +1005,12 @@ pub enum RpcAction {
 }
 
 pub fn handle_rpc(message: &Value) -> RpcAction {
+    handle_rpc_for(message, false)
+}
+
+/// Same as [`handle_rpc`], with `remote == true` exposing only the tools allowed for a session on another machine
+/// (`remote_bridge::allows`) and the remote instructions.
+pub fn handle_rpc_for(message: &Value, remote: bool) -> RpcAction {
     let Some(id) = message.get("id").filter(|v| !v.is_null()).cloned() else { return RpcAction::Ignore };
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(json!({}));
@@ -990,11 +1023,15 @@ pub fn handle_rpc(message: &Value) -> RpcAction {
                 "protocolVersion": requested,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": SERVER_NAME, "title": "Nook workspace", "version": "1"},
-                "instructions": INSTRUCTIONS
+                "instructions": if remote { super::remote_bridge::INSTRUCTIONS } else { INSTRUCTIONS }
             }))
         }
         "ping" => result(json!({})),
-        "tools/list" => result(json!({"tools": BridgeTool::ALL.iter().map(|t| t.definition()).collect::<Vec<_>>()})),
+        "tools/list" => {
+            let tools: Vec<Value> =
+                BridgeTool::ALL.iter().filter(|t| !remote || super::remote_bridge::allows(**t)).map(|t| t.definition()).collect();
+            result(json!({"tools": tools}))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             match BridgeTool::named(name) {
@@ -1278,7 +1315,7 @@ pub fn render_scheduled_task(task: &ScheduledTask) -> String {
         ScheduledTaskTarget::ExistingSession { id, fresh } => {
             format!("session {id}{}", if *fresh { " (fresh)" } else { "" })
         }
-        ScheduledTaskTarget::Nook => "Nook Chat".into(),
+        ScheduledTaskTarget::Nook => format!("Nook Chat · after a run {}", task.autonomy.describe()),
     };
     let next = task.next_run.map(|t| format!(" · next: {}", t.to_rfc3339())).unwrap_or_default();
     let last = task.last_status.map(|s| format!(" · last: {s:?}").to_ascii_lowercase()).unwrap_or_default();
@@ -1309,13 +1346,17 @@ pub fn render_scheduled_tasks(tasks: &[ScheduledTask], scheduled_tasks_enabled: 
 pub enum PrHost {
     Github,
     GitLab(String),
+    Gitea(String),
+    GitCafe(String),
+    Bitbucket(String),
+    AzureDevOps(String),
 }
 
 /// Resolved pull request / merge request reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestRef {
     pub host: PrHost,
-    /// `owner/repo` on GitHub or `group/project` (possibly nested) on GitLab.
+    /// `owner/repo` on GitHub/Gitea/Bitbucket/GitCafe, `group/project` on GitLab, or `org/project/_git/repo` on Azure DevOps.
     pub repo: String,
     pub number: i64,
     pub url: String,
@@ -1332,14 +1373,17 @@ pub enum PullRequestTarget {
     Number(i64),
 }
 
-/// Parses a GitHub PR URL (`https://github.com/owner/repo/pull/42`) or GitLab MR URL
-/// (`https://gitlab.example.com/group/proj/-/merge_requests/42`).
+/// Parses a pull / merge request URL for GitHub, GitLab, Gitea/Forgejo/Codeberg, GitCafe, Bitbucket, or Azure DevOps.
 pub fn parse_pr_url(raw: &str) -> Option<PullRequestRef> {
     let url = url::Url::parse(raw.trim()).ok()?;
     if !matches!(url.scheme(), "https" | "http") {
         return None;
     }
     let host = url.host_str()?.to_ascii_lowercase();
+    let authority = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.clone(),
+    };
     let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
     if host == "github.com" || host == "www.github.com" {
         if segments.len() >= 4 && segments[2] == "pull" {
@@ -1361,12 +1405,66 @@ pub fn parse_pr_url(raw: &str) -> Option<PullRequestRef> {
             }
             let repo = segments[..dash].join("/");
             return Some(PullRequestRef {
-                host: PrHost::GitLab(host.clone()),
-                url: format!("https://{host}/{repo}/-/merge_requests/{number}"),
+                host: PrHost::GitLab(authority.clone()),
+                url: format!("https://{authority}/{repo}/-/merge_requests/{number}"),
                 repo,
                 number,
             });
         }
+    }
+    // Bitbucket Cloud: /<workspace>/<repo>/pull-requests/<id>
+    if (host == "bitbucket.org" || host == "www.bitbucket.org") && segments.len() >= 4 && segments[2] == "pull-requests" {
+        let number: i64 = segments[3].parse().ok()?;
+        if number <= 0 {
+            return None;
+        }
+        let repo = format!("{}/{}", segments[0], segments[1]);
+        return Some(PullRequestRef {
+            host: PrHost::Bitbucket("bitbucket.org".into()),
+            url: format!("https://bitbucket.org/{repo}/pull-requests/{number}"),
+            repo,
+            number,
+        });
+    }
+    // Azure DevOps: dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/<id>
+    // or <org>.visualstudio.com/<project>/_git/<repo>/pullrequest/<id>
+    if let Some(git_idx) = segments.iter().position(|s| *s == "_git") {
+        if segments.get(git_idx + 2) == Some(&"pullrequest") {
+            let number: i64 = segments.get(git_idx + 3)?.parse().ok()?;
+            if number <= 0 {
+                return None;
+            }
+            let repo_name = segments.get(git_idx + 1)?;
+            let (org, project) = if host == "dev.azure.com" && git_idx >= 2 {
+                (segments[0], segments[1])
+            } else if let Some(org) = host.strip_suffix(".visualstudio.com") {
+                if git_idx >= 1 && !org.is_empty() {
+                    (org, segments[git_idx - 1])
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            };
+            let repo = format!("{org}/{project}/_git/{repo_name}");
+            return Some(PullRequestRef {
+                host: PrHost::AzureDevOps("dev.azure.com".into()),
+                url: format!("https://dev.azure.com/{repo}/pullrequest/{number}"),
+                repo,
+                number,
+            });
+        }
+    }
+    // GitCafe or Gitea/Forgejo/Codeberg: /<owner>/<repo>/pulls/<number>
+    if segments.len() >= 4 && segments[2] == "pulls" {
+        let number: i64 = segments[3].parse().ok()?;
+        if number <= 0 {
+            return None;
+        }
+        let repo = format!("{}/{}", segments[0], segments[1]);
+        let pr_host =
+            if host == "git.cafe" || host == "staging.git.cafe" { PrHost::GitCafe(host.clone()) } else { PrHost::Gitea(authority.clone()) };
+        return Some(PullRequestRef { host: pr_host, url: format!("https://{authority}/{repo}/pulls/{number}"), repo, number });
     }
     None
 }
@@ -1374,8 +1472,9 @@ pub fn parse_pr_url(raw: &str) -> Option<PullRequestRef> {
 /// Parses `watch_pull_request` / `get_pull_request_status` target arguments.
 pub fn parse_pr_target(a: &Map<String, Value>) -> Result<PullRequestTarget, String> {
     if let Some(raw_url) = a.get("url").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        let parsed = parse_pr_url(raw_url)
-            .ok_or_else(|| format!("Unrecognised pull/merge request URL: \"{raw_url}\". Pass a GitHub PR or GitLab MR URL."))?;
+        let parsed = parse_pr_url(raw_url).ok_or_else(|| {
+            format!("Unrecognised pull/merge request URL: \"{raw_url}\". Pass a GitHub, GitLab, Gitea, GitCafe, Bitbucket, or Azure DevOps pull request URL.")
+        })?;
         return Ok(PullRequestTarget::Ref(parsed));
     }
     let number = a.get("number").and_then(Value::as_i64);
@@ -1631,7 +1730,28 @@ mod tests {
     use super::*;
 
     fn caller(mode: Option<ExecutionMode>, permission: Option<PermissionPolicy>) -> BridgeCaller {
-        BridgeCaller { run: Some("r".into()), agent: "Claude Code".into(), title: "t".into(), directory: "/w".into(), mode, permission }
+        BridgeCaller {
+            run: Some("r".into()),
+            agent: "Claude Code".into(),
+            title: "t".into(),
+            directory: "/w".into(),
+            mode,
+            permission,
+            remote: false,
+        }
+    }
+
+    #[test]
+    fn remote_rpc_lists_only_allowed_tools() {
+        let RpcAction::Reply(init) = handle_rpc_for(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}), true) else { panic!() };
+        assert!(init["result"]["instructions"].as_str().unwrap().contains("another machine over SSH"));
+        let RpcAction::Reply(list) = handle_rpc_for(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), true) else { panic!() };
+        let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"browser_open"));
+        assert!(names.contains(&"render_page"));
+        assert!(names.contains(&"session_read"));
+        assert!(!names.contains(&"terminal_run"));
+        assert!(!names.contains(&"request_secret"));
     }
 
     #[test]
@@ -1744,7 +1864,7 @@ mod tests {
 
     #[test]
     fn launch_arguments() {
-        let b = BridgeLaunch { script: "/h/.nook/nook-mcp".into() };
+        let b = BridgeLaunch { script: "/h/.nook/nook-mcp".into(), ..Default::default() };
         let c = b.claude_arguments("run-1");
         assert_eq!(c[0], "--mcp-config");
         let config: Value = serde_json::from_str(&c[1]).unwrap();
@@ -1842,6 +1962,31 @@ mod tests {
         assert_eq!(gl.host, PrHost::GitLab("gitlab.example.com".into()));
         assert_eq!(gl.repo, "team/sub/app");
         assert_eq!(gl.number, 19);
+
+        let gt = parse_pr_url("https://codeberg.org/acme/app/pulls/9").unwrap();
+        assert_eq!(gt.host, PrHost::Gitea("codeberg.org".into()));
+        assert_eq!(gt.repo, "acme/app");
+        assert_eq!(gt.number, 9);
+
+        let gc = parse_pr_url("https://git.cafe/acme/app/pulls/5").unwrap();
+        assert_eq!(gc.host, PrHost::GitCafe("git.cafe".into()));
+        assert_eq!(gc.repo, "acme/app");
+        assert_eq!(gc.number, 5);
+
+        let bb = parse_pr_url("https://bitbucket.org/team/web/pull-requests/15").unwrap();
+        assert_eq!(bb.host, PrHost::Bitbucket("bitbucket.org".into()));
+        assert_eq!(bb.repo, "team/web");
+        assert_eq!(bb.number, 15);
+
+        let az = parse_pr_url("https://dev.azure.com/org/proj/_git/web/pullrequest/42").unwrap();
+        assert_eq!(az.host, PrHost::AzureDevOps("dev.azure.com".into()));
+        assert_eq!(az.repo, "org/proj/_git/web");
+        assert_eq!(az.number, 42);
+
+        let az_old = parse_pr_url("https://org.visualstudio.com/proj/_git/web/pullrequest/43").unwrap();
+        assert_eq!(az_old.host, PrHost::AzureDevOps("dev.azure.com".into()));
+        assert_eq!(az_old.repo, "org/proj/_git/web");
+        assert_eq!(az_old.number, 43);
 
         assert!(parse_pr_url("https://example.com/not-a-pr").is_none());
         assert_eq!(parse_pr_target(&Map::new()).unwrap(), PullRequestTarget::Current);

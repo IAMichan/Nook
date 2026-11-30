@@ -57,6 +57,7 @@ pub struct Overview {
     providers: Vec<ProviderInfo>,
     settings: WorkspaceSettings,
     worktree_setups: std::collections::HashMap<Uuid, nook_core::workspace::worktree_setup::WorktreeSetupProgress>,
+    connector_sign_ins: std::collections::HashMap<Uuid, Vec<nook_core::workspace::connector_sign_in::ConnectorSignIn>>,
 }
 
 /// Connects `Manager` to Nook's live OpenTelemetry settings and keychain headers (AG-33 / SV-05).
@@ -111,6 +112,7 @@ pub fn workspace_overview(app: AppHandle, state: State<'_, WorkspaceState>) -> O
         providers,
         settings: lock(&state.settings).clone(),
         worktree_setups: m.visible_setups(),
+        connector_sign_ins: m.connector_sign_ins(),
     }
 }
 
@@ -120,8 +122,9 @@ pub fn workspace_save_settings(app: tauri::AppHandle, state: State<'_, Workspace
     settings.favorite_projects = current.favorite_projects.clone();
     settings.recent_projects = current.recent_projects.clone();
     settings.last_project = current.last_project.clone();
-    // Per-project values have their own commands; a save from elsewhere never drops them.
+    // Per-project values and dismissed connectors have their own commands; a save from elsewhere never drops them.
     settings.project_overrides = current.project_overrides.clone();
+    settings.dismissed_connector_sign_ins = current.dismissed_connector_sign_ins.clone();
     settings.save_to(&WorkspaceSettings::file());
     *current = settings;
     drop(current);
@@ -207,8 +210,10 @@ pub async fn workspace_start(
     mut config: NewRunConfig,
     allow_shared: bool,
 ) -> Res<String> {
+    // On another machine the folder is a path there: it stays out of this computer's projects and folder choices.
+    let elsewhere = !config.machine_id.trim().is_empty();
     // "Or start without a project": an empty folder of its own under ~/.nook/scratch, named after the task.
-    let scratch = config.project_path.trim().is_empty();
+    let scratch = !elsewhere && config.project_path.trim().is_empty();
     if scratch {
         config.project_path = nook_core::workspace::scratch::create(&config.task).map_err(|e| {
             trf("Nook kon er geen map voor maken: {error}", "Nook could not make a folder for it: {error}", &[("error", &e.to_string())])
@@ -252,7 +257,7 @@ pub async fn workspace_start(
     crate::workspace::automation::title_new_session(&app, id, !chosen.title.trim().is_empty());
     let mut s = lock(&state.settings);
     // A folder without a project stays out of Recent until you turn it into a project.
-    if !scratch {
+    if !scratch && !elsewhere {
         s.remember_project(&chosen.project_path);
     }
     s.default_provider = chosen.provider;
@@ -263,11 +268,11 @@ pub async fn workspace_start(
         None => s.default_efforts.remove(chosen.provider.id()),
     };
     s.default_mode = chosen.mode;
-    if !scratch {
+    if !scratch && !elsewhere {
         s.default_isolation = chosen.isolation;
     }
     s.default_permission = chosen.permission;
-    if !scratch {
+    if !scratch && !elsewhere {
         s.remember_folder_choices(&chosen, picked_permission);
     }
     s.save_to(&WorkspaceSettings::file());
@@ -873,6 +878,32 @@ pub async fn workspace_clone(app: AppHandle, state: State<'_, WorkspaceState>, u
     .await?
 }
 
+/// Creates a new project folder with an empty Git repository (`AddProjectPalette`, #1482, AG-113), pins it as a
+/// favorite project, and returns its path.
+#[tauri::command]
+pub async fn workspace_create_project(app: AppHandle, state: State<'_, WorkspaceState>, name: String, near: Option<String>) -> Res<String> {
+    use nook_core::workspace::{session_projects::AddProjectSource, source_control_rules::CloneLayout};
+
+    let m = state.manager.clone();
+    let folder = blocking(move || {
+        let developer = nook_core::agents::home_dir().join("Developer");
+        let parent = CloneLayout::clone_parent(near.as_deref().map(std::path::Path::new), false, &developer);
+        AddProjectSource::create_project(m.git(), &parent, &name)
+    })
+    .await??;
+
+    {
+        let mut s = lock(&state.settings);
+        if !s.favorite_projects.iter().any(|p| p == &folder) {
+            s.favorite_projects.push(folder.clone());
+        }
+        s.remember_project(&folder);
+        s.save_to(&WorkspaceSettings::file());
+    }
+    let _ = app.emit("workspace-changed", ());
+    Ok(folder)
+}
+
 /// What publishing a local folder to GitHub would do, shown before confirmation (`PublishPlan` on macOS).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1024,19 +1055,35 @@ pub async fn workspace_quick(app: AppHandle, run: String) -> Res<QuickView> {
     .await?
     .ok_or(tr("Git kon de stand van deze map niet lezen.", "Git could not read the state of this folder."))?;
     let tokens = repository.as_ref().map(|r| crate::workspace::github_tokens(&app, &r.display_name())).unwrap_or_default();
+    let connectors = app.try_state::<crate::connectors::Connectors>();
     let mut pull_request = None;
     if let (Some(repo), Some(branch)) = (&repository, &state.branch) {
         if repo.host == SourceControlHost::Github && !tokens.is_empty() {
             let (open, landed) = source_control::github_branch_pull_requests(&tokens, &repo.display_name(), branch).await;
             pull_request = open;
             state.pull_request_landed = landed;
+        } else if repo.host != SourceControlHost::Github {
+            if let Some(c) = connectors.as_ref() {
+                if let Some(summary) =
+                    nook_core::connectors::forge::branch_pull_requests(&c.env.http, c.env.secrets.as_ref(), repo, branch).await
+                {
+                    pull_request = summary.open.map(|pr| pr.url);
+                    state.pull_request_landed = summary.landed;
+                }
+            }
         }
     }
     state.has_open_pull_request = pull_request.is_some();
     let resolved = source_control::resolve(&state);
     let destination = resolved.ok().and_then(|a| source_control::destination(&state, a));
     let alternatives = source_control::alternatives(&state);
-    let can_create_here = repository.as_ref().is_some_and(|r| r.host == SourceControlHost::Github) && !tokens.is_empty();
+    let can_create_here = repository.as_ref().is_some_and(|r| {
+        if r.host == SourceControlHost::Github {
+            !tokens.is_empty()
+        } else {
+            connectors.as_ref().is_some_and(|c| nook_core::connectors::forge::can_create_pull_request(c.env.secrets.as_ref(), r))
+        }
+    });
     Ok(QuickView {
         action: resolved.ok(),
         label: resolved.ok().map(QuickAction::label),
@@ -1062,10 +1109,18 @@ pub struct StartedBranch {
 
 /// Een nieuwe branch voor een nieuwe pull request (na jouw klik op "Nieuwe branch en PR").
 #[tauri::command]
-pub async fn workspace_start_branch(state: State<'_, WorkspaceState>, run: String, topic: String) -> Res<StartedBranch> {
-    let run = id(&run)?;
+pub async fn workspace_start_branch(app: AppHandle, state: State<'_, WorkspaceState>, run: String, topic: String) -> Res<StartedBranch> {
+    let run_id = id(&run)?;
     let m = state.manager.clone();
-    blocking(move || m.start_branch(run, &topic).map(|(branch, cut)| StartedBranch { branch, cut })).await?
+    let old_branch = m.git_snapshot(run_id).and_then(|s| s.status).and_then(|s| s.branch);
+    let base_branch = m.run(run_id).and_then(|r| r.base_branch);
+    let started = blocking(move || m.start_branch(run_id, &topic).map(|(branch, cut)| StartedBranch { branch, cut })).await??;
+    {
+        let mut store = lock(&state.pr_sync);
+        store.record_branch_change(&run, old_branch.as_deref(), &started.branch, base_branch.as_deref());
+    }
+    let _ = app.emit("workspace-pr-sync-changed", ());
+    Ok(started)
 }
 
 #[tauri::command]
@@ -1176,7 +1231,36 @@ pub async fn workspace_create_pull_request(
         let url =
             source_control::create_github_pull_request(&tokens, &repository.display_name(), &title, &body, &head, &base, draft).await?;
         m.note(run, &trf("Pull request geopend: {url}", "Pull request opened: {url}", &[("url", &url)]));
+        {
+            let mut store = lock(&ws.pr_sync);
+            store.record_opened(&run.to_string(), &url, Some(&head), Some(title), Utc::now());
+        }
+        let _ = app.emit("workspace-pr-sync-changed", ());
         return Ok(PullRequestResult { url, created: true });
+    }
+    if repository.host != SourceControlHost::Github {
+        if let Some(c) = app.try_state::<crate::connectors::Connectors>() {
+            if nook_core::connectors::forge::can_create_pull_request(c.env.secrets.as_ref(), &repository) {
+                let url = nook_core::connectors::forge::create_pull_request(
+                    &c.env.http,
+                    c.env.secrets.as_ref(),
+                    &repository,
+                    &title,
+                    &body,
+                    &head,
+                    &base,
+                    draft,
+                )
+                .await?;
+                let note = if repository.host.uses_merge_requests() {
+                    trf("Merge request geopend: {url}", "Merge request opened: {url}", &[("url", &url)])
+                } else {
+                    trf("Pull request geopend: {url}", "Pull request opened: {url}", &[("url", &url)])
+                };
+                m.note(run, &note);
+                return Ok(PullRequestResult { url, created: true });
+            }
+        }
     }
     let url = repository.new_pull_request_url(&base, &head, Some(&title), Some(&body), draft).ok_or(tr(
         "Deze repository heeft geen remote die Nook herkent. Push de branch en open de pull request bij je eigen host.",
@@ -1191,6 +1275,207 @@ pub async fn workspace_create_pull_request(
         ),
     );
     Ok(PullRequestResult { url, created: false })
+}
+
+// MARK: Linked pull requests & PullRequestSync (AG-104)
+
+fn detect_folder_repo(git: &nook_core::workspace::git::Git, dir: &str) -> (Option<RemoteRepository>, Option<String>, Option<String>) {
+    let branch = git.current_branch(dir);
+    let remotes = git.remotes(dir);
+    let remote = if remotes.iter().any(|r| r == "origin") { Some("origin".to_string()) } else { remotes.first().cloned() };
+    let repo = remote.as_deref().and_then(|r| git.remote_url(dir, r)).and_then(|u| RemoteRepository::detect(&u));
+    let default_branch = remote.as_deref().and_then(|r| git.default_branch(dir, r));
+    (repo, branch, default_branch)
+}
+
+#[tauri::command]
+pub fn workspace_pr_sync_snapshot(state: State<'_, WorkspaceState>) -> nook_core::workspace::pull_requests::PullRequestSyncSnapshot {
+    lock(&state.pr_sync).data.clone()
+}
+
+/// Refreshes pull requests for a session or folder+branch from GitHub and scans the session's timeline for PR mentions.
+#[tauri::command]
+pub async fn workspace_pr_sync_refresh(
+    app: AppHandle,
+    run: Option<String>,
+    directory: Option<String>,
+    branch: Option<String>,
+) -> Res<nook_core::workspace::pull_requests::PullRequestSyncSnapshot> {
+    use nook_core::workspace::pull_requests::{PullRequestLink, PullRequestSyncStore, SessionBranches};
+
+    let ws = app.state::<WorkspaceState>();
+    let m = ws.manager.clone();
+    let run_uuid = match run.as_deref().filter(|s| !s.is_empty()) {
+        Some(raw) => Some(id(raw)?),
+        None => None,
+    };
+    let run_record = run_uuid.and_then(|u| m.run(u));
+    let dir = directory.filter(|s| !s.is_empty()).or_else(|| run_record.as_ref().map(|r| r.working_directory.clone())).unwrap_or_default();
+    if dir.is_empty() {
+        return Ok(lock(&ws.pr_sync).data.clone());
+    }
+
+    let m2 = m.clone();
+    let dir_for_git = dir.clone();
+    let (repo, detected_branch, default_branch) = blocking(move || match m2.git() {
+        Some(git) => detect_folder_repo(git, &dir_for_git),
+        None => (None, None, None),
+    })
+    .await?;
+
+    let active_branch = branch.filter(|s| !s.is_empty()).or(detected_branch);
+    let now = Utc::now();
+
+    if let (Some(repo), Some(branch_name)) = (&repo, &active_branch) {
+        if repo.host == SourceControlHost::Github && !SessionBranches::is_default_branch(branch_name, default_branch.as_deref()) {
+            let tokens = crate::workspace::github_tokens(&app, &repo.display_name());
+            if !tokens.is_empty() {
+                let fetched = source_control::github_branch_pull_request_links(&tokens, &repo.display_name(), branch_name).await;
+                let mut store = lock(&ws.pr_sync);
+                if let Some(run_id) = run.as_deref().filter(|s| !s.is_empty()) {
+                    store.record_run_links(run_id, fetched, now);
+                } else {
+                    store.record_folder_links(&dir, branch_name, fetched, now);
+                }
+            }
+        }
+    }
+
+    // Scan timeline for mentioned PR URLs and CLI commands (`gh pr`, `glab mr`, `#123`).
+    if let Some(uuid) = run_uuid {
+        let events = m.timeline(uuid);
+        let mentions = nook_core::workspace::pr_links::mentions_in_events(&events);
+        let session_key = PullRequestSyncStore::session_key(run.as_deref(), &dir);
+        for mention in mentions.into_iter().take(12) {
+            if mention.number <= 0 {
+                continue;
+            }
+            let num = mention.number as u64;
+            let mut candidate: Option<PullRequestLink> = mention.url.as_deref().and_then(PullRequestLink::from_url);
+            let target_repo = candidate
+                .as_ref()
+                .map(|c| c.repository.clone())
+                .or_else(|| mention.repo.clone())
+                .or_else(|| repo.as_ref().map(RemoteRepository::display_name));
+            if let Some(repo_name) = target_repo {
+                let is_github = candidate
+                    .as_ref()
+                    .map(|c| c.host == SourceControlHost::Github)
+                    .unwrap_or_else(|| repo.as_ref().is_none_or(|r| r.host == SourceControlHost::Github));
+                if is_github {
+                    let tokens = crate::workspace::github_tokens(&app, &repo_name);
+                    if !tokens.is_empty() {
+                        if let Some(enriched) = source_control::github_fetch_pull_request_link(&tokens, &repo_name, num).await {
+                            candidate = Some(enriched);
+                        }
+                    }
+                }
+            }
+            if let Some(link) = candidate {
+                lock(&ws.pr_sync).mention_link(&session_key, link);
+            }
+        }
+    }
+
+    let snapshot = lock(&ws.pr_sync).data.clone();
+    let _ = app.emit("workspace-pr-sync-changed", ());
+    Ok(snapshot)
+}
+
+/// Manually links a pull request (URL, `owner/repo#12`, or `#12`) to a session.
+#[tauri::command]
+pub async fn workspace_pr_link_add(
+    app: AppHandle,
+    session_key: String,
+    directory: Option<String>,
+    reference: String,
+) -> Res<nook_core::workspace::pull_requests::PullRequestLink> {
+    use nook_core::workspace::pull_requests::{ParsedPullRequestRef, PullRequestLink, PullRequestState};
+
+    let parsed = ParsedPullRequestRef::parse(&reference)
+        .ok_or_else(|| tr("Dat is geen pull-requestlink of -nummer.", "That isn't a pull request link or number.").to_string())?;
+
+    let ws = app.state::<WorkspaceState>();
+    let dir_repo = if let Some(dir) = directory.filter(|s| !s.is_empty()) {
+        let m = ws.manager.clone();
+        blocking(move || m.git().and_then(|git| detect_folder_repo(git, &dir).0)).await?
+    } else {
+        None
+    };
+
+    let (host, repository, url) = match parsed.repository {
+        Some(repo_path) => {
+            let host = parsed.host.unwrap_or_else(|| {
+                if dir_repo.as_ref().is_some_and(|r| r.path.eq_ignore_ascii_case(&repo_path)) {
+                    dir_repo.as_ref().map(|r| r.host.clone()).unwrap_or(SourceControlHost::Github)
+                } else {
+                    SourceControlHost::Github
+                }
+            });
+            let url = parsed.url.unwrap_or_else(|| match host {
+                SourceControlHost::Gitlab => format!("https://gitlab.com/{repo_path}/-/merge_requests/{}", parsed.number),
+                SourceControlHost::Bitbucket => format!("https://bitbucket.org/{repo_path}/pull-requests/{}", parsed.number),
+                _ => format!("https://github.com/{repo_path}/pull/{}", parsed.number),
+            });
+            (host, repo_path, url)
+        }
+        None => {
+            let repo = dir_repo.ok_or_else(|| {
+                tr("Deze sessie zit niet in een repository met een remote.", "This session isn't in a repository with a remote.")
+                    .to_string()
+            })?;
+            let url = repo
+                .pull_request_url(parsed.number)
+                .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", repo.display_name(), parsed.number));
+            (repo.host.clone(), repo.display_name(), url)
+        }
+    };
+
+    let mut link = PullRequestLink {
+        host: host.clone(),
+        repository: repository.clone(),
+        number: parsed.number,
+        url,
+        title: None,
+        state: PullRequestState::Open,
+        updated_at: Some(Utc::now()),
+        base_branch: None,
+        head_branch: None,
+        conflicted: false,
+    };
+
+    if host == SourceControlHost::Github {
+        let tokens = crate::workspace::github_tokens(&app, &repository);
+        if !tokens.is_empty() {
+            if let Some(enriched) = source_control::github_fetch_pull_request_link(&tokens, &repository, parsed.number).await {
+                link = enriched;
+            }
+        }
+    }
+
+    lock(&ws.pr_sync).add_link(&session_key, link.clone());
+    let _ = app.emit("workspace-pr-sync-changed", ());
+    Ok(link)
+}
+
+/// Unlinks or dismisses a pull request from a session so branch sync won't re-add it.
+#[tauri::command]
+pub fn workspace_pr_link_remove(app: AppHandle, state: State<'_, WorkspaceState>, session_key: String, link_id: String, url: String) {
+    lock(&state.pr_sync).remove_link(&session_key, &link_id, &url);
+    let _ = app.emit("workspace-pr-sync-changed", ());
+}
+
+/// Updates the cached state of a pull request (e.g. merged/closed) across every session that references it.
+#[tauri::command]
+pub fn workspace_pr_mark_state(
+    app: AppHandle,
+    state: State<'_, WorkspaceState>,
+    repository: String,
+    number: u64,
+    pr_state: nook_core::workspace::pull_requests::PullRequestState,
+) {
+    lock(&state.pr_sync).mark_state(&repository, number, pr_state, Utc::now());
+    let _ = app.emit("workspace-pr-sync-changed", ());
 }
 
 // MARK: Verdergaan in Nook
@@ -2180,6 +2465,45 @@ pub async fn workspace_suggest_next_prompt(app: AppHandle, state: State<'_, Work
         return Ok(None);
     }
     Ok(Some(stripped.to_string()))
+}
+
+/// Starts sign-in for an MCP connector reported by a session's agent (`WorkspaceManager.signInConnector`, AG-31).
+#[tauri::command]
+pub async fn workspace_connector_sign_in(app: AppHandle, state: State<'_, WorkspaceState>, run: String, name: String) -> Res<()> {
+    let run_id = id(&run)?;
+    let manager = state.manager.clone();
+    let opener = app.clone();
+    manager
+        .sign_in_connector(
+            run_id,
+            name,
+            Arc::new(move |url| {
+                use tauri_plugin_opener::OpenerExt;
+                let _ = opener.opener().open_url(url, None::<&str>);
+            }),
+        )
+        .await;
+    Ok(())
+}
+
+/// Dismisses MCP connectors from the sign-in banner above the composer and cancels any active wait (`hideConnectorSignIns`, AG-31).
+#[tauri::command]
+pub fn workspace_connector_hide(app: AppHandle, state: State<'_, WorkspaceState>, run: String, names: Vec<String>) -> Res<()> {
+    let run_id = id(&run)?;
+    {
+        let mut settings = lock(&state.settings);
+        let mut set: std::collections::BTreeSet<String> = settings.dismissed_connector_sign_ins.iter().cloned().collect();
+        for name in &names {
+            if !name.is_empty() {
+                set.insert(name.clone());
+            }
+        }
+        settings.dismissed_connector_sign_ins = set.into_iter().collect();
+        settings.save_to(&WorkspaceSettings::file());
+    }
+    state.manager.hide_connector_sign_ins(run_id, &names);
+    let _ = app.emit("workspace-changed", ());
+    Ok(())
 }
 
 // MARK: Guest links (`GuestShares` on the Mac, AG-81)
