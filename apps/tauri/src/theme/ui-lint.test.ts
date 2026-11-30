@@ -15,17 +15,39 @@ const baseline: Record<string, Counts> = JSON.parse(baselineText);
 // Node's own modules, reached without its type definitions (the app is typed for the browser).
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
+/**
+ * The text outside `<script>` blocks, `<!-- -->` and `/* *\/` comments, in one left-to-right pass. A scan instead of
+ * regex replacing: removing a block can never join two halves into a new one, and tag case or `</script\t\n x>` does
+ * not matter. An unclosed block runs to the end of the file.
+ */
+export function stripScriptsAndComments(text: string): string {
+  // ASCII-only lowercasing keeps every index in `lower` equal to the one in `text`.
+  const lower = text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const blocks: [open: string, close: string][] = [
+    ["<script", "</script"],
+    ["<!--", "-->"],
+    ["/*", "*/"],
+  ];
+  let out = "";
+  let at = 0;
+  while (at < text.length) {
+    const block = blocks.find(([open]) => lower.startsWith(open, at));
+    if (!block || (block[0] === "<script" && /[\w-]/.test(lower[at + 7] ?? ""))) {
+      out += text[at++];
+      continue;
+    }
+    const [open, close] = block;
+    const end = lower.indexOf(close, at + open.length);
+    if (end < 0) break;
+    // A script end tag runs to its `>`, whatever sits between (`</script >`, `</script\t\n bar>`).
+    at = close === "</script" ? lower.indexOf(">", end) + 1 || text.length : end + close.length;
+  }
+  return out;
+}
+
 /** What a file writes by hand, outside its scripts. */
 export function inlineValues(text: string): Counts {
-  // Strip until nothing changes, so a removal can never join two halves into a new block that slips through.
-  let body = text;
-  for (let previous = ""; previous !== body; ) {
-    previous = body;
-    body = body
-      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-      .replace(/<!--[\s\S]*?--!?>/g, "")
-      .replace(/\/\*[\s\S]*?\*\//g, "");
-  }
+  const body = stripScriptsAndComments(text);
   const color = (body.match(/#[0-9a-fA-F]{3,8}\b(?![\w-])|\b(?:rgba?|hsla?)\(/g) ?? []).length;
   const font = (body.match(/font(?:-size)?\s*:[^;"}]*?\b\d+(?:\.\d+)?px/g) ?? []).length;
   const radius = (body.match(/(?:border-[\w-]*radius|radius)\s*:[^;"}]*/g) ?? [])
@@ -65,5 +87,16 @@ describe("inline colors, font sizes and radii", () => {
     expect(inlineValues(`<style>.a { font: var(--text-body); border-radius: var(--radius-card); color: var(--paper); border-radius: 999px; }</style>`))
       .toEqual({ color: 0, font: 0, radius: 0 });
     expect(inlineValues(`<script>const c = "#ffffff";</script><p>#1 issue</p>`)).toEqual({ color: 0, font: 0, radius: 0 });
+  });
+
+  it("skips scripts and comments however they are written", () => {
+    expect(stripScriptsAndComments(`a<SCRIPT lang="ts">x</Script >b<script>y</script\t\n bar>c`)).toBe("abc");
+    expect(stripScriptsAndComments(`a<!-- x -->b/* y */c`)).toBe("abc");
+    // Removing one block does not leave a new one behind.
+    expect(stripScriptsAndComments(`<scr<!-- -->ipt>#fff</script>`)).toBe("<script>#fff</script>");
+    expect(stripScriptsAndComments(`<<!-- -->!-- #fff -->`)).toBe("<!-- #fff -->");
+    // `<scripts>` or `<script-x>` is another element, and an unclosed block runs to the end.
+    expect(stripScriptsAndComments(`<scripts>#fff</scripts>`)).toBe(`<scripts>#fff</scripts>`);
+    expect(stripScriptsAndComments(`a<!-- open`)).toBe("a");
   });
 });
