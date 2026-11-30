@@ -106,7 +106,8 @@ enum BrowserExtensionBrain {
             let profiles: [AgentProfile?] = accounts.count > 1 ? accounts : [nil]
             for profile in profiles {
                 let profileID = profile?.id ?? preferred
-                let account = profile.map { account(of: $0, app: app) }
+                // `Self.`: the local `account` would otherwise shadow the function in its own initializer.
+                let account = profile.map { Self.account(of: $0, app: app) }
                 let place = [agent.rawValue, profile?.id].compactMap { $0 }.joined(separator: "/")
                 let active = inUse && profileID == preferred
                     ? app.modelMenuName(settings.activeProviderModel, for: agent, profileID: profileID) : nil

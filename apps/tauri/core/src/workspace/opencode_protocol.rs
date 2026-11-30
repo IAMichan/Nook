@@ -917,8 +917,6 @@ fn content_text(content: Option<&Value>) -> String {
 /// Maps OpenCode tool inputs and names into the canonical shape Nook's timeline reads (`file_path`, `old_string`,
 /// `new_string`, canonical tool names).
 pub mod tools {
-    use std::path::Path;
-
     use serde_json::Value;
 
     /// Normalizes a tool's input keys to Claude Code's conventions so diffs, file changes and summaries work identically.
@@ -1008,7 +1006,10 @@ pub mod tools {
         if is_abs || directory.is_empty() {
             path.to_string()
         } else {
-            Path::new(directory).join(path).to_string_lossy().into_owned()
+            // Joined with the separator the directory itself uses, not the host's: OpenCode reports a session's
+            // folder as it runs it, so "/Users/me/project" stays a forward-slash path also when this runs on Windows.
+            let sep = if directory.contains('\\') && !directory.contains('/') { '\\' } else { '/' };
+            format!("{}{}{}", directory.trim_end_matches(['/', '\\']), sep, path)
         }
     }
 }
@@ -1179,6 +1180,15 @@ mod tests {
             .collect();
         assert!(answers.last().is_some_and(|a| a.contains("blue")));
         assert!(evs.contains(&OpenCodeEvent::ExecutionEnded { session: session.into(), outcome: OpenCodeOutcome::Succeeded }));
+    }
+
+    #[test]
+    fn relative_paths_join_with_the_folders_own_separator() {
+        assert_eq!(tools::absolute_path("notes.txt", "/Users/me/project"), "/Users/me/project/notes.txt");
+        assert_eq!(tools::absolute_path("notes.txt", "/Users/me/project/"), "/Users/me/project/notes.txt");
+        assert_eq!(tools::absolute_path("notes.txt", "C:\\work\\app"), "C:\\work\\app\\notes.txt");
+        assert_eq!(tools::absolute_path("/etc/hosts", "/Users/me"), "/etc/hosts");
+        assert_eq!(tools::absolute_path("D:\\x.txt", "C:\\work"), "D:\\x.txt");
     }
 
     #[test]
