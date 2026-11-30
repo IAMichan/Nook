@@ -15,6 +15,8 @@ final class PromptLinkInbox: ObservableObject {
     /// "New project…" from the command palette: the first composer that sees it takes it (`claimNewProject`) and asks
     /// where the new folder goes, so two composers on screen never open two save panels.
     @Published private(set) var pendingNewProject: UUID?
+    /// A chat handed over with "@agent …" (`ChatAgentHandoff`): the first composer that shows takes it, as `pending`.
+    @Published var pendingChat: ChatAgentRequest?
 
     struct ProjectRequest: Equatable {
         let id = UUID()

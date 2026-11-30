@@ -254,6 +254,7 @@ targets:
       - path: Core/I18n+Remote.swift
       - path: Core/I18n+ChatMedia.swift
       - path: Core/I18n+ChatRead.swift
+      - path: Core/I18n+ChatAgentHandoff.swift
       - path: Core/I18n+ChatFollowUp.swift
       - path: Core/I18n+Attention.swift
       - path: Core/I18n+BeeperImport.swift
@@ -336,6 +337,7 @@ targets:
       - path: Services/EmbeddedApps/EmbeddedAppCatalog.swift
       - path: Services/EmbeddedApps/WhatsAppWeb.swift
       - path: Services/Messages/ChatInbox.swift
+      - path: Services/Messages/ChatAgentHandoff.swift
       - path: Services/Messages/ChatActionSuggestion.swift
       - path: Services/Messages/ChatHistorySearch.swift
       - path: Services/Messages/ChatStore.swift

@@ -871,6 +871,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CH-104** The connections search ignores case and accents and wants every word (`ConnectorGallerySearch`) · S Done (2026-11-27): `matchesQuery` in `lib/connectors.ts`.
 
+- [ ] **CH-105** `@agent` in a chat field: the new-session composer with the task and the chat attached as context, as far back as chosen (last 25/50/100 messages, today, 7 or 30 days, everything; `ChatAgentHandoff`, `ChatAgentHandoffPanel`, `ContextRef.Kind.chat`) · M
+
 ## 6. System services (SV)
 
 ### 6.1 Updates and telemetry
