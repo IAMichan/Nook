@@ -815,7 +815,11 @@ private struct ChatBubbleView: View, Equatable {
         case .audio(let url, let seconds):
             ChatAudioView(url: url, seconds: seconds, name: attachment, fromMe: bubble.fromMe)
         default:
-            AttachmentButton(name: attachment, preview: bubble.image ?? filePreview, file: bubble.file, action: onOpen)
+            if let file = bubble.file, ChatDocumentCard.shows(attachment, file: file) {
+                ChatDocumentCard(name: attachment, page: filePreview ?? bubble.image, file: file, action: onOpen)
+            } else {
+                AttachmentButton(name: attachment, preview: bubble.image ?? filePreview, file: bubble.file, action: onOpen)
+            }
         }
     }
 
@@ -918,7 +922,9 @@ private struct ChatBubbleView: View, Equatable {
             }
         }
         .task(id: near ? bubble.file : nil) {
-            guard near, case .file = bubble.media, let file = bubble.file, bubble.image == nil, filePreview == nil else { return }
+            // A document's card wants its own large page even when the bubble came with a small one.
+            guard near, case .file = bubble.media, let file = bubble.file, filePreview == nil,
+                  bubble.image == nil || ChatDocumentCard.shows(bubble.attachment ?? "", file: file) else { return }
             filePreview = await ChatFileThumbnails.shared.image(file, kind: .file)
         }
     }
@@ -2092,7 +2098,7 @@ struct AttachmentButton: View {
     /// The icon for a file of this name's kind, made once per kind.
     private static var icons: [String: NSImage] = [:]
 
-    private static func icon(for name: String) -> NSImage {
+    static func icon(for name: String) -> NSImage {
         let ext = (name as NSString).pathExtension.lowercased()
         if let known = icons[ext] { return known }
         let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
@@ -2102,7 +2108,7 @@ struct AttachmentButton: View {
 
     /// Its size and kind, as a chat app shows them under a file's name ("233 kB · pdf"); only the kind ("PDF document")
     /// while the file is not on this Mac, nil for a name without an extension and no file.
-    private static func detail(of name: String, bytes: Int?) -> String? {
+    static func detail(of name: String, bytes: Int?) -> String? {
         let ext = (name as NSString).pathExtension
         if let bytes {
             let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
@@ -2110,6 +2116,109 @@ struct AttachmentButton: View {
         }
         guard !ext.isEmpty else { return nil }
         return UTType(filenameExtension: ext)?.localizedDescription ?? ext.uppercased()
+    }
+}
+
+/// A PDF or a Word document in a chat bubble, shown the way a link is (`ChatLinkCard`): the top of its first page as a
+/// picture, and under it the file's name with its size and kind. A click shows it. The page keeps its room while it is
+/// made, so the chat does not move when it comes; a document whose page cannot be made shows its kind's icon there.
+struct ChatDocumentCard: View {
+    static let width: CGFloat = 280
+    /// The documents that get a card; any other file keeps its slim row (`AttachmentButton`).
+    static let extensions: Set<String> = ["pdf", "doc", "docx", "docm", "dot", "dotx", "rtf", "odt", "pages"]
+
+    /// By the name the chat gives it, else by its file on this Mac (an app may name it "Document").
+    static func shows(_ name: String, file: URL?) -> Bool {
+        [name, file?.lastPathComponent ?? ""].contains { extensions.contains(($0 as NSString).pathExtension.lowercased()) }
+    }
+
+    let name: String
+    let page: NSImage?
+    let file: URL
+    let action: () -> Void
+    @State private var hovering = false
+    /// The file's size in bytes, read from disk once per file and not on every hover.
+    @State private var bytes: Int?
+
+    var body: some View {
+        Button(action: action) { card }
+            .buttonStyle(.nookPlain)
+            .onHover { hovering = $0 }
+            .animation(NookTheme.hover, value: hovering)
+            .task(id: file) {
+                bytes = await Task.detached(priority: .utility) { [file] in
+                    (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                }.value
+            }
+            .accessibilityLabel("\(tr("card.attachment.view")): \(name)")
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            picture
+            caption
+        }
+        // Its usual width, narrower in a narrow chat so it stays inside its bubble.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, idealWidth: Self.width, maxWidth: Self.width)
+        .background(NookTheme.ink.opacity(hovering ? 0.45 : 0.32))
+        .roundedClip(NookTheme.Radius.card)
+        .roundedStrokeBorder(NookTheme.hairline, radius: NookTheme.Radius.card)
+        .contentShape(Rectangle())
+    }
+
+    /// The top of the first page, as wide as the card: where a document says what it is (its title, its letterhead).
+    private var picture: some View {
+        Color.clear
+            .aspectRatio(16 / 10, contentMode: .fit)
+            .overlay(alignment: .top) {
+                if let page {
+                    Image(nsImage: page)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .opacity(hovering ? 0.9 : 1)
+                } else {
+                    Image(nsImage: AttachmentButton.icon(for: name))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 56, height: 56)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottom) {
+                NookDivider(tint: NookTheme.hairline)
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// The kind's icon with the name, and its size and kind under it ("213 KB · pdf").
+    private var caption: some View {
+        HStack(alignment: .top, spacing: NookTheme.Spacing.sm) {
+            Image(nsImage: AttachmentButton.icon(for: name))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+                Text(name)
+                    .font(NookTheme.TextStyle.strong)
+                    .foregroundStyle(NookTheme.paper)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = AttachmentButton.detail(of: name, bytes: bytes) {
+                    Text(detail)
+                        .font(NookTheme.TextStyle.caption)
+                        .foregroundStyle(NookTheme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, NookTheme.Spacing.md)
+        .padding(.vertical, NookTheme.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
