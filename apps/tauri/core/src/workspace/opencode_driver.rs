@@ -15,7 +15,6 @@ use uuid::Uuid;
 use super::super::acp;
 use super::super::bridge;
 use super::super::handoff;
-use super::super::models::*;
 use super::super::opencode_protocol::{self, OpenCodeEvent, OpenCodeForm, OpenCodeOutcome, OpenCodePermission, Rule};
 use super::super::opencode_server::{HostCallbacks, OpenCodeLink, OpenCodeServerError, OpenCodeServerHost, OpenCodeToolState};
 use super::*;
