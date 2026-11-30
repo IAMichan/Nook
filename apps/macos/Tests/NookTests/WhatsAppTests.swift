@@ -1208,6 +1208,27 @@ final class WhatsAppTests: XCTestCase {
         XCTAssertEqual(inbox.conversations[chat]?.messages.first?.replyTo, "0")
     }
 
+    /// Your emoji sent from Nook stays when a later history shows only other people's: the gateway never stored it.
+    func testHistoryWithoutYourReactionKeepsIt() {
+        let chat = "120363000000000001@g.us"
+        var inbox = WAInbox()
+        inbox.add(message("1", chat: chat), filters: WAFilters())
+        inbox.applyReaction("❤️", message: "1", chat: chat, sender: "31699999999@s.whatsapp.net", fromMe: true)
+
+        var again = message("1", chat: chat)
+        again.reactions = [WAReaction(emoji: "❤️", sender: "31600000002@s.whatsapp.net")]
+        XCTAssertEqual(inbox.add(again, filters: WAFilters(), history: true), .duplicate)
+        let reactions = inbox.conversations[chat]?.messages.first?.reactions ?? []
+        XCTAssertEqual(reactions.map(\.emoji), ["❤️", "❤️"])
+        XCTAssertEqual(reactions.filter(\.fromMe).count, 1)
+
+        // A history that does name your emoji (sent from the phone, changed since) has the last word on it.
+        again.reactions = [WAReaction(emoji: "❤️", sender: "31600000002@s.whatsapp.net"),
+                           WAReaction(emoji: "😂", sender: "31699999999@s.whatsapp.net", fromMe: true)]
+        inbox.add(again, filters: WAFilters(), history: true)
+        XCTAssertEqual(inbox.conversations[chat]?.messages.first?.reactions.filter(\.fromMe).map(\.emoji), ["😂"])
+    }
+
     /// Their emoji on your message is the chat's line until something newer comes; yours, or one on theirs, is not.
     func testTheirReactionOnYourMessageIsTheChatsLine() {
         let chat = "31600000001@s.whatsapp.net"

@@ -404,6 +404,15 @@ extension Array where Element == WAReaction {
         if !emoji.isEmpty { list.append(WAReaction(emoji: emoji, sender: sender, fromMe: fromMe)) }
         return list
     }
+
+    /// The reactions a chat's history shows, with your own as Nook keeps them when the history has none of yours. A
+    /// gateway keeps no record of the emoji it sent for Nook itself (GOWA stores only the reactions that came in), so
+    /// a history without yours does not mean you took it back: replaced, your emoji would vanish from Nook while
+    /// WhatsApp still shows it.
+    func keepingMine(from kept: [WAReaction]) -> [WAReaction] {
+        guard !contains(where: \.fromMe) else { return self }
+        return self + kept.filter(\.fromMe)
+    }
 }
 
 extension WAMedia {
@@ -1125,7 +1134,7 @@ struct WAInbox: Equatable, Sendable {
             kept.text = message.text
             kept.edited = true
         }
-        if !message.reactions.isEmpty { kept.reactions = message.reactions }
+        if !message.reactions.isEmpty { kept.reactions = message.reactions.keepingMine(from: kept.reactions) }
         if kept.fromMe, let receipt = message.receipt {
             kept.receipt = kept.receipt.map { $0.advanced(to: receipt) } ?? receipt
             receiptLedger.record(kept)
