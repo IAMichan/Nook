@@ -237,7 +237,8 @@ extension AgentRunPanel {
                                                    { sideLink.toggleConsole(command.id) }
                                                },
                                                help: TimelinePresentation.live(turn).tool,
-                                               progress: turn.last(where: TimelinePresentation.isLive).flatMap { memo.progress[$0.id] })
+                                               progress: (CompactionProgress.running(in: turn) ?? turn.last(where: TimelinePresentation.isLive)?.id)
+                                                   .flatMap { memo.progress[$0] })
                         }
                         // A usage limit ended the turn: its own card, with the reset and how to go on.
                         if UsageLimitCard.shows(run) {

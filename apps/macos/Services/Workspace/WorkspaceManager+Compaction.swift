@@ -24,7 +24,13 @@ extension WorkspaceManager {
         if run(id)?.usage.contextTokens != contextAfter { update(id) { $0.usage.contextTokens = contextAfter } }
         // A summary may leave out that this is a main thread: your next message says it again (`MainThread`).
         if run(id)?.mainThreadTold != nil { update(id) { $0.mainThreadTold = nil } }
-        apply(CompactionProgress.finish(timeline(id), text: compactedText(id)), to: id)
+        let events = timeline(id)
+        // How long it took, for the estimate of this agent's next compaction (`CompactionDurations`).
+        if let running = CompactionProgress.running(in: events), let started = events.last(where: { $0.id == running })?.date,
+           let provider = run(id)?.provider {
+            CompactionDurations.record(Date().timeIntervalSince(started), provider: provider.rawValue)
+        }
+        apply(CompactionProgress.finish(events, text: compactedText(id)), to: id)
     }
 
     /// The compaction stopped without a summary; `message` is nil when the agent gave no reason (or you stopped it).

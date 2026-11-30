@@ -129,4 +129,53 @@ final class WorkProgressTests: XCTestCase {
         info.state = .done
         XCTAssertEqual(info.reading(activity), info, "a finished command shows no progress")
     }
+
+    // MARK: Compaction
+
+    private func compaction(at offset: TimeInterval, took: TimeInterval? = nil) -> RunEvent {
+        var event = RunEvent(kind: .system, text: "Compacted", tool: CompactionProgress.tool,
+                             state: took == nil ? .running : .done, date: start.addingTimeInterval(offset))
+        event.ended = took.map { start.addingTimeInterval(offset + $0) }
+        return event
+    }
+
+    func testACompactionAlwaysHasProgressSoItsLiveLineShowsHowLongItRuns() throws {
+        let running = compaction(at: 0)
+        let progress = try XCTUnwrap(WorkProgress.running(in: [running])[running.id])
+        XCTAssertEqual(progress.started, running.date)
+        XCTAssertNil(progress.expected, "no earlier compaction and no history: only the time it runs")
+    }
+
+    func testACompactionIsExpectedToTakeAsLongAsTheEarlierOnesOfTheSession() throws {
+        let earlier = compaction(at: 0, took: 40)
+        let running = compaction(at: 600)
+        let progress = try XCTUnwrap(WorkProgress.of(running, in: [earlier, running], compaction: 90))
+        XCTAssertEqual(progress.expected, 40, "this session's own compactions come before the agent's history")
+    }
+
+    func testTheFirstCompactionOfASessionTakesTheAgentsHistory() throws {
+        let running = compaction(at: 0)
+        XCTAssertEqual(try XCTUnwrap(WorkProgress.of(running, in: [running], compaction: 90)).expected, 90)
+    }
+
+    func testACompactionNotesWhenItEnded() {
+        var event = compaction(at: 0)
+        event.state = .done
+        event.noteEnd(wasRunning: true, at: start.addingTimeInterval(30))
+        XCTAssertEqual(WorkProgress.duration(event), 30)
+    }
+
+    func testCompactionDurationsKeepTheRecentOnesPerAgent() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "CompactionDurationsTests"))
+        defaults.removePersistentDomain(forName: "CompactionDurationsTests")
+        defer { defaults.removePersistentDomain(forName: "CompactionDurationsTests") }
+        XCTAssertNil(CompactionDurations.expected(provider: "claude", defaults: defaults))
+        for seconds in [30.0, 50, 70] { CompactionDurations.record(seconds, provider: "claude", defaults: defaults) }
+        XCTAssertEqual(CompactionDurations.expected(provider: "claude", defaults: defaults), 50)
+        XCTAssertNil(CompactionDurations.expected(provider: "codex", defaults: defaults), "each agent its own")
+        for _ in 0..<CompactionDurations.kept { CompactionDurations.record(10, provider: "claude", defaults: defaults) }
+        XCTAssertEqual(CompactionDurations.expected(provider: "claude", defaults: defaults), 10, "only the newest count")
+        CompactionDurations.record(2, provider: "codex", defaults: defaults)
+        XCTAssertNil(CompactionDurations.expected(provider: "codex", defaults: defaults), "too quick for an estimate")
+    }
 }
