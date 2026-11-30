@@ -34,6 +34,14 @@ final class BrowserTask: @unchecked Sendable {
     /// would ask in its side panel, or run the step without asking at all.
     static let firstTrustedVersion = [1, 5, 0]
 
+    /// The first version of the extension that takes several steps in one command (`steps`, chrome_steps).
+    static let firstStepsVersion = [1, 7, 0]
+
+    /// Whether the extension that says `version` in its hello knows chrome_steps.
+    static func takesSteps(extensionVersion version: String) -> Bool {
+        atLeast(version, firstStepsVersion)
+    }
+
     /// Whether the extension that says `version` in its hello may get a coding agent's step with `ask.trusted`.
     static func asksOnlyIfTrusted(extensionVersion version: String) -> Bool {
         atLeast(version, firstTrustedVersion)
@@ -70,7 +78,8 @@ final class BrowserTask: @unchecked Sendable {
     Nook asks the user itself before a step when that is needed (the side panel shows it), so never ask for permission in \
     your text and never stop to propose steps. When a step is refused, do not try it another way: say what is left. \
     Prefer refs over selectors, type a whole value at once, and use submit: true on chrome_type instead of a separate \
-    click when a field's form should be sent.
+    click when a field's form should be sent. When the page already shows the next few steps (fill in fields, press \
+    Enter, wait for the results), take them together with chrome_steps: one approval and no round trip between them.
     """
 
     /// The line the extension's approval card shows for a step, and whether Nook itself already knows it cannot be
@@ -78,7 +87,9 @@ final class BrowserTask: @unchecked Sendable {
     /// `trusted`: the step runs only on a site that acts without asking, and otherwise comes back for Nook's own card.
     static func ask(_ definition: BrowserExtensionTools.Definition, _ input: [String: Any], summary: String,
                     trusted: Bool = false) -> [String: Any] {
-        let submits = definition.method == "type" && BridgeArgs.bool(input["submit"]) == true
+        let steps = (input["steps"] as? [[String: Any]]) ?? []
+        let submits = (definition.method == "type" && BridgeArgs.bool(input["submit"]) == true)
+            || (definition.method == "steps" && steps.contains { BridgeArgs.string($0["action"]) == "type" && BridgeArgs.bool($0["submit"]) == true })
         var ask: [String: Any] = ["summary": summary, "submits": submits]
         if trusted { ask["trusted"] = true }
         return ask

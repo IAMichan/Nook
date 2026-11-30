@@ -10,7 +10,15 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Added
+- Browser extension: elements you pick and other tabs (the new **@** button) go along with your question as chips
+  above the field; a new button hands the composer's text, the page and what you picked to a coding session on your
+  Mac; and Nook takes several clicks and keystrokes on a page in one approved run (`chrome_steps`). The extension is
+  now version 1.7.0.
+
 ### Changed
+- Browser extension: the model menu shows one place per account, as on the Mac, and "What Nook did here" has a count,
+  icons, the site per step and steps in your language.
 - The browser extension is now version 1.6.0, so the Chrome Web Store gets the changes since 1.5.0: the fixed model
   menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
   with "Without asking" in the model menu.

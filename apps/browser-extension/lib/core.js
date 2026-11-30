@@ -12,7 +12,10 @@ export const GROUP_TITLE = 'Nook';
 
 /** Methods that only look; everything else changes the page and is refused while Nook is paused. */
 export const READ_METHODS = new Set(['tabs', 'read', 'find', 'screenshot', 'wait', 'console', 'form']);
-export const ACT_METHODS = new Set(['open', 'click', 'type', 'scroll', 'key', 'close', 'fill']);
+export const ACT_METHODS = new Set(['open', 'click', 'type', 'scroll', 'key', 'close', 'fill', 'steps']);
+/** What one `steps` command may do, in order on one page: the small steps a task is made of. */
+export const STEP_METHODS = new Set(['click', 'type', 'key', 'scroll', 'wait']);
+export const MAX_STEPS = 8;
 export const METHODS = new Set([...READ_METHODS, ...ACT_METHODS]);
 
 /** Pages no extension may script (the browser's own pages and its web store), by URL prefix or host. */
@@ -235,6 +238,19 @@ export function commandError(command, state) {
     if (target && isBlocked(target, state?.blocked)) return blockedText(target);
   }
   if (command.method === 'wait' && !params.text && !params.selector) return 'wait needs text or selector.';
+  if (command.method === 'steps') {
+    const steps = params.steps;
+    if (!Array.isArray(steps) || !steps.length) return 'steps needs steps: [{ method, … }], in order.';
+    if (steps.length > MAX_STEPS) return `steps takes at most ${MAX_STEPS} steps at once; send the rest after.`;
+    for (const [index, step] of steps.entries()) {
+      if (!step || typeof step !== 'object' || !STEP_METHODS.has(step.method)) {
+        return `Step ${index + 1}: method must be one of ${[...STEP_METHODS].join(', ')}.`;
+      }
+      const { method, ...rest } = step;
+      const error = commandError({ method, params: rest }, { blocked: state?.blocked });
+      if (error) return `Step ${index + 1} (${method}): ${error}`;
+    }
+  }
   if (state?.url !== undefined && command.method !== 'tabs' && command.method !== 'open' && command.method !== 'close') {
     if (isRestricted(state.url)) return restrictedText(state.url);
     if (isBlocked(state.url, state.blocked)) return blockedText(state.url);
@@ -298,6 +314,10 @@ export function activityLine(command, outcome) {
     case 'screenshot': return line('read', 'screenshot', 'Took a screenshot');
     case 'console': return line('read', 'console', 'Read the console');
     case 'wait': return line('read', 'wait', 'Waited for the page');
+    case 'steps': {
+      const count = Array.isArray(params.steps) ? params.steps.length : 0;
+      return line('click', 'steps', `Took ${count} steps`, String(count));
+    }
     default: return line('read', 'tabs', 'Looked at your tabs');
   }
 }

@@ -104,6 +104,9 @@
   "activity_tabs": {
     "message": "Je tabbladen bekeken"
   },
+  "activity_steps": {
+    "message": "$1 stappen gezet"
+  },
   "activityFailed": {
     "message": "Lukte niet"
   },
@@ -337,5 +340,56 @@
   },
   "approvalDeny": {
     "message": "Niet toestaan"
+  },
+  "contextQuestion": {
+    "message": "Kijk naar wat ik heb toegevoegd."
+  },
+  "contextTitle": {
+    "message": "Toegevoegd aan je vraag"
+  },
+  "contextRemove": {
+    "message": "Weghalen"
+  },
+  "contextAddTab": {
+    "message": "Tabblad aan je vraag toevoegen (@)"
+  },
+  "contextTabsTitle": {
+    "message": "Tabblad aan je vraag toevoegen"
+  },
+  "contextThisTab": {
+    "message": "dit tabblad"
+  },
+  "contextNoTabs": {
+    "message": "Geen andere tabbladen die Nook mag lezen."
+  },
+  "pickAdded": {
+    "message": "$1 toegevoegd aan je vraag (en gekopieerd)"
+  },
+  "agentSend": {
+    "message": "Naar een codeeragent op je Mac sturen"
+  },
+  "agentTitle": {
+    "message": "Naar een sessie op je Mac sturen"
+  },
+  "agentLoading": {
+    "message": "Sessies laden…"
+  },
+  "agentNone": {
+    "message": "Nog geen sessies op je Mac."
+  },
+  "agentWorking": {
+    "message": "bezig"
+  },
+  "agentWaiting": {
+    "message": "wacht op je"
+  },
+  "agentSent": {
+    "message": "Verstuurd naar $1"
+  },
+  "agentQueued": {
+    "message": "In de wachtrij voor $1: komt na de huidige beurt"
+  },
+  "agentFailed": {
+    "message": "Kon niet versturen: $1"
   }
 }

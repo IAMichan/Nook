@@ -253,12 +253,15 @@ final class BrowserExtensionService: ObservableObject {
             let settings = app.settings
             let kept = settings.privateSources.contains(BrowserExtensionTools.sourceID)
             let privacy: BrowserExtensionPanel.Privacy = !kept ? .shared : settings.pageWorker != nil ? .readHere : .keptHere
-            let reading = request.page?.reading.map { ScreenSnapshot(appName: $0.site, windowTitle: $0.title, text: $0.text) }
+            // What the user added (picked elements, other tabs) goes along with the page, under the same privacy.
+            let reading = BrowserExtensionPanel.reading(page: request.page, context: request.context)
+                .map { ScreenSnapshot(appName: $0.site, windowTitle: $0.title, text: $0.text) }
             // Pictures from the composer, scaled and encoded as every picture Nook sends a model (`ImageAttachment`).
             let images = request.images.enumerated().compactMap { index, image in
                 NSImage(data: image.data).flatMap { ImageAttachment(image: $0, name: "browser-\(index + 1)") }
             }
-            app.ask(text, images: images, in: id, reveal: false, note: BrowserExtensionPanel.note(page: request.page, browser: client.browser, privacy: privacy),
+            app.ask(text, images: images, in: id, reveal: false, note: BrowserExtensionPanel.note(page: request.page, browser: client.browser, privacy: privacy,
+                                                                                 context: request.context),
                     page: privacy == .keptHere ? nil : reading,
                     browser: BrowserTask.supported(extensionVersion: client.version) ? client.id : nil)
             app.store.audit(tool: "browser_extension_ask", args: client.browser, result: app.chat.conversation(id)?.title ?? "")
@@ -288,6 +291,28 @@ final class BrowserExtensionService: ObservableObject {
             }
             app.stop(conversation: id)
             return conversationReply(id, watchedBy: client.id)
+        case "agents":
+            // The composer's hand-over menu: the newest sessions on this Mac, to send the draft to.
+            let sessions = app.workspace.newestRuns(BrowserExtensionHandOver.maxSessions).map {
+                BrowserExtensionHandOver.Session(id: $0.id, title: $0.title, agent: $0.provider.displayName,
+                                                 state: DelegatedTask.state($0.status), folder: $0.workingDirectory).payload
+            }
+            return ["ok": true, "sessions": sessions]
+        case "sendToAgent":
+            // The user's own message in that session, with the page and what they added; it waits for the current
+            // turn rather than cutting into it.
+            guard let id = request.session, let run = app.workspace.run(id) else {
+                return ["ok": false, "error": tr("browserExt.panel.noSession")]
+            }
+            guard let message = BrowserExtensionHandOver.message(text: request.text, page: request.page, context: request.context,
+                                                                 browser: client.browser) else {
+                return ["ok": false, "error": tr("browserExt.panel.empty")]
+            }
+            guard let delivery = app.workspace.deliver(id, text: message, mode: .queue) else {
+                return ["ok": false, "error": tr("browserExt.panel.notSent")]
+            }
+            app.store.audit(tool: "browser_extension_hand_over", args: client.browser, result: run.title)
+            return ["ok": true, "queued": delivery == .queued, "title": run.title]
         case "look":
             // The side panel draws Nook's theme, accent and density, so it reads as the same app as the main window.
             let settings = app.settings

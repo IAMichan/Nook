@@ -370,7 +370,7 @@ final class BrowserExtensionTests: XCTestCase {
     // MARK: - Tools
 
     func testEveryToolHasAMethodTheExtensionKnows() {
-        let methods: Set<String> = ["tabs", "read", "find", "screenshot", "wait", "console", "scroll", "open", "click", "type", "key", "close"]
+        let methods: Set<String> = ["tabs", "read", "find", "screenshot", "wait", "console", "scroll", "open", "click", "type", "key", "close", "steps"]
         XCTAssertEqual(Set(BrowserExtensionTools.all.map(\.method)), methods)
         XCTAssertEqual(Set(BrowserExtensionTools.names).count, BrowserExtensionTools.all.count)
         for tool in BrowserExtensionTools.all {
@@ -383,7 +383,77 @@ final class BrowserExtensionTests: XCTestCase {
 
     func testOnlyWhatChangesAPageNeedsApproval() {
         let actions = Set(BrowserExtensionTools.all.filter(\.isAction).map(\.name))
-        XCTAssertEqual(actions, ["chrome_open", "chrome_click", "chrome_type", "chrome_key", "chrome_close"])
+        XCTAssertEqual(actions, ["chrome_open", "chrome_click", "chrome_type", "chrome_key", "chrome_close", "chrome_steps"])
+    }
+
+    func testStepsAreCheckedOneByOneAndApprovedAsOneLine() throws {
+        let steps = try XCTUnwrap(BrowserExtensionTools.definition("chrome_steps"))
+        let input: [String: Any] = ["steps": [
+            ["action": "type", "text": "Search", "value": "shoes"],
+            ["action": "key", "key": "Enter"],
+            ["action": "wait", "text": "Results"]
+        ]]
+        let params = try BrowserExtensionTools.params(for: steps, input).get()
+        let list = try XCTUnwrap(params["steps"] as? [[String: Any]])
+        XCTAssertEqual(list.map { $0["method"] as? String }, ["type", "key", "wait"])
+        XCTAssertEqual(list[0]["value"] as? String, "shoes")
+        // A step that would fail on its own fails the whole call, before the browser is asked.
+        XCTAssertThrowsError(try BrowserExtensionTools.params(for: steps, ["steps": [["action": "click"]]]).get())
+        XCTAssertThrowsError(try BrowserExtensionTools.params(for: steps, ["steps": [["action": "open", "url": "https://a.b"]]]).get())
+        XCTAssertThrowsError(try BrowserExtensionTools.params(for: steps, ["steps": Array(repeating: ["action": "key", "key": "Tab"], count: 9)]).get())
+        // One approval line for all of them, in order.
+        let summary = BrowserExtensionTools.summary(steps, input, refs: BrowserExtensionRefs())
+        XCTAssertEqual(summary.components(separatedBy: " → ").count, 3)
+        // Typing that submits makes the whole run final.
+        let submitting: [String: Any] = ["steps": [["action": "type", "text": "Search", "value": "x", "submit": true]]]
+        XCTAssertEqual(BrowserTask.ask(steps, submitting, summary: "")["submits"] as? Bool, true)
+        XCTAssertEqual(BrowserTask.ask(steps, input, summary: "")["submits"] as? Bool, false)
+        XCTAssertTrue(BrowserTask.takesSteps(extensionVersion: "1.7.0"))
+        XCTAssertFalse(BrowserTask.takesSteps(extensionVersion: "1.6.3"))
+    }
+
+    // MARK: - Context and hand-over
+
+    func testAddedContextGoesAlongBeforeThePage() throws {
+        let request = BrowserExtensionRequest([
+            "kind": "ask", "text": "What is this?",
+            "page": ["title": "Shop", "url": "https://shop.example/cart", "text": "Cart total 20"],
+            "context": [
+                ["kind": "element", "title": "button “Pay”", "url": "https://shop.example/cart", "text": "<button>Pay</button>"],
+                ["kind": "tab", "title": "Docs", "url": "https://docs.example", "text": "How to pay"],
+                ["kind": "tab", "title": "Empty", "url": "https://e.example", "text": "  "],
+                ["kind": "script", "text": "x"]
+            ]
+        ])
+        XCTAssertEqual(request.context.map(\.kind), [.element, .tab])
+        let reading = try XCTUnwrap(BrowserExtensionPanel.reading(page: request.page, context: request.context))
+        let pay = try XCTUnwrap(reading.text.range(of: "<button>Pay</button>"))
+        let cart = try XCTUnwrap(reading.text.range(of: "Cart total 20"))
+        XCTAssertLessThan(pay.lowerBound, cart.lowerBound)
+        XCTAssertTrue(reading.text.contains("How to pay"))
+        let note = BrowserExtensionPanel.note(page: request.page, browser: "Arc", context: request.context)
+        XCTAssertTrue(note.contains("the tab \"Docs\""))
+        // Without anything added, the page reads as it always did.
+        XCTAssertEqual(BrowserExtensionPanel.reading(page: request.page, context: [])?.text, request.page?.reading?.text)
+    }
+
+    func testHandOverCarriesTheWordsThePageAndWhatWasAdded() throws {
+        let session = UUID()
+        let request = BrowserExtensionRequest([
+            "kind": "sendToAgent", "session": session.uuidString, "text": "Fix this button",
+            "page": ["title": "App", "url": "http://localhost:3000", "selection": "Sign in"],
+            "context": [["kind": "element", "title": "button", "url": "http://localhost:3000", "text": "Selector: #login"]]
+        ])
+        XCTAssertEqual(request.session, session)
+        let message = try XCTUnwrap(BrowserExtensionHandOver.message(text: request.text, page: request.page, context: request.context, browser: "Arc"))
+        XCTAssertTrue(message.hasPrefix("Fix this button"))
+        XCTAssertTrue(message.contains("From Arc: App | http://localhost:3000"))
+        XCTAssertTrue(message.contains("Selected there: \"Sign in\""))
+        XCTAssertTrue(message.contains("Selector: #login"))
+        XCTAssertNil(BrowserExtensionHandOver.message(text: " ", page: request.page, context: [], browser: ""))
+        let shown = BrowserExtensionHandOver.Session(id: session, title: "Login", agent: "Claude Code", state: .waiting, folder: "/Users/me/app").payload
+        XCTAssertEqual(shown["state"] as? String, "waiting")
+        XCTAssertEqual(shown["folder"] as? String, "app")
     }
 
     func testArgumentsAreCheckedBeforeTheBrowserIsAsked() throws {

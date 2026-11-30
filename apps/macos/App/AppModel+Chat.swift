@@ -443,7 +443,7 @@ extension AppModel {
             shouldCaptureScreen = false
         } else if let page = ReplyContext.page, scope.allows(BrowserExtensionTools.sourceID) {
             // Asked from the browser's side panel: the page it read goes along, so no tool round is spent reading it.
-            let limit = settings.brainProfile.isSmall ? 8_000 : BrowserExtensionPanel.textLimit
+            let limit = settings.brainProfile.isSmall ? 8_000 : BrowserExtensionPanel.readingLimit
             snapshot = ScreenSnapshot(appName: page.appName, windowTitle: page.windowTitle, text: String(page.text.prefix(limit)))
             readPage = true
             shouldCaptureScreen = false
