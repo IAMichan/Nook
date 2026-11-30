@@ -358,6 +358,7 @@ targets:
       - path: Services/Messages/ChatMedia.swift
       - path: Services/Messages/ChatParallel.swift
       - path: Services/Messages/ChatFormat.swift
+      - path: Services/Messages/ChatSharedItems.swift
       - path: Services/Messages/ChatHiddenMessages.swift
       - path: Services/Messages/ChatPins.swift
       - path: Services/Messages/ChatPoll.swift

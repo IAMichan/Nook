@@ -738,6 +738,25 @@ final class ChatStore {
         return messages.reversed()
     }
 
+    /// The newest `limit` messages of a chat that may have shared something (a file, or an address in their text),
+    /// newest first: what "Media, links and docs" is built from (`ChatSharedItems`), back to the chat's start as far as
+    /// the archive holds it. The filter is loose; `ChatSharedItems` decides what each one shared.
+    func shared(_ key: String, limit: Int) -> [InboxMessage] {
+        guard let chat = chatID(key) else { return [] }
+        let sql = """
+            SELECT \(Self.messageColumns) FROM message m WHERE m.chat = ?
+            AND (CAST(m.extra AS TEXT) LIKE '%"f":{%' OR m.text LIKE '%http%' OR m.text LIKE '%www.%' OR m.text LIKE '%](%')
+            ORDER BY m.at DESC, m.id DESC LIMIT ?
+            """
+        guard let stmt = prepared(sql) else { return [] }
+        defer { sqlite3_reset(stmt) }
+        sqlite3_bind_int64(stmt, 1, chat)
+        sqlite3_bind_int(stmt, 2, Int32(limit))
+        var messages: [InboxMessage] = []
+        while sqlite3_step(stmt) == SQLITE_ROW { if let message = message(stmt) { messages.append(message) } }
+        return messages
+    }
+
     /// The oldest message stored for a chat: where a backfill goes on from.
     func oldest(_ key: String) -> InboxMessage? {
         guard let chat = chatID(key) else { return nil }
