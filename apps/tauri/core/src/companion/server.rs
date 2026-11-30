@@ -73,6 +73,26 @@ pub struct CompanionServer {
     /// This app's version and the kind of computer it runs on, told with `hello`, `list` and `subscribe`.
     app_version: Mutex<Option<String>>,
     platform: &'static str,
+    /// What lets another computer run sessions here over SSH (`MachineHost`); none where this platform has none.
+    machine_host: RwLock<Option<Arc<dyn MachineHost>>>,
+    /// Tunnels opened by a `tunnel` request, by connection, until that connection takes them over.
+    tunnels: Mutex<HashMap<u64, Box<dyn TunnelIo>>>,
+}
+
+/// What `MachineHost` returns, for implementations outside this crate.
+pub use futures_util::future::BoxFuture;
+
+/// Both ends of a tunnel's other side: the SSH server's input and output.
+pub trait TunnelIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> TunnelIo for T {}
+
+/// This computer as a machine for another computer's sessions (`CompanionOp::Machine`, `CompanionOp::Tunnel`): on
+/// Windows an SSH server in WSL, on Linux the one on this computer. Given by the app (`set_machine_host`).
+pub trait MachineHost: Send + Sync {
+    /// Who logs in and whether it is ready; with `ssh_key` (an OpenSSH public key line) that key may log in from now on.
+    fn describe(&self, ssh_key: Option<String>) -> futures_util::future::BoxFuture<'_, MachineDigest>;
+    /// A new connection to the SSH server here, for one tunnel.
+    fn open(&self) -> futures_util::future::BoxFuture<'_, std::io::Result<Box<dyn TunnelIo>>>;
 }
 
 /// What `hello` and `list` say about how to reach this computer.
@@ -114,6 +134,8 @@ impl CompanionServer {
             ticker: Mutex::new(None),
             nudged: Arc::new(tokio::sync::Notify::new()),
             app_version: Mutex::new(None),
+            machine_host: RwLock::new(None),
+            tunnels: Mutex::new(HashMap::new()),
             platform: if cfg!(target_os = "windows") {
                 "windows"
             } else if cfg!(target_os = "macos") {
@@ -212,6 +234,15 @@ impl CompanionServer {
     }
 
     /// Updates what phones are told about reaching this computer.
+    /// What answers `machine` and `tunnel`; none answers them with a refusal.
+    pub fn set_machine_host(&self, host: Option<Arc<dyn MachineHost>>) {
+        *self.machine_host.write().unwrap_or_else(|e| e.into_inner()) = host;
+    }
+
+    fn machine_host(&self) -> Option<Arc<dyn MachineHost>> {
+        self.machine_host.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn set_reach(&self, reach: Reach) {
         *self.reach.lock().unwrap_or_else(|e| e.into_inner()) = reach;
     }
@@ -322,7 +353,7 @@ impl CompanionServer {
                 me.open.fetch_add(1, Ordering::SeqCst);
                 let conn = me.clone();
                 tokio::spawn(async move {
-                    let _ = tokio::time::timeout(CONNECTION_DEADLINE, conn.serve_stream(stream)).await;
+                    conn.serve_stream(stream).await;
                     conn.open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -342,8 +373,21 @@ impl CompanionServer {
     pub fn pairing_link(&self, host: &str) -> Option<PairingLink> {
         let ServerState::Listening { port } = self.state() else { return None };
         let now = Utc::now();
-        let key = self.store.active_pending(now).unwrap_or_else(|| self.store.begin_pairing(now));
+        let key =
+            self.store.active_pending(now).filter(|_| !self.store.pending_is_machine(now)).unwrap_or_else(|| self.store.begin_pairing(now));
         Some(self.link(host, port, key))
+    }
+
+    /// The code another computer pairs with to run sessions here over SSH (`nook://machine`).
+    pub fn machine_link(&self, host: &str) -> Option<PairingLink> {
+        let ServerState::Listening { port } = self.state() else { return None };
+        let now = Utc::now();
+        let key = self
+            .store
+            .active_pending(now)
+            .filter(|_| self.store.pending_is_machine(now))
+            .unwrap_or_else(|| self.store.begin_machine_pairing(now));
+        Some(PairingLink { machine: true, ..self.link(host, port, key) })
     }
 
     /// A pairing code for `key`: `host` first, this computer's other addresses as alternates (`&a=`, so a phone that
@@ -365,6 +409,7 @@ impl CompanionServer {
             mac_name: self.name.clone(),
             alternates,
             relay: Some(reach.relay).filter(|r| !r.is_empty()),
+            machine: false,
         }
     }
 
@@ -372,21 +417,55 @@ impl CompanionServer {
     /// connection that subscribed stays open while the phone is heard from (`live::STREAM_IDLE`), and gets what changes
     /// by itself; any other closes after `live::REQUEST_IDLE` without a request.
     pub async fn serve_stream<S: AsyncRead + AsyncWrite + Unpin + Send>(&self, stream: S) {
-        let (mut reader_half, mut writer_half) = tokio::io::split(stream);
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-        let pending = Arc::new(AtomicUsize::new(0));
+        let (reader_half, writer_half) = tokio::io::split(stream);
         let connection = self.next_connection.fetch_add(1, Ordering::SeqCst);
+        // Requests have a deadline; a tunnel, once open, lasts as long as the SSH connection in it.
+        let handoff = tokio::time::timeout(CONNECTION_DEADLINE, self.serve_frames(reader_half, writer_half, connection)).await;
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).remove(&connection);
+        let taken = self.tunnels.lock().unwrap_or_else(|e| e.into_inner()).remove(&connection);
+        let (Ok(Some((reader_half, writer_half, rest))), Some(mut tunnel)) = (handoff, taken) else { return };
+        let mut stream = reader_half.unsplit(writer_half);
+        if !rest.is_empty() && tunnel.write_all(&rest).await.is_err() {
+            return;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut stream, &mut tunnel).await;
+        let _ = tunnel.shutdown().await;
+    }
+
+    /// Answers the frames of one connection until it ends. When a `tunnel` request opened a tunnel, its answer is written
+    /// and both halves come back with the bytes read after its frame, for the tunnel to take over.
+    async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        mut reader_half: tokio::io::ReadHalf<S>,
+        writer_half: tokio::io::WriteHalf<S>,
+        connection: u64,
+    ) -> Option<(tokio::io::ReadHalf<S>, tokio::io::WriteHalf<S>, Vec<u8>)> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (handoff_tx, mut handoff_rx) = tokio::sync::oneshot::channel::<()>();
+        let pending = Arc::new(AtomicUsize::new(0));
         let written = pending.clone();
         let writer = async move {
-            while let Some(frame) = rx.recv().await {
-                // An empty frame is the server's own: close this connection (`close_streams`).
-                if frame.is_empty() {
-                    return;
-                }
-                let failed = writer_half.write_all(&frame).await.is_err();
-                written.fetch_sub(1, Ordering::SeqCst);
-                if failed {
-                    return;
+            let mut writer_half = writer_half;
+            let mut handoff_open = true;
+            loop {
+                tokio::select! {
+                    // What was queued goes out first: the answer to `tunnel` is queued before the handoff.
+                    biased;
+                    frame = rx.recv() => {
+                        // An empty frame is the server's own: close this connection (`close_streams`).
+                        let frame = frame.filter(|f| !f.is_empty())?;
+                        let failed = writer_half.write_all(&frame).await.is_err();
+                        written.fetch_sub(1, Ordering::SeqCst);
+                        if failed {
+                            return None;
+                        }
+                    }
+                    handed = &mut handoff_rx, if handoff_open => {
+                        if handed.is_ok() {
+                            return writer_half.flush().await.ok().map(|_| writer_half);
+                        }
+                        handoff_open = false;
+                    }
                 }
             }
         };
@@ -396,31 +475,39 @@ impl CompanionServer {
             loop {
                 let idle = if self.is_live(connection) { live::STREAM_IDLE } else { live::REQUEST_IDLE };
                 let n = match tokio::time::timeout(idle, reader_half.read(&mut buf)).await {
-                    Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+                    Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return None,
                     Ok(Ok(n)) => n,
                 };
-                let frames = reader.feed(&buf[..n]);
-                if reader.overflowed() {
-                    return;
-                }
-                for frame in frames {
+                // Frame by frame: after a `tunnel` the rest of the bytes are the tunnel's, not frames.
+                let mut chunk = &buf[..n];
+                while let Some(frame) = reader.first_frame(chunk) {
+                    chunk = &[];
                     match self.respond_on(&frame, Some((connection, &tx, &pending))).await {
                         Some(reply) => {
                             pending.fetch_add(1, Ordering::SeqCst);
                             if tx.send(reply).is_err() {
-                                return;
+                                return None;
+                            }
+                            if self.tunnels.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&connection) {
+                                let _ = handoff_tx.send(());
+                                return Some(reader.take_rest());
                             }
                         }
-                        None => return,
+                        None => return None,
                     }
+                }
+                if reader.overflowed() {
+                    return None;
                 }
             }
         };
-        tokio::select! {
-            _ = reader => {}
-            _ = writer => {}
-        }
-        self.peers.lock().unwrap_or_else(|e| e.into_inner()).remove(&connection);
+        tokio::pin!(writer);
+        let rest = tokio::select! {
+            rest = reader => rest,
+            _ = &mut writer => None,
+        }?;
+        let writer_half = writer.await?;
+        Some((reader_half, writer_half, rest))
     }
 
     fn is_live(&self, connection: u64) -> bool {
@@ -564,6 +651,31 @@ impl CompanionServer {
         sealed(response)
     }
 
+    /// `machine` and `tunnel`, for a computer paired as a machine only. A tunnel is kept for `connection`, which takes it
+    /// over once the answer went out (`serve_stream`).
+    async fn machine(&self, request: &CompanionRequest, device_id: &str, connection: Option<u64>) -> CompanionResponse {
+        let id = request.id.as_str();
+        if !self.store.device(device_id).is_some_and(|d| d.is_machine()) {
+            return CompanionResponse::failure(id, CompanionError::NotAllowedFromPhone);
+        }
+        let Some(host) = self.machine_host() else {
+            return CompanionResponse { message: Some("unsupported".into()), ..CompanionResponse::failure(id, CompanionError::Failed) };
+        };
+        if request.op == CompanionOp::Machine {
+            let key = request.text.clone().filter(|k| !k.trim().is_empty());
+            return CompanionResponse { machine: Some(host.describe(key).await), ..CompanionResponse::success(id) };
+        }
+        let Some(connection) = connection else { return CompanionResponse::failure(id, CompanionError::BadRequest) };
+        match host.open().await {
+            Ok(tunnel) => {
+                self.tunnels.lock().unwrap_or_else(|e| e.into_inner()).insert(connection, tunnel);
+                self.audit("tunnel", device_id);
+                CompanionResponse::success(id)
+            }
+            Err(e) => CompanionResponse { message: Some(e.to_string()), ..CompanionResponse::failure(id, CompanionError::Failed) },
+        }
+    }
+
     /// A refusal; a `stale` one says the computer's time, so the phone can correct for its clock (`feature::CLOCK`).
     fn refusal(id: &str, error: CompanionError, now: f64) -> CompanionResponse {
         CompanionResponse { mac_time: (error == CompanionError::Stale).then_some(now), ..CompanionResponse::failure(id, error) }
@@ -593,6 +705,7 @@ impl CompanionServer {
             }
             // The relay test and "Why can't I connect?" on the phone: the sealed round trip is the answer.
             CompanionOp::Ping => CompanionResponse::success(id),
+            CompanionOp::Machine | CompanionOp::Tunnel => self.machine(request, device_id, connection).await,
             CompanionOp::BindKey => {
                 use base64::Engine;
                 let Some(public_key) = request

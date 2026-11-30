@@ -12,6 +12,8 @@ pub mod home;
 pub mod inbox;
 #[cfg(desktop)]
 pub mod keep_awake;
+#[cfg(desktop)]
+pub mod machine_host;
 pub mod mdns;
 #[cfg(desktop)]
 pub mod nook_chat;
@@ -224,6 +226,8 @@ pub fn setup(app: &AppHandle) {
         ));
         server.set_app_version(&version);
         server.set_build_relay(nook_relay().is_some());
+        // Another computer (a Mac) may run its sessions here over SSH, through Nook (`machine_host`).
+        server.set_machine_host(machine_host::host());
         server
     };
     #[cfg(desktop)]

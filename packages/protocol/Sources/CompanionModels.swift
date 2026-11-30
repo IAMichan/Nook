@@ -15,6 +15,9 @@ enum CompanionConstants {
     static let bonjourType = "_nookcompanion._tcp"
     static let linkScheme = "nook"
     static let linkHost = "pair"
+    /// The host of a code that pairs another computer as a machine to run sessions on (`nook://machine?…`, see
+    /// `MachineDigest`), so a phone never takes one for its own pairing code.
+    static let machineLinkHost = "machine"
     static let maxFrame = 256 * 1024
     /// How far a request's clock may differ from the Mac's.
     static let freshness: TimeInterval = 60
@@ -37,6 +40,8 @@ struct PairingLink: Equatable, Sendable {
     var alternates: [String] = []
     /// The relay the Mac keeps a connection to (`CompanionRelay`, `&r=<https address>`), to reach it from anywhere.
     var relay: String?
+    /// A machine code (`nook://machine`): another computer pairs with it to run its sessions there over SSH, not a phone.
+    var machine = false
 
     /// Most alternate addresses a code carries, so the QR code stays easy to scan.
     static let maxAlternates = 6
@@ -46,7 +51,7 @@ struct PairingLink: Equatable, Sendable {
     var url: URL? {
         var c = URLComponents()
         c.scheme = CompanionConstants.linkScheme
-        c.host = CompanionConstants.linkHost
+        c.host = machine ? CompanionConstants.machineLinkHost : CompanionConstants.linkHost
         c.queryItems = [URLQueryItem(name: "h", value: host), URLQueryItem(name: "p", value: String(port)),
                         URLQueryItem(name: "k", value: Base64URL.encode(key)), URLQueryItem(name: "n", value: macName)]
             + alternates.prefix(Self.maxAlternates).map { URLQueryItem(name: "a", value: $0) }
@@ -56,7 +61,8 @@ struct PairingLink: Equatable, Sendable {
 
     static func parse(_ text: String) -> PairingLink? {
         guard let c = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              c.scheme == CompanionConstants.linkScheme, c.host == CompanionConstants.linkHost else { return nil }
+              c.scheme == CompanionConstants.linkScheme,
+              c.host == CompanionConstants.linkHost || c.host == CompanionConstants.machineLinkHost else { return nil }
         var q: [String: String] = [:]
         for item in c.queryItems ?? [] where q[item.name] == nil { q[item.name] = item.value ?? "" }
         guard let host = q["h"], validHost(host), let portText = q["p"], let port = UInt16(portText), port > 0,
@@ -66,7 +72,8 @@ struct PairingLink: Equatable, Sendable {
         let alternates = (c.queryItems ?? []).filter { $0.name == "a" }.compactMap(\.value)
             .filter { validHost($0) && seen.insert($0.lowercased()).inserted }
         return PairingLink(host: host, port: port, key: key, macName: name.isEmpty ? "Mac" : name,
-                           alternates: Array(alternates.prefix(maxAlternates)), relay: q["r"].flatMap(CompanionRelay.normalize))
+                           alternates: Array(alternates.prefix(maxAlternates)), relay: q["r"].flatMap(CompanionRelay.normalize),
+                           machine: c.host == CompanionConstants.machineLinkHost)
     }
 
     /// An IPv4/IPv6 address or a host name; nothing with a scheme, path, credentials or spaces.
@@ -201,6 +208,12 @@ enum CompanionOp: String, Codable, Sendable, CaseIterable {
     /// Scheduled tasks (`CompanionFeature.scheduledTasks`, `CompanionTasks.swift`): the list (`tasks` in the answer), and
     /// running, pausing, resuming or deleting one (`item` its id, `text` a `ScheduledTaskAct`; the list in the answer).
     case tasks, taskAct
+    /// Another computer paired with a machine code (`PairingLink.machine`) asks whether its sessions can run here over
+    /// SSH: `text` is its SSH public key, which this computer lets log in. `machine` in the answer. Only a computer paired
+    /// as a machine gets an answer; Nook on Windows and Linux answers it (the Mac does not yet).
+    /// `tunnel`: the same machine turns this connection into a tunnel to the SSH server here. After the answer the bytes
+    /// on the connection are SSH's own (encrypted and authenticated by SSH), both ways, until either side closes.
+    case machine, tunnel
 }
 
 /// What the phone may do to a session besides answering it, as the Mac's Agents list offers it. The Mac lists the ones
@@ -595,6 +608,8 @@ struct CompanionResponse: Codable, Equatable, Sendable {
     var gitQuick: GitQuickDigest? = nil
     /// The scheduled tasks of `tasks`, and of `taskAct` after the change (`CompanionFeature.scheduledTasks`).
     var tasks: [ScheduledTaskDigest]? = nil
+    /// What `machine` found: who logs in over SSH there and whether it is ready.
+    var machine: MachineDigest? = nil
 
     static func failure(_ id: String, _ error: CompanionError, message: String? = nil) -> CompanionResponse {
         CompanionResponse(id: id, ok: false, error: error, message: message)
@@ -1048,6 +1063,40 @@ struct UsageDigest: Codable, Equatable, Sendable {
     var models: [Model]
 }
 
+/// The computer that answers `machine`: the user SSH logs in as there (in WSL on Windows), whether a tunnel can open
+/// now, the agents its login shell finds, and what is missing as a code (`MachineDigest.Missing`) when it is not ready.
+struct MachineDigest: Codable, Equatable, Sendable {
+    var user: String = ""
+    var ready: Bool = false
+    var agents: [String] = []
+    var message: String? = nil
+
+    /// The codes of `message` (`machine_host::missing` in the Windows and Linux app).
+    enum Missing: String, Sendable {
+        /// Windows: WSL has no Linux distribution yet.
+        case wsl
+        /// Windows: the distribution has no user of its own yet.
+        case linuxUser
+        /// Windows: the SSH server is not installed in WSL yet.
+        case sshInWsl
+        /// Linux: no SSH server listens there.
+        case sshServer
+    }
+
+    init(user: String = "", ready: Bool = false, agents: [String] = [], message: String? = nil) {
+        self.user = user; self.ready = ready; self.agents = agents; self.message = message
+    }
+
+    /// Every field may be missing: a newer computer may leave out what an older one sends.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready) ?? false
+        agents = try c.decodeIfPresent([String].self, forKey: .agents) ?? []
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+}
+
 // MARK: Framing
 
 /// Messages travel as a 4-byte big-endian length followed by that many bytes. A frame over the limit closes the connection.
@@ -1067,6 +1116,26 @@ struct CompanionFrameReader: Sendable {
             buffer = Data(buffer.dropFirst(4 + length))
         }
         return frames
+    }
+
+    /// Takes in `data` and returns the first whole frame, leaving everything after it in `buffer`: for a connection where
+    /// only the first message is a frame and the rest is a tunnel's (`CompanionOp.tunnel`).
+    mutating func firstFrame(_ data: Data) -> Data? {
+        guard !overflowed else { return nil }
+        buffer.append(data)
+        guard buffer.count >= 4 else { return nil }
+        let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        if length > CompanionConstants.maxFrame { overflowed = true; buffer.removeAll(); return nil }
+        guard buffer.count >= 4 + length else { return nil }
+        let frame = buffer.subdata(in: buffer.startIndex.advanced(by: 4)..<buffer.startIndex.advanced(by: 4 + length))
+        buffer = Data(buffer.dropFirst(4 + length))
+        return frame
+    }
+
+    /// What came after the frames read so far, taken out.
+    mutating func takeRest() -> Data {
+        defer { buffer = Data() }
+        return buffer
     }
 
     static func frame(_ payload: Data) -> Data? {

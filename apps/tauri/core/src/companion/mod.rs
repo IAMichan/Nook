@@ -19,6 +19,7 @@ pub mod home_digest;
 pub mod inbox_digest;
 pub mod keep_awake;
 pub mod live;
+pub mod machine;
 pub mod models;
 pub mod pull_digest;
 pub mod push;
@@ -780,6 +781,123 @@ mod tests {
         assert_eq!(phone.decide("S1", "p2", true).await.route, "relay");
     }
 
+    /// An SSH server stand-in: speaks first (as sshd does), then sends back what it gets.
+    struct FakeMachine;
+
+    impl server::MachineHost for FakeMachine {
+        fn describe(&self, ssh_key: Option<String>) -> futures_util::future::BoxFuture<'_, MachineDigest> {
+            Box::pin(async move {
+                MachineDigest {
+                    user: "me".into(),
+                    ready: true,
+                    agents: vec!["claude".into()],
+                    message: ssh_key.map(|k| format!("added {k}")),
+                }
+            })
+        }
+        fn open(&self) -> futures_util::future::BoxFuture<'_, std::io::Result<Box<dyn server::TunnelIo>>> {
+            Box::pin(async {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let (ours, mut theirs) = tokio::io::duplex(64 * 1024);
+                tokio::spawn(async move {
+                    let _ = theirs.write_all(b"SSH-2.0-Fake\r\n").await;
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = theirs.read(&mut buf).await {
+                        if n == 0 || theirs.write_all(&buf[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+                Ok(Box::new(ours) as Box<dyn server::TunnelIo>)
+            })
+        }
+    }
+
+    /// Reads from a tunnel until `want` came, after `rest` (what came with the answer).
+    async fn tunnel_reads(conn: &mut transport::Conn, rest: Vec<u8>, want: &[u8]) -> bool {
+        let mut got = rest;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !got.windows(want.len()).any(|w| w == want) {
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            match tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv()).await {
+                Ok(Ok(bytes)) => got.extend(bytes),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Another computer pairs with a machine code, gets its SSH key added there, and opens tunnels that carry SSH's own
+    /// bytes both ways. It may do nothing a phone does; a phone may not open a tunnel; each code only pairs its own kind.
+    #[tokio::test]
+    async fn a_computer_pairs_as_a_machine_and_tunnels_ssh() {
+        let store = Arc::new(CompanionStore::load(temp_file(), Arc::new(MemorySecrets::default())));
+        store.set_enabled(true);
+        let pc = Arc::new(CompanionServer::new(store.clone(), Arc::new(FakeWorkspace::default()), None, "Windows-pc".into()));
+        let ServerState::Listening { .. } = pc.apply().await else { panic!("not listening") };
+        let link = pc.machine_link("127.0.0.1").unwrap();
+        assert!(link.url().starts_with("nook://machine?"), "{}", link.url());
+        assert_eq!(PairingLink::parse(&link.url()), Some(link.clone()));
+
+        // A phone does not take a machine code, and a machine does not take a phone's.
+        let phone = CompanionClient::new(Arc::new(MemorySecrets::default()), Arc::new(DnsResolver));
+        assert_ne!(phone.pair(&link.url(), "iPhone").await.phase, Phase::Connected);
+        let phone_link = PairingLink { machine: false, ..link.clone() };
+        assert_eq!(machine::pair(&phone_link, "Mac", "ssh-ed25519 AAAA", &DnsResolver).await, Err(machine::MachineError::NotAMachineCode));
+
+        // Without a machine host the computer says it cannot.
+        let paired = machine::pair(&link, "Studio", "ssh-ed25519 AAAA me@mac", &DnsResolver).await;
+        assert!(matches!(&paired, Err(machine::MachineError::Refused { message: Some(m), .. }) if m == "unsupported"), "{paired:?}");
+        let device = store.devices()[0].clone();
+        assert!(device.is_machine());
+        assert_eq!(device.name, "Studio");
+        assert!(device.granted_scopes().is_empty(), "a machine reads and does nothing a phone does");
+
+        pc.set_machine_host(Some(Arc::new(FakeMachine)));
+        let routes = machine::routes(&link, &[]);
+        let digest = machine::describe(&link, &routes, &DnsResolver).await.unwrap();
+        assert_eq!((digest.user.as_str(), digest.ready), ("me", true));
+
+        // A new code (the old one paired already): the key goes along.
+        let link = pc.machine_link("127.0.0.1").unwrap();
+        let paired = machine::pair(&link, "Studio", "ssh-ed25519 BBBB me@mac", &DnsResolver).await.unwrap();
+        assert_eq!(paired.machine.message.as_deref(), Some("added ssh-ed25519 BBBB me@mac"));
+        assert_eq!(paired.machine.agents, vec!["claude".to_string()]);
+
+        // A tunnel: the server's first words, then an echo of what goes in.
+        let routes = machine::routes(&link, &paired.endpoints);
+        let (mut conn, rest, route) = machine::open_tunnel(&link, &routes, &DnsResolver).await.unwrap();
+        assert_eq!(route.kind(), "internet");
+        assert!(tunnel_reads(&mut conn, rest, b"SSH-2.0-Fake\r\n").await, "the banner");
+        conn.send(b"hello over ssh").await.unwrap();
+        assert!(tunnel_reads(&mut conn, Vec::new(), b"hello over ssh").await, "the echo");
+        // Two at once, as an agent session and a git call do.
+        let (mut second, rest, _) = machine::open_tunnel(&link, &routes, &DnsResolver).await.unwrap();
+        assert!(tunnel_reads(&mut second, rest, b"SSH-2.0-Fake").await);
+        conn.send(b"still here").await.unwrap();
+        assert!(tunnel_reads(&mut conn, Vec::new(), b"still here").await);
+
+        // A client that speaks SSH right behind its request, in the same bytes: nothing of it is lost.
+        let route = routes[0].clone();
+        let mut eager = transport::connect(&route, &DnsResolver).await.unwrap();
+        let mut bytes = client::sealed_frame(&link, &CompanionRequest::new(CompanionOp::Tunnel), None).unwrap();
+        bytes.extend_from_slice(b"client speaks first");
+        eager.send(&bytes).await.unwrap();
+        assert!(tunnel_reads(&mut eager, Vec::new(), b"client speaks first").await, "the eager bytes came back");
+
+        // A phone, paired as one, may not open a tunnel or ask for the machine.
+        let phone_code = pc.pairing_link("127.0.0.1").unwrap();
+        assert_eq!(phone.pair(&phone_code.url(), "iPhone").await.phase, Phase::Connected);
+        let phone_routes = machine::routes(&phone_code, &[]);
+        for op in [CompanionOp::Tunnel, CompanionOp::Machine] {
+            assert!(!op.callable(), "the phone client never sends {op:?}");
+            let (answer, _) = client::request(&phone_code, &phone_routes, &CompanionRequest::new(op), None, &DnsResolver).await.unwrap();
+            assert_eq!(answer.error, Some(CompanionError::NotAllowedFromPhone), "{op:?}");
+        }
+    }
+
     /// The computer as a server away from home (`relay::RelayHost`): it dials out to the relay and keeps a room per
     /// phone, so a phone that reaches none of its addresses pairs and works through the relay. The relay here speaks
     /// the real mux (`apps/relay/worker/room.js`): the computer's socket carries `[kind][connection][payload]`, the
@@ -941,6 +1059,38 @@ mod tests {
         let reach = pc.reach();
         assert_eq!(reach.relay, relay);
         let _ = port;
+
+        // A computer pairs as a machine through the relay too, and its SSH tunnel goes the same way.
+        pc.set_machine_host(Some(Arc::new(FakeMachine)));
+        let mut code = pc.machine_link("127.0.0.2").unwrap();
+        assert_eq!(code.relay.as_deref(), Some(relay.as_str()));
+        host.apply(true, Some(&relay));
+        let wait_room = |room: String| {
+            let rooms = rooms.clone();
+            async move {
+                for _ in 0..100 {
+                    if rooms.lock().unwrap().macs.contains_key(&room) {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                false
+            }
+        };
+        assert!(wait_room(super::transport::relay_room(&code.key)).await, "the pairing window's room");
+        // An address that refuses at once (not one that times out), so only the relay answers.
+        code.host = "127.0.0.1".into();
+        code.port = 9;
+        code.alternates.clear();
+        let paired = machine::pair(&code, "Mac", "ssh-ed25519 CCCC", &DnsResolver).await.unwrap();
+        assert!(paired.machine.ready);
+        host.apply(true, Some(&relay));
+        assert!(wait_room(super::transport::relay_room(&code.key)).await, "the machine's own room");
+        let (mut conn, rest, route) = machine::open_tunnel(&code, &machine::routes(&code, &[]), &DnsResolver).await.unwrap();
+        assert_eq!(route.kind(), "relay");
+        assert!(tunnel_reads(&mut conn, rest, b"SSH-2.0-Fake").await, "the banner through the relay");
+        conn.send(&vec![7u8; 200_000]).await.unwrap();
+        assert!(tunnel_reads(&mut conn, Vec::new(), &[7u8; 1000]).await, "bytes back through the relay");
 
         // Off: every room closes, and phones are told to drop the relay.
         host.apply(false, Some(&relay));

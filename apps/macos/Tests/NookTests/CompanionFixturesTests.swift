@@ -92,6 +92,8 @@ final class CompanionFixturesTests: XCTestCase {
             XCTAssertEqual(parsed.macName, link["macName"] as? String)
             XCTAssertEqual(parsed.alternates, link["alternates"] as? [String])
             XCTAssertEqual(parsed.relay, link["relay"] as? String)
+            XCTAssertEqual(parsed.machine, link["machine"] as? Bool ?? false)
+            XCTAssertEqual(parsed.url.flatMap { PairingLink.parse($0.absoluteString) }, parsed, "round trip")
         }
         for text in try XCTUnwrap(object["invalid"] as? [String]) { XCTAssertNil(PairingLink.parse(text), text) }
     }

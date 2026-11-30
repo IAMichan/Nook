@@ -73,6 +73,8 @@
     { "name": "git", "core": false, "json": { "id": "GQ1", "sent": 1700000310, "op": "git", "session": "S1" } },
     { "name": "gitAct confirmed", "core": false, "json": { "id": "GQ2", "sent": 1700000311, "op": "gitAct", "session": "S1", "item": "commitPush", "allow": true } },
     { "name": "tasks", "core": false, "json": { "id": "TK1", "sent": 1700000312, "op": "tasks" } },
-    { "name": "taskAct runNow", "core": false, "json": { "id": "TK2", "sent": 1700000313, "op": "taskAct", "item": "7D1B2C3A-0000-4000-8000-000000000001", "text": "runNow" } }
+    { "name": "taskAct runNow", "core": false, "json": { "id": "TK2", "sent": 1700000313, "op": "taskAct", "item": "7D1B2C3A-0000-4000-8000-000000000001", "text": "runNow" } },
+    { "name": "machine with key", "core": true, "json": { "id": "MC1", "sent": 1700000314, "op": "machine", "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOHQWcWc3R1F1uI4RF0o8YlMvJgeLqgbIOnsyNzmlmgP nook@Studio" } },
+    { "name": "tunnel", "core": true, "json": { "id": "MC2", "sent": 1700000315, "op": "tunnel" } }
   ]
 }

@@ -31,8 +31,6 @@ const KEEP_ALIVE: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(75);
 /// How long connecting to the relay may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// A phone connection lasts as long as one on the local network may (`CONNECTION_DEADLINE` in the server).
-const PEER_DEADLINE: Duration = Duration::from_secs(30);
 /// Phone connections one room keeps open at once.
 const MAX_PEERS: usize = 8;
 /// What one phone connection may have in flight towards the server before the room waits.
@@ -308,7 +306,7 @@ async fn serve_room(server: &Arc<CompanionServer>, ws: Socket, state: &RoomState
                         let (server, out, ended) = (server.clone(), out_tx.clone(), ended_tx.clone());
                         let task = tokio::spawn(async move {
                             let serve = async {
-                                let _ = tokio::time::timeout(PEER_DEADLINE, server.serve_stream(theirs)).await;
+                                server.serve_stream(theirs).await;
                             };
                             let pump = async {
                                 let mut buf = vec![0u8; 64 * 1024];
@@ -324,7 +322,7 @@ async fn serve_room(server: &Arc<CompanionServer>, ws: Socket, state: &RoomState
                                     }
                                 }
                             };
-                            // The server ends the connection (or its deadline does): what it wrote is pumped out first.
+                            // The server ends the connection (or its deadline does, `serve_stream`): what it wrote is pumped out first.
                             tokio::join!(serve, pump);
                             let _ = out.send(Message::Binary(mux_encode(MuxKind::Close, connection, &[]).into()));
                             let _ = ended.send(connection);

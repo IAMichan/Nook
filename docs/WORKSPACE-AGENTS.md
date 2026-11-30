@@ -176,6 +176,39 @@ session is at work, and every tool that acts on this computer (terminals, pull r
 connectors, secrets) and every other session is refused, because whoever controls that machine controls what comes
 through. `localhost` in the browser is this computer. Without Perl the session simply runs without these tools.
 
+### A Nook computer as a machine
+
+A Windows or Linux computer with Nook can be a machine without Tailscale, an open port or an ssh config by hand, as
+t3code pairs a host with a one-time code and runs its agents in WSL on Windows:
+
+1. On that computer, Settings › Devices › Machines › **Use this computer from your Mac** › **Set up**. On Windows this
+   installs WSL with Ubuntu when it is missing (Windows asks for an administrator and a restart, and you make your Linux
+   user once), then the SSH server, git and Perl in the distribution (`src-tauri/src/companion/machine_host.rs`). A
+   freshly installed SSH server is not started as a service: nothing listens on a port. On Linux the tunnel goes to the
+   computer's own SSH server (`127.0.0.1:22`), which you install yourself.
+2. **Show code** gives a machine code, `nook://machine?…` (`PairingLink.machine`): a companion pairing code that a
+   phone refuses, valid five minutes and once.
+3. On the Mac, Settings › Machines › **A PC with Nook** › **Add with a code…** pairs with it (`hello`), sends Nook's own
+   SSH key (`~/.nook/ssh/id_ed25519`, made once) with `machine`, which that computer adds to the login there and
+   answers with the user, whether it is ready and the agents its login shell finds (`MachineDigest`). The machine is then
+   an ordinary machine under the alias `<name>.nook` (`NookMachines`, `MachineTunnels`).
+
+ssh reaches the alias through Nook: `~/.nook/ssh/config` has a block per machine with its user, Nook's key, its own
+`known_hosts` (trust on first use: the tunnel is already sealed with the pairing key) and `ProxyCommand /usr/bin/nc -U
+~/.nook/ssh/<id>.sock`; Nook puts one `Include` for it at the top of `~/.ssh/config` (keeping the old file once as
+`config.before-nook`), as OrbStack does. Every connection to that socket becomes a tunnel: a companion connection to
+the computer, straight (its code's addresses and the ones it reports since) or through its relay room, whose first
+request is `tunnel`. After the answer the connection carries SSH's own bytes both ways (`CompanionServer::serve_stream`
+hands the connection over; `core/src/companion/machine.rs` is the same client in Rust). On Windows each tunnel starts
+its own `sshd -i` in WSL as root, so WSL runs as long as a session does. Sessions, git, worktrees, Automatic and the
+browser tools then work as on any machine, and `ssh <name>.nook` works in a terminal too.
+
+A computer paired as a machine gets no scopes: it reads and does nothing a phone does, and only it gets an answer to
+`machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
+computer away from home*). Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
+its ssh `ProxyCommand` is not), a Mac as the machine (it answers `machine` and `tunnel` with a refusal), and installing
+an agent there for you (Settings says how).
+
 ### Project scripts (`nook.json`)
 
 A project lists its commands in `nook.json` at the repository root (or in a folder below it); the session panel and the

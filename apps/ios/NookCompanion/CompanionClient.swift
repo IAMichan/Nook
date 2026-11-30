@@ -242,7 +242,8 @@ final class CompanionClient: ObservableObject {
     /// device. It goes to every address in the code at once, so a phone that cannot resolve the Mac's .local name still
     /// pairs over one of its addresses.
     func pair(link text: String) {
-        guard let parsed = PairingLink.parse(text) else { notice = String(localized: "That is not a valid pairing code."); return }
+        // A machine code pairs another computer to run sessions on, never a phone.
+        guard let parsed = PairingLink.parse(text), !parsed.machine else { notice = String(localized: "That is not a valid pairing code."); return }
         phase = .pairing
         notice = nil
         let candidates = CompanionRoutes.initial(from: parsed)

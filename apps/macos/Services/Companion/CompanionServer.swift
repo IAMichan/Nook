@@ -691,6 +691,9 @@ final class CompanionServer: ObservableObject {
                                                     relay: CompanionRelayClient.shared.advertised))
         case .ping:
             return CompanionResponse(id: request.id, ok: true)
+        case .machine, .tunnel:
+            // A Mac does not run another computer's sessions yet (Nook on Windows and Linux does), and pairs only phones.
+            return .failure(request.id, .notAllowedFromPhone)
         case .requestUpdate:
             // Only opens the update panel, where installing stays a click on the Mac; nothing is installed from here.
             let updater = AppUpdater.shared

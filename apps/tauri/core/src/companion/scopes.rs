@@ -63,6 +63,8 @@ pub fn requirement(op: CompanionOp) -> Option<CompanionScope> {
     use CompanionScope::*;
     match op {
         Hello | List | Subscribe | Ping | Register | Unregister | RequestUpdate | BindKey => None,
+        // Only a computer paired as a machine gets an answer (`PairedDevice::machine`, checked where they are handled).
+        Machine | Tunnel => None,
         Timeline | Home | Usage | Watch | Diff | Pulls | Pull | History | Entry => Some(Read),
         Decide | Answer => Some(Approve),
         Send | Stop | Options | Start | Manage => Some(Operate),
@@ -135,6 +137,10 @@ pub fn names(scopes: &Scopes) -> Vec<String> {
 impl PairedDevice {
     /// What this phone may do; everything for a phone paired before scopes existed.
     pub fn granted_scopes(&self) -> Scopes {
+        // A machine reads nothing and acts on nothing a phone does: it only runs sessions here over SSH.
+        if self.is_machine() {
+            return Scopes::new();
+        }
         parse(self.scopes.as_deref())
     }
 }

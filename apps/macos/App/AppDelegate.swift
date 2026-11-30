@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             read: { SecretStore.read($0) },
             write: { SecretStore.write($1, account: $0) == errSecSuccess },
             remove: { SecretStore.remove($0) })
+        // Computers added with a machine code: ssh reaches them through Nook's tunnel (`MachineTunnels`).
+        MachineTunnels.shared.start()
         model.start()
         UpdateTrialRunner.startWatching()
         if let rollback = UpdateTrialRunner.rollbackToReport { AppUpdater.shared.reportRollback(rollback) }

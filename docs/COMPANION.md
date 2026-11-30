@@ -448,6 +448,12 @@ Nook for Windows and Linux (`apps/tauri`) can be the computer the phone pairs wi
   requests are GitHub's, and *Work on this* is refused because the workspace cannot check a pull request out in a
   worktree yet.
 
+- **A machine for the Mac's sessions.** The same server pairs another computer with a machine code
+  (`nook://machine`, `PairingLink.machine`), which a phone refuses. That computer gets no scopes; it asks `machine`
+  (its SSH key in, the user and agents out, `MachineDigest`) and `tunnel` (the connection becomes SSH's own after the
+  answer, straight or through the relay). See WORKSPACE-AGENTS.md, *A Nook computer as a machine*. The Mac and
+  `nook-host` refuse both.
+
 ## A Headless Machine as the Server (`nook-host`)
 
 `nook-host` (`apps/tauri/host`) is Nook for a machine without a screen, as t3code's remote server: it runs coding agents in its own workspace (`~/.nook-host`, or `--data`/`NOOK_HOST_DATA`, apart from a desktop Nook on the same machine) and serves them over this same protocol. Pairing, sealing, device keys, scopes, the relay and the reach list are the Companion's own (`core/src/companion`); the host only adds its sessions (`host/src/backend.rs`) and a command line (`host/src/main.rs`):

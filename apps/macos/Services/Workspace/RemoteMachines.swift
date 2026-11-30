@@ -25,12 +25,15 @@ struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     /// The folder here of each project on this Mac that ran a session here (project path → folder there): such a project
     /// is shared with this machine, and "Automatic" may start it here.
     var projectFolders: [String: String]? = nil
+    /// A computer added with its machine code (`NookMachines`): the pairing's id. ssh reaches it through Nook's tunnel
+    /// (`MachineTunnels`) under the alias in `host`; removing the machine forgets the pairing too.
+    var nookMachine: String? = nil
 
     var usesPassword: Bool { passwordLogin == true }
 }
 
 extension RemoteMachine {
-    private enum CodingKeys: String, CodingKey { case id, name, host, port, identityFile, lastUsedAt, passwordLogin, balance, projectFolders }
+    private enum CodingKeys: String, CodingKey { case id, name, host, port, identityFile, lastUsedAt, passwordLogin, balance, projectFolders, nookMachine }
 
     /// A missing id (stored by an older version) gets a new one instead of failing the machine.
     init(from decoder: Decoder) throws {
@@ -44,6 +47,7 @@ extension RemoteMachine {
         // A level this version does not know is left at Normal instead of failing the machine.
         balance = (try? container.decodeIfPresent(String.self, forKey: .balance)).flatMap { $0.flatMap(BalanceLevel.init(rawValue:)) }
         projectFolders = try? container.decodeIfPresent([String: String].self, forKey: .projectFolders)
+        nookMachine = try? container.decodeIfPresent(String.self, forKey: .nookMachine)
     }
 }
 

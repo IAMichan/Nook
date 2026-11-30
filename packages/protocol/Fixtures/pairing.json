@@ -1,5 +1,5 @@
 {
-  "comment": "Pairing links (nook://pair). key is base64url. Every implementation reads host, port, key and name; alternates (a) and relay (r) are checked where the implementation knows them.",
+  "comment": "Pairing links (nook://pair), and machine codes (nook://machine, machine: true) another computer pairs with to run sessions there. key is base64url. Every implementation reads host, port, key and name; alternates (a) and relay (r) are checked where the implementation knows them.",
   "valid": [
     {
       "url": "nook://pair?h=Michaels-MacBook.local&p=49321&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=Michael%E2%80%99s%20MacBook",
@@ -15,6 +15,11 @@
       "url": "nook://pair?h=mac.local&p=1&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "host": "mac.local", "port": 1, "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "macName": "Mac", "alternates": [], "relay": null
+    },
+    {
+      "url": "nook://machine?h=pc.local&p=5000&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=Windows-pc&r=https://relay.example.com",
+      "host": "pc.local", "port": 5000, "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "macName": "Windows-pc", "alternates": [], "relay": "https://relay.example.com", "machine": true
     }
   ],
   "invalid": [
