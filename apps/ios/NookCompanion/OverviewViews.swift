@@ -164,6 +164,8 @@ private struct OverviewTile: View {
 struct ForYouCard: View {
     @EnvironmentObject private var client: CompanionClient
     @EnvironmentObject private var router: TabRouter
+    /// Set in the iPad's split view, where a row opens beside its own section's list; nil on the phone.
+    @Environment(\.openInDetail) private var openInDetail
 
     /// The most rows the card shows, as on the Mac.
     static let limit = 6
@@ -202,8 +204,14 @@ struct ForYouCard: View {
                 VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 52) }
-                        Button { open(row) } label: { label(row) }
-                            .buttonStyle(RowPress())
+                        if let route = pushed(row) {
+                            // On the phone a session or chat opens right here, on the Nook tab, so Back comes back.
+                            NavigationLink(value: route) { label(row) }
+                                .buttonStyle(RowPress())
+                        } else {
+                            Button { open(row) } label: { label(row) }
+                                .buttonStyle(RowPress())
+                        }
                     }
                 }
                 .padding(.vertical, Theme.Spacing.xs)
@@ -253,6 +261,16 @@ struct ForYouCard: View {
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
         .contentShape(Rectangle())
+    }
+
+    /// Where a row goes on the Nook tab's own stack on the phone; nil where it opens elsewhere (the iPad, the Mac's rows).
+    private func pushed(_ row: Row) -> ChatRoute? {
+        guard openInDetail == nil else { return nil }
+        switch row {
+        case .session(let session): return .session(session.id)
+        case .chat(let chat): return .inboxChat(chat.id)
+        case .mac: return nil
+        }
     }
 
     private func open(_ row: Row) {

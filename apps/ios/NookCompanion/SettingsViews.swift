@@ -1,12 +1,14 @@
 import SwiftUI
 
-// Settings on the phone, a sheet from the gear in every tab's header (a section of the sidebar on an iPad), laid out as grouped cards of rows,
-// each with its icon. What the phone knows about the Mac and how it reaches it, what it does on this iPhone, the plan
+// Settings on the phone, pushed on the tab whose header's gear was tapped (a section of the sidebar on an iPad), laid out
+// as grouped cards of rows, each with its icon. What the phone knows about the Mac and how it reaches it, what it does on this iPhone, the plan
 // limits the Mac reports, pairing, and the app. What Nook does is still set on the Mac (Settings there is the one place
 // for Nook's own configuration); these are the phone's own choices and views.
 
 struct SettingsView: View {
     @EnvironmentObject private var client: CompanionClient
+    /// Pushed on a tab of the phone (`PanelPages`): the bar's title and Back instead of the panel's header.
+    var pushed = false
     @ObservedObject private var live = LiveActivities.shared
     @AppStorage("nook.companion.steerByDefault") private var steerByDefault = false
     @State private var diagnosing = false
@@ -18,8 +20,10 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.xxl) {
-                PanelHeader(title: "Settings", showsSettings: false)
-                    .padding(.horizontal, -Theme.Spacing.xl)
+                if !pushed {
+                    PanelHeader(title: "Settings", showsSettings: false)
+                        .padding(.horizontal, -Theme.Spacing.xl)
+                }
                 ConnectionLine()
 
                 SettingsGroup(title: client.macs.count > 1 ? String(localized: "Computers") : client.fallbackComputerTitle) {
@@ -102,10 +106,15 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.top, pushed ? Theme.Spacing.lg : 0)
             .padding(.bottom, Theme.Spacing.xxxl)
         }
         .refreshable { usage = await client.loadUsage() }
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if pushed { ToolbarItem(placement: .principal) { SheetTitle(title: String(localized: "Settings")) } }
+        }
+        .toolbar(pushed ? .automatic : .hidden, for: .navigationBar)
         .screen()
         .task { usage = await client.loadUsage() }
         .sheet(isPresented: $diagnosing) { DiagnosisSheet() }

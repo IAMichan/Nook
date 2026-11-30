@@ -72,6 +72,9 @@
   let images = $state<string[]>([]);
   let files = $state<CompanionFile[]>([]);
   let filePicker = $state<HTMLInputElement | null>(null);
+  // What the composer's "+" offers: pictures and a file where the chat's app takes them, not while editing a message.
+  const photos = $derived(rich && !editing && can.has("photo"));
+  const takesFile = $derived(rich && !editing && can.has("file"));
 
   /** The newest messages again: what you paged back to stays before them (`InboxPaging.merge`). A computer without
    * `chatActions` has no older pages, so its answer is the chat whole. */
@@ -387,17 +390,16 @@
           {/each}
         </div>
       {/if}
+      <!-- One line as in the chat's own app: the "+" where the chat takes pictures or a file, the text, then Send. The
+           placeholder says who it goes to. -->
       {#snippet attach()}
-        {#if rich && !editing && can.has("photo")}<PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />{/if}
-        {#if rich && !editing && can.has("file")}
-          <button class="attach" aria-label={tr("Bestand toevoegen", "Attach a file")} disabled={files.length > 0} onclick={() => filePicker?.click()}><Ico name="paperclip" size={15} stroke={2.2} /></button>
-          <input bind:this={filePicker} type="file" hidden onchange={pickFile} />
-        {/if}
+        <PhotoButton count={images.length} {photos} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge}
+          onfile={takesFile ? () => filePicker?.click() : undefined} fileTaken={files.length > 0} />
       {/snippet}
-        <div class="withattach">
-          {@render attach()}
-          <div class="grow"><SessionComposer bind:value={text} placeholder={tr("Bericht", "Message")} onsend={send} {sending} canSend={!offline || writingWaits(view)} attached={!editing && (images.length > 0 || files.length > 0)} /></div>
-        </div>
+      {#if takesFile}<input bind:this={filePicker} type="file" hidden onchange={pickFile} />{/if}
+      <SessionComposer bind:value={text} placeholder={chat.name ? tr("Bericht aan {name}", "Message {name}", { name: chat.name }) : tr("Bericht", "Message")} onsend={send} {sending}
+        canSend={!offline || writingWaits(view)} attached={!editing && (images.length > 0 || files.length > 0)}
+        leading={photos || takesFile ? attach : undefined} />
     </div>
   {:else if (loaded || offline) && chat}
     <div class="dock">
@@ -425,10 +427,10 @@
 
 <style>
   .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .who { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 260px; }
+  .who { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .t { display: flex; flex-direction: column; min-width: 0; }
   .t strong { font: var(--pt-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .t small { font: var(--pt-caption); color: var(--text3); }
+  .t small { font: var(--pt-caption); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .more { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--paper) !important; }
   .spinner { margin: 40px auto; width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--smoke); border-top-color: var(--text2); animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -513,9 +515,6 @@
   .filechip { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 6px 6px 10px; border-radius: 10px; background: var(--field); font: var(--pt-detail); color: var(--text-strong); }
   .filechip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .filechip button { width: 22px; height: 22px; border-radius: 50%; background: var(--smoke) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  .withattach { display: flex; align-items: flex-end; gap: 6px; }
-  .withattach .grow { flex: 1; min-width: 0; }
-  .attach { width: 34px; height: 34px; margin-bottom: 6px; border-radius: 50%; background: var(--smoke) !important; color: var(--text2) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .viewer { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; animation: fade 160ms ease-out; }
   .viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .vclose { position: absolute; top: calc(var(--safe-top, 0px) + 12px); right: 12px; width: 36px; height: 36px; border-radius: 50%; background: rgba(255, 255, 255, 0.14) !important; color: #fff !important; display: inline-flex; align-items: center; justify-content: center; }

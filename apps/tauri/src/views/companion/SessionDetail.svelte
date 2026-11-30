@@ -1,8 +1,8 @@
 <script lang="ts">
-  // One session as the iPhone app opens it (`SessionDetailView`): "folder / title ⌄" opening what you can do with it, the
-  // conversation (live with a computer that keeps a connection, else asked every few seconds), "Working for 12s"
-  // floating over its end, what waits on you in the composer's place (deny with a reason in its own field), and the
-  // composer, which offers Steer now or After this turn while the agent works.
+  // One session as the iPhone app opens it (`SessionDetailView`): "title ⌄" opening what you can do with it (folder,
+  // agent and branch under it), the conversation (live with a computer that keeps a connection, else asked every few
+  // seconds), "Working for 12s" floating over its end, what waits on you in the composer's place (deny with a reason in
+  // its own field), and the composer, which offers Steer now or After this turn while the agent works.
   import { onDestroy, untrack } from "svelte";
   import {
     applyTimeline, canStop, companion, followsLive, has, may, writingWaits, Feature,
@@ -28,6 +28,7 @@
   import SnoozePicker from "./SnoozePicker.svelte";
   import TerminalsView from "./TerminalsView.svelte";
   import PhotoButton from "./ui/PhotoButton.svelte";
+  import MiddleText from "./ui/MiddleText.svelte";
   import ImageTray from "./ui/ImageTray.svelte";
   import PullRequests from "./PullRequests.svelte";
   import Sheet from "../../components/ui/Sheet.svelte";
@@ -39,15 +40,18 @@
   import QuestionFlow from "./QuestionFlow.svelte";
   import { HEADER_MENU } from "../../lib/companion-sessions";
   import { sessionMenu } from "./session-menu";
+  import { onBack } from "../../lib/mobile";
 
-  let { view, id, fallback, onback, onopen, act, took }: {
+  let { view, id, fallback, onback, onopen, onpulls, act, took }: {
     view: ClientView;
     id: string;
     /** An older session the live list does not hold (from `history`), shown until a message moves it back. */
     fallback?: SessionDigest;
     onback: () => void;
-    /** Another session to open (a fork of this one). */
+    /** Another session to open (a fork of this one), on top of this one. */
     onopen?: (id: string) => void;
+    /** This session's pull requests, pushed above it; without it they open in a sheet. */
+    onpulls?: (session: string) => void;
     act: (f: () => Promise<ClientView>) => Promise<void>;
     took: (v: ClientView) => void;
   } = $props();
@@ -82,6 +86,11 @@
   let now = $state(Date.now() / 1000);
   let titleEl = $state<HTMLButtonElement | null>(null);
   let sub = $state<null | "changes" | "pulls" | "files" | "terminals">(null);
+  // Android's back button: from Changes, Files or Terminals back to the conversation first.
+  $effect(() => {
+    if (!sub || sub === "pulls") return;
+    return onBack(() => { sub = null; return true; });
+  });
   let images = $state<string[]>([]);
   let picking = $state(false);
   // Earlier entries asked for page by page, kept beside the live conversation so an update never drops them.
@@ -284,6 +293,10 @@
     ];
   });
   const hasMenu = $derived(menuSections.some((s) => s.length));
+  // Who the message goes to, and while the agent works, when it gets it.
+  const placeholder = $derived(steerable
+    ? (steer ? tr("Stuur de agent bij", "Steer the agent") : tr("Bericht voor na deze beurt", "Message for after this turn"))
+    : session?.agent ? tr("Bericht aan {name}", "Message {name}", { name: session.agent }) : tr("Bericht aan de agent", "Message to the agent"));
 </script>
 
 <div class="session">
@@ -302,8 +315,11 @@
     {#snippet center()}
       <button bind:this={titleEl} class="title" disabled={!hasMenu} onclick={() => titleEl && (menu = titleEl.getBoundingClientRect())}>
         {#if session}
-          <span class="l1"><span class="folder">{session.folder} /</span> <span class="name">{session.title}</span>{#if hasMenu}<span class="chev"><Ico name="chevron-down" size={10} stroke={3} /></span>{/if}</span>
-          <span class="l2">{session.agent}{session.branch ? ` · ${session.branch}` : ""}</span>
+          <!-- The title alone on the first line; where and with what under it, giving way in the middle, so a long
+               worktree folder never pushes the title under the buttons. -->
+          <span class="l1"><span class="name">{session.title}</span>{#if hasMenu}<span class="chev"><Ico name="chevron-down" size={10} stroke={3} /></span>{/if}</span>
+          {@const detail = [session.folder, session.agent, session.branch ?? ""].filter(Boolean).join(" · ")}
+          {#if detail}<span class="l2"><MiddleText text={detail} /></span>{/if}
         {/if}
       </button>
     {/snippet}
@@ -385,40 +401,27 @@
         {:else if session.canSend === false}
           <div class="fieldcard"><Ico name="terminal" size={12} />{tr("Deze agent draait in een terminal op je Mac; beantwoord hem daar.", "This agent runs in a terminal on your Mac; answer it there.")}</div>
         {:else}
+          <ImageTray {images} onremove={(i) => (images = images.filter((_, j) => j !== i))} />
+          <!-- One tray tucked against the top of the box, as the Mac's composer shows its queue: what waits in line
+               for after this turn, each with a way out. One surface instead of a card, a gap and a box keeps the stack
+               under the conversation short. (The iPhone also puts the running sub-agents and the suggested next
+               message here; Android does not have those yet.) -->
           {#if session.queued?.length}
-            <div class="line">
+            <div class="tray">
               <span class="linehead">{tr("Wacht op deze beurt", "Waiting for this turn")}</span>
-              {#each session.queued as q (q.id)}
+              {#each session.queued as q, i (q.id)}
+                {#if i > 0}<span class="divider"></span>{/if}
                 <div class="qrow"><Ico name="clock" size={11} /><span class="qtext">{q.text}</span>
                   {#if actions.has("unqueue")}<button class="qremove" aria-label={tr("Uit de wachtrij halen", "Remove from the queue")} onclick={() => manage("unqueue", q.id)}><Ico name="x" size={12} /></button>{/if}
                 </div>
               {/each}
             </div>
           {/if}
-          <ImageTray {images} onremove={(i) => (images = images.filter((_, j) => j !== i))} />
-          <div class="withphoto">
-          {#if canPicture}<PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />{/if}
-          <div class="grow">
-        {#if steerable}
-          <SessionComposer bind:value={message} placeholder={steer ? tr("Stuur de agent bij", "Steer the agent") : tr("Bericht voor na deze beurt", "Message for after this turn")} onsend={send} {sending} canSend={!offline || writingWaits(view)}
-            onstop={canStopIt ? () => (dialog = { kind: "stop" }) : undefined}>
-            {#snippet controls()}
-              <ComposerPill label={steer ? tr("Nu bijsturen", "Steer now") : tr("Na deze beurt", "After this turn")} icon={steer ? "corner-down-right" : "list"} onclick={(e) => (steerMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />
-              {#if agentsTab && controlActions.length}<ComposerPill label={controlsWord} icon="cpu" onclick={(e) => (controlsMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />{/if}
-            {/snippet}
-          </SessionComposer>
-        {:else if agentsTab && controlActions.length}
-          <SessionComposer bind:value={message} placeholder={tr("Bericht aan de agent", "Message to the agent")} onsend={send} {sending} canSend={!offline || writingWaits(view)}
-            onstop={canStopIt ? () => (dialog = { kind: "stop" }) : undefined}>
-            {#snippet controls()}
-              <ComposerPill label={controlsWord} icon="cpu" onclick={(e) => (controlsMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />
-            {/snippet}
-          </SessionComposer>
-        {:else}
-          <SessionComposer bind:value={message} placeholder={tr("Bericht aan de agent", "Message to the agent")} onsend={send} {sending} canSend={!offline || writingWaits(view)}
-            onstop={canStopIt ? () => (dialog = { kind: "stop" }) : undefined} />
-        {/if}
-          </div>
+          <div class="boxed">
+            <SessionComposer bind:value={message} {placeholder} onsend={send} {sending} canSend={!offline || writingWaits(view)} attached={images.length > 0}
+              onstop={canStopIt ? () => (dialog = { kind: "stop" }) : undefined}
+              leading={canPicture ? attach : undefined}
+              controls={steerable || (agentsTab && controlActions.length) ? turnControls : undefined} />
           </div>
         {/if}
       </div>
@@ -426,6 +429,16 @@
   {/if}
 {/if}
 </div>
+
+{#snippet attach()}
+  <PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />
+{/snippet}
+{#snippet turnControls()}
+  {#if steerable}
+    <ComposerPill label={steer ? tr("Nu bijsturen", "Steer now") : tr("Na deze beurt", "After this turn")} icon={steer ? "corner-down-right" : "list"} onclick={(e) => (steerMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />
+  {/if}
+  {#if agentsTab && controlActions.length}<ComposerPill label={controlsWord} icon="cpu" onclick={(e) => (controlsMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />{/if}
+{/snippet}
 
 {#if sub === "pulls" && session}
   <Sheet onclose={() => (sub = null)}><PullRequests {view} session={session.id} {took} onclose={() => (sub = null)} onstarted={() => (sub = null)} /></Sheet>
@@ -436,7 +449,7 @@
 {#if moreMenu}
   <Menu anchor={moreMenu} onclose={() => (moreMenu = null)} sections={[[
     ...(showWorkspace ? [{ label: tr("Bestanden", "Files"), icon: "folder", onselect: () => (sub = "files") }, { label: tr("Terminals", "Terminals"), icon: "terminal", onselect: () => (sub = "terminals") }] : []),
-    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "git-pull-request", onselect: () => (sub = "pulls") }] : []),
+    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "git-pull-request", onselect: () => { if (onpulls && session) onpulls(session.id); else sub = "pulls"; } }] : []),
   ]]} />
 {/if}
 {#if menu}<Menu sections={menuSections} anchor={menu} onclose={() => (menu = null)} />{/if}
@@ -479,12 +492,11 @@
   .mini { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--text3); border-top-color: transparent; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .navbtn { width: 36px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--paper) !important; }
-  .title { max-width: 260px; display: flex; flex-direction: column; align-items: center; min-width: 0; opacity: 1 !important; }
-  .l1 { display: flex; align-items: center; gap: 4px; max-width: 100%; font: var(--pt-strong); white-space: nowrap; }
-  .folder { color: var(--text3); flex: none; }
-  .name { color: var(--paper); overflow: hidden; text-overflow: ellipsis; }
-  .chev { color: var(--text3); display: inline-flex; }
-  .l2 { font: var(--pt-caption); color: var(--text3); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; max-width: 100%; opacity: 1 !important; }
+  .l1 { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font: var(--pt-strong); white-space: nowrap; }
+  .name { min-width: 0; color: var(--paper); overflow: hidden; text-overflow: ellipsis; }
+  .chev { color: var(--text3); display: inline-flex; flex: none; }
+  .l2 { display: flex; justify-content: center; min-width: 0; font: var(--pt-caption); color: var(--text3); max-width: 100%; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .loading { display: flex; flex-direction: column; gap: 8px; padding-top: 24px; }
   .loading span { height: 12px; border-radius: 999px; background: var(--smoke); }
@@ -510,14 +522,15 @@
   .qbubble { background: var(--bubble); border-radius: 16px; padding: 12px; font: var(--pt-body); white-space: pre-wrap; overflow-wrap: anywhere; }
   .qnote { display: flex; align-items: center; gap: 4px; font: var(--pt-caption); color: var(--text3); }
   .qnote button { margin-left: 8px; color: var(--coral) !important; font: var(--pt-caption) !important; }
-  .withphoto { display: flex; align-items: flex-end; gap: 6px; }
   .always { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border-radius: 10px; background: var(--smoke) !important; color: var(--paper) !important; font: var(--pt-label) !important; }
-  .line { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
-  .linehead { font: var(--pt-caption); color: var(--text3); padding: 0 4px; }
-  .qrow { display: flex; align-items: center; gap: 6px; padding-left: 10px; background: var(--field); border-radius: 8px; color: var(--text3); }
+  /* Tucked under the box's top edge (the box sits over its last 16 px), as the reply bar of a chat. */
+  .tray { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 20px; margin: 0 6px -16px; background: var(--composer-tray); border: 1px solid var(--field-stroke); border-bottom: none; border-radius: 16px 16px 0 0; animation: rise var(--reveal); }
+  .boxed { position: relative; z-index: 1; }
+  .linehead { font: var(--pt-caption); color: var(--text3); }
+  .divider { height: 0.5px; background: var(--hairline); }
+  .qrow { display: flex; align-items: center; gap: 6px; color: var(--text3); }
   .qtext { flex: 1; min-width: 0; font: var(--pt-detail); color: var(--text2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-  .qremove { width: 44px; height: 36px; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; }
-  .grow { flex: 1; min-width: 0; }
+  .qremove { width: 44px; height: 44px; margin-right: -12px; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; }
   .fieldcard { display: flex; align-items: baseline; gap: 6px; padding: 12px; background: var(--field); border-radius: 12px; font: var(--pt-detail); color: var(--text2); }
   @keyframes rise { from { transform: translateY(16px); opacity: 0; } }
 </style>

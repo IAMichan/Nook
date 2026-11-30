@@ -14,9 +14,19 @@ The phone sees two kinds of sessions:
 The app is laid out as Nook's panel on the Mac: the Mac's three tabs, **Nook**, **Agents** and **Chats**, along the
 bottom, with what waits for you as a count on each. Every tab starts with the same header (`PanelHeader`): Nook's orb on
 the left opens the menu with the paired Macs, how the phone reaches the Mac, checking the connection, Live Activities
-and unpairing (`MacMenu`; a small amber dot on the orb means the Mac cannot be reached), and the gear on the right opens
-**Settings** as a sheet over the tab, as Settings opens from the Mac's footer. **Pull requests** open the same way from
-the Agents header, as from the Mac's Agents footer. On an iPad with room all five are sections of the sidebar.
+and unpairing (`MacMenu`; a small amber dot on the orb means the Mac cannot be reached), and the gear on the right pushes
+**Settings** on that tab's own stack, as Settings opens from the Mac's footer. **Pull requests** push the same way from
+the Agents header onto the Agents tab, as from the Mac's Agents footer (`TabRouter.pages`, `PanelPages`). Both have the
+bar's Back button, what they open (a pull request) pushes on the same stack, and a tap on the tab goes back to its list.
+On an iPad with room all five are sections of the sidebar.
+
+The tabs move as every iOS app's do: each keeps where it was, a tap on the open tab goes back to its list from what you
+opened there and, on its list, scrolls back to the top (`TabRouter.reselected`, `scrollsToTopOnReselect`). What you open
+is pushed, so Back always leads where you came from: a session or chat from *For you* opens on the Nook tab itself
+(`ChatRoute.session`, `.inboxChat`), a related session or a fork above the session you had open, and a notification
+on the Agents tab with its list behind it. A list that comes back on screen (a tab switch, Back) shows what it kept and
+does not ask the Mac for all of it again at once (`LoadPacer`). A chat in the Chats list swipes to the right to mark it
+read or unread, and to the left to pin it in Nook or archive it in its app, as a session swipes to snooze or archive.
 
 The **Nook** tab is the Mac's home: the date and a greeting, what waits on you, works and is unread as tiles, and
 **For you**, the sessions that wait on you and the unread chats by name in one card, a tap away (`ForYouCard`). A
@@ -216,10 +226,21 @@ the phone itself (its own brain) is in Settings › *Nook on this phone*, and is
   Agents and Chats along the bottom with their counts, `PanelHeader` with Nook's face (`NookMark`) for the Mac menu and
   the gear for Settings, the cards of what waits on you, the shelves, the transcript in turns ("Worked for 1m 3s", "Ran 3
   commands and read 2 files", `lib/transcript.ts`), the docked approval or question, the composer, New session, Nook's
-  chat, the Chats tab with its WhatsApp skin, and Settings as a sheet. Colors are `NookPalette.nookDark` and the type is
+  chat, the Chats tab with its WhatsApp skin (rows swipe to mark read or unread, pin or archive), and Settings and
+  Pull requests pushed on the open tab. Each tab keeps its own back stack, so Back (also Android's) leads where you came
+  from, and a tap on the open tab goes back to its list or to its top (`lib/companion-nav.ts`, with tests). Colors are `NookPalette.nookDark` and the type is
   the phone's scale (`views/companion/ui/phone.css`), the icons are the same Lucide set (`lib/lucide.ts`) and agents carry
   the Mac's brand marks (`lib/brand-logos.ts`, generated from `BrandLogo.swift`). The words come from the iPhone's own
-  catalog (`lib/i18n/companion-ios.ts`, from `Localizable.xcstrings`). Fonts differ: Android has no SF Pro.
+  catalog (`lib/i18n/companion-ios.ts`, from `Localizable.xcstrings`). Fonts differ: Android has no SF Pro. As on the
+  iPhone, every composer has one layout (`ui/SessionComposer.svelte`): the "+" for pictures and a file at the start of
+  the line (`ui/PhotoButton.svelte`), the field (a finger high, growing to its line limit, then scrolling), the
+  microphone and Send or Stop at its end, 44 px targets, and the turn's choices as pills with a faint fill on their own
+  sideways-scrolling row under the text; placeholders say who it goes to ("Message Anna de Vries", "Message Codex",
+  "Steer the agent", "Message for after this turn"). A session's queue sits in a tray tucked against the top of the box
+  (Android has no sub-agent strip or suggested next message yet). Bar titles never run under the buttons
+  (`ui/NavBar.svelte`): a session shows its title on the first line and "folder · agent · branch" under it, truncated
+  in the middle (`ui/MiddleText.svelte`). While you read the end of a conversation it stays above the dock when the
+  dock grows (`EndFollow` observes the scroll view's own size).
 - **Live:** while the app is in front and the computer lists `stream`, the phone keeps one connection (`subscribe`,
   `ping` every 5 seconds with `foreground`), the open session follows with `watch` (`TimelineDelta` as
   `applyTimeline`) and the open chat with `watchChat`. In the background, or with a computer without `stream`, it asks

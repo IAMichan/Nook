@@ -39,15 +39,25 @@ extension CompanionServer {
 
     /// One chat's messages. Opening it on the phone reads it the way opening it on the Mac does (Settings › Connections, in
     /// Nook only: WhatsApp keeps it unread and the sender sees no blue ticks).
-    func inboxChat(_ request: CompanionRequest, app: AppModel) async -> CompanionResponse {
+    ///
+    /// The phone never waits for the whole history: reading the chat from its app (WhatsApp's history, its files, its
+    /// people and their faces) goes on behind the answer, which comes with what Nook has after at most `wait` seconds,
+    /// at once when Nook already has messages of the chat. A live phone (`watchChat`) gets the rest when it lands
+    /// (`pushChats`); another asks again in a few seconds.
+    func inboxChat(_ request: CompanionRequest, app: AppModel, wait: Double = 2.5) async -> CompanionResponse {
         guard let entry = inboxEntry(request.item) else { return .failure(request.id, .unknownItem) }
-        // Read from its app now, as the Mac does when a chat opens; WhatsApp's linked phone brings its history, which is
-        // in the shared inbox once the link's news is.
-        await app.openedChat(entry)
-        if case .whatsApp = app.chatRoute(for: entry) {
-            let capture = ChatCaptureService.shared
-            await capture.readAndWait(capture.whatsAppGatewayBridge)
+        // One read per chat at a time: a phone that asks every few seconds joins the read going on.
+        let loading = Self.chatReads[entry.id] ?? Task { @MainActor in
+            await app.openedChat(entry)
+            if case .whatsApp = app.chatRoute(for: entry) {
+                let capture = ChatCaptureService.shared
+                await capture.readAndWait(capture.whatsAppGatewayBridge)
+            }
+            Self.chatReads[entry.id] = nil
         }
+        Self.chatReads[entry.id] = loading
+        let known = visibleThread(entry)?.messages.isEmpty == false
+        await Self.waitAtMost(known ? 0 : wait, for: loading)
         // The chat may have changed while its history loaded.
         guard let current = inboxEntry(entry.id) else { return .failure(request.id, .unknownItem) }
         let readOnOpen = UserDefaults.standard.object(forKey: ChatsTab.readOnOpenKey) as? Bool ?? true
@@ -56,6 +66,37 @@ extension CompanionServer {
         var response = CompanionResponse(id: request.id, ok: true, inboxLines: page.lines, inboxTyping: Self.typing(current.id))
         response.inboxMore = page.more || app.canLoadOlderChat(current)
         return response
+    }
+
+    /// The chats being read from their apps for a phone (`inboxChat`), by chat id.
+    private static var chatReads: [String: Task<Void, Never>] = [:]
+
+    /// Waits for `task` to end, but no longer than `seconds`; the task goes on either way.
+    static func waitAtMost(_ seconds: Double, for task: Task<Void, Never>) async {
+        guard seconds > 0 else { return }
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+            func resume() {
+                lock.lock()
+                let pending = continuation
+                continuation = nil
+                lock.unlock()
+                pending?.resume()
+            }
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = Once(continuation)
+            Task {
+                await task.value
+                once.resume()
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                once.resume()
+            }
+        }
     }
 
     /// Your own words to a chat the Chats tab writes in (to one of its messages, when `replyTo` is set and the app
@@ -187,7 +228,8 @@ extension CompanionServer {
             peer?.sentChatLines = nil
             return CompanionResponse(id: request.id, ok: true)
         }
-        var response = await inboxChat(request, app: app)
+        // Live, the history follows by itself once it is read: the phone waits for less.
+        var response = await inboxChat(request, app: app, wait: 0.8)
         guard response.ok, let id = request.item else { return response }
         // What Nook could do next for what was said, as the bar over the Mac's chat field looks.
         if let entry = inboxEntry(id) { lookForSuggestion(chat: entry, app: app) }

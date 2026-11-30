@@ -20,12 +20,21 @@ extension View {
         }
     }
 
-    /// The dark canvas behind a whole screen, with matching bars.
-    func screen() -> some View {
-        self
+    /// The dark canvas behind a whole screen, with matching bars. It measures the screen's width for the title in its
+    /// bar (`barTitleFrame`).
+    func screen() -> some View { modifier(ScreenCanvas()) }
+}
+
+private struct ScreenCanvas: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
             .background(Theme.canvas.ignoresSafeArea())
             .scrollContentBackground(.hidden)
             .toolbarBackground(Theme.canvas, for: .navigationBar)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .environment(\.barWidth, width)
     }
 }
 

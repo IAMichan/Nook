@@ -3,6 +3,11 @@
   // message and follows what arrives only while you are at the end. Once you scroll up it holds still however much
   // arrives, and a glass arrow brings you back. What floats over the end ("Working for 12s") never changes the room the
   // conversation has.
+  //
+  // The dock under it (the composer, its tray with the queue, a reply bar, a message that grows to several lines) sits
+  // beside this view, not over it: when the dock grows the view gets shorter, and `EndFollow` observes the view's own
+  // size, so while you read the end it stays in sight above the dock and the floating "Working for…" (the iPhone does
+  // the same with `onGeometryChange` on its dock). The view never has to know the dock's height.
   import type { Snippet } from "svelte";
   import { tick } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";

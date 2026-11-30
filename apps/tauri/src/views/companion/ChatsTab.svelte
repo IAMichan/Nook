@@ -4,8 +4,10 @@
   // A computer with `chatActions` gives the Mac's Chats tab instead: the list grouped Pinned / Today / Yesterday / This
   // week / This month / Earlier, filters by read state and app (with an app's Status and Channels), a search on the
   // computer, and a menu per chat with what its app takes.
+  // A chat swipes as in Messages (the iPhone's `swipeActions`): to the right to mark it read or unread, to the left for
+  // Pin in Nook and, where its app takes it, Archive. The whole row is one tap target; touch and hold for the rest.
   import {
-    chatApps, chatKinds, chatTime, companion, filterChats, filterInbox, groupChats, groupTitle, has, kindTitle, readState, typingText, Feature,
+    abilities, chatApps, chatKinds, chatTime, companion, filterChats, filterInbox, groupChats, groupTitle, has, kindTitle, readState, typingText, Feature,
     type ClientView, type InboxChatDigest, type ReadState,
   } from "../../lib/companion";
   import { act, chatMenu, type ChatConfirm } from "./chat-actions";
@@ -21,6 +23,8 @@
   import Banner from "../../components/ui/Banner.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
   import { fetchPictures } from "../../lib/avatars.svelte";
+  import { haptic } from "../../lib/haptics";
+  import { SWIPE_BUTTON, swipeAxis, swipeOffset, swipeRelease } from "../../lib/companion-nav";
 
   let { view, inbox, message, onorb, oncomputers, ongear, onopen, took, onrefresh }: {
     view: ClientView; inbox: InboxChatDigest[]; message?: string; onorb: (r: DOMRect) => void; oncomputers?: (r: DOMRect) => void; ongear: () => void;
@@ -78,10 +82,79 @@
 
   function down(e: PointerEvent, chat: InboxChatDigest) {
     held = false;
+    // A tap while another row has its buttons open only closes them, as in Messages.
+    swiped = !!openRow && openRow !== chat.id;
+    if (swiped) openRow = null;
+    drag = { id: chat.id, x0: e.clientX, y0: e.clientY, dx: 0, axis: "pending" };
     const el = e.currentTarget as HTMLElement;
-    press = setTimeout(() => { held = true; menu = { chat, anchor: el.getBoundingClientRect() }; }, 450);
+    press = setTimeout(() => { held = true; drag = null; menu = { chat, anchor: el.getBoundingClientRect() }; }, 450);
   }
   const up = () => clearTimeout(press);
+
+  // Swiping: a sideways drag past a few points moves the row (`swipeAxis`); one up or down leaves it to the list's
+  // scroll, which `touch-action: pan-y` keeps with the browser.
+  let drag = $state<{ id: string; x0: number; y0: number; dx: number; axis: "pending" | "horizontal" | "vertical" } | null>(null);
+  /** The row whose buttons on the right are open. */
+  let openRow = $state<string | null>(null);
+  /** The tap that ends a swipe (or closes another row's buttons) does not open the chat. */
+  let swiped = false;
+  type Swipe = { label: string; icon: string; tone: string; run: () => void };
+  /** To the right: read or unread (on a Mac with `chatActions` in Nook, as the menu's first row). */
+  function readSwipe(chat: InboxChatDigest): Swipe {
+    const read = rich ? chat.unread > 0 : chat.unread > 0 || !!chat.waitsInApp;
+    return {
+      label: read ? tr("Markeer als gelezen", "Mark as read") : tr("Markeer als ongelezen", "Mark as unread"),
+      icon: read ? "mail-open" : "mail", tone: "blue",
+      run: () => (rich ? run(chat, { kind: read ? "markReadInNook" : "markUnread" }) : mark(chat, read)),
+    };
+  }
+  /** To the left: pin in Nook, and archive in its app where the app takes it; the outermost last. */
+  function leftSwipes(chat: InboxChatDigest): Swipe[] {
+    if (!rich) return [];
+    const pin: Swipe = chat.pinned
+      ? { label: tr("Losmaken", "Unpin"), icon: "pin-off", tone: "amber", run: () => run(chat, { kind: "pin", value: false }) }
+      : { label: tr("Vastzetten", "Pin"), icon: "pin", tone: "amber", run: () => run(chat, { kind: "pin", value: true }) };
+    return abilities(chat).has("archive")
+      ? [pin, { label: tr("Archiveer", "Archive"), icon: "archive", tone: "smoke", run: () => run(chat, { kind: "archive" }) }]
+      : [pin];
+  }
+  function offsetOf(chat: InboxChatDigest, buttons: number): number {
+    if (drag?.id === chat.id && drag.axis === "horizontal") return swipeOffset(drag.dx, { right: true, buttons, open: openRow === chat.id });
+    return openRow === chat.id ? -buttons * SWIPE_BUTTON : 0;
+  }
+  function move(e: PointerEvent, chat: InboxChatDigest) {
+    if (!drag || drag.id !== chat.id) return;
+    const dx = e.clientX - drag.x0;
+    const dy = e.clientY - drag.y0;
+    if (drag.axis === "pending") {
+      drag.axis = swipeAxis(dx, dy);
+      if (drag.axis === "pending") return;
+      up();
+      if (drag.axis === "vertical") return void (drag = null);
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    }
+    drag.dx = dx;
+  }
+  function release(chat: InboxChatDigest) {
+    up();
+    const d = drag;
+    drag = null;
+    if (!d || d.id !== chat.id || d.axis !== "horizontal") return;
+    swiped = true;
+    const buttons = leftSwipes(chat).length;
+    const outcome = swipeRelease(swipeOffset(d.dx, { right: true, buttons, open: openRow === chat.id }), { right: true, buttons });
+    openRow = outcome === "open" ? chat.id : null;
+    if (outcome === "right") { haptic(); readSwipe(chat).run(); }
+  }
+  function cancel() {
+    up();
+    drag = null;
+  }
+  function tap(chat: InboxChatDigest) {
+    if (held || swiped) return void (swiped = false);
+    if (openRow) return void (openRow = null);
+    onopen(chat.id);
+  }
 
   async function mark(chat: InboxChatDigest, read: boolean) {
     const r = await companion.call({ op: "inboxMark", item: chat.id, allow: read });
@@ -161,7 +234,21 @@
 {#snippet row(c: InboxChatDigest, i: number)}
         {#if i > 0}<div class="rule"></div>{/if}
         {@const typing = typingText(c.typing)}
-          <button class="row row-press" onclick={() => !held && onopen(c.id)} onpointerdown={(e) => down(e, c)} onpointerup={up} onpointerleave={up} onpointercancel={up} oncontextmenu={(e) => e.preventDefault()}>
+        {@const lefts = leftSwipes(c)}
+        {@const offset = offsetOf(c, lefts.length)}
+        {@const right = readSwipe(c)}
+        <div class="swipe">
+          {#if offset > 0}
+            <div class="under start tone-{right.tone}" class:armed={offset >= 80}><Ico name={right.icon} size={20} /><span>{right.label}</span></div>
+          {:else if offset < 0}
+            <div class="under end" style:width="{lefts.length * SWIPE_BUTTON}px">
+              {#each lefts as a (a.label)}
+                <button class="action tone-{a.tone}" tabindex={openRow === c.id ? 0 : -1} onclick={() => { openRow = null; haptic(); a.run(); }}><Ico name={a.icon} size={18} /><span>{a.label}</span></button>
+              {/each}
+            </div>
+          {/if}
+          <div class="slide" class:dragging={drag?.id === c.id && drag.axis === "horizontal"} style:transform={offset ? `translateX(${offset}px)` : undefined}>
+          <button class="row row-press" onclick={() => tap(c)} onpointerdown={(e) => down(e, c)} onpointermove={(e) => move(e, c)} onpointerup={() => release(c)} onpointerleave={() => drag?.axis !== "horizontal" && up()} onpointercancel={cancel} oncontextmenu={(e) => e.preventDefault()}>
             <InboxAvatar id={c.id} name={c.name} app={c.app} size={40} />
             <span class="text">
               <span class="l1"><strong class:unread={c.unread > 0}>{c.name}</strong>{@render marks(c)}<span class="when" class:unread={c.unread > 0}>{chatTime(c.last)}</span></span>
@@ -172,6 +259,8 @@
               </span>
             </span>
           </button>
+          </div>
+        </div>
 {/snippet}
 
 {#snippet marks(c: InboxChatDigest)}
@@ -208,7 +297,18 @@
   .none { margin: 0; padding: 24px 0; text-align: center; font: var(--pt-body); color: var(--text2); }
   .rows { padding: 0 8px; }
   .rule { height: 1px; background: var(--separator); margin: 2px 12px; }
-  .row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; -webkit-touch-callout: none; user-select: none; }
+  .row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; -webkit-touch-callout: none; user-select: none; touch-action: pan-y; }
+  .swipe { position: relative; overflow: hidden; }
+  .slide { position: relative; background: var(--canvas); transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+  .slide.dragging { transition: none; }
+  .under { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font: var(--pt-label); }
+  .under.start { left: 0; right: 0; gap: 8px; padding-left: 20px; opacity: 0.7; transition: opacity 150ms; }
+  .under.start.armed { opacity: 1; }
+  .under.end { right: 0; }
+  .action { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: var(--pt-caption) !important; }
+  .tone-blue { background: var(--blue) !important; color: var(--ink) !important; }
+  .tone-amber { background: var(--amber) !important; color: var(--ink) !important; }
+  .tone-smoke { background: var(--smoke) !important; color: var(--paper) !important; }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .l1 { display: flex; align-items: baseline; gap: 8px; }
   .l1 strong { flex: 1; min-width: 0; font: var(--pt-strong); color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Pull requests, as the iPhone's sheet (`PullRequestListView`, `PullRequestDetailView`): the Mac's list (yours, for
+  // Pull requests, as the iPhone's (`PullRequestListView`, `PullRequestDetailView`), pushed on the tab with Back
+  // (`pushed`) or in a sheet with Done: the Mac's list (yours, for
   // your review, watched) or a session's linked ones, and one in full with its summary, checks and files. Pick lines in
   // a file to comment, mark files viewed, then send one review; Merge as the forge allows; Work on this starts a session
   // on its branch. The Mac acts with its own accounts, only at the head you saw, and refuses what its page would.
@@ -21,12 +22,23 @@
   import ComposerPill from "./ui/ComposerPill.svelte";
   import AgentMark from "./ui/AgentMark.svelte";
   import Banner from "../../components/ui/Banner.svelte";
+  import { onBack } from "../../lib/mobile";
 
-  let { view, session, onclose, took, onstarted }: { view: ClientView; session?: string; onclose: () => void; took: (v: ClientView) => void; onstarted: (id: string) => void } = $props();
+  let { view, session, pushed = false, onclose, took, onstarted }: {
+    view: ClientView; session?: string;
+    /** Pushed on a tab's stack: Back instead of Done, and `onclose` goes back. */
+    pushed?: boolean;
+    onclose: () => void; took: (v: ClientView) => void; onstarted: (id: string) => void;
+  } = $props();
 
   let list = $state<PullDigest[] | null>(null);
   let open = $state<string | null>(null);
   let detail = $state<PullDetail | null>(null);
+  // Android's back button: from one pull request back to the list first.
+  $effect(() => {
+    if (!open) return;
+    return onBack(() => { open = null; detail = null; return true; });
+  });
   let segment = $state<"summary" | "conversation" | "checks" | "files">("summary");
   // The list as the Mac's (`pullActions`): the chips, the search, and state, order and grouping kept across launches.
   let query = $state("");
@@ -261,9 +273,9 @@
   }
 </script>
 
-<div class="pulls">
+<div class="pulls" class:pushed>
   <div class="bar">
-    {#if open}<button class="link" onclick={() => { open = null; detail = null; }}><Ico name="chevron-left" size={20} stroke={2.4} /></button>{:else}<button class="link" onclick={onclose}>{tr("Klaar", "Done")}</button>{/if}
+    {#if open}<button class="link" onclick={() => { open = null; detail = null; }}><Ico name="chevron-left" size={20} stroke={2.4} /></button>{:else if pushed}<button class="link" aria-label={tr("Terug", "Back")} onclick={onclose}><Ico name="chevron-left" size={20} stroke={2.4} /></button>{:else}<button class="link" onclick={onclose}>{tr("Klaar", "Done")}</button>{/if}
     <span class="title">{#if open && detail}<strong>#{detail.number}</strong><small>{detail.repo}</small>{:else}<strong>{tr("Pull requests", "Pull requests")}</strong>{/if}</span>
     {#if open && detail}<button class="more" aria-label={tr("Meer", "More")} onclick={openMore}><Ico name="ellipsis" size={20} /></button>{:else}<span></span>{/if}
   </div>
@@ -440,7 +452,7 @@
           <button class:on={verdict === key} disabled={key !== "comment" && !detail.verdictsAllowed} onclick={() => (verdict = key as typeof verdict)}>{label}</button>
         {/each}
       </div>
-      <SessionComposer bind:value={words} placeholder={tr("Je review", "Your review")} minHeight={88} onsend={() => sendReview()} canSend={verdict === "approve" || !!words.trim() || notes.length > 0} />
+      <SessionComposer bind:value={words} placeholder={tr("Je review", "Your review")} minHeight={88} maxLines={10} onsend={() => sendReview()} canSend={verdict === "approve" || !!words.trim() || notes.length > 0} />
       {#if verdict === "approve" && !words.trim()}<button class="act primary wide" onclick={sendReview}>{tr("Keur goed", "Approve")}</button>{/if}
       {#if notes.length}
         <h3>{tr("Opmerkingen bij regels", "Comments on lines")}</h3>
@@ -458,7 +470,7 @@
       {#if !options}<div class="spinner"></div>
       {:else}
         {@const chosen = options.agents.find((a) => a.id === agent)}
-        <SessionComposer bind:value={task} placeholder={tr("Wat moet de agent doen? (leeg: leer het kennen)", "What should the agent do? (empty: get to know it)")} minHeight={88} onsend={startWork} canSend>
+        <SessionComposer bind:value={task} placeholder={tr("Wat moet de agent doen? (leeg: leer het kennen)", "What should the agent do? (empty: get to know it)")} minHeight={88} maxLines={10} onsend={startWork} canSend>
           {#snippet controls()}
             <ComposerPill label={chosen?.name ?? ""} onclick={(e) => (menu = { anchor: (e.currentTarget as HTMLElement).getBoundingClientRect(), sections: [options!.agents.map((a) => ({ label: a.name, checked: a.id === agent, onselect: () => { agent = a.id; model = a.defaultModel ?? ""; } }))] })}>
               {#snippet lead()}<AgentMark agent={chosen?.name ?? ""} size={16} />{/snippet}
@@ -506,10 +518,13 @@
 
 <style>
   .pulls { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; }
-  .bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 8px 16px; min-height: 44px; }
+  .pulls.pushed { padding-top: 0; }
+  /* As `NavBar`: the sides share what the title leaves, so a long repository name stops at the buttons and ends in "…". */
+  .bar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); column-gap: 8px; align-items: center; padding: 8px 16px; min-height: 44px; }
   .link { justify-self: start; font: 400 17px var(--font) !important; color: var(--paper) !important; display: inline-flex; align-items: center; }
-  .title { display: flex; flex-direction: column; align-items: center; }
+  .title { display: flex; flex-direction: column; align-items: center; min-width: 0; }
   .title strong { font: 600 17px var(--font); }
+  .title strong, .title small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title small { font: var(--pt-caption); color: var(--text3); }
   .scroll { flex: 1; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 8px; }
   h3 { margin: 8px 0 0; font: var(--pt-label); color: var(--text3); }

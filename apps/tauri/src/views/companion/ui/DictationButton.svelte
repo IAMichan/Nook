@@ -28,7 +28,7 @@
     onclick={(e) => { e.stopPropagation(); toggle(); }}
     onpointerdown={() => { held = false; press = setTimeout(() => { held = true; if (el) menu = el.getBoundingClientRect(); }, 450); }}
     onpointerup={() => clearTimeout(press)} onpointerleave={() => clearTimeout(press)} oncontextmenu={(e) => e.preventDefault()}>
-    <Ico name={on ? "audio-waveform" : "mic"} size={15} stroke={2.2} />
+    <Ico name={on ? "audio-waveform" : "mic"} size={17} stroke={2.2} />
   </button>
 {/if}
 {#if menu}
@@ -39,6 +39,9 @@
 {/if}
 
 <style>
-  .mic { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; flex: none; -webkit-touch-callout: none; }
-  .mic.on { color: var(--coral) !important; background: rgba(255, 100, 103, 0.22) !important; }
+  /* A 44 px touch target; while it listens a 34 px coral disc shows inside it. */
+  .mic { position: relative; isolation: isolate; width: 44px; height: 44px; padding: 0 !important; background: transparent !important; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; flex: none; -webkit-touch-callout: none; }
+  .mic::before { content: ""; position: absolute; z-index: -1; inset: 5px; border-radius: 50%; background: transparent; transition: background-color var(--reveal); pointer-events: none; }
+  .mic.on { color: var(--coral) !important; }
+  .mic.on::before { background: rgba(255, 100, 103, 0.22); }
 </style>

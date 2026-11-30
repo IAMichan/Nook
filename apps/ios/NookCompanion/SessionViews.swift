@@ -34,8 +34,6 @@ struct SessionDetailView: View {
     @State private var loadingEarlier = false
     /// The Mac was asked for a session the list does not hold yet (one just started, a link from a notification).
     @State private var lookedUp = false
-    /// The screen's width, so the title in the bar stays clear of the buttons beside it (`SessionHeaderTitle.width`).
-    @State private var barWidth: CGFloat = 0
     /// Find in the conversation (the Mac's ⌘F in a session): the words, and which match is shown.
     @State private var finding = false
     @State private var findText = ""
@@ -141,19 +139,19 @@ struct SessionDetailView: View {
                       enabled: client.allows(.operate) && session.canSend != false && session.items.isEmpty)
     }
 
-    /// The conversation under the session header (folder / title menu, agent and branch) and the Changes button.
+    /// The conversation under the session header (the title menu, with folder, agent and branch under it) and the Changes
+    /// button.
     private func headedScreen(_ session: SessionDigest) -> some View {
         conversationScreen(session)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // The Mac's session header: "folder / title ⌄", the title opening what you can do with the session, and
-                // the agent and branch under it.
+                // The Mac's session header: "title ⌄", opening what you can do with the session, and the folder, agent
+                // and branch under it.
                 ToolbarItem(placement: .principal) {
-                    let width = SessionHeaderTitle.width(bar: barWidth, buttons: trailingButtons)
                     if hasActions(session) {
-                        manageMenu(session) { SessionHeaderTitle(session: session, opens: true, maxWidth: width) }
+                        manageMenu(session) { SessionHeaderTitle(session: session, opens: true, buttons: trailingButtons) }
                     } else {
-                        SessionHeaderTitle(session: session, opens: false, maxWidth: width)
+                        SessionHeaderTitle(session: session, opens: false, buttons: trailingButtons)
                     }
                 }
                 if client.can(CompanionFeature.diff) {
@@ -185,9 +183,8 @@ struct SessionDetailView: View {
                 Button("Stop the session", role: .destructive) { Task { await client.stop(session) } }
             }
             .screen()
-            .background { GeometryReader { proxy in Color.clear.onAppear { barWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { _, new in barWidth = new } } }
             .modifier(SessionWorkspaceMenu(sessionID: sessionID))
+            .pullRequestDestination()
             .navigationDestination(isPresented: $reviewing) {
                 // A comment on a line goes into this session's message, under what you wrote.
                 SessionChangesView(sessionID: sessionID) { comment in
@@ -320,23 +317,32 @@ struct SessionDetailView: View {
             // The Mac's composer: send, or stop while the agent works and nothing is typed. While it works and
             // the turn can take a message, a choice under the text says whether it steers now or waits.
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                // The delegated tasks and side chats at work, a tap away, as the Mac's sub-thread strip.
-                LineageStrip(session: session)
                 ImageTray(images: $images)
                 FileTray(files: $files)
-                // What waits in line for after this turn, each with a way out (`CompanionFeature.agentsTab`), in a tray
-                // tucked against the top of the box, as the Mac's composer shows its queue.
+                // One tray tucked against the top of the box, as the Mac's composer shows them: the delegated tasks and
+                // side chats at work (a tap away, the Mac's sub-thread strip), then what waits in line for after this
+                // turn, each with a way out (`CompanionFeature.agentsTab`), or else the Mac's suggested next message.
+                // One surface instead of a card, a gap and a tray keeps the stack under the conversation short.
+                let lineage = !LineageStrip.live(session).isEmpty
+                let queued = !(session.queued ?? []).isEmpty
+                let next = session.nextPrompt.flatMap { !$0.isEmpty && message.isEmpty && dismissedPrompt != $0 ? $0 : nil }
                 VStack(spacing: 0) {
-                    if let queued = session.queued, !queued.isEmpty {
-                        ComposerTray(edge: .top) { QueuedMessagesStrip(session: session) }
-                    } else if let next = session.nextPrompt, !next.isEmpty, message.isEmpty, dismissedPrompt != next {
-                        // The Mac's suggested next message, a tap away: it lands in the field to read before it goes.
+                    if lineage || queued || next != nil {
                         ComposerTray(edge: .top) {
-                            NextPromptLine(text: next) {
-                                withAnimation(Theme.reveal) { message = next }
-                                composerFocused = true
-                            } dismiss: {
-                                withAnimation(Theme.reveal) { dismissedPrompt = next }
+                            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                                if lineage { LineageStrip(session: session, inTray: true) }
+                                if lineage, queued || next != nil { NookDivider() }
+                                if queued {
+                                    QueuedMessagesStrip(session: session)
+                                } else if let next {
+                                    // The Mac's suggested next message, a tap away: it lands in the field to read first.
+                                    NextPromptLine(text: next) {
+                                        withAnimation(Theme.reveal) { message = next }
+                                        composerFocused = true
+                                    } dismiss: {
+                                        withAnimation(Theme.reveal) { dismissedPrompt = next }
+                                    }
+                                }
                             }
                         }
                     }
@@ -350,29 +356,31 @@ struct SessionDetailView: View {
         }
     }
 
-    /// The box itself: the "+" for pictures and a file inside it, as in a chat and on the Mac, then the Mac composer's
-    /// choices for the turn (steer, mode, effort, model) in a row under the text.
+    /// The box itself, the shared composer: the "+" for pictures and a file at the start of the line, as in a chat and on
+    /// the Mac, then the Mac composer's choices for the turn (steer, mode, effort, model) in a row under the text.
     @ViewBuilder
     private func sessionComposer(_ session: SessionDigest, _ scroll: ConversationScrollControl) -> some View {
         let photos = client.can(CompanionFeature.images)
         let attachFiles = client.can(CompanionFeature.agentsTab) && client.can(CompanionFeature.attachments)
+        let attach = photos || attachFiles
+            ? ComposerAttach(attachments: attachments, photos: photos, files: attachFiles,
+                             tooLargeNote: "A file from the phone can be at most 150 KB.")
+            : nil
         // The Mac composer's mode, effort and model as one quiet choice (`agentsTab`), or only its model menu from a
         // Mac that has just that.
         let controls = SessionControlsMenu.shows(session, client: client)
         let models = controls ? nil : sessionModels(session)
         let steer = steerable(session)
-        if photos || attachFiles || steer || controls || models != nil {
-            SessionComposer(text: $message,
-                            prompt: !steer ? "Message to the agent"
-                                : steerByDefault ? "Steer the agent" : "Message for after this turn",
+        // Who the message goes to, and while the agent works, when it gets it.
+        let prompt: LocalizedStringKey = steer
+            ? (steerByDefault ? "Steer the agent" : "Message for after this turn")
+            : session.agent.isEmpty ? "Message to the agent" : "Message \(session.agent)"
+        if steer || controls || models != nil {
+            SessionComposer(text: $message, prompt: prompt,
                             canSend: true, allowsEmpty: !images.isEmpty || !files.isEmpty, busy: stoppable(session),
                             onStop: canStop(session) ? { confirmStop = true } : nil,
-                            focus: $composerFocused,
+                            focus: $composerFocused, attach: attach,
                             onSend: { send(session, scroll) }) {
-                if photos || attachFiles {
-                    InboxAttachButton(attachments: attachments, photos: photos, files: attachFiles,
-                                      tooLargeNote: "A file from the phone can be at most 150 KB.")
-                }
                 if steer { steerMenu }
                 if controls {
                     if steer { ComposerDivider() }
@@ -382,9 +390,9 @@ struct SessionDetailView: View {
                 }
             }
         } else {
-            SessionComposer(text: $message, prompt: "Message to the agent", busy: stoppable(session),
-                            onStop: canStop(session) ? { confirmStop = true } : nil,
-                            focus: $composerFocused) { send(session, scroll) }
+            SessionComposer(text: $message, prompt: prompt, allowsEmpty: !images.isEmpty || !files.isEmpty,
+                            busy: stoppable(session), onStop: canStop(session) ? { confirmStop = true } : nil,
+                            focus: $composerFocused, attach: attach) { send(session, scroll) }
         }
     }
 
@@ -573,43 +581,27 @@ struct SessionDetailView: View {
 private struct SessionHeaderTitle: View {
     let session: SessionDigest
     let opens: Bool
-    var maxWidth: CGFloat = widest
-
-    /// The most the title takes, on an iPad too.
-    static let widest: CGFloat = 260
-    /// Room per bar button (a glass button and its share of the capsule), and from a button to the screen's edge and to the title.
-    private static let button: CGFloat = 48
-    private static let margins: CGFloat = 24
-
-    /// How wide the title may be: centered in the bar, so as wide as the screen less the busier side on both sides, so it
-    /// never runs under the back button or the buttons on the right.
-    static func width(bar: CGFloat, buttons: Int) -> CGFloat {
-        guard bar > 0 else { return widest }
-        let side = margins + button * CGFloat(max(buttons, 1))
-        return max(96, min(widest, bar - 2 * side))
-    }
+    /// The buttons on the right of the bar, so the title stays clear of them.
+    let buttons: Int
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 1) {
             HStack(spacing: Theme.Spacing.xs) {
-                if !session.folder.isEmpty {
-                    // The folder stays whole (it is short); the title gives way.
-                    Text(verbatim: session.folder + " /").foregroundStyle(Theme.textTertiary).fixedSize()
-                }
                 Text(verbatim: session.title).foregroundStyle(Theme.paper)
+                    .font(Theme.TextStyle.strong).lineLimit(1).truncationMode(.tail)
                 if opens {
                     Image(icon: "chevron.down").font(Theme.font(10, .bold)).foregroundStyle(Theme.textTertiary)
                 }
             }
-            .font(Theme.TextStyle.strong)
-            .lineLimit(1)
-            let detail = [session.agent, session.branch ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            // Where and with what under it, giving way in the middle: a long worktree folder never pushes the title
+            // under the buttons.
+            let detail = [session.folder, session.agent, session.branch ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             if !detail.isEmpty {
                 Text(verbatim: detail).font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
                     .lineLimit(1).truncationMode(.middle)
             }
         }
-        .frame(maxWidth: maxWidth)
+        .barTitleFrame(buttons: buttons)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -975,19 +967,19 @@ struct NewSessionView: View {
                     ImageTray(images: $images)
                     FileTray(files: $files)
                     VStack(spacing: 0) {
+                        // Pictures and a file behind one "+" at the start of the line, as in a session and a chat.
+                        let attachFiles = client.can(CompanionFeature.agentsTab) && client.can(CompanionFeature.attachments)
                         SessionComposer(text: $task, prompt: "What should the agent do?", minHeight: 88, lines: 4...10,
-                                        canSend: canStart, sending: starting, focus: $focused, onSend: start) {
+                                        canSend: canStart, sending: starting, allowsEmpty: false, focus: $focused,
+                                        attach: client.can(CompanionFeature.images) || attachFiles
+                                            ? ComposerAttach(attachments: attachments, photos: client.can(CompanionFeature.images),
+                                                             files: attachFiles, tooLargeNote: "A file from the phone can be at most 150 KB.")
+                                            : nil,
+                                        onSend: start) {
                             agentMenu(options)
                             if let models = chosenAgent?.models, models.count > 1 {
                                 ComposerDivider()
                                 modelMenu(models)
-                            }
-                            // Pictures and a file behind one "+", as in a session and a chat.
-                            let attachFiles = client.can(CompanionFeature.agentsTab) && client.can(CompanionFeature.attachments)
-                            if client.can(CompanionFeature.images) || attachFiles {
-                                ComposerDivider()
-                                InboxAttachButton(attachments: attachments, photos: client.can(CompanionFeature.images),
-                                                  files: attachFiles, tooLargeNote: "A file from the phone can be at most 150 KB.")
                             }
                             if let agent = chosenAgent, (agent.efforts?.count ?? 0) > 1 || (agent.permissions?.count ?? 0) > 1 {
                                 ComposerDivider()

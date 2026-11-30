@@ -1,6 +1,6 @@
 # Nook for iOS (`NookCompanion`)
 
-This directory contains **Nook Companion**, the iPhone app that shows which coding-agent sessions on your Mac need your attention, with support for approving or denying tool calls, answering questions, sending follow-up messages, and stopping sessions. It is Nook's panel made for iPhone, laid out as the Mac's panel with its three tabs along the bottom: Nook (home and chat with Nook), Agents (sessions you can start and follow) and Chats (your chat apps). Settings (your Mac and the connection, this iPhone's choices, plan usage, pairing) opens from the gear in every tab's header and Pull requests from the Agents header, each as a sheet. On an iPad with room the tabs become a split view, a section's list beside what you opened (see *iPad* in `docs/COMPANION.md`). It communicates directly with Nook on your Mac over your local Wi-Fi network; see [`docs/COMPANION.md`](../../docs/COMPANION.md).
+This directory contains **Nook Companion**, the iPhone app that shows which coding-agent sessions on your Mac need your attention, with support for approving or denying tool calls, answering questions, sending follow-up messages, and stopping sessions. It is Nook's panel made for iPhone, laid out as the Mac's panel with its three tabs along the bottom: Nook (home and chat with Nook), Agents (sessions you can start and follow) and Chats (your chat apps). Settings (your Mac and the connection, this iPhone's choices, plan usage, pairing) opens from the gear in every tab's header and Pull requests from the Agents header, each pushed on that tab with a Back button. On an iPad with room the tabs become a split view, a section's list beside what you opened (see *iPad* in `docs/COMPANION.md`). It communicates directly with Nook on your Mac over your local Wi-Fi network; see [`docs/COMPANION.md`](../../docs/COMPANION.md).
 
 ## Building
 
@@ -24,7 +24,7 @@ NookCompanion/   SwiftUI app: QR pairing, session list, inline actions, APNs pus
   CompanionViews.swift   root (Nook, Agents, Chats), pairing, session overview
   OverviewViews.swift    the calm overview on the Nook tab: what waits on you, what works, what is unread, and For you
   ConversationScroll.swift  the one scroll view every conversation reads in: opens at the end, follows only there
-  SettingsViews.swift    Settings (a sheet from the header's gear): your Mac and the connection, this iPhone, usage, pairing, about
+  SettingsViews.swift    Settings (pushed from the header's gear): your Mac and the connection, this iPhone, usage, pairing, about
   SessionViews.swift     a session as a conversation, starting a new session
   ChatViews.swift        Nook's own chats as the Mac lists them, their menu, the archive, shared bubble and composer
   NookHomeViews.swift    the Mac's home on the Nook tab: At a glance (agenda, limits, player) and Start with

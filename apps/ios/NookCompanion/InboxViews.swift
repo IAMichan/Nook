@@ -19,6 +19,8 @@ struct InboxListView: View {
     /// Groups you folded, as on the Mac.
     @State private var folded: Set<InboxGroup> = []
     @State private var confirm: InboxConfirm?
+    /// Keeps the list from asking the Mac again each time it comes back on screen.
+    @State private var pacer = LoadPacer()
     /// ⌘F asked for search: the field shows also while the list is short.
     @Environment(\.searchFocusRequest) private var searchRequest
 
@@ -61,8 +63,9 @@ struct InboxListView: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+        // A list, not a stack, so a chat swipes to read, pin or archive it, as in Messages and Mail.
+        List {
+            Group {
                 PanelHeader()
                 VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
                     ConnectionLine()
@@ -70,6 +73,8 @@ struct InboxListView: View {
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
                 .padding(.bottom, Theme.Spacing.md)
+                // Each control in this row takes its own taps, not the whole row.
+                .buttonStyle(.borderless)
                 if full && words.isEmpty {
                     ForEach(InboxGroup.sections(shown)) { section in
                         groupHeader(section)
@@ -78,19 +83,24 @@ struct InboxListView: View {
                 } else {
                     rows(shown)
                 }
+                Color.clear.frame(height: Theme.Spacing.xxl)
             }
-            .padding(.bottom, Theme.Spacing.xxl)
-            // A chat that gets a message moves up instead of jumping there.
-            .animation(Theme.reveal, value: shown)
+            .panelRow()
         }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 0)
+        .scrollsToTopOnReselect(.chats)
+        // A chat that gets a message moves up instead of jumping there.
+        .animation(Theme.reveal, value: shown)
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await client.loadInbox() }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: String.self) { InboxChatView(chatID: $0) }
         .screen()
         .inboxConfirm($confirm, client: client)
-        // The app's polling keeps the list current from here on (and the badge on the tab).
-        .task { await client.loadInbox() }
+        // The app's polling keeps the list current from here on (and the badge on the tab): a fresh look only when the
+        // list is empty or has not been asked for a while, not on every tab switch or Back from a chat.
+        .task { await pacer.run("inbox", every: .seconds(30), fresh: !client.inbox.isEmpty) { await client.loadInbox() } }
         // The Mac's search goes through every message: asked a moment after you stop typing.
         .task(id: words) {
             guard full, !words.isEmpty else { return }
@@ -253,18 +263,70 @@ struct InboxListView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
+    /// The chats as rows of the list, each tappable over its whole width: a tap opens it (beside the list on the iPad,
+    /// where `path` is the split view's), a swipe reads, pins or archives it, a long press offers the rest.
     private func rows(_ chats: [InboxChatDigest]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(chats.enumerated()), id: \.element.id) { index, chat in
+        ForEach(Array(chats.enumerated()), id: \.element.id) { index, chat in
+            VStack(spacing: 0) {
                 if index > 0 { NookRowSeparator() }
-                OpenLink(value: chat.id) { InboxRow(chat: chat) }
+                Button { path.append(chat.id) } label: { InboxRow(chat: chat).detailSelected(chat.id) }
                     .buttonStyle(RowPress())
                     .contextMenu {
                         if full { InboxChatActions(chat: chat, confirm: { confirm = $0 }) } else { markButton(chat) }
                     }
             }
+            .padding(.horizontal, Theme.Spacing.md)
+            .panelRow()
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { readSwipe(chat) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { if full { pinAndArchiveSwipes(chat) } }
         }
-        .padding(.horizontal, Theme.Spacing.md)
+    }
+
+    /// To the right: read or unread, as in Messages.
+    @ViewBuilder
+    private func readSwipe(_ chat: InboxChatDigest) -> some View {
+        let read = full ? chat.unread > 0 : chat.unread > 0 || chat.waitsInApp
+        Button {
+            Haptics.tap()
+            Task {
+                if full {
+                    await client.actInInbox(chat.id, .init(kind: read ? .markReadInNook : .markUnread))
+                } else {
+                    await client.markInbox(chat.id, read: read)
+                }
+            }
+        } label: {
+            if read {
+                Label("Mark as read", systemImage: "envelope.open")
+            } else {
+                Label("Mark as unread", systemImage: "envelope.badge")
+            }
+        }
+        .tint(Theme.blue)
+    }
+
+    /// To the left: archive it in its app where the app can, and pin it in Nook.
+    @ViewBuilder
+    private func pinAndArchiveSwipes(_ chat: InboxChatDigest) -> some View {
+        if chat.can.contains(.archive) {
+            Button {
+                Haptics.tap()
+                Task { await client.actInInbox(chat.id, .init(kind: .archive)) }
+            } label: { Label("Archive", systemImage: "archivebox") }
+                .tint(Theme.smoke)
+        }
+        let pinned = chat.pinned == true
+        Button {
+            Haptics.tap()
+            Task { await client.actInInbox(chat.id, .init(kind: .pin, value: !pinned)) }
+        } label: {
+            if pinned {
+                Label("Unpin", systemImage: "pin.slash")
+            } else {
+                Label("Pin", systemImage: "pin")
+            }
+        }
+        .tint(Theme.amber)
     }
 
     /// Read or unread by hand, as the "…" menu of a chat on an older Mac.
@@ -622,6 +684,7 @@ struct InboxChatView: View {
                     }
                     SheetTitle(title: chat?.name ?? "", subtitle: typing ?? chat?.appName)
                 }
+                .barTitleFrame(buttons: 2)
             }
             .buttonStyle(.plain)
             .disabled(!full)
@@ -871,13 +934,13 @@ struct InboxChatView: View {
             scroll.scrollToEnd()
             send(message)
         }
-        if photos || files {
-            SessionComposer(text: $text, prompt: "Message", sending: sending, allowsEmpty: !attachments.isEmpty, onSend: submit) {
-                InboxAttachButton(attachments: $attachments, photos: photos, files: files)
-            }
-        } else {
-            SessionComposer(text: $text, prompt: "Message", sending: sending, onSend: submit)
-        }
+        // One line as in the chat's own app: the "+" where the chat takes pictures or a file, the text, then Send. The
+        // placeholder says who it goes to.
+        let name = chat?.name ?? ""
+        SessionComposer(text: $text, prompt: name.isEmpty ? "Message" : "Message \(name)", sending: sending,
+                        allowsEmpty: !attachments.isEmpty,
+                        attach: photos || files ? ComposerAttach(attachments: $attachments, photos: photos, files: files) : nil,
+                        onSend: submit)
     }
 
     /// Your own words (with what is attached), after your own tap; when they could not go the text, the quote and the

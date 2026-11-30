@@ -34,23 +34,26 @@ struct RootView: View {
                     .modifier(TabFallback(router: router, available: router.available(client)))
             case .connected, .offline:
                 // The Mac's three tabs along the bottom: Nook, Agents and Chats, each with what waits there as a
-                // badge, each keeping where it was. Pull requests and Settings open from the header.
+                // badge, each keeping where it was. Pull requests and Settings open from the header, pushed on the tab
+                // (`PanelPages`). A tap on the open tab goes back to its list, and on its list back to the top
+                // (`reselect`).
                 let available = router.available(client)
-                TabView(selection: $router.tab) {
+                TabView(selection: tabSelection) {
                     if available.contains(.nook) {
-                        NavigationStack(path: $chatPath) { ChatListView(path: $chatPath) }
+                        NavigationStack(path: $chatPath) { ChatListView(path: $chatPath).modifier(PanelPages(tab: .nook)) }
                             .tabItem { tabLabel(.nook) }
                             .tag(CompanionTab.nook)
                             .badge(router.count(.nook, client))
                     }
                     NavigationStack(path: $sessionPath) {
                         SessionListView(path: $sessionPath, newSessionRequested: $newSessionRequested)
+                            .modifier(PanelPages(tab: .agents))
                     }
                     .tabItem { tabLabel(.agents) }
                     .tag(CompanionTab.agents)
                     .badge(router.count(.agents, client))
                     if available.contains(.chats) {
-                        NavigationStack(path: $inboxPath) { InboxListView(path: $inboxPath) }
+                        NavigationStack(path: $inboxPath) { InboxListView(path: $inboxPath).modifier(PanelPages(tab: .chats)) }
                             .tabItem { tabLabel(.chats) }
                             .tag(CompanionTab.chats)
                             .badge(router.count(.chats, client))
@@ -60,30 +63,24 @@ struct RootView: View {
                 .environment(\.searchFocusRequest, searchRequest)
                 .modifier(TabFallback(router: router, available: available))
                 .onChange(of: router.tab) { old, tab in
-                    // Pull requests and Settings are not along the bottom on the phone: they open as a sheet over the
-                    // tab you were in, as on the Mac they open from its footer.
+                    // Pull requests and Settings are not along the bottom on the phone: asked for as a section (a
+                    // keyboard shortcut), they push on the tab you were in, as on the Mac they open from its footer.
                     if !tab.isBarTab {
-                        router.sheet = tab
                         router.tab = old.isBarTab ? old : .agents
+                        router.open(tab, compact: true)
                     } else {
                         Haptics.tap()
                     }
                 }
-                .sheet(item: $router.sheet) { section in
-                    Group {
-                        switch section {
-                        case .pulls:
-                            // The panel's header closes it, as Settings' does.
-                            NavigationStack(path: $pullPath) { PullRequestListView() }
-                        default:
-                            NavigationStack { SettingsView() }
-                        }
-                    }
-                    .environmentObject(router)
-                    .environmentObject(client)
-                    .preferredColorScheme(.dark)
-                    .tint(Theme.paper)
+                // A page goes on top of its tab's list: what was pushed there before goes.
+                .onChange(of: router.pages) { old, pages in
+                    for (host, page) in pages where old[host] != page { clearPath(host) }
                 }
+                // Something opened on a tab from elsewhere (a notification, a quick action) replaces its page, so Back
+                // leads to the tab's list.
+                .onChange(of: chatPath.isEmpty) { _, empty in if !empty { router.pages[.nook] = nil } }
+                .onChange(of: sessionPath.isEmpty) { _, empty in if !empty { router.pages[.agents] = nil } }
+                .onChange(of: inboxPath.isEmpty) { _, empty in if !empty { router.pages[.chats] = nil } }
             }
         }
         // The hardware keyboard's shortcuts, in both layouts (`CompanionMenuCommands`).
@@ -111,8 +108,10 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(1))
                 client.openSession = UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s2"
             case "scheduled": router.tab = .nook; chatPath = [.scheduled]
-            case "pulls": router.tab = .pulls
-            case "settings": router.tab = .settings
+            case "pulls": router.open(.pulls, compact: sizeClass != .regular)
+            case "settings":
+                router.tab = .agents
+                router.open(.settings, compact: sizeClass != .regular)
             case "chats": router.tab = .chats
             case "chat": router.tab = .chats; inboxPath = [UserDefaults.standard.string(forKey: "NookDemoChat") ?? "w1"]
             default: break
@@ -152,18 +151,17 @@ struct RootView: View {
         }
         // The icon's quick actions follow the sessions: the ones that need you, then the newest.
         .onChange(of: client.sessions, initial: true) { _, sessions in AppShortcut.update(sessions: sessions) }
-        // "For you" on the Nook tab opens a chat.
+        // A chat to open from elsewhere (the iPad's "For you"): on the Chats tab.
         .onChange(of: router.openChat) { _, id in
             guard let id else { return }
             router.tab = .chats
             inboxPath = [id]
             router.openChat = nil
         }
-        // A tapped notification opens its session.
+        // A session to open: from a notification, a Live Activity, a related session, a scheduled task's run.
         .onChange(of: client.openSession) { _, id in
             guard let id else { return }
-            router.tab = .agents
-            sessionPath = [id]
+            openSession(id)
             client.openSession = nil
         }
         // Back in front: connect, or check the connection (replaced at once after a longer break, see CompanionWakeup).
@@ -202,10 +200,71 @@ struct RootView: View {
             sections: router.available(client).filter { $0 != .settings })
     }
 
+    /// The tab bar's selection: a tap on the tab that is already open comes in as the same tab (`reselect`).
+    private var tabSelection: Binding<CompanionTab> {
+        Binding(get: { router.tab }, set: { tab in
+            if tab == router.tab { reselect(tab) } else { router.tab = tab }
+        })
+    }
+
+    /// The open tab tapped again, as in every iOS app: back to its list from what you opened there, and on its list,
+    /// back to the top.
+    private func reselect(_ tab: CompanionTab) {
+        if router.pages[tab] != nil {
+            router.pages[tab] = nil
+            clearPath(tab)
+            return
+        }
+        switch tab {
+        case .nook where !chatPath.isEmpty: chatPath = []
+        case .agents where !sessionPath.isEmpty: sessionPath = []
+        case .chats where !inboxPath.isEmpty: inboxPath = []
+        default: router.reselected[tab, default: 0] += 1
+        }
+    }
+
+    /// Back to the list of `tab`, from what was pushed on it.
+    private func clearPath(_ tab: CompanionTab) {
+        switch tab {
+        case .nook: if !chatPath.isEmpty { chatPath = [] }
+        case .agents: if !sessionPath.isEmpty { sessionPath = [] }
+        case .chats: if !inboxPath.isEmpty { inboxPath = [] }
+        case .pulls, .settings: break
+        }
+    }
+
+    /// Opens a session so that Back leads where you came from. On the phone it goes on top of what you are reading:
+    /// within the Nook tab when something is open there (a session from For you, the scheduled tasks), on the Agents
+    /// tab above the session you had open (a related session, a fork), and from the Chats tab on the Agents tab with
+    /// its list behind it. On the iPad it shows beside the Agents
+    /// list, as it always did.
+    private func openSession(_ id: String) {
+        guard sizeClass != .regular else {
+            router.tab = .agents
+            sessionPath = [id]
+            return
+        }
+        if router.tab == .nook, !chatPath.isEmpty {
+            if chatPath.last != .session(id) { chatPath.append(.session(id)) }
+            return
+        }
+        guard router.tab == .agents else {
+            // From another tab: the Agents tab opens on it, with its list behind it.
+            sessionPath = [id]
+            router.tab = .agents
+            return
+        }
+        if let index = sessionPath.lastIndex(of: id) {
+            sessionPath = Array(sessionPath.prefix(through: index))
+        } else {
+            sessionPath.append(id)
+        }
+    }
+
     /// The session above or below the open one in the Agents list (what needs you, what works, the rest): ⌘[ and ⌘].
     private func stepSession(by step: Int) {
         let order = SessionListView.order(client.sessions).map(\.id)
-        guard let next = SessionStepping.target(order: order, current: sessionPath.first, step: step) else { return }
+        guard let next = SessionStepping.target(order: order, current: sessionPath.last, step: step) else { return }
         router.tab = .agents
         sessionPath = [next]
     }
@@ -228,6 +287,22 @@ struct RootView: View {
             Text(tab.title)
         } icon: {
             Image(icon: tab.symbol(selected: router.tab == tab))
+        }
+    }
+}
+
+/// Pull requests and Settings on the phone: pushed on the stack of `tab` right above its list (`TabRouter.pages`),
+/// with the bar's Back button, so they leave the way every other screen does. What they open pushes on the same stack.
+private struct PanelPages: ViewModifier {
+    @EnvironmentObject private var router: TabRouter
+    let tab: CompanionTab
+
+    func body(content: Content) -> some View {
+        content.navigationDestination(item: Binding(get: { router.pages[tab] }, set: { router.pages[tab] = $0 })) { page in
+            switch page {
+            case .pulls: PullRequestListView(pushed: true)
+            default: SettingsView(pushed: true)
+            }
         }
     }
 }
@@ -499,6 +574,8 @@ struct SessionListView: View {
     @State private var startFolder: String?
     /// A Stop asked for from a row's menu, waiting for its confirmation.
     @State private var stopping: SessionDigest?
+    /// Keeps the list from asking the Mac again each time it comes back on screen.
+    @State private var pacer = LoadPacer()
 
     private var ordered: [SessionDigest] {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -580,7 +657,7 @@ struct SessionListView: View {
                     if sizeClass != .regular, router.available(client).contains(.pulls) {
                         NookIconButton(systemName: "arrow.triangle.pull", label: String(localized: "Pull requests")) {
                             Haptics.tap()
-                            router.sheet = .pulls
+                            router.open(.pulls, compact: true)
                         }
                     }
                     // Always in sight: a Mac that does not allow it (yet) says why instead.
@@ -657,6 +734,7 @@ struct SessionListView: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
+        .scrollsToTopOnReselect(.agents)
         .animation(Theme.reveal, value: client.sessions)
         .refreshable { await client.refresh() }
         // What a new session can start with, asked once per connection: the New session sheet opens on it at once, and a
@@ -665,7 +743,8 @@ struct SessionListView: View {
             // Only where the sheet could open (`QuickActionBlock`): a Mac that does not let this phone start sessions is
             // never asked, so its refusal never shows up as a notice.
             guard client.phase == .connected, QuickActionBlock.session(client) == nil else { return }
-            await client.loadLaunchOptions()
+            // Not again on every return to the list (a tab switch, back from a session): the folders change rarely.
+            await pacer.run("options", every: .seconds(300), fresh: client.launchOptions != nil) { await client.loadLaunchOptions() }
         }
         .confirmationDialog("Stop this session?", isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
                             titleVisibility: .visible, presenting: stopping) { session in
@@ -968,6 +1047,34 @@ extension View {
     /// right snooze it for an hour (or wake it). Long press shows them all.
     func sessionSwipeActions(_ session: SessionDigest) -> some View {
         modifier(SessionSwipes(session: session))
+    }
+}
+
+/// When a list last asked the Mac for something. Kept in the list's `@State`, so it outlives the list leaving the screen
+/// and coming back (a tab switch, Back from what it opened): the list's `.task` then finds what it shows still fresh and
+/// does not ask again at once, so nothing reloads or shifts under your thumb. It asks once the interval has passed.
+@MainActor
+final class LoadPacer {
+    private var last: [String: ContinuousClock.Instant] = [:]
+
+    /// Runs `load` once `interval` has passed since it last ran for `key`; at once the first time, or when what it
+    /// loads is not there yet (`fresh` false). Returns early when the task is cancelled while it waits.
+    func run(_ key: String, every interval: Duration, fresh: Bool = true, _ load: () async -> Void) async {
+        if fresh, let last = last[key], last + interval > .now {
+            try? await Task.sleep(until: last + interval, clock: .continuous)
+            guard !Task.isCancelled else { return }
+        }
+        await load()
+        last[key] = .now
+    }
+
+    /// Runs `load` every `interval` until the task is cancelled: the first time as `run` does, then on the interval.
+    func loop(_ key: String, every interval: Duration, fresh: Bool = true, _ load: () async -> Void) async {
+        var fresh = fresh
+        while !Task.isCancelled {
+            await run(key, every: interval, fresh: fresh, load)
+            fresh = true
+        }
     }
 }
 

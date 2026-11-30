@@ -41,14 +41,14 @@ struct HomeLogo: View {
 // MARK: Headers
 
 /// Nook's sections, in the Mac's order: Nook, Agents and Chats along the bottom of the phone, as the Mac's tab bar;
-/// pull requests and Settings open from the header as a sheet, as they open from the Mac's footer. On an iPad with room
-/// all five are the sidebar's sections (`CompanionSplitView`).
+/// pull requests and Settings open from the header, pushed on the tab you are in (`TabRouter.pages`), as they open from
+/// the Mac's footer. On an iPad with room all five are the sidebar's sections (`CompanionSplitView`).
 enum CompanionTab: Hashable, CaseIterable, Identifiable {
     case nook, agents, chats, pulls, settings
 
     var id: Self { self }
 
-    /// Along the bottom of the phone; the others open from the header (`TabRouter.sheet`).
+    /// Along the bottom of the phone; the others open from the header, pushed on a tab (`TabRouter.pages`).
     var isBarTab: Bool { self == .nook || self == .agents || self == .chats }
 
     var title: LocalizedStringKey {
@@ -77,10 +77,27 @@ enum CompanionTab: Hashable, CaseIterable, Identifiable {
 @MainActor
 final class TabRouter: ObservableObject {
     @Published var tab = CompanionTab.nook
-    /// On the phone: pull requests or Settings, open as a sheet over the tab you were in.
-    @Published var sheet: CompanionTab?
-    /// A chat in your apps to open on the Chats tab (from "For you" on the Nook tab).
+    /// On the phone: pull requests or Settings, pushed on a tab's stack right above its list (pull requests on Agents,
+    /// Settings on the tab whose gear was tapped), so Back and a tap on the tab lead back to that list.
+    @Published var pages: [CompanionTab: CompanionTab] = [:]
+    /// A chat in your apps to open on the Chats tab (from "For you" in the iPad's Nook section; the phone pushes it on
+    /// the Nook tab itself).
     @Published var openChat: String?
+    /// Counts the taps on a tab that was already open and at its root, per tab: its list scrolls back to the top, as
+    /// iOS lists do (`scrollsToTopOnReselect`). A tab with a screen pushed goes back to its root instead.
+    @Published var reselected: [CompanionTab: Int] = [:]
+
+    /// Opens pull requests or Settings (or any section): on the phone (`compact`) a page pushed on the tab you are in,
+    /// pull requests always on Agents; on an iPad with room that section of the sidebar.
+    func open(_ section: CompanionTab, compact: Bool) {
+        guard compact, !section.isBarTab else {
+            tab = section
+            return
+        }
+        let host: CompanionTab = section == .pulls || !tab.isBarTab ? .agents : tab
+        tab = host
+        pages[host] = section
+    }
 
     /// The tabs this phone may use: one the Mac does not allow it (`CompanionScope`), or cannot serve, is left out.
     func available(_ client: CompanionClient) -> [CompanionTab] {
@@ -112,9 +129,7 @@ final class TabRouter: ObservableObject {
 struct PanelHeader<Trailing: View>: View {
     @EnvironmentObject private var router: TabRouter
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.isPresented) private var isPresented
-    @Environment(\.dismiss) private var dismiss
-    /// The page's own name where it is not the tab's (Settings in its sheet).
+    /// The page's own name where it is not the tab's (a section of the iPad's sidebar).
     var title: LocalizedStringKey? = nil
     /// The gear to Settings, on the phone where Settings is not a tab.
     var showsSettings = true
@@ -133,12 +148,10 @@ struct PanelHeader<Trailing: View>: View {
             }
             Spacer(minLength: 0)
             trailing()
-            if isPresented {
-                NookIconButton(systemName: "xmark", label: String(localized: "Close")) { dismiss() }
-            } else if showsSettings, sizeClass != .regular {
+            if showsSettings, sizeClass != .regular {
                 NookIconButton(systemName: "gearshape", label: String(localized: "Settings")) {
                     Haptics.tap()
-                    router.sheet = .settings
+                    router.open(.settings, compact: true)
                 }
             }
         }
@@ -146,6 +159,35 @@ struct PanelHeader<Trailing: View>: View {
         .padding(.horizontal, Theme.Spacing.xl)
         .padding(.top, Theme.Spacing.md)
         .padding(.bottom, Theme.Spacing.lg)
+        // Where a tab's list scrolls back to when its tab is tapped again.
+        .id(PanelHeaderTop.id)
+    }
+}
+
+/// The top of a tab's list: its header (`PanelHeader`).
+enum PanelHeaderTop {
+    static let id = "nook.panel.top"
+}
+
+extension View {
+    /// The list of `tab` scrolls back to its top when that tab is tapped again while it is open at its root
+    /// (`TabRouter.reselected`), as iOS lists do. Put it on the `ScrollView` or `List` whose first row is the
+    /// `PanelHeader`.
+    func scrollsToTopOnReselect(_ tab: CompanionTab) -> some View {
+        modifier(ScrollsToTopOnReselect(tab: tab))
+    }
+}
+
+private struct ScrollsToTopOnReselect: ViewModifier {
+    @EnvironmentObject private var router: TabRouter
+    let tab: CompanionTab
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: router.reselected[tab]) { _, _ in
+                withAnimation(Theme.reveal) { proxy.scrollTo(PanelHeaderTop.id, anchor: .top) }
+            }
+        }
     }
 }
 
@@ -345,10 +387,12 @@ struct MacMenu: View {
 }
 
 /// The title of a pushed screen in the navigation bar, as the Mac's task header: the title, and under it in quieter
-/// text whose or where it is.
+/// text whose or where it is. It stays clear of the bar's buttons (`BarTitleFrame`): `buttons` is how many sit on the
+/// busier side.
 struct SheetTitle: View {
     let title: String
     var subtitle: String? = nil
+    var buttons = 1
 
     var body: some View {
         VStack(spacing: 0) {
@@ -357,8 +401,62 @@ struct SheetTitle: View {
                 Text(subtitle).font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary).lineLimit(1).truncationMode(.middle)
             }
         }
-        .frame(maxWidth: 240)
+        .barTitleFrame(buttons: buttons)
     }
+}
+
+extension EnvironmentValues {
+    /// The width of the screen a navigation bar sits over, measured by `screen()`: 0 until it is known.
+    @Entry var barWidth: CGFloat = 0
+}
+
+/// How wide a title in the middle of the navigation bar may be, so it never runs under the back button or the buttons
+/// on the right: centered, so the screen less the busier side on both sides.
+enum BarTitle {
+    /// The most a title takes, on an iPad too.
+    static let widest: CGFloat = 280
+    /// Room per bar button (a glass button and its share of the capsule), and from the buttons to the edge and the title.
+    static let button: CGFloat = 46
+    static let margins: CGFloat = 28
+
+    static func width(bar: CGFloat, buttons: Int) -> CGFloat {
+        guard bar > 0 else { return 180 }
+        let side = margins + button * CGFloat(max(buttons, 1))
+        return max(88, min(widest, bar - 2 * side))
+    }
+}
+
+/// Lays a bar title out at most `maxWidth` wide, also when the bar asks for its ideal size (a nil proposal, which a
+/// plain `frame(maxWidth:)` passes on, so a long title drew over the buttons): short titles stay snug, long ones end in
+/// "…".
+struct BarTitleFrame: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(proposal.width ?? child.sizeThatFits(.unspecified).width, maxWidth)
+        return child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                    proposal: ProposedViewSize(width: min(bounds.width, maxWidth), height: bounds.height))
+    }
+}
+
+private struct BarTitleSized: ViewModifier {
+    @Environment(\.barWidth) private var barWidth
+    let buttons: Int
+
+    func body(content: Content) -> some View {
+        BarTitleFrame(maxWidth: BarTitle.width(bar: barWidth, buttons: buttons)) { content }
+    }
+}
+
+extension View {
+    /// A title in the middle of the navigation bar, kept clear of `buttons` buttons on its busier side.
+    func barTitleFrame(buttons: Int = 1) -> some View { modifier(BarTitleSized(buttons: buttons)) }
 }
 
 // MARK: Buttons
@@ -449,14 +547,25 @@ struct NookSearchField: View {
 
 // MARK: The composer
 
-/// The box you write to an agent, to Nook or in a chat, the Mac's `SessionComposer`: one quiet surface with a faint
-/// outline and a light along its top edge, the text 16 pt in, the round send button in Nook's color 8 pt from the
-/// corner (a stop button while work runs). With `controls` the turn's choices sit in a row under the text, as when
-/// starting a session; without, the box is one line and the button sits beside the text.
+/// What the composer's "+" may add, for the shared `InboxAttachButton` at the start of the box.
+struct ComposerAttach {
+    let attachments: Binding<InboxAttachments>
+    var photos = true
+    var files = false
+    /// What the notice says when a file is too large; nil keeps the chat's wording.
+    var tooLargeNote: LocalizedStringKey? = nil
+}
+
+/// The box you write to an agent, to Nook or in a chat, the Mac's `SessionComposer` laid out as the phone's own
+/// messaging apps are, the same in every composer: the "+" for pictures and a file at the start of the line, the text
+/// beside it, and the microphone and the round send button at its end (a stop button while work runs), so where you
+/// type and how it goes out is always in the same place. The field grows with what you write up to `lines` and scrolls
+/// after that; the line's buttons stay at its bottom. With `controls` the turn's choices (model, mode, steer, sources)
+/// sit in a row of their own under the text, scrolling sideways when they do not fit instead of cutting their words.
 struct SessionComposer<Controls: View>: View {
     @Binding var text: String
     let prompt: LocalizedStringKey
-    /// Room for the text before you type: a few lines when starting a session, one when answering.
+    /// Room for the text before you type: a few lines when starting a session, one line when answering.
     var minHeight: CGFloat = 22
     var lines: ClosedRange<Int> = 1...6
     /// Anything besides an empty text that keeps the message from going out.
@@ -470,6 +579,8 @@ struct SessionComposer<Controls: View>: View {
     var focus: FocusState<Bool>.Binding? = nil
     /// Offers the microphone next to Send (`DictationButton`).
     var dictates = true
+    /// The "+" at the start of the line; nil where nothing but words can go.
+    var attach: ComposerAttach? = nil
     let onSend: () -> Void
     @ViewBuilder var controls: () -> Controls
 
@@ -478,31 +589,34 @@ struct SessionComposer<Controls: View>: View {
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var enabled: Bool { canSend && !sending && (!isEmpty || allowsEmpty) }
     private var hasControls: Bool { Controls.self != EmptyView.self }
+    /// A finger's width: the line's buttons and the line itself are never shorter.
+    private static var target: CGFloat { 44 }
 
     var body: some View {
         let focused = focus ?? $ownFocus
-        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 0) {
+                if let attach {
+                    InboxAttachButton(attachments: attach.attachments, photos: attach.photos, files: attach.files,
+                                      tooLargeNote: attach.tooLargeNote ?? InboxAttachButton.chatNote)
+                }
+                field(focused)
+                    .padding(.leading, attach == nil ? Theme.Spacing.md : 0)
+                    .padding(.trailing, Theme.Spacing.xs)
+                sendButtons
+            }
             if hasControls {
-                field(focused).frame(minHeight: minHeight, alignment: .topLeading)
-                HStack(spacing: Theme.Spacing.xs) {
-                    controls()
-                    Spacer(minLength: Theme.Spacing.md)
-                    sendButton
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // In line with the "+" above them.
+                    HStack(spacing: Theme.Spacing.xs) { controls() }.padding(.horizontal, Theme.Spacing.xs)
                 }
-                .padding(.leading, -Theme.Spacing.md)
-            } else {
-                HStack(alignment: .bottom, spacing: Theme.Spacing.md) {
-                    field(focused).frame(minHeight: 32, alignment: .center)
-                    sendButton
-                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .padding(.top, Theme.Spacing.xxs)
             }
         }
-        .padding(.leading, Theme.Spacing.xl)
-        .padding(.trailing, Theme.Spacing.md)
-        .padding(.top, hasControls ? Theme.Spacing.xl : Theme.Spacing.md)
-        .padding(.bottom, Theme.Spacing.md)
+        .padding(Theme.Spacing.xs)
         .background(shape.fill(Theme.surface))
-        .overlay(shape.strokeBorder(focused.wrappedValue ? Theme.iris.opacity(0.28) : Theme.fieldStroke, lineWidth: 1))
+        .overlay(shape.strokeBorder(focused.wrappedValue ? Theme.iris.opacity(0.35) : Theme.fieldStroke, lineWidth: 1))
         .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.paper.opacity(0.06), Theme.paper.opacity(0)],
                                                    startPoint: .top, endPoint: .center), lineWidth: 1).allowsHitTesting(false))
         .animation(Theme.reveal, value: focused.wrappedValue)
@@ -516,13 +630,16 @@ struct SessionComposer<Controls: View>: View {
         TextField(prompt, text: $text, axis: .vertical)
             .font(Theme.TextStyle.body)
             .foregroundStyle(Theme.paper)
-            .tint(Theme.paper)
+            .tint(Theme.iris)
             .lineLimit(lines)
             .focused(focused)
+            .padding(.vertical, Theme.Spacing.md)
+            // One line sits in the middle of the line's buttons; room for more (a new session) starts at the top.
+            .frame(minHeight: max(Self.target, minHeight), alignment: minHeight > Self.target ? .topLeading : .leading)
     }
 
     @ViewBuilder
-    private var sendButton: some View {
+    private var sendButtons: some View {
         // Dictation next to Send, in every composer (`DictationButton`); what is heard lands in the field to read first.
         if dictates { DictationButton(text: $text) }
         if busy, isEmpty, let onStop {
@@ -547,29 +664,34 @@ struct SessionComposer<Controls: View>: View {
                 if sending {
                     ProgressView().controlSize(.small).tint(Theme.onIris)
                 } else {
-                    Image(icon: symbol).font(Theme.font(13, .bold))
+                    Image(icon: symbol).font(Theme.font(14, .bold))
                         .foregroundStyle(active ? Theme.onIris : Theme.textTertiary)
                 }
             }
             .frame(width: 34, height: 34)
-            .contentShape(Circle())
+            .frame(width: Self.target, height: Self.target)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressFade())
+        .animation(Theme.reveal, value: active)
         .accessibilityLabel(label)
     }
 }
 
 extension SessionComposer where Controls == EmptyView {
     init(text: Binding<String>, prompt: LocalizedStringKey, minHeight: CGFloat = 22, lines: ClosedRange<Int> = 1...6,
-         canSend: Bool = true, sending: Bool = false, busy: Bool = false,
-         onStop: (() -> Void)? = nil, focus: FocusState<Bool>.Binding? = nil, onSend: @escaping () -> Void) {
-        self.init(text: text, prompt: prompt, minHeight: minHeight, lines: lines, canSend: canSend, sending: sending, busy: busy, onStop: onStop, focus: focus,
+         canSend: Bool = true, sending: Bool = false, allowsEmpty: Bool = false, busy: Bool = false,
+         onStop: (() -> Void)? = nil, focus: FocusState<Bool>.Binding? = nil, attach: ComposerAttach? = nil,
+         onSend: @escaping () -> Void) {
+        self.init(text: text, prompt: prompt, minHeight: minHeight, lines: lines, canSend: canSend, sending: sending,
+                  allowsEmpty: allowsEmpty, busy: busy, onStop: onStop, focus: focus, attach: attach,
                   onSend: onSend) { EmptyView() }
     }
 }
 
-/// A quiet choice inside or under the composer, the Mac's `ComposerPill`: an agent's logo, a symbol or a dot, a short
-/// text and a chevron when it opens a menu.
+/// A quiet choice under the composer's text, the Mac's `ComposerPill`: an agent's logo, a symbol or a dot, a short
+/// text and a chevron when it opens a menu. One that opens a menu sits on a faint fill, so on a phone (no pointer to
+/// light it) it reads as something to tap; it is a finger high.
 struct ComposerPill: View {
     var symbol: String? = nil
     var dot: Color? = nil
@@ -595,7 +717,9 @@ struct ComposerPill: View {
         .font(Theme.TextStyle.label)
         .foregroundStyle(tint ?? Theme.textSecondary)
         .padding(.horizontal, Theme.Spacing.md)
-        .frame(height: 32)
+        .frame(height: 30)
+        .roundedBackground(showsChevron ? Theme.paper.opacity(0.06) : Color.clear, radius: Theme.Radius.control)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }

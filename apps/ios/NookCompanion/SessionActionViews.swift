@@ -430,8 +430,12 @@ private struct LineageRowButton: View {
 struct LineageStrip: View {
     @EnvironmentObject private var client: CompanionClient
     let session: SessionDigest
+    /// Inside the composer's tray, with the queue: the tray is its background.
+    var inTray = false
 
-    private var live: [LineageDigest] {
+    private var live: [LineageDigest] { Self.live(session) }
+
+    static func live(_ session: SessionDigest) -> [LineageDigest] {
         (session.lineage ?? []).filter { ($0.role == .subThread || $0.role == .sideChat) && $0.status.isLive }
     }
 
@@ -464,9 +468,9 @@ struct LineageStrip: View {
                     .accessibilityValue(Text(verbatim: LineageWords.status(row.status)))
                 }
             }
-            .padding(.horizontal, Theme.Spacing.md)
-            .padding(.vertical, Theme.Spacing.xs)
-            .roundedBackground(Theme.field, radius: Theme.Radius.control)
+            .padding(.horizontal, inTray ? 0 : Theme.Spacing.md)
+            .padding(.vertical, inTray ? 0 : Theme.Spacing.xs)
+            .roundedBackground(inTray ? Color.clear : Theme.field, radius: Theme.Radius.control)
         }
     }
 }

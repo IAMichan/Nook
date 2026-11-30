@@ -19,6 +19,7 @@
   import { has, Feature, writingWaits } from "../../lib/companion";
   import { activeMac, cacheFor, saveSoon } from "../../lib/companion-cache";
   import { agentFor, projectFor, type PromptLink } from "../../lib/prompt-link";
+  import { pacer } from "../../lib/companion-nav";
 
   let { view, task: initial = "", link, onback, took, onstarted }: {
     view: ClientView;
@@ -69,31 +70,42 @@
   let menu = $state<{ anchor: DOMRect; sections: MenuItem[][] } | null>(null);
 
   const offline = $derived(view.phase === "offline");
-  $effect(() => {
+  // What a new session can start with. The folders and agents change rarely, so what the computer answered in the last
+  // five minutes shows at once without asking it again (`pacer`, the iPhone's `LoadPacer`); otherwise it is asked.
+  const OPTIONS_EVERY = 300_000;
+  $effect(() => untrack(() => {
+    const mac = activeMac(view);
+    const kept = cacheFor(mac)?.launch;
+    if (kept && view.phase === "connected" && pacer.wait(`options:${mac}`, OPTIONS_EVERY) > 0) return choose(kept);
     companion.call({ op: "options" }).then((r) => {
       took(r.view);
       // What the computer offered last time, while it cannot be reached: the session can be written and wait.
       const mac = activeMac(r.view);
       const cache = cacheFor(mac);
       if (r.response?.launch && cache) { cache.launch = r.response.launch; saveSoon(mac); }
+      if (r.response?.launch) pacer.mark(`options:${mac}`);
       const o = r.response?.launch ?? (r.view.phase === "offline" ? cache?.launch : undefined);
       if (!o) return (failed = true);
-      options = o;
-      agent = o.defaultAgent && o.agents.some((a) => a.id === o.defaultAgent) ? o.defaultAgent : (o.agents[0]?.id ?? "");
-      project = o.defaultProject && o.projects.some((p) => p.path === o.defaultProject) ? o.defaultProject : (o.projects[0]?.path ?? "");
-      const named = agentFor(link?.agent, o.agents);
-      if (named) agent = named.id;
-      const folder = projectFor(link?.project, o.projects);
-      if (folder) project = folder.path;
-      plan = o.defaultPlan;
-      worktree = o.defaultWorktree;
-      const chosen = o.agents.find((a) => a.id === agent);
-      model = link?.model && chosen?.models?.some((m) => m.id === link.model) ? link.model : (chosen?.defaultModel ?? "");
-      effort = chosen?.defaultEffort ?? "";
-      permission = chosen?.defaultPermission ?? "";
-      baseBranch = o.projects.find((p) => p.path === project)?.defaultBase ?? "";
+      choose(o);
     });
-  });
+  }));
+  /** Takes the computer's options, with its defaults and what a prompt link named chosen. */
+  function choose(o: LaunchOptions) {
+    options = o;
+    agent = o.defaultAgent && o.agents.some((a) => a.id === o.defaultAgent) ? o.defaultAgent : (o.agents[0]?.id ?? "");
+    project = o.defaultProject && o.projects.some((p) => p.path === o.defaultProject) ? o.defaultProject : (o.projects[0]?.path ?? "");
+    const named = agentFor(link?.agent, o.agents);
+    if (named) agent = named.id;
+    const folder = projectFor(link?.project, o.projects);
+    if (folder) project = folder.path;
+    plan = o.defaultPlan;
+    worktree = o.defaultWorktree;
+    const chosen = o.agents.find((a) => a.id === agent);
+    model = link?.model && chosen?.models?.some((m) => m.id === link.model) ? link.model : (chosen?.defaultModel ?? "");
+    effort = chosen?.defaultEffort ?? "";
+    permission = chosen?.defaultPermission ?? "";
+    baseBranch = o.projects.find((p) => p.path === project)?.defaultBase ?? "";
+  }
 
   const chosenAgent = $derived(options?.agents.find((a) => a.id === agent));
   const chosenProject = $derived(options?.projects.find((p) => p.path === project));
@@ -174,7 +186,14 @@
         <span class="filechip"><Ico name="file" size={13} /><span>{f.name}</span><button aria-label={tr("Bestand verwijderen", "Remove file")} onclick={() => (files = files.filter((_, j) => j !== i))}><Ico name="x" size={10} stroke={3} /></button></span>
       {/each}
       <div class="composer">
-        <SessionComposer bind:value={task} placeholder={tr("Wat moet de agent doen?", "What should the agent do?")} minHeight={88} onsend={start} sending={starting} canSend={!offline || writingWaits(view)} autofocus>
+        <!-- Pictures and a file behind one "+" at the start of the line, as in a session and a chat. -->
+        {#snippet attach()}
+          <PhotoButton count={images.length} photos={has(view, Feature.images)} onpick={(more) => (images = [...images, ...more])} ontoolarge={() => (refused = tr("Die foto kon niet klein genoeg worden gemaakt.", "That picture could not be made small enough."))}
+            onfile={agentsTab && has(view, "attachments") ? () => filePicker?.click() : undefined} fileTaken={files.length > 0} />
+        {/snippet}
+        {#if agentsTab && has(view, "attachments")}<input bind:this={filePicker} type="file" hidden onchange={pickFile} />{/if}
+        <SessionComposer bind:value={task} placeholder={tr("Wat moet de agent doen?", "What should the agent do?")} minHeight={88} maxLines={10} onsend={start} sending={starting} canSend={!offline || writingWaits(view)} autofocus
+          leading={has(view, Feature.images) || (agentsTab && has(view, "attachments")) ? attach : undefined}>
           {#snippet controls()}
             <ComposerPill label={chosenAgent?.name ?? ""} onclick={(e) => pick(e, [options!.agents.map((a) => ({ label: a.name, checked: a.id === agent, onselect: () => { agent = a.id; model = a.defaultModel ?? ""; effort = a.defaultEffort ?? ""; permission = a.defaultPermission ?? ""; } }))])}>
               {#snippet lead()}<AgentMark agent={chosenAgent?.name ?? ""} size={16} />{/snippet}
@@ -182,15 +201,6 @@
             {#if (chosenAgent?.models?.length ?? 0) > 1}
               <span class="div"></span>
               <ComposerPill label={modelName} icon="cpu" onclick={(e) => pick(e, [chosenAgent!.models!.map((m) => ({ label: m.name, checked: m.id === model, onselect: () => (model = m.id) }))])} />
-            {/if}
-            {#if has(view, Feature.images)}
-              <span class="div"></span>
-              <PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={() => (refused = tr("Die foto kon niet klein genoeg worden gemaakt.", "That picture could not be made small enough."))} />
-            {/if}
-            {#if agentsTab && has(view, "attachments")}
-              <span class="div"></span>
-              <ComposerPill label={tr("Bestand", "File")} icon="paperclip" chevron={false} onclick={() => filePicker?.click()} />
-              <input bind:this={filePicker} type="file" hidden onchange={pickFile} />
             {/if}
             {#if agentsTab && ((chosenAgent?.efforts?.length ?? 0) > 1 || (chosenAgent?.permissions?.length ?? 0) > 1)}
               <span class="div"></span>
