@@ -88,6 +88,8 @@ struct MessageVersionsView: View {
     let bubble: ChatBubble
     let load: () async -> [ChatVersion]
     @State private var versions: [ChatVersion]?
+    @State private var contentHeight: CGFloat = 0
+    private static let maxHeight: CGFloat = 360
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
@@ -96,23 +98,13 @@ struct MessageVersionsView: View {
                 .foregroundStyle(NookTheme.paper)
                 .accessibilityAddTraits(.isHeader)
             if let versions {
+                // As tall as the texts up to 360 pt, then scrolling: a bare `ScrollView` in a popover has no height of
+                // its own and folds to a line, hiding the earlier texts behind its scroll bar.
                 ScrollView {
-                    VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
-                        if versions.isEmpty {
-                            Text(tr("chat.versions.none"))
-                                .font(NookTheme.TextStyle.detail)
-                                .foregroundStyle(NookTheme.textTertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        ForEach(versions) { version in
-                            entry(tr("chat.versions.until", MessageInfoView.when(version.replaced)), version.text)
-                        }
-                        if !bubble.keepsDeleted, !bubble.text.isEmpty {
-                            entry(tr("chat.versions.now"), bubble.text)
-                        }
-                    }
+                    entries(versions)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }
-                .frame(maxHeight: 360)
+                .frame(height: min(contentHeight, Self.maxHeight))
             } else {
                 ProgressView()
                     .controlSize(.small)
@@ -122,6 +114,23 @@ struct MessageVersionsView: View {
         .padding(NookTheme.Spacing.lg)
         .frame(width: 300, alignment: .leading)
         .task { versions = await load() }
+    }
+
+    private func entries(_ versions: [ChatVersion]) -> some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
+            if versions.isEmpty {
+                Text(tr("chat.versions.none"))
+                    .font(NookTheme.TextStyle.detail)
+                    .foregroundStyle(NookTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(versions) { version in
+                entry(tr("chat.versions.until", MessageInfoView.when(version.replaced)), version.text)
+            }
+            if !bubble.keepsDeleted, !bubble.text.isEmpty {
+                entry(tr("chat.versions.now"), bubble.text)
+            }
+        }
     }
 
     private func entry(_ label: String, _ text: String) -> some View {
