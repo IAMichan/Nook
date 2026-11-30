@@ -97,10 +97,9 @@ extension WorkspaceManager {
         let limited = run.limitedAt != nil
         clearUsageLimit(id)
         if limited && resumeIfLimited {
-            append(id, RunEvent(kind: .system, text: accountOnly ? tr("ws.limit.resumingSwitched")
-                                                                 : tr("ws.limit.resumingSwitchedAgent", provider.displayName),
-                                tool: "resume"))
-            send(id, text: UsageLimits.resumeMessage)
+            resumeAfterSwitch(id, provider: provider, profileID: profileID,
+                              note: accountOnly ? tr("ws.limit.resumingSwitched")
+                                                : tr("ws.limit.resumingSwitchedAgent", provider.displayName))
         }
         return true
     }

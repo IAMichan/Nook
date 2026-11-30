@@ -462,6 +462,16 @@ final class WorkspaceManager: ObservableObject {
     /// The terminal sign-in of an agent you added whose session needed you to sign in (by `profileID`): its failed turn
     /// offers "Sign in again", which runs it (`signInAcpInTerminal`).
     @Published var acpTerminalSignIns: [String: AcpAuthMethod] = [:]
+    /// Accounts (`AgentProfile.id`) whose login no longer works, as a failed turn or the agent itself said: Nook does not
+    /// send a session there on its own, and the usage limit card does not offer them. Cleared by a turn that ends
+    /// normally on the account and by signing in again (`signedIn`).
+    @Published var accountsNeedingSignIn: Set<String> = []
+    /// Sessions that a switch moved to an account whose login had run out: signing in again goes on with
+    /// "Continue where you left off." instead of running the last message again.
+    var heldForSignIn: Set<UUID> = []
+    /// Asks the agent whether this account's login still works (`AccountSignInCheck`): true when it needs signing in
+    /// again, nil when the agent cannot say. Set by AppModel.
+    var signInCheck: ((RunProvider, String) async -> Bool?)?
     /// Sessions whose settings changed during a turn: their Claude Code process is not reused afterwards, so the next turn
     /// surely starts with the new flags, even when this Claude Code could not take them over live.
     var claudeChangedDuringTurn: Set<UUID> = []
@@ -877,6 +887,9 @@ final class WorkspaceManager: ObservableObject {
         }
         checkUsageLimit(id)
         guard let run = run(id) else { return }
+        // A turn ran: a hold for signing in (`heldForSignIn`) is over either way.
+        heldForSignIn.remove(id)
+        if run.status == .completed { noteSignedIn(run.profileID) }
         NookTelemetry.shared.turnFinished(run)
         // Before open work is settled: what still runs is what keeps the session open.
         if BackgroundWork.pending(after: timeline(id), before: backgroundWork.contains(id)) {
@@ -1531,6 +1544,7 @@ final class WorkspaceManager: ObservableObject {
         // Per-session state that would otherwise stay for every session ever made, until Nook quits.
         gitRefresh.forget(id)
         sessionTimelines[id] = nil
+        heldForSignIn.remove(id)
         codexTotals[id] = nil
         composing[id] = nil
         codexSubagents[id] = nil
