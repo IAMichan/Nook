@@ -7,6 +7,17 @@
     chosen?: boolean;
     /** A model on this Mac: its place shows a laptop and comes first in the rail. */
     local?: boolean;
+    /** The rail place it sits in when an agent shows once per account ("claude/work"); the group otherwise. */
+    place?: string;
+    /** The account of that place: its badge on the agent's logo and its line in the header, as on the Mac. */
+    account?: ModelAccount;
+  }
+
+  /** An account of an agent with several: "Work · user@…", the letters on its badge, and its own color. */
+  export interface ModelAccount {
+    name: string;
+    initials: string;
+    color?: string;
   }
 
   let pickers = 0;
@@ -23,7 +34,7 @@
 <script lang="ts">
   // The model chip in the composer's row and its panel, as on the Mac (`BrainChip`, `ModelPicker`, `RailDropdown`):
   // the chip shows the agent's logo and "Agent · Model"; the panel above it has a rail of places on the left (this
-  // Mac's models first, then one logo per agent) and the shown place's column on the right: its name, a search field and
+  // Mac's models first, then one logo per agent, or per account with its badge when an agent has several) and the shown place's column on the right: its name, a search field and
   // its models, each with its maker's mark, the chosen one with a faint fill. ↑/↓ move over the models while the search
   // keeps the keyboard and Return picks. Colors come from the surface as the composer's `--nc-*` variables.
   import type { Snippet } from "svelte";
@@ -71,21 +82,24 @@
 
   const chosen = $derived(choices.find((c) => c.chosen));
 
-  /** The places in the rail: this Mac first, then the agents in the order Nook lists them. */
+  const placeOf = (c: ModelChoice) => c.place || c.group;
+
+  /** The places in the rail: this Mac first, then the agents (one per account) in the order Nook lists them. */
   const places = $derived.by(() => {
-    const out: { name: string; local: boolean }[] = [];
+    const out: { key: string; name: string; local: boolean; account?: ModelAccount }[] = [];
     for (const choice of choices) {
-      if (!out.some((p) => p.name === choice.group)) out.push({ name: choice.group, local: !!choice.local });
+      const key = placeOf(choice);
+      if (!out.some((p) => p.key === key)) out.push({ key, name: choice.group, local: !!choice.local, account: choice.account });
     }
     return [...out.filter((p) => p.local), ...out.filter((p) => !p.local)];
   });
-  const inUse = $derived(chosen?.group ?? places.find((p) => p.name === group)?.name ?? places[0]?.name ?? "");
-  const current = $derived(places.find((p) => p.name === (shownPlace ?? inUse)) ?? places[0]);
+  const inUse = $derived((chosen && placeOf(chosen)) ?? places.find((p) => p.name === group)?.key ?? places[0]?.key ?? "");
+  const current = $derived(places.find((p) => p.key === (shownPlace ?? inUse)) ?? places[0]);
 
   const rows = $derived.by(() => {
     if (!current) return [];
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return choices.filter((c) => c.group === current.name && words.every((w) => c.title.toLowerCase().includes(w)));
+    return choices.filter((c) => placeOf(c) === current.key && words.every((w) => c.title.toLowerCase().includes(w)));
   });
   const active = $derived(rows.length ? Math.min(highlight, rows.length - 1) : -1);
 
@@ -113,8 +127,8 @@
     }
   }
 
-  function show(name: string) {
-    shownPlace = name;
+  function show(key: string) {
+    shownPlace = key;
     query = "";
     highlight = 0;
     search?.focus();
@@ -159,16 +173,22 @@
     <div class="mp-panel" role="dialog" aria-label={texts.button} style:left="{shift}px" style:width="min({width}px, calc(100vw - {2 * margin}px))">
       <div class="mp-body">
       <div class="mp-rail">
-        {#each places as p, i (p.name)}
+        {#each places as p, i (p.key)}
           {#if i > 0 && places[i - 1].local && !p.local}<span class="mp-rail-line" aria-hidden="true"></span>{/if}
-          <button type="button" class="mp-place" class:shown={p === current} title={p.name} aria-label={p.name} aria-pressed={p === current} onclick={() => show(p.name)}>
+          {@const title = p.account ? `${p.name} · ${p.account.name}` : p.name}
+          <button type="button" class="mp-place" class:shown={p === current} {title} aria-label={title} aria-pressed={p === current} onclick={() => show(p.key)}>
             <AgentMark name={p.name} local={p.local} letter size={18} />
-            {#if p.name === inUse && p !== current}<span class="mp-in-use" aria-hidden="true"></span>{/if}
+            {#if p.account?.initials}
+              <span class="mp-badge" class:tinted={!!p.account.color} style:--mp-badge={p.account.color} aria-hidden="true">{p.account.initials}</span>
+            {/if}
+            {#if p.key === inUse && p !== current}<span class="mp-in-use" aria-hidden="true"></span>{/if}
           </button>
         {/each}
       </div>
       <div class="mp-column">
-        {#if current}<div class="mp-header">{current.name}</div>{/if}
+        {#if current}
+          <div class="mp-header">{current.name}{#if current.account}<span class="mp-account">{` · ${current.account.name}`}</span>{/if}</div>
+        {/if}
         <label class="mp-search">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
           <input type="search" bind:this={search} bind:value={query} oninput={() => (highlight = 0)} onkeydown={key}
@@ -271,8 +291,29 @@
     background: color-mix(in srgb, var(--nc-text, #27272a) 70%, transparent);
   }
 
+  /* The account's badge on the agent's logo, bottom right, as `AccountTag` sits on `AgentLogo` on the Mac. */
+  .mp-badge {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    min-width: 13px;
+    height: 11px;
+    padding: 0 2px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--nc-text, #27272a) 55%, var(--nc-menu, #ffffff));
+    color: var(--nc-menu, #ffffff);
+    font-size: 7px;
+    font-weight: 700;
+    line-height: 11px;
+    letter-spacing: 0.02em;
+    text-align: center;
+    box-shadow: 0 0 0 1.5px var(--nc-menu, var(--nc-surface, #ffffff));
+  }
+  .mp-badge.tinted { background: var(--mp-badge); color: #ffffff; }
+
   .mp-column { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 4px; }
-  .mp-header { padding: 8px 8px 4px; color: var(--nc-faint, #62626c); font-size: 11.5px; font-weight: 500; }
+  .mp-header { padding: 8px 8px 4px; overflow: hidden; color: var(--nc-faint, #62626c); font-size: 11.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .mp-account { font-weight: 400; }
   .mp-search {
     display: flex;
     align-items: center;

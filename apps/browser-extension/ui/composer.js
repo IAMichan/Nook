@@ -5066,8 +5066,8 @@ var root_6$2 = /* @__PURE__ */ from_html(`<span> </span>`);
 var root_7$2 = /* @__PURE__ */ from_html(`<div class="layer svelte-r7ttdz" aria-hidden="true"><!> </div>`);
 var root_8$2 = /* @__PURE__ */ from_html(`<button type="button" class="icon svelte-r7ttdz"><svg viewBox="0 0 24 24" aria-hidden="true" class="svelte-r7ttdz"><path d="M12 5v14M5 12h14"></path></svg></button>`);
 var root_9$2 = /* @__PURE__ */ from_html(`<button type="button" class="round queue svelte-r7ttdz"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-r7ttdz"><path d="M2.5 4h11M2.5 8h11M2.5 12h6M11 10.5v4M9 12.5h4"></path></svg></button>`);
-var root_10$1 = /* @__PURE__ */ from_html(`<button type="button" class="round stop svelte-r7ttdz"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-r7ttdz"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"></rect></svg></button>`);
-var root_11$1 = /* @__PURE__ */ from_html(`<button type="button" class="round send svelte-r7ttdz"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-r7ttdz"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"></path></svg></button>`);
+var root_10$2 = /* @__PURE__ */ from_html(`<button type="button" class="round stop svelte-r7ttdz"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-r7ttdz"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"></rect></svg></button>`);
+var root_11$2 = /* @__PURE__ */ from_html(`<button type="button" class="round send svelte-r7ttdz"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-r7ttdz"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"></path></svg></button>`);
 var root_12$1 = /* @__PURE__ */ from_html(`<div role="group"><!> <div class="box svelte-r7ttdz"><!> <!> <div><!> <textarea rows="1" class="svelte-r7ttdz"></textarea></div> <div class="row svelte-r7ttdz"><input class="file-input svelte-r7ttdz" type="file" multiple=""/> <!> <!> <span class="grow svelte-r7ttdz"></span> <!> <!> <!></div></div> <!></div>`);
 var $$css$5 = {
 	hash: "svelte-r7ttdz",
@@ -5305,7 +5305,7 @@ function Composer($$anchor, $$props) {
 	});
 	var node_14 = sibling(node_13, 2);
 	var consequent_8 = ($$anchor) => {
-		var button_4 = root_10$1();
+		var button_4 = root_10$2();
 		template_effect(() => {
 			set_attribute(button_4, "title", $$props.texts.stop);
 			set_attribute(button_4, "aria-label", $$props.texts.stop);
@@ -5314,7 +5314,7 @@ function Composer($$anchor, $$props) {
 		append($$anchor, button_4);
 	};
 	var alternate_1 = ($$anchor) => {
-		var button_5 = root_11$1();
+		var button_5 = root_11$2();
 		template_effect(() => {
 			button_5.disabled = !get(canSend);
 			set_attribute(button_5, "title", $$props.texts.send);
@@ -5546,17 +5546,19 @@ function AgentMark($$anchor, $$props) {
 // src/ModelPicker.svelte
 var pickers = 0;
 var root_1$2 = /* @__PURE__ */ from_html(`<span class="mp-rail-line svelte-9tg97k" aria-hidden="true"></span>`);
-var root_2$2 = /* @__PURE__ */ from_html(`<span class="mp-in-use svelte-9tg97k" aria-hidden="true"></span>`);
-var root_3$2 = /* @__PURE__ */ from_html(`<!> <button type="button"><!> <!></button>`, 1);
-var root_4$2 = /* @__PURE__ */ from_html(`<div class="mp-header svelte-9tg97k"> </div>`);
-var root_5$2 = /* @__PURE__ */ from_html(`<button type="button" role="option"><!> <span class="mp-title svelte-9tg97k"> </span></button>`);
-var root_6$1 = /* @__PURE__ */ from_html(`<p class="mp-empty svelte-9tg97k"> </p>`);
-var root_7$1 = /* @__PURE__ */ from_html(`<div class="mp-footer svelte-9tg97k"><!></div>`);
-var root_8$1 = /* @__PURE__ */ from_html(`<div class="mp-panel svelte-9tg97k" role="dialog"><div class="mp-body svelte-9tg97k"><div class="mp-rail svelte-9tg97k"></div> <div class="mp-column svelte-9tg97k"><!> <label class="mp-search svelte-9tg97k"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-9tg97k"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg> <input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" class="svelte-9tg97k"/></label> <div class="mp-list svelte-9tg97k" role="listbox"></div></div></div> <!></div>`);
-var root_9$1 = /* @__PURE__ */ from_html(`<div class="mp svelte-9tg97k"><button type="button" aria-haspopup="dialog"><!> <span class="mp-label svelte-9tg97k"> </span> <svg class="mp-chevron svelte-9tg97k" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"></path></svg></button> <!></div>`);
+var root_2$2 = /* @__PURE__ */ from_html(`<span aria-hidden="true"> </span>`);
+var root_3$2 = /* @__PURE__ */ from_html(`<span class="mp-in-use svelte-9tg97k" aria-hidden="true"></span>`);
+var root_4$2 = /* @__PURE__ */ from_html(`<!> <button type="button"><!> <!> <!></button>`, 1);
+var root_5$2 = /* @__PURE__ */ from_html(`<span class="mp-account svelte-9tg97k"> </span>`);
+var root_6$1 = /* @__PURE__ */ from_html(`<div class="mp-header svelte-9tg97k"> <!></div>`);
+var root_7$1 = /* @__PURE__ */ from_html(`<button type="button" role="option"><!> <span class="mp-title svelte-9tg97k"> </span></button>`);
+var root_8$1 = /* @__PURE__ */ from_html(`<p class="mp-empty svelte-9tg97k"> </p>`);
+var root_9$1 = /* @__PURE__ */ from_html(`<div class="mp-footer svelte-9tg97k"><!></div>`);
+var root_10$1 = /* @__PURE__ */ from_html(`<div class="mp-panel svelte-9tg97k" role="dialog"><div class="mp-body svelte-9tg97k"><div class="mp-rail svelte-9tg97k"></div> <div class="mp-column svelte-9tg97k"><!> <label class="mp-search svelte-9tg97k"><svg viewBox="0 0 16 16" aria-hidden="true" class="svelte-9tg97k"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg> <input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" class="svelte-9tg97k"/></label> <div class="mp-list svelte-9tg97k" role="listbox"></div></div></div> <!></div>`);
+var root_11$1 = /* @__PURE__ */ from_html(`<div class="mp svelte-9tg97k"><button type="button" aria-haspopup="dialog"><!> <span class="mp-label svelte-9tg97k"> </span> <svg class="mp-chevron svelte-9tg97k" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"></path></svg></button> <!></div>`);
 var $$css$3 = {
 	hash: "svelte-9tg97k",
-	code: "\n  /* Class names start with mp-: the surface's own stylesheet (the extension's side panel) has its own .menu, .empty… */.mp.svelte-9tg97k {position:relative;min-width:0;}.mp.svelte-9tg97k button:where(.svelte-9tg97k) {margin:0;border:0;font-family:inherit;font-weight:inherit;line-height:inherit;cursor:pointer;transition:background-color 0.15s ease, color 0.15s ease;}.mp-chip.svelte-9tg97k {display:flex;align-items:center;gap:6px;max-width:100%;min-width:0;height:28px;padding:0 8px;border-radius:var(--nc-control-radius, 8px);background:transparent;color:var(--nc-faint, #62626c);font-size:13px;white-space:nowrap;}.mp-chip.svelte-9tg97k:hover:not(:disabled), .mp-chip.open.svelte-9tg97k {background:var(--nc-hover, #f4f4f5);color:var(--nc-text, #27272a);}.mp-chip.svelte-9tg97k:disabled {cursor:default;opacity:0.6;}.mp-chip.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:2px;}.mp-label.svelte-9tg97k {overflow:hidden;text-overflow:ellipsis;min-width:0;}.mp-chevron.svelte-9tg97k {flex-shrink:0;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}.mp-panel.svelte-9tg97k {position:absolute;bottom:calc(100% + 8px);z-index:20;display:flex;flex-direction:column;padding:4px;border:1px solid var(--nc-line, #e4e4e7);border-radius:var(--nc-menu-radius, 12px);background:var(--nc-menu, var(--nc-surface, #ffffff));color:var(--nc-text, #27272a);box-shadow:0 12px 32px rgb(0 0 0 / 0.28);overflow:hidden;}.mp-body.svelte-9tg97k {display:flex;align-items:stretch;min-height:0;}.mp-footer.svelte-9tg97k {border-top:1px solid var(--nc-line, #e4e4e7);}.mp-rail.svelte-9tg97k {flex-shrink:0;display:flex;flex-direction:column;gap:4px;width:44px;padding:6px;background:color-mix(in srgb, var(--nc-text, #27272a) 3%, transparent);border-right:1px solid var(--nc-line, #e4e4e7);}.mp-rail-line.svelte-9tg97k {align-self:center;width:18px;height:1px;margin:2px 0;background:var(--nc-line-focus, #d4d4d8);}.mp-place.svelte-9tg97k {position:relative;display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:var(--nc-control-radius, 8px);background:transparent;color:var(--nc-text, #27272a);}.mp-place.svelte-9tg97k:hover {background:var(--nc-hover, #f4f4f5);}.mp-place.shown.svelte-9tg97k {background:color-mix(in srgb, var(--nc-text, #27272a) 8%, transparent);}.mp-place.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:-2px;}.mp-in-use.svelte-9tg97k {position:absolute;top:4px;right:4px;width:4px;height:4px;border-radius:50%;background:color-mix(in srgb, var(--nc-text, #27272a) 70%, transparent);}.mp-column.svelte-9tg97k {flex:1;min-width:0;display:flex;flex-direction:column;padding:0 4px;}.mp-header.svelte-9tg97k {padding:8px 8px 4px;color:var(--nc-faint, #62626c);font-size:11.5px;font-weight:500;}.mp-search.svelte-9tg97k {display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--nc-line, #e4e4e7);color:var(--nc-faint, #62626c);}.mp-search.svelte-9tg97k svg:where(.svelte-9tg97k) {flex-shrink:0;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k) {flex:1;min-width:0;margin:0;padding:0;border:0;background:transparent;color:var(--nc-text, #27272a);font:inherit;font-size:13px;outline:none;}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k)::placeholder {color:var(--nc-faint, #62626c);}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k)::-webkit-search-cancel-button {display:none;}.mp-list.svelte-9tg97k {max-height:240px;overflow-y:auto;padding:4px 0;}.mp-row.svelte-9tg97k {display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:6px 8px;border-radius:var(--nc-chip-radius, 6px);background:transparent;color:var(--nc-text, #27272a);font-size:13px;text-align:left;}.mp-row.chosen.svelte-9tg97k {background:color-mix(in srgb, var(--nc-text, #27272a) 8%, transparent);}.mp-row.active.svelte-9tg97k {background:var(--nc-hover, #f4f4f5);}.mp-row.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:-2px;}.mp-title.svelte-9tg97k {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.mp-empty.svelte-9tg97k {margin:0;padding:10px;color:var(--nc-faint, #62626c);font-size:12px;}"
+	code: "\n  /* Class names start with mp-: the surface's own stylesheet (the extension's side panel) has its own .menu, .empty… */.mp.svelte-9tg97k {position:relative;min-width:0;}.mp.svelte-9tg97k button:where(.svelte-9tg97k) {margin:0;border:0;font-family:inherit;font-weight:inherit;line-height:inherit;cursor:pointer;transition:background-color 0.15s ease, color 0.15s ease;}.mp-chip.svelte-9tg97k {display:flex;align-items:center;gap:6px;max-width:100%;min-width:0;height:28px;padding:0 8px;border-radius:var(--nc-control-radius, 8px);background:transparent;color:var(--nc-faint, #62626c);font-size:13px;white-space:nowrap;}.mp-chip.svelte-9tg97k:hover:not(:disabled), .mp-chip.open.svelte-9tg97k {background:var(--nc-hover, #f4f4f5);color:var(--nc-text, #27272a);}.mp-chip.svelte-9tg97k:disabled {cursor:default;opacity:0.6;}.mp-chip.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:2px;}.mp-label.svelte-9tg97k {overflow:hidden;text-overflow:ellipsis;min-width:0;}.mp-chevron.svelte-9tg97k {flex-shrink:0;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}.mp-panel.svelte-9tg97k {position:absolute;bottom:calc(100% + 8px);z-index:20;display:flex;flex-direction:column;padding:4px;border:1px solid var(--nc-line, #e4e4e7);border-radius:var(--nc-menu-radius, 12px);background:var(--nc-menu, var(--nc-surface, #ffffff));color:var(--nc-text, #27272a);box-shadow:0 12px 32px rgb(0 0 0 / 0.28);overflow:hidden;}.mp-body.svelte-9tg97k {display:flex;align-items:stretch;min-height:0;}.mp-footer.svelte-9tg97k {border-top:1px solid var(--nc-line, #e4e4e7);}.mp-rail.svelte-9tg97k {flex-shrink:0;display:flex;flex-direction:column;gap:4px;width:44px;padding:6px;background:color-mix(in srgb, var(--nc-text, #27272a) 3%, transparent);border-right:1px solid var(--nc-line, #e4e4e7);}.mp-rail-line.svelte-9tg97k {align-self:center;width:18px;height:1px;margin:2px 0;background:var(--nc-line-focus, #d4d4d8);}.mp-place.svelte-9tg97k {position:relative;display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:var(--nc-control-radius, 8px);background:transparent;color:var(--nc-text, #27272a);}.mp-place.svelte-9tg97k:hover {background:var(--nc-hover, #f4f4f5);}.mp-place.shown.svelte-9tg97k {background:color-mix(in srgb, var(--nc-text, #27272a) 8%, transparent);}.mp-place.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:-2px;}.mp-in-use.svelte-9tg97k {position:absolute;top:4px;right:4px;width:4px;height:4px;border-radius:50%;background:color-mix(in srgb, var(--nc-text, #27272a) 70%, transparent);}\n\n  /* The account's badge on the agent's logo, bottom right, as `AccountTag` sits on `AgentLogo` on the Mac. */.mp-badge.svelte-9tg97k {position:absolute;right:1px;bottom:1px;min-width:13px;height:11px;padding:0 2px;border-radius:4px;background:color-mix(in srgb, var(--nc-text, #27272a) 55%, var(--nc-menu, #ffffff));color:var(--nc-menu, #ffffff);font-size:7px;font-weight:700;line-height:11px;letter-spacing:0.02em;text-align:center;box-shadow:0 0 0 1.5px var(--nc-menu, var(--nc-surface, #ffffff));}.mp-badge.tinted.svelte-9tg97k {background:var(--mp-badge);color:#ffffff;}.mp-column.svelte-9tg97k {flex:1;min-width:0;display:flex;flex-direction:column;padding:0 4px;}.mp-header.svelte-9tg97k {padding:8px 8px 4px;overflow:hidden;color:var(--nc-faint, #62626c);font-size:11.5px;font-weight:500;text-overflow:ellipsis;white-space:nowrap;}.mp-account.svelte-9tg97k {font-weight:400;}.mp-search.svelte-9tg97k {display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--nc-line, #e4e4e7);color:var(--nc-faint, #62626c);}.mp-search.svelte-9tg97k svg:where(.svelte-9tg97k) {flex-shrink:0;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k) {flex:1;min-width:0;margin:0;padding:0;border:0;background:transparent;color:var(--nc-text, #27272a);font:inherit;font-size:13px;outline:none;}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k)::placeholder {color:var(--nc-faint, #62626c);}.mp-search.svelte-9tg97k input:where(.svelte-9tg97k)::-webkit-search-cancel-button {display:none;}.mp-list.svelte-9tg97k {max-height:240px;overflow-y:auto;padding:4px 0;}.mp-row.svelte-9tg97k {display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:6px 8px;border-radius:var(--nc-chip-radius, 6px);background:transparent;color:var(--nc-text, #27272a);font-size:13px;text-align:left;}.mp-row.chosen.svelte-9tg97k {background:color-mix(in srgb, var(--nc-text, #27272a) 8%, transparent);}.mp-row.active.svelte-9tg97k {background:var(--nc-hover, #f4f4f5);}.mp-row.svelte-9tg97k:focus-visible {outline:2px solid var(--nc-accent, #1e1e22);outline-offset:-2px;}.mp-title.svelte-9tg97k {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.mp-empty.svelte-9tg97k {margin:0;padding:10px;color:var(--nc-faint, #62626c);font-size:12px;}"
 };
 function ModelPicker($$anchor, $$props) {
 	push($$props, true);
@@ -5580,21 +5582,27 @@ function ModelPicker($$anchor, $$props) {
 	let search = /* @__PURE__ */ state(void 0);
 	let list = /* @__PURE__ */ state(void 0);
 	const chosen = /* @__PURE__ */ user_derived(() => $$props.choices.find((c) => c.chosen));
-	/** The places in the rail: this Mac first, then the agents in the order Nook lists them. */
+	const placeOf = (c) => c.place || c.group;
+	/** The places in the rail: this Mac first, then the agents (one per account) in the order Nook lists them. */
 	const places = /* @__PURE__ */ user_derived(() => {
 		const out = [];
-		for (const choice of $$props.choices) if (!out.some((p) => p.name === choice.group)) out.push({
-			name: choice.group,
-			local: !!choice.local
-		});
+		for (const choice of $$props.choices) {
+			const key = placeOf(choice);
+			if (!out.some((p) => p.key === key)) out.push({
+				key,
+				name: choice.group,
+				local: !!choice.local,
+				account: choice.account
+			});
+		}
 		return [...out.filter((p) => p.local), ...out.filter((p) => !p.local)];
 	});
-	const inUse = /* @__PURE__ */ user_derived(() => get(chosen)?.group ?? get(places).find((p) => p.name === group())?.name ?? get(places)[0]?.name ?? "");
-	const current = /* @__PURE__ */ user_derived(() => get(places).find((p) => p.name === (get(shownPlace) ?? get(inUse))) ?? get(places)[0]);
+	const inUse = /* @__PURE__ */ user_derived(() => (get(chosen) && placeOf(get(chosen))) ?? get(places).find((p) => p.name === group())?.key ?? get(places)[0]?.key ?? "");
+	const current = /* @__PURE__ */ user_derived(() => get(places).find((p) => p.key === (get(shownPlace) ?? get(inUse))) ?? get(places)[0]);
 	const rows = /* @__PURE__ */ user_derived(() => {
 		if (!get(current)) return [];
 		const words = get(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
-		return $$props.choices.filter((c) => c.group === get(current).name && words.every((w) => c.title.toLowerCase().includes(w)));
+		return $$props.choices.filter((c) => placeOf(c) === get(current).key && words.every((w) => c.title.toLowerCase().includes(w)));
 	});
 	const active = /* @__PURE__ */ user_derived(() => get(rows).length ? Math.min(get(highlight), get(rows).length - 1) : -1);
 	/** The chip's mark: the agent's logo, or the local model's maker (a laptop when it has none). */
@@ -5618,8 +5626,8 @@ function ModelPicker($$anchor, $$props) {
 			queueMicrotask(() => get(search)?.focus());
 		}
 	}
-	function show(name) {
-		set(shownPlace, name, true);
+	function show(key) {
+		set(shownPlace, key, true);
 		set(query, "");
 		set(highlight, 0);
 		get(search)?.focus();
@@ -5642,7 +5650,7 @@ function ModelPicker($$anchor, $$props) {
 		else return;
 		e.preventDefault();
 	}
-	var div = root_9$1();
+	var div = root_11$1();
 	event("click", $window, (e) => get(open) && !get(root)?.contains(e.target) && set(open, false));
 	event("keydown", $window, (e) => get(open) && e.key === "Escape" && (set(open, false), e.stopPropagation()));
 	event("resize", $window, () => get(open) && place());
@@ -5668,13 +5676,14 @@ function ModelPicker($$anchor, $$props) {
 	next$1(2);
 	reset(button);
 	var node_1 = sibling(button, 2);
-	var consequent_4 = ($$anchor) => {
-		var div_1 = root_8$1();
+	var consequent_6 = ($$anchor) => {
+		var div_1 = root_10$1();
 		let styles;
 		var div_2 = child(div_1);
 		var div_3 = child(div_2);
-		each(div_3, 23, () => get(places), (p) => p.name, ($$anchor, p, i) => {
-			var fragment = root_3$2();
+		each(div_3, 23, () => get(places), (p) => p.key, ($$anchor, p, i) => {
+			const title = /* @__PURE__ */ user_derived(() => get(p).account ? `${get(p).name} · ${get(p).account.name}` : get(p).name);
+			var fragment = root_4$2();
 			var node_2 = first_child(fragment);
 			var consequent = ($$anchor) => {
 				append($$anchor, root_1$2());
@@ -5697,56 +5706,83 @@ function ModelPicker($$anchor, $$props) {
 			});
 			var node_4 = sibling(node_3, 2);
 			var consequent_1 = ($$anchor) => {
-				append($$anchor, root_2$2());
+				var span_2 = root_2$2();
+				let classes_2;
+				let styles_1;
+				var text_1 = only_child(span_2, true);
+				template_effect(() => {
+					classes_2 = set_class(span_2, 1, "mp-badge svelte-9tg97k", null, classes_2, { tinted: !!get(p).account.color });
+					styles_1 = set_style(span_2, "", styles_1, { "--mp-badge": get(p).account.color });
+					set_text(text_1, get(p).account.initials);
+				});
+				append($$anchor, span_2);
 			};
 			if_block(node_4, ($$render) => {
-				if (get(p).name === get(inUse) && get(p) !== get(current)) $$render(consequent_1);
+				if (get(p).account?.initials) $$render(consequent_1);
+			});
+			var node_5 = sibling(node_4, 2);
+			var consequent_2 = ($$anchor) => {
+				append($$anchor, root_3$2());
+			};
+			if_block(node_5, ($$render) => {
+				if (get(p).key === get(inUse) && get(p) !== get(current)) $$render(consequent_2);
 			});
 			reset(button_1);
 			template_effect(() => {
 				classes_1 = set_class(button_1, 1, "mp-place svelte-9tg97k", null, classes_1, { shown: get(p) === get(current) });
-				set_attribute(button_1, "title", get(p).name);
-				set_attribute(button_1, "aria-label", get(p).name);
+				set_attribute(button_1, "title", get(title));
+				set_attribute(button_1, "aria-label", get(title));
 				set_attribute(button_1, "aria-pressed", get(p) === get(current));
 			});
-			delegated("click", button_1, () => show(get(p).name));
+			delegated("click", button_1, () => show(get(p).key));
 			append($$anchor, fragment);
 		});
 		reset(div_3);
 		var div_4 = sibling(div_3, 2);
-		var node_5 = child(div_4);
-		var consequent_2 = ($$anchor) => {
-			var div_5 = root_4$2();
-			var text_1 = only_child(div_5, true);
-			template_effect(() => set_text(text_1, get(current).name));
+		var node_6 = child(div_4);
+		var consequent_4 = ($$anchor) => {
+			var div_5 = root_6$1();
+			var text_2 = child(div_5, true);
+			var node_7 = sibling(text_2);
+			var consequent_3 = ($$anchor) => {
+				var span_4 = root_5$2();
+				var text_3 = only_child(span_4, true);
+				template_effect(() => set_text(text_3, ` · ${get(current).account.name}`));
+				append($$anchor, span_4);
+			};
+			if_block(node_7, ($$render) => {
+				if (get(current).account) $$render(consequent_3);
+			});
+			reset(div_5);
+			template_effect(() => set_text(text_2, get(current).name));
 			append($$anchor, div_5);
 		};
-		if_block(node_5, ($$render) => {
-			if (get(current)) $$render(consequent_2);
+		if_block(node_6, ($$render) => {
+			if (get(current)) $$render(consequent_4);
 		});
-		var label_1 = sibling(node_5, 2);
+		var label_1 = sibling(node_6, 2);
 		var input = sibling(child(label_1), 2);
 		remove_input_defaults(input);
 		bind_this(input, ($$value) => set(search, $$value), () => get(search));
 		reset(label_1);
 		var div_6 = sibling(label_1, 2);
 		each(div_6, 23, () => get(rows), (choice) => choice.id, ($$anchor, choice, index) => {
-			var button_2 = root_5$2();
-			let classes_2;
-			var node_6 = child(button_2);
+			var button_2 = root_7$1();
+			let classes_3;
+			var node_8 = child(button_2);
 			{
 				let $0 = /* @__PURE__ */ user_derived(() => get(choice).local ? get(choice).title : brandFor(get(choice).title) ? get(choice).title : get(choice).group);
-				AgentMark(node_6, {
+				AgentMark(node_8, {
 					get name() {
 						return get($0);
 					},
 					size: 14
 				});
 			}
-			var text_2 = only_child(sibling(node_6, 2), true);
+			var text_4 = only_child(sibling(node_8, 2), true);
 			reset(button_2);
 			template_effect(() => {
-				classes_2 = set_class(button_2, 1, "mp-row svelte-9tg97k", null, classes_2, {
+				classes_3 = set_class(button_2, 1, "mp-row svelte-9tg97k", null, classes_3, {
 					chosen: get(choice).chosen,
 					active: get(index) === get(active)
 				});
@@ -5754,30 +5790,30 @@ function ModelPicker($$anchor, $$props) {
 				set_attribute(button_2, "id", `${listID}-${get(index) ?? ""}`);
 				set_attribute(button_2, "aria-selected", get(index) === get(active));
 				set_attribute(button_2, "aria-checked", !!get(choice).chosen);
-				set_text(text_2, get(choice).title);
+				set_text(text_4, get(choice).title);
 			});
 			event("mouseenter", button_2, () => set(highlight, get(index), true));
 			delegated("click", button_2, () => choose(get(choice)));
 			append($$anchor, button_2);
 		}, ($$anchor) => {
-			var p_1 = root_6$1();
-			var text_3 = only_child(p_1, true);
-			template_effect(() => set_text(text_3, $$props.texts.empty));
+			var p_1 = root_8$1();
+			var text_5 = only_child(p_1, true);
+			template_effect(() => set_text(text_5, $$props.texts.empty));
 			append($$anchor, p_1);
 		});
 		reset(div_6);
 		bind_this(div_6, ($$value) => set(list, $$value), () => get(list));
 		reset(div_4);
 		reset(div_2);
-		var node_7 = sibling(div_2, 2);
-		var consequent_3 = ($$anchor) => {
-			var div_7 = root_7$1();
+		var node_9 = sibling(div_2, 2);
+		var consequent_5 = ($$anchor) => {
+			var div_7 = root_9$1();
 			snippet(child(div_7), () => $$props.footer);
 			reset(div_7);
 			append($$anchor, div_7);
 		};
-		if_block(node_7, ($$render) => {
-			if ($$props.footer) $$render(consequent_3);
+		if_block(node_9, ($$render) => {
+			if ($$props.footer) $$render(consequent_5);
 		});
 		reset(div_1);
 		template_effect(() => {
@@ -5799,7 +5835,7 @@ function ModelPicker($$anchor, $$props) {
 		append($$anchor, div_1);
 	};
 	if_block(node_1, ($$render) => {
-		if (get(open)) $$render(consequent_4);
+		if (get(open)) $$render(consequent_6);
 	});
 	reset(div);
 	bind_this(div, ($$value) => set(root, $$value), () => get(root));
