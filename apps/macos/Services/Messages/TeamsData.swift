@@ -182,6 +182,40 @@ enum TeamsData {
         }
     }
 
+    /// One linked account as the Chats sidebar names it: Nook's key for it, its label, and its sign-in address.
+    struct LinkedAccount: Equatable, Sendable {
+        var key: String
+        var label: String
+        var email: String = ""
+    }
+
+    /// The name each linked account's chats carry (`BridgedChat.account`), by its key, so the Chats sidebar lists the
+    /// accounts under Teams and narrows to one, as it does for WhatsApp and Mail. Empty while only one account is linked.
+    /// One address linked twice (through the website and through Graph) is one account with one name; two accounts with
+    /// the same label (your own name in two organizations) go by their addresses.
+    static func accountNames(_ linked: [LinkedAccount]) -> [String: String] {
+        let identity = { (account: LinkedAccount) in account.email.isEmpty ? "key:" + account.key : account.email.lowercased() }
+        var labels: [String: String] = [:]
+        var emails: [String: String] = [:]
+        for account in linked {
+            let id = identity(account)
+            if labels[id, default: ""].isEmpty { labels[id] = account.label }
+            if emails[id, default: ""].isEmpty { emails[id] = account.email }
+        }
+        guard labels.count > 1 else { return [:] }
+        let fold = ChatText.fold
+        var sharing: [String: Int] = [:]
+        for label in labels.values where !label.isEmpty { sharing[fold(label), default: 0] += 1 }
+        var names: [String: String] = [:]
+        for account in linked {
+            let id = identity(account)
+            let label = labels[id] ?? "", email = emails[id] ?? ""
+            let name = label.isEmpty || (sharing[fold(label)] ?? 0) > 1 ? (email.isEmpty ? label : email) : label
+            if !name.isEmpty { names[account.key] = name }
+        }
+        return names
+    }
+
     /// The chats of every account, with two different chats of one name told apart (`ChatNames`). A chat without a name
     /// yet stays so.
     static func uniquelyNamed(_ lists: [[Chat]]) -> [[Chat]] {
