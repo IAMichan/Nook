@@ -79,6 +79,24 @@ a file apply, and no file over 8 MB goes (the Mac refuses it, and the phone does
 larger). A picture shows right away; anything else opens in Quick Look (`FilePreviewViews.swift`), with *Share*. Only the
 last preview is kept, in the app's temporary folder. The Mac logs the first piece of each as `companion_file_preview`.
 
+**The dev server's page.** With the right to operate and a Mac that lists `preview` (`CompanionPreview.swift`,
+`CompanionServer+Preview.swift`), a session's menu (and the iPad's inspector) has *Preview*: the page the agent is
+building, opened on the phone as in Safari, with back, forward, reload and an address bar at the bottom
+(`PreviewViews.swift`). `servers` lists the session's dev servers that serve a page (the same scan as the Mac's browser
+bar, `DevServerScanner` and `DevServerProbe`); with more than one, the server button switches between them, and the
+address bar takes a path or `localhost:<port>`. The phone never reaches the server itself: its web view asks for
+`nook-preview://localhost:<port>/…`, each request travels sealed to the Mac as `preview`, and the Mac fetches it from
+`127.0.0.1:<port>` and answers, a long answer in pieces of 128 KB (up to 16 MB, kept a minute for the phone to fetch,
+`PreviewRests`). This works the same at home and through the relay. The rules (`PreviewPolicy`, tested in
+`CompanionPreviewTests`): only a port a process in the session's folder listens on, never another port or host; only a
+path on that server (no `//host`, no full address); `Host`, `Origin` and `Referer` as if the page were opened on the
+Mac, the connection's own headers dropped both ways; redirects followed only on the same server; no session that runs
+on another machine. Previews have a rate of their own (1200 requests a minute) and a replay log of their own in
+`RequestGuard`, so a page's hundred requests never use up the budget of messages and approvals. The web view keeps no
+data after it closes. The Mac logs each page (not every script) as `companion_preview`. Not yet: WebSockets (hot reload
+does not reach the phone, *Reload* does), cookies across pages (each request carries the page's own), and pages that
+link to `http://localhost` by full address instead of a path.
+
 **Pictures and model.** The composer of a session and of a new session take up to two pictures (JPEGs made small
 enough on the phone, `CompanionImage`); the Mac saves them where its composer keeps pictures and gives the agent their
 paths below the words. A new session can pick its model from the Mac's composer menu for that agent; anything else
@@ -442,7 +460,7 @@ Nook for Windows and Linux (`apps/tauri`) can be the computer the phone pairs wi
   to the front (`nook_chat.rs`), the Chats tab (`inbox.rs`) and pull requests (`pulls.rs`). Every answer says
   `platform` ("windows" or "linux"), so the phone shows the PC with its own icon beside the Macs.
 - **What the PC does not list, because the app cannot do it yet:** `liveActivity` and push to start (no Live
-  Activities from the PC), `appIcons`, and
+  Activities from the PC), `appIcons`, `preview` (the dev server's page), and
   `attachments`. Snoozing a session and the main thread are not offered (the Tauri workspace has neither); a message to
   an agent in a terminal stays in the terminal; the Chats tab covers WhatsApp, the one chat app the PC links; pull
   requests are GitHub's, and *Work on this* is refused because the workspace cannot check a pull request out in a

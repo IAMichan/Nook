@@ -342,7 +342,7 @@ extension CompanionServer {
         return response
     }
 
-    private func sessionFolder(_ session: String, app: AppModel) -> String? {
+    func sessionFolder(_ session: String, app: AppModel) -> String? {
         if let runID = UUID(uuidString: session), let run = app.workspace.run(runID) { return run.workingDirectory }
         guard CompanionAgents.handles(session) else { return nil }
         let key = String(session.dropFirst(CompanionAgents.terminalPrefix.count))

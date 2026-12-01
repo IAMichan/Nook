@@ -10,6 +10,7 @@ struct SessionWorkspaceMenu: ViewModifier {
     @State private var showsFiles = false
     @State private var showsTerminals = false
     @State private var showsPulls = false
+    @State private var showsPreview = false
     /// The iPad's inspector: open, and which pane it shows.
     @State private var inspecting = false
     @State private var pane = WorkspacePane.files
@@ -23,6 +24,7 @@ struct SessionWorkspaceMenu: ViewModifier {
             switch pane {
             case .files, .terminals: return client.can(CompanionFeature.workspace)
             case .pulls: return client.can(CompanionFeature.pullRequests)
+            case .preview: return client.takesPreviews
             }
         }
     }
@@ -39,13 +41,14 @@ struct SessionWorkspaceMenu: ViewModifier {
                         } label: {
                             Image(icon: "ellipsis.circle")
                         }
-                        .accessibilityLabel("Files, terminals and pull requests")
+                        .accessibilityLabel("Files, terminals, preview and pull requests")
                     }
                 }
             }
             .navigationDestination(isPresented: $showsFiles) { SessionFilesView(sessionID: sessionID) }
             .navigationDestination(isPresented: $showsTerminals) { SessionTerminalsView(sessionID: sessionID) }
             .navigationDestination(isPresented: $showsPulls) { PullRequestListView(session: sessionID) }
+            .navigationDestination(isPresented: $showsPreview) { SessionPreviewView(sessionID: sessionID) }
             // Only where it can show: on an iPhone the inspector (even closed) made the navigation stack drop the
             // session the moment it was pushed by a path (a notification, "For you", ⌘], a new session), so the
             // session flashed open and the list came back.
@@ -73,9 +76,15 @@ struct SessionWorkspaceMenu: ViewModifier {
                 }
             }
             #if DEBUG
-            // `-NookDemoShow files` with `-NookDemo`: the session with its files open.
+            // `-NookDemoShow files` (or `preview`) with `-NookDemo`: the session with its files (or its preview) open.
             .task {
-                if UserDefaults.standard.string(forKey: "NookDemoShow") == "files", !panes.isEmpty { show(.files) }
+                // After the session's own push has settled, or the stack drops this one.
+                try? await Task.sleep(for: .seconds(1))
+                switch UserDefaults.standard.string(forKey: "NookDemoShow") {
+                case "files" where panes.contains(.files): show(.files)
+                case "preview" where panes.contains(.preview): show(.preview)
+                default: break
+                }
             }
             #endif
     }
@@ -90,6 +99,7 @@ struct SessionWorkspaceMenu: ViewModifier {
         case .files: showsFiles = true
         case .terminals: showsTerminals = true
         case .pulls: showsPulls = true
+        case .preview: showsPreview = true
         }
     }
 }
@@ -109,14 +119,15 @@ private struct CompanionInspector<Inspector: View>: ViewModifier {
     }
 }
 
-/// What a session's inspector shows: its files, its terminals or its pull requests.
+/// What a session's inspector shows: its files, its terminals, its dev server's page or its pull requests.
 enum WorkspacePane: CaseIterable {
-    case files, terminals, pulls
+    case files, terminals, preview, pulls
 
     var title: LocalizedStringKey {
         switch self {
         case .files: return "Files"
         case .terminals: return "Terminals"
+        case .preview: return "Preview"
         case .pulls: return "Pull requests"
         }
     }
@@ -125,6 +136,7 @@ enum WorkspacePane: CaseIterable {
         switch self {
         case .files: return "folder"
         case .terminals: return "terminal"
+        case .preview: return "safari"
         case .pulls: return "arrow.triangle.pull"
         }
     }
@@ -143,6 +155,7 @@ private struct WorkspaceInspector: View {
                 switch pane {
                 case .files: SessionFilesView(sessionID: sessionID)
                 case .terminals: SessionTerminalsView(sessionID: sessionID)
+                case .preview: SessionPreviewView(sessionID: sessionID)
                 case .pulls: PullRequestListView(session: sessionID)
                 }
             }

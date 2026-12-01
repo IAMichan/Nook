@@ -1534,6 +1534,13 @@ final class CompanionClient: ObservableObject {
         return nil
     }
 
+    /// A request whose answer the caller reads itself, refusals included, without a notice or a change of the
+    /// connection's state: the preview's browser asks many at once and shows a failed one in the page.
+    func reply(to req: CompanionRequest) async -> CompanionResponse? {
+        guard let link else { return nil }
+        return try? await transport(req, link: link)
+    }
+
     /// Takes in what an answer carries. Every poll answers, mostly with the same data: a value is only assigned when it
     /// changed, so the screens are not redrawn each time.
     private func apply(_ response: CompanionResponse, to req: CompanionRequest) {
@@ -2150,7 +2157,7 @@ extension CompanionClient {
     func loadDemo() {
         let now = Date().timeIntervalSince1970
         macName = "MacBook Pro"
-        features = [CompanionFeature.agentsTab, CompanionFeature.gitQuick, CompanionFeature.scheduledTasks, CompanionFeature.start, CompanionFeature.fullTranscript, CompanionFeature.timeline, CompanionFeature.chat, CompanionFeature.inbox,
+        features = [CompanionFeature.agentsTab, CompanionFeature.gitQuick, CompanionFeature.scheduledTasks, CompanionFeature.preview, CompanionFeature.start, CompanionFeature.fullTranscript, CompanionFeature.timeline, CompanionFeature.chat, CompanionFeature.inbox,
                     CompanionFeature.manage, CompanionFeature.steer, CompanionFeature.images, CompanionFeature.attachments,
                     CompanionFeature.workspace, CompanionFeature.pullRequests, CompanionFeature.pullActions, CompanionFeature.notifySettings, CompanionFeature.chatActions,
                     CompanionFeature.home, CompanionFeature.music, CompanionFeature.nookChats, CompanionFeature.nookComposer,

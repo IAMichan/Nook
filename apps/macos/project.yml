@@ -556,6 +556,7 @@ targets:
       - path: ../../packages/protocol/Sources/CompanionSuggestions.swift
       - path: ../../packages/protocol/Sources/CompanionGit.swift
       - path: ../../packages/protocol/Sources/CompanionTasks.swift
+      - path: ../../packages/protocol/Sources/CompanionPreview.swift
       # The phone's Foundation-only logic: dictation languages, diagrams and math, comment positions in a diff, the iPad layout, the
       # Agents list by project, the composers' drafts.
       - path: ../ios/Core/DictationText.swift

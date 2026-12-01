@@ -34,6 +34,9 @@
     { "name": "tasks", "core": false, "json": { "id": "TK", "ok": true, "message": "started", "tasks": [
       { "id": "7D1B2C3A-0000-4000-8000-000000000001", "title": "Morning mail", "prompt": "Check my mail and draft the replies",
         "schedule": "Every day at 09:00", "target": "nook", "enabled": true, "running": false, "done": false,
-        "nextRun": 1700040000, "lastRun": 1699953600, "lastStatus": "succeeded", "conversation": "C1" } ] } }
+        "nextRun": 1700040000, "lastRun": 1699953600, "lastStatus": "succeeded", "conversation": "C1" } ] } },
+    { "name": "servers", "core": false, "json": { "id": "PV1", "ok": true, "servers": [ { "port": 5173, "command": "node" } ] } },
+    { "name": "preview", "core": false, "json": { "id": "PV2", "ok": true, "preview": { "status": 200,
+      "headers": { "Content-Type": "text/html" }, "total": 15, "offset": 0, "data": "PGgxPkhpPC9oMT4K", "token": "T1", "path": "/home" } } }
   ]
 }
