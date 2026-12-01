@@ -292,6 +292,25 @@ final class AgentWorkTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(PullRequestWatch.self, from: Data(old.utf8)).conflicted, "older watches still load")
     }
 
+    /// A new pull request: GitHub has not worked out mergeability at the watch's first look, and says CONFLICTING at a
+    /// later one. That conflict is news for the agent, not something the watch silently takes as seen.
+    func testConflictFoundAfterUnknownFirstLookWakesAgent() {
+        var computing = PullRequestSnapshot(state: "open", checks: "", failedChecks: [], reviews: [], comments: [], conflicted: false)
+        computing.mergeabilityKnown = false
+        let start = PullRequestWatch(url: "https://github.com/o/r/pull/1")
+        XCTAssertEqual(PullRequestNews.firstLook(computing).map(\.text), [])
+        let looked = PullRequestNews.updated(start, with: computing, at: Date())
+        XCTAssertNil(looked.conflicted, "no answer yet")
+
+        let conflicted = PullRequestSnapshot(state: "open", checks: "", failedChecks: [], reviews: [], comments: [], conflicted: true)
+        XCTAssertEqual(PullRequestNews.lines(old: looked, new: conflicted).map(\.text), ["The pull request has merge conflicts with its base branch."])
+        XCTAssertEqual(PullRequestNews.lines(old: looked, new: conflicted).map(\.subject), [.conflict])
+        XCTAssertTrue(PullRequestNews.needsAgent(old: looked, new: conflicted))
+
+        let clean = PullRequestSnapshot(state: "open", checks: "", failedChecks: [], reviews: [], comments: [], conflicted: false)
+        XCTAssertEqual(PullRequestNews.lines(old: looked, new: clean).map(\.text), [], "no conflict is no news")
+    }
+
     // MARK: Review comments
 
     func testNewLineNumbers() {

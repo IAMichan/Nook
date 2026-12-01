@@ -75,6 +75,10 @@
     { "name": "tasks", "core": false, "json": { "id": "TK1", "sent": 1700000312, "op": "tasks" } },
     { "name": "taskAct runNow", "core": false, "json": { "id": "TK2", "sent": 1700000313, "op": "taskAct", "item": "7D1B2C3A-0000-4000-8000-000000000001", "text": "runNow" } },
     { "name": "machine with key", "core": true, "json": { "id": "MC1", "sent": 1700000314, "op": "machine", "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOHQWcWc3R1F1uI4RF0o8YlMvJgeLqgbIOnsyNzmlmgP nook@Studio" } },
-    { "name": "tunnel", "core": true, "json": { "id": "MC2", "sent": 1700000315, "op": "tunnel" } }
+    { "name": "tunnel", "core": true, "json": { "id": "MC2", "sent": 1700000315, "op": "tunnel" } },
+    { "name": "servers", "core": false, "json": { "id": "PV1", "sent": 1700000400, "op": "servers", "session": "S1" } },
+    { "name": "preview", "core": false, "json": { "id": "PV2", "sent": 1700000401, "op": "preview", "session": "S1",
+      "preview": { "port": 5173, "method": "POST", "path": "/api/todos?x=1", "headers": { "Content-Type": "application/json" },
+        "body": "e30=", "token": "T1", "offset": 131072 } } }
   ]
 }

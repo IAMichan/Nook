@@ -16,6 +16,17 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   `#Lead` lists every chat called Lead with its app (WhatsApp, Telegram, Slack…). The agent gets that exact chat, so it
   no longer guesses between two chats with the same name.
 
+- Open the page an agent is building on your iPhone: *Preview* in a session's menu shows its dev server (Vite, Next.js,
+  any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
+  Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
+
+- Chats on your phone swipe as in Mail: to the right to mark a chat read, all the way to the left to archive it, and
+  *More* for pinning, muting, opening it in its app and the rest. iPhone and Android.
+
+- The Nook tab on your phone is calmer: what works, waits and is unread is one short line instead of three big tiles,
+  the agenda, limits and music share one card (a meeting already under *For you* is not repeated), the starters are a
+  row of small chips, and the composer's choices show only while you write. iPhone and Android.
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
@@ -34,8 +45,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 - When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
   the way Nook Chat shows a plan step: the app and who it goes to, a "sends" tag, and the message itself as plain,
-  readable text. It no longer looks like a broken pull request with raw JSON under it. Click where it goes ("WhatsApp → Lead")
-  to pick another chat, of any chat app, before you allow it; the notice and the notch card show the change too.
+  readable text. It no longer looks like a broken pull request with raw JSON under it. Click where it goes
+  ("WhatsApp → Lead") to pick another chat, of any chat app, before you allow it; the notice and the notch card show
+  the change too.
+
+- A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
+  sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
 
 ## [0.1.5-beta.1] - 2026-11-30
 

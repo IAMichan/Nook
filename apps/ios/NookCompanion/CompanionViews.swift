@@ -97,13 +97,13 @@ struct RootView: View {
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
-        // `-NookDemoShow agents|chats|session|chat|scheduled` with `-NookDemo`: opens that screen of the demo.
+        // `-NookDemoShow agents|chats|session|files|preview|chat|scheduled` with `-NookDemo`: opens that screen of the demo.
         .task {
             // After the launch screen, so the tab's stack is in place to push onto.
             try? await Task.sleep(for: .seconds(1.5))
             switch UserDefaults.standard.string(forKey: "NookDemoShow") {
             case "agents": router.tab = .agents
-            case "session", "files":
+            case "session", "files", "preview":
                 router.tab = .agents
                 try? await Task.sleep(for: .seconds(1))
                 client.openSession = UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s2"
@@ -112,7 +112,7 @@ struct RootView: View {
             case "settings":
                 router.tab = .agents
                 router.open(.settings, compact: sizeClass != .regular)
-            case "chats": router.tab = .chats
+            case "chats", "chatMore": router.tab = .chats
             case "chat": router.tab = .chats; inboxPath = [UserDefaults.standard.string(forKey: "NookDemoChat") ?? "w1"]
             default: break
             }
