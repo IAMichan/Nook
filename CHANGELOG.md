@@ -12,6 +12,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Added
 
+- Type `#` and a name in Nook Chat or an agent's message box to pick the chat a message goes to, from any chat app:
+  `#Lead` lists every chat called Lead with its app (WhatsApp, Telegram, Slack…). The agent gets that exact chat, so it
+  no longer guesses between two chats with the same name.
+
 - Open the page an agent is building on your iPhone: *Preview* in a session's menu shows its dev server (Vite, Next.js,
   any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
   Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
@@ -38,6 +42,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   its progress) and for a minute after it finished, so you can open the file right away.
 
 ### Fixed
+
+- When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
+  the way Nook Chat shows a plan step: the app and who it goes to, a "sends" tag, and the message itself as plain,
+  readable text. It no longer looks like a broken pull request with raw JSON under it. Click where it goes
+  ("WhatsApp → Lead") to pick another chat, of any chat app, before you allow it; the notice and the notch card show
+  the change too.
 
 - A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
   sets to work on them. Before, the conflict only showed as a badge and the agent was never told.

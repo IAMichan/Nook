@@ -122,7 +122,7 @@ enum ComposerClipboard {
                 return label
             }
             return "[\(label)](\(ref.id))"
-        case .skill, .excerpt, .paste, .model, .secret, .element, .chat:
+        case .skill, .excerpt, .paste, .model, .secret, .element, .chat, .recipient:
             return ContextRefs.plainText(ref)
         }
     }

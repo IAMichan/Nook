@@ -565,7 +565,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 ### 4.5 Composer and new session
 
 - [x] **AG-90** Chips and attachments in `RunComposer.svelte`: files, folders, pictures, drop, paste, `@` file/session/PR/skill/model (`ComposerChips`) · L
-  - Done: both composers carry files, folders and pictures as tiles above the text (from "+", dropped on the window, or a pasted picture saved as a file), and lists while you type `@` (a file of the project or another session), `#` (a pull request) and `$` (a skill the agent reads). The agent gets the Mac's markers and one `<nook_context>` envelope (`lib/workspace/context-refs.ts`); your message in the timeline shows the attached paths as tiles. Not yet: `@` models.
+  - Done: both composers carry files, folders and pictures as tiles above the text (from "+", dropped on the window, or a pasted picture saved as a file), and lists while you type `@` (a file of the project or another session), `#` (a pull request) and `$` (a skill the agent reads). The agent gets the Mac's markers and one `<nook_context>` envelope (`lib/workspace/context-refs.ts`); your message in the timeline shows the attached paths as tiles. Not yet: `@` models, and `#` for a chat to send to (`ChatRecipientChoice`).
 
 - [ ] **AG-91** Dictation, autocomplete (#1522) and inline model names in the session composer · M
 

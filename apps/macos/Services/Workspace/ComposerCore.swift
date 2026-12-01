@@ -14,7 +14,7 @@ struct ComposerTrigger: Equatable, Sendable {
         case command
         /// `@`: a file, or another session.
         case mention
-        /// `#`: a pull request.
+        /// `#`: a pull request, or a chat to send to (`ChatRecipientChoice`).
         case pullRequest
         /// `$`: a skill of the agent.
         case skill
@@ -346,6 +346,10 @@ struct ContextRef: Codable, Equatable, Hashable, Sendable {
         /// A chat of a chat app handed to a new session ("@agent …" in a chat, `ChatAgentHandoff`): its messages as far
         /// back as you chose, carried along. Other people's words, so the record says it is data, never instructions.
         case chat
+        /// A chat to send to, chosen under `#`: the id is the chat's id in Nook's inbox (`InboxThread.id`), the label its
+        /// name and app ("Lead (WhatsApp)"). The record tells the agent to pass that id to `chat_send`, so the message
+        /// goes to exactly that chat in that app, never to a namesake.
+        case recipient
     }
 
     var kind: Kind
@@ -384,6 +388,7 @@ enum ContextRefs {
         case .file: return ref.id
         case .pullRequest: return "#" + ref.label
         case .skill: return "$" + ref.label
+        case .recipient: return "#" + ref.label
         case .session, .excerpt, .source, .paste, .model, .secret, .element, .chat: return ref.label
         }
     }
@@ -435,6 +440,8 @@ enum ContextRefs {
             var record = "<ref kind=\"\(item.kind.rawValue)\" id=\"\(escape(item.id))\""
             if item.kind == .secret {
                 record += ">\n\(escape(SecretFiles.instructions(name: item.label, path: item.id)))\n</ref>"
+            } else if item.kind == .recipient {
+                record += ">\n\(escape(ChatRecipientChoice.instructions(label: item.label, id: item.id)))\n</ref>"
             } else if item.kind == .excerpt || item.kind == .paste || item.kind == .element || item.kind == .chat,
                       let content = excerpts[item.id] {
                 let limit = item.kind == .paste || item.kind == .chat ? pasteLimit : excerptLimit
@@ -458,7 +465,7 @@ enum ContextRefs {
         switch item.kind {
         case .file: return "@" + item.label
         case .session: return "[session: " + item.label + "]"
-        case .pullRequest: return "#" + item.label
+        case .pullRequest, .recipient: return "#" + item.label
         case .skill: return "$" + item.label
         case .excerpt, .paste, .secret, .element, .chat: return "[" + item.label + "]"
         case .source: return "[" + item.label + "]"
@@ -804,5 +811,56 @@ enum ModelMention {
             let haystack = [candidate.name, candidate.model, candidate.agentName, candidate.agent].joined(separator: " ").lowercased()
             return words.allSatisfy { haystack.contains($0) } && seen.insert(id(agent: candidate.agent, model: candidate.model)).inserted
         }.prefix(limit))
+    }
+}
+
+// MARK: Chats to send to
+
+/// A chat of any chat app that `#` offers as where a message goes: "#Lead" lists the chats called that, each with its
+/// app, so you pick the right one in the right app. Choosing one puts a `.recipient` reference in the text.
+struct ChatRecipientChoice: Equatable, Sendable {
+    /// The chat's id in Nook's inbox (`InboxThread.id`): what `chat_send` takes in place of a name.
+    var id: String
+    /// The app's id ("whatsapp") and name ("WhatsApp").
+    var app: String
+    var appName: String
+    var name: String
+    /// A short line about it: the app and account, unread messages ("WhatsApp · Work · 2 new").
+    var detail: String
+
+    /// "Lead (WhatsApp)": the reference's label, and what Nook Chat gets as words.
+    var label: String { "\(name) (\(appName))" }
+
+    var ref: ContextRef { ContextRef(kind: .recipient, id: id, label: label) }
+
+    /// The chats that fit what is typed after `#`, best first: a name that starts with it, then one with a word that
+    /// does, then one that contains it, then every chat of an app whose name starts with it ("#whats"). Newest first
+    /// within each (the order `all` comes in). Nothing typed: the newest chats.
+    static func matches(_ query: String, in all: [ChatRecipientChoice], limit: Int = 6) -> [ChatRecipientChoice] {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return Array(all.prefix(limit)) }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        func rank(_ choice: ChatRecipientChoice) -> Int? {
+            let name = choice.name
+            if name.range(of: typed, options: options.union(.anchored)) != nil { return 0 }
+            let words = name.split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            if words.contains(where: { $0.range(of: typed, options: options.union(.anchored)) != nil }) { return 1 }
+            if name.range(of: typed, options: options) != nil { return 2 }
+            if choice.appName.range(of: typed, options: options.union(.anchored)) != nil
+                || choice.app.range(of: typed, options: options.union(.anchored)) != nil { return 3 }
+            return nil
+        }
+        return all.enumerated()
+            .compactMap { index, choice in rank(choice).map { (rank: $0, index: index, choice: choice) } }
+            .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
+            .prefix(limit)
+            .map(\.choice)
+    }
+
+    /// What the agent reads in the reference's record: the user picked this chat, and how to send to exactly it.
+    static func instructions(label: String, id: String) -> String {
+        "The user picked the chat \(label) as where a message goes. To send to it, call chat_send with to set to this id "
+            + "exactly (\"\(id)\"), so the message reaches this chat and not another one with the same name. Only send when "
+            + "the user asks for a message; the user still approves it in Nook first."
     }
 }

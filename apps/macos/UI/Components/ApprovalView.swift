@@ -18,23 +18,26 @@ struct ApprovalView: View {
     /// Deny and tell the agent why, or what to do instead (see `ProviderCapabilities.denyReason`). Nil where the
     /// request has nobody to read a reason.
     var onDenyWithReason: ((String) -> Void)? = nil
+    /// Send a waiting message to another chat instead (`ApprovalCenter.retarget`). Nil where the request cannot.
+    var onRetarget: ((ChatRecipientChoice) -> Void)? = nil
     @State private var secretValue = ""
     @State private var rememberSecret = false
     @State private var writingReason = false
     @State private var reason = ""
     @FocusState private var reasonFocused: Bool
 
+    /// Only a pull request request is drawn as one: any other text with an arrow in it ("WhatsApp → Anna: …") is not.
     private var prPreview: PullRequestApprovalPreview? {
-        PullRequestApprovalPreview.parse(approval.command)
+        isPullRequest ? PullRequestApprovalPreview.parse(approval.command) : nil
     }
 
     private var isPullRequest: Bool {
-        approval.tool == BridgeTool.pullRequestCreate.rawValue || approval.tool == "pull_request_create" || prPreview != nil
+        BridgeTool.named(approval.tool) == .pullRequestCreate
     }
 
     private var effectiveMaxHeight: CGFloat {
         if let maxHeight { return maxHeight }
-        if isPullRequest { return 260 }
+        if isPullRequest || approval.action != nil { return 260 }
         if !approval.diff.isEmpty { return 280 }
         if approval.prose { return 240 }
         return 180
@@ -188,7 +191,9 @@ struct ApprovalView: View {
 
     @ViewBuilder
     private var headerIcon: some View {
-        if isPullRequest {
+        if let action = approval.action, action.source != nil {
+            StepSourceIcon(source: action.source, size: 14)
+        } else if isPullRequest {
             NookSymbol(PullRequestIcon.generic, size: 14)
                 .foregroundStyle(NookTheme.amber)
         } else if !approval.diff.isEmpty {
@@ -323,7 +328,9 @@ struct ApprovalView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let pr = prPreview {
+        if let action = approval.action {
+            actionCard(action)
+        } else if let pr = prPreview {
             pullRequestCard(pr)
         } else if approval.prose {
             // A pull request, a brief or a message: read as the text it is, headings and lists included.
@@ -376,6 +383,58 @@ struct ApprovalView: View {
             .roundedBackground(blockFill, radius: NookTheme.Radius.card)
             .roundedStroke(NookTheme.wash.opacity(0.06), radius: NookTheme.Radius.card)
         }
+    }
+
+    /// A Nook action as Nook Chat's plan step shows it: where it goes with the app's icon and the warning tag, then what
+    /// it does in plain text (a message exactly as it will be sent, no Markdown), then any other argument by name.
+    private func actionCard(_ action: ApprovalActionPreview) -> some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            if action.lead != nil || !action.tag.isEmpty {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    if let lead = action.lead {
+                        // A message: where it goes is a dropdown, so you can send it to another chat before you allow it.
+                        if action.message != nil, let onRetarget {
+                            ApprovalChatPicker(action: action, lead: lead, onPick: onRetarget)
+                        } else {
+                            if action.source != nil { StepSourceIcon(source: action.source) }
+                            Text(lead)
+                                .font(NookTheme.TextStyle.label)
+                                .foregroundStyle(NookTheme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    Spacer(minLength: NookTheme.Spacing.sm)
+                    if !action.tag.isEmpty { NookTag(action.tag, tint: action.tone.color) }
+                }
+            }
+            ScrollView(showsIndicators: true) {
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
+                    Text(action.body)
+                        .font(NookTheme.TextStyle.body)
+                        .foregroundStyle(NookTheme.paper)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(action.fields) { field in
+                        VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+                            Text(field.label)
+                                .font(NookTheme.TextStyle.caption)
+                                .foregroundStyle(NookTheme.textTertiary)
+                            Text(field.value)
+                                .font(NookTheme.TextStyle.detail)
+                                .foregroundStyle(NookTheme.textStrong)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: effectiveMaxHeight)
+        }
+        .padding(NookTheme.Spacing.md)
+        .roundedBackground(blockFill, radius: NookTheme.Radius.card)
+        .roundedStroke(NookTheme.wash.opacity(0.06), radius: NookTheme.Radius.card)
     }
 
     private func pullRequestCard(_ pr: PullRequestApprovalPreview) -> some View {
@@ -442,6 +501,59 @@ struct ApprovalView: View {
         .padding(NookTheme.Spacing.md)
         .roundedBackground(blockFill, radius: NookTheme.Radius.card)
         .roundedStroke(NookTheme.wash.opacity(0.06), radius: NookTheme.Radius.card)
+    }
+}
+
+/// Where a waiting message goes ("WhatsApp → Lead"), as a dropdown with every chat Nook can write in, of every app and
+/// searchable: picking one sends the same message there instead (`ApprovalCenter.retarget`).
+private struct ApprovalChatPicker: View {
+    let action: ApprovalActionPreview
+    let lead: String
+    let onPick: (ChatRecipientChoice) -> Void
+
+    var body: some View {
+        ComposerDropdown(width: 300) {
+            HStack(spacing: NookTheme.Spacing.xs) {
+                if action.source != nil { StepSourceIcon(source: action.source) }
+                Text(lead)
+                    .font(NookTheme.TextStyle.label)
+                    .foregroundStyle(NookTheme.textStrong)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(icon: "chevron.down")
+                    .font(NookTheme.font(9, .semibold))
+                    .foregroundStyle(NookTheme.textTertiary)
+            }
+            .contentShape(Rectangle())
+            .nookTip(tr("bridge.approval.chat.change"))
+            .accessibilityLabel(lead + ", " + tr("bridge.approval.chat.change"))
+        } content: {
+            ApprovalChatList(current: action.chat, onPick: onPick)
+        }
+    }
+}
+
+private struct ApprovalChatList: View {
+    let current: String?
+    let onPick: (ChatRecipientChoice) -> Void
+    @State private var query = ""
+    @State private var all: [ChatRecipientChoice] = []
+
+    private var shown: [ChatRecipientChoice] { ChatRecipientChoice.matches(query, in: all, limit: 40) }
+
+    var body: some View {
+        DropdownSearch(placeholder: tr("bridge.approval.chat.search"), text: $query) {
+            if let first = shown.first { onPick(first) }
+        }
+        DropdownList(maxHeight: 300, emptyNote: shown.isEmpty ? tr("bridge.approval.chat.none") : nil) {
+            ForEach(shown, id: \.id) { choice in
+                DropdownRow(symbol: "bubble.left.fill", site: SourceBrand.domain(for: choice.app), title: choice.name,
+                            detail: choice.detail.isEmpty ? choice.appName : choice.detail, chosen: choice.id == current) {
+                    onPick(choice)
+                }
+            }
+        }
+        .onAppear { all = AppModel.shared.chatRecipients() }
     }
 }
 

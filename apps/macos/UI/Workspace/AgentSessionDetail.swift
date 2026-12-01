@@ -228,14 +228,16 @@ struct AgentSessionDetail: View {
                 let approval = ApprovalCenter.make(request)
                 ApprovalView(approval: approval, inline: true, onDecide: { app.approvals.decide(approval, $0) },
                              onSecret: { app.approvals.allow(approval, secret: $0) },
-                             onDenyWithReason: { app.approvals.decide(approval, .deny, reason: $0) })
+                             onDenyWithReason: { app.approvals.decide(approval, .deny, reason: $0) },
+                             onRetarget: { app.approvals.retarget(approval, to: $0) })
                     .chatColumn()
                     .sessionComposerBounds()
             } else if !app.demoMode, let request = bridgeRequest(for: session) {
                 // A command or pull request this agent asks for through Nook's workspace.
                 let approval = ApprovalCenter.make(request)
                 ApprovalView(approval: approval, inline: true, onDecide: { app.approvals.decide(approval, $0) },
-                             onSecret: { app.approvals.allow(approval, secret: $0) })
+                             onSecret: { app.approvals.allow(approval, secret: $0) },
+                             onRetarget: { app.approvals.retarget(approval, to: $0) })
                     .chatColumn()
                     .sessionComposerBounds()
             } else if !app.demoMode, let question = app.hub.question(for: session.id) {
@@ -728,6 +730,8 @@ struct AgentSessionDetail: View {
         var config = ComposerConfig()
         config.fileRoot = folder.isEmpty ? nil : folder
         config.keepsBigPastes = true
+        // "#Lead": the exact chat a message goes to, for `chat_send`.
+        config.recipients = { AppModel.shared.chatRecipients() }
         // An agent on this Mac reads the private file a pasted secret goes to.
         config.secretScope = SecretFiles.composerScope
         config.situation = { ComposerCompletion.Situation(project: folder.isEmpty ? nil : (folder as NSString).lastPathComponent) }
