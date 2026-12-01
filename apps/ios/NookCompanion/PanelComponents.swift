@@ -577,6 +577,8 @@ struct SessionComposer<Controls: View>: View {
     var busy = false
     var onStop: (() -> Void)? = nil
     var focus: FocusState<Bool>.Binding? = nil
+    /// Whether the choices under the box show: the home keeps them out of sight until you write.
+    var showsControls = true
     /// Offers the microphone next to Send (`DictationButton`).
     var dictates = true
     /// The "+" at the start of the line; nil where nothing but words can go.
@@ -605,7 +607,7 @@ struct SessionComposer<Controls: View>: View {
                     .padding(.trailing, Theme.Spacing.xs)
                 sendButtons
             }
-            if hasControls {
+            if hasControls, showsControls {
                 ScrollView(.horizontal, showsIndicators: false) {
                     // In line with the "+" above them.
                     HStack(spacing: Theme.Spacing.xs) { controls() }.padding(.horizontal, Theme.Spacing.xs)

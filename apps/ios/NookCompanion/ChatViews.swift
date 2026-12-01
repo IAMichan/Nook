@@ -58,6 +58,8 @@ struct ChatListView: View {
     @State private var text = ""
     @State private var query = ""
     @State private var menu = NookChatMenuState()
+    /// The box is in use: only then do the model, access and sources show under it, so the home stays calm.
+    @FocusState private var composing: Bool
     /// Keeps the tab from asking the Mac again each time it comes back on screen (a tab switch, Back from a chat).
     @State private var pacer = LoadPacer()
 
@@ -134,9 +136,11 @@ struct ChatListView: View {
                     }
                     // With a Mac that offers them, the model, access and sources under the box, as on the Mac's home.
                     if client.can(CompanionFeature.nookComposer) {
-                        SessionComposer(text: $text, prompt: "Ask Nook", canSend: client.brainReady, onSend: submit) {
+                        SessionComposer(text: $text, prompt: "Ask Nook", canSend: client.brainReady, focus: $composing,
+                                        showsControls: composing || !text.isEmpty, onSend: submit) {
                             NookComposerChoices(conversation: nil)
                         }
+                        .animation(Theme.reveal, value: composing || !text.isEmpty)
                         .keepsDraft($text, for: .newNookChat)
                     } else {
                         SessionComposer(text: $text, prompt: "Ask Nook", canSend: client.brainReady, onSend: submit)

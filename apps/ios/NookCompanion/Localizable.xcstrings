@@ -797,6 +797,34 @@
         }
       }
     },
+    "%lld more pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog %lld pull requests"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld weitere Pull Requests"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pull requests de plus"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pull requests más"
+          }
+        }
+      }
+    },
     "%lld of %lld have read it" : {
       "localizations" : {
         "de" : {
@@ -2429,6 +2457,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aprobada"
+          }
+        }
+      }
+    },
+    "Hide earlier pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eerdere pull requests verbergen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frühere Pull Requests ausblenden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer les pull requests précédentes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar pull requests anteriores"
+          }
+        }
+      }
+    },
+    "Opens the pull request" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opent de pull request"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet den Pull Request"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre la pull request"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre la pull request"
+          }
+        }
+      }
+    },
+    "Switches back to Agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schakelt terug naar Agent"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wechselt zurück zu Agent"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revient au mode Agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a Agente"
           }
         }
       }
@@ -26221,114 +26333,506 @@
         }
       }
     },
-    "Hide earlier pull requests" : {
+    "No dev server running" : {
       "localizations" : {
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Eerdere pull requests verbergen"
+            "value" : "Geen dev server actief"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Frühere Pull Requests ausblenden"
+            "value" : "Kein Dev-Server aktiv"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Masquer les pull requests précédentes"
+            "value" : "Aucun serveur de développement actif"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ocultar pull requests anteriores"
+            "value" : "Ningún servidor de desarrollo activo"
           }
         }
       }
     },
-    "%lld more pull requests" : {
+    "When this session starts one in its folder (npm run dev, for example), it opens here." : {
       "localizations" : {
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nog %lld pull requests"
+            "value" : "Zodra deze sessie er een start in haar map (bijvoorbeeld npm run dev), opent hij hier."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld weitere Pull Requests"
+            "value" : "Sobald diese Sitzung in ihrem Ordner einen startet (zum Beispiel npm run dev), öffnet er sich hier."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld pull requests de plus"
+            "value" : "Dès que cette session en lance un dans son dossier (npm run dev, par exemple), il s’ouvre ici."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld pull requests más"
+            "value" : "Cuando esta sesión inicie uno en su carpeta (npm run dev, por ejemplo), se abrirá aquí."
           }
         }
       }
     },
-    "Opens the pull request" : {
+    "Server" : {
       "localizations" : {
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opent de pull request"
+            "value" : "Server"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffnet den Pull Request"
+            "value" : "Server"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvre la pull request"
+            "value" : "Serveur"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre la pull request"
+            "value" : "Servidor"
           }
         }
       }
     },
-    "Switches back to Agent" : {
+    "Dev servers" : {
       "localizations" : {
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schakelt terug naar Agent"
+            "value" : "Dev servers"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wechselt zurück zu Agent"
+            "value" : "Dev-Server"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Revient au mode Agent"
+            "value" : "Serveurs de développement"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vuelve a Agente"
+            "value" : "Servidores de desarrollo"
+          }
+        }
+      }
+    },
+    "Reload" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herladen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu laden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recharger"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recargar"
+          }
+        }
+      }
+    },
+    "Files, terminals, preview and pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestanden, terminals, voorbeeld en pull requests"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateien, Terminals, Vorschau und Pull Requests"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fichiers, terminaux, aperçu et pull requests"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivos, terminales, vista previa y pull requests"
+          }
+        }
+      }
+    },
+    "Your Mac cannot be reached" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je Mac is niet bereikbaar"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Mac ist nicht erreichbar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Mac est injoignable"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede acceder a tu Mac"
+          }
+        }
+      }
+    },
+    "The server does not answer" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De server antwoordt niet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server antwortet nicht"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur ne répond pas"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor no responde"
+          }
+        }
+      }
+    },
+    "Too large for the phone" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te groot voor de telefoon"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu groß für das iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop volumineux pour le téléphone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiado grande para el teléfono"
+          }
+        }
+      }
+    },
+    "Not a server of this session" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen server van deze sessie"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Server dieser Sitzung"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas un serveur de cette session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es un servidor de esta sesión"
+          }
+        }
+      }
+    },
+    "Too many requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te veel verzoeken"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Anfragen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop de requêtes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiadas solicitudes"
+          }
+        }
+      }
+    },
+    "Preview not available" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorbeeld niet beschikbaar"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau nicht verfügbar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçu indisponible"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista previa no disponible"
+          }
+        }
+      }
+    },
+    "The preview loads once your phone reaches your Mac again." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het voorbeeld laadt zodra je telefoon je Mac weer bereikt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Vorschau lädt, sobald dein iPhone deinen Mac wieder erreicht."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’aperçu se charge dès que votre téléphone rejoint à nouveau votre Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vista previa se cargará cuando tu teléfono vuelva a conectar con tu Mac."
+          }
+        }
+      }
+    },
+    "It may have stopped or still be starting. Try again in a moment." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hij is misschien gestopt of start nog. Probeer het zo opnieuw."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er wurde vielleicht beendet oder startet noch. Versuche es gleich noch einmal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il s’est peut-être arrêté ou démarre encore. Réessayez dans un instant."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que se haya detenido o que aún esté iniciándose. Inténtalo de nuevo en un momento."
+          }
+        }
+      }
+    },
+    "This answer is larger than 16 MB. Open it on your Mac." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit antwoord is groter dan 16 MB. Open het op je Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Antwort ist größer als 16 MB. Öffne sie auf deinem Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette réponse dépasse 16 Mo. Ouvrez-la sur votre Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta respuesta supera los 16 MB. Ábrela en tu Mac."
+          }
+        }
+      }
+    },
+    "Only servers started in this session's folder open on the phone." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen servers die in de map van deze sessie zijn gestart, openen op de telefoon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur Server, die im Ordner dieser Sitzung gestartet wurden, öffnen sich auf dem iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les serveurs lancés dans le dossier de cette session s’ouvrent sur le téléphone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se abren en el teléfono los servidores iniciados en la carpeta de esta sesión."
+          }
+        }
+      }
+    },
+    "The page asked for more than your Mac allows per minute. Try again in a moment." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De pagina vroeg meer dan je Mac per minuut toestaat. Probeer het zo opnieuw."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Seite hat mehr angefragt, als dein Mac pro Minute erlaubt. Versuche es gleich noch einmal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La page a demandé plus que ce que votre Mac autorise par minute. Réessayez dans un instant."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La página pidió más de lo que tu Mac permite por minuto. Inténtalo de nuevo en un momento."
+          }
+        }
+      }
+    },
+    "Update Nook on your Mac, and check that this phone may operate sessions." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werk Nook op je Mac bij en controleer of deze telefoon sessies mag bedienen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Nook auf deinem Mac und prüfe, ob dieses iPhone Sitzungen bedienen darf."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour Nook sur votre Mac et vérifiez que ce téléphone peut piloter les sessions."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza Nook en tu Mac y comprueba que este teléfono pueda manejar sesiones."
           }
         }
       }

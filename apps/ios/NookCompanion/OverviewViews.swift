@@ -17,8 +17,8 @@ struct NookAura: View {
     }
 }
 
-/// A greeting for the time of day, and under it what waits on you, what works, and what is unread as tiles that open
-/// their tab. When nothing asks for you it says so in one quiet line instead.
+/// A greeting for the time of day, and under it what waits on you, what works, and what is unread as one line of pills
+/// that open their tab. When nothing asks for you it says so in one quiet line instead.
 struct AttentionOverview: View {
     @EnvironmentObject private var client: CompanionClient
     @EnvironmentObject private var router: TabRouter
@@ -53,20 +53,11 @@ struct AttentionOverview: View {
                 .transition(.opacity)
             } else {
                 if !calm {
-                    HStack(spacing: Theme.Spacing.md) {
-                    // In the Agents list's order: what happens, then what is left for you.
-                    if working > 0 {
-                        OverviewTile(count: working, title: String(localized: "Working"),
-                                     symbol: "circle.dotted", tint: Theme.blue) { open(.agents) }
-                    }
-                    if waiting > 0 {
-                        OverviewTile(count: waiting, title: String(localized: "Waiting on you"),
-                                     symbol: "hand.raised.fill", tint: Theme.amber, urgent: true) { open(.agents) }
-                    }
-                    if unread > 0 {
-                        OverviewTile(count: unread, title: String(localized: "Unread chats"),
-                                     symbol: "bubble.left.and.bubble.right.fill", tint: Theme.textSecondary) { open(.chats) }
-                    }
+                    // One quiet line instead of three tiles: how many work, wait and are unread, each a tap to its tab.
+                    // Where the three do not fit on one line, the grey ones keep only their mark and number.
+                    ViewThatFits(in: .horizontal) {
+                        pills(short: false)
+                        pills(short: true)
                     }
                     .transition(.opacity)
                 }
@@ -76,6 +67,25 @@ struct AttentionOverview: View {
         }
         .padding(.top, Theme.Spacing.md)
         .animation(Theme.reveal, value: [waiting, working, unread])
+    }
+
+    /// In the Agents list's order: what happens, then what is left for you.
+    private func pills(short: Bool) -> some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            if working > 0 {
+                OverviewPill(count: working, title: String(localized: "Working"), symbol: "circle.dotted", tint: Theme.blue,
+                             short: short) { open(.agents) }
+            }
+            if waiting > 0 {
+                OverviewPill(count: waiting, title: String(localized: "Waiting on you"), symbol: "hand.raised.fill",
+                             tint: Theme.amber, urgent: true) { open(.agents) }
+            }
+            if unread > 0 {
+                OverviewPill(count: unread, title: String(localized: "Unread chats"), symbol: "bubble.left.and.bubble.right.fill",
+                             tint: Theme.textSecondary, short: short) { open(.chats) }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func open(_ tab: CompanionTab) {
@@ -110,52 +120,45 @@ struct AttentionOverview: View {
     }
 }
 
-/// One number of the overview: how many, in what, with the state's color on its mark only; a tile that waits on you
-/// gets a faint edge and glow in that color, as a notice does.
-private struct OverviewTile: View {
+/// One number of the overview as a small pill: the state's mark, how many, and in what. What waits on you has its color
+/// on the edge too; the rest stays grey, so only that draws the eye.
+private struct OverviewPill: View {
     let count: Int
     let title: String
     let symbol: String
     let tint: Color
     var urgent = false
+    /// Only the mark and the number (the title is still read out).
+    var short = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                HStack(spacing: 0) {
-                    Image(icon: symbol)
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(tint)
-                    Spacer(minLength: Theme.Spacing.sm)
-                    Image(icon: "chevron.right")
-                        .font(Theme.font(10, .semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                }
+            HStack(spacing: Theme.Spacing.xs) {
+                Image(icon: symbol)
+                    .font(Theme.font(11, .semibold))
+                    .foregroundStyle(tint)
                 Text(count, format: .number)
-                    .font(Theme.rounded(26, .semibold))
+                    .font(Theme.TextStyle.strong)
                     .monospacedDigit()
                     .foregroundStyle(Theme.paper)
                     .contentTransition(.numericText())
-                Text(title)
-                    .font(Theme.TextStyle.detail)
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                if !short {
+                    Text(title)
+                        .font(Theme.TextStyle.detail)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
             }
-            .padding(Theme.Spacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [tint.opacity(urgent ? 0.08 : 0.04), tint.opacity(0)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: Theme.shape(Theme.Radius.panel)
-            )
-            .cardBackground(Theme.surface, stroke: urgent ? tint.opacity(0.22) : Theme.line2,
-                            radius: Theme.Radius.panel)
-            .roundedHitShape(Theme.Radius.panel)
+            .padding(.horizontal, Theme.Spacing.md)
+            .frame(minHeight: 32)
+            .cardBackground(Theme.field, stroke: urgent ? tint.opacity(0.3) : .clear, radius: Theme.Radius.control)
+            .roundedHitShape(Theme.Radius.control)
         }
         .buttonStyle(PressFade())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(count) \(title)"))
+        .accessibilityAddTraits(.isButton)
     }
 }
 

@@ -232,7 +232,7 @@ struct PlanReview: View {
                                     .truncationMode(.middle)
                             }
                             if warns {
-                                NookTag(step.tag, tint: color(step.tone))
+                                NookTag(step.tag, tint: step.tone.color)
                             }
                         }
                     }
@@ -294,7 +294,7 @@ struct PlanReview: View {
             if open {
                 Button { app.setActionIncluded(message.id, index: index, !included(index)) } label: {
                     Image(icon: included(index) ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(included(index) ? color(step.tone) : NookTheme.textTertiary)
+                        .foregroundStyle(included(index) ? step.tone.color : NookTheme.textTertiary)
                         .frame(width: Self.markerWidth)
                 }
                 .buttonStyle(.nookPlain)
@@ -438,9 +438,12 @@ struct PlanReview: View {
             Spacer()
         }
     }
+}
 
-    private func color(_ tone: StepTone) -> Color {
-        switch tone {
+extension StepTone {
+    /// A step's tag and marker: mint for harmless, amber for what sends or removes.
+    var color: Color {
+        switch self {
         case .good: return NookTheme.mint
         case .neutral: return NookTheme.textSecondary
         case .caution: return NookTheme.amber

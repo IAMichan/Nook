@@ -27,7 +27,7 @@ NookCompanion/   SwiftUI app: QR pairing, session list, inline actions, APNs pus
   SettingsViews.swift    Settings (pushed from the header's gear): your Mac and the connection, this iPhone, usage, pairing, about
   SessionViews.swift     a session as a conversation, starting a new session
   ChatViews.swift        Nook's own chats as the Mac lists them, their menu, the archive, shared bubble and composer
-  NookHomeViews.swift    the Mac's home on the Nook tab: At a glance (agenda, limits, player) and Start with
+  NookHomeViews.swift    the Mac's home on the Nook tab: the glance as one card of lines (agenda, limits, player) and Start with as chips
   CompanionClient+NookChats.swift  the home, the player, the archive and the conversation menu (`nookChats`)
   InboxViews.swift       the Mac's Chats tab: every chat app in one list, by view, app and day, a chat as bubbles
   InboxActionViews.swift what a chat does besides reading: its menu, emoji, polls, forwarding, its info, pictures and files
@@ -37,6 +37,7 @@ NookCompanion/   SwiftUI app: QR pairing, session list, inline actions, APNs pus
   LiveActivities.swift   Live Activity tokens for the Mac, the switch, updates while the app is open
   SplitViews.swift       the iPad: the split view at a regular width, where rows open, keyboard shortcuts
   ComposerDrop.swift     dragging pictures, a file, links and text into a composer
+  PreviewViews.swift     a session's dev server as in Safari: a web view whose requests go through the Mac (`preview`)
   SuggestionViews.swift  what Nook could do next, above the composer of a session, a chat with Nook and a chat
 NookActivity/    widget extension: the Live Activity on the Lock Screen and in the Dynamic Island
 Shared/          what the app and the extension share (ActivityKit attributes, how a phase looks)

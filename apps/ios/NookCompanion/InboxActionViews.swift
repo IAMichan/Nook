@@ -31,6 +31,8 @@ struct InboxChatActions: View {
     let confirm: (InboxConfirm) -> Void
     /// The chat closes after "Mark as unread", so that opening it again reads it, as on the Mac.
     var onUnread: (() -> Void)? = nil
+    /// After any action that is done at once: the "More" sheet closes (`InboxChatActionSheet`).
+    var onAct: (() -> Void)? = nil
 
     var body: some View {
         let can = chat.can
@@ -72,7 +74,10 @@ struct InboxChatActions: View {
             }
         }
         if let link = InboxAppLink.open(chat) {
-            Button { UIApplication.shared.open(link) } label: {
+            Button {
+                UIApplication.shared.open(link)
+                onAct?()
+            } label: {
                 Label("Open in \(chat.appName)", systemImage: "arrow.up.forward.app")
             }
         }
@@ -89,6 +94,37 @@ struct InboxChatActions: View {
     private func act(_ action: InboxAction) {
         Haptics.tap()
         Task { await client.actInInbox(chat.id, action) }
+        onAct?()
+    }
+}
+
+/// "More" after a swipe to the left in the Chats list: the chat's name on top, then everything it takes (read,
+/// pin, mute, archive, open in its app, remove, delete) as big rows a thumb reaches. Half the screen high, so the list
+/// stays in sight; it closes after an action, and asks first before a chat goes.
+struct InboxChatActionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let chat: InboxChatDigest
+    let confirm: (InboxConfirm) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                InboxChatActions(chat: chat, confirm: { item in
+                    dismiss()
+                    confirm(item)
+                }, onAct: { dismiss() })
+                .font(Theme.TextStyle.body)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    SheetTitle(title: chat.name, subtitle: [chat.appName, chat.account].compactMap { $0 }.joined(separator: " · "))
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

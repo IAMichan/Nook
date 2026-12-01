@@ -51,6 +51,8 @@ enum CompanionScopes {
         .notifySettings: .scope(.read), .notifySet: .scope(.operate),
         // What a project holds goes further than a session's own changes.
         .terminals: .scope(.operate), .files: .scope(.operate), .fileData: .scope(.operate),
+        // A dev server's page can change data (a form, an API call), as the session's own work does.
+        .servers: .scope(.operate), .preview: .scope(.operate),
         .inbox: .scope(.chats), .inboxChat: .scope(.chats), .inboxSend: .scope(.chats), .inboxMark: .scope(.chats),
         .watchChat: .scope(.chats), .avatars: .scope(.chats),
         .inboxAct: .scope(.chats), .inboxOlder: .scope(.chats), .inboxMedia: .scope(.chats), .inboxInfo: .scope(.chats),
@@ -80,7 +82,7 @@ enum CompanionScopes {
         CompanionFeature.liveChats: .chats, CompanionFeature.avatars: .chats, CompanionFeature.appIcons: .chats, CompanionFeature.chatActions: .chats, CompanionFeature.pullActions: .read, CompanionFeature.notifySettings: .read,
         CompanionFeature.liveConversation: .nookChat, CompanionFeature.nookChats: .nookChat,
         CompanionFeature.nookComposer: .nookChat, CompanionFeature.actionSuggestions: .operate,
-        CompanionFeature.gitQuick: .operate, CompanionFeature.scheduledTasks: .read,
+        CompanionFeature.gitQuick: .operate, CompanionFeature.scheduledTasks: .read, CompanionFeature.preview: .operate,
     ]
 
     /// Whether `granted` allows `op`. An op missing from the table is refused: a new op must be given its scope.
@@ -123,6 +125,8 @@ enum CompanionScopes {
             response.terminals = nil
             response.folder = nil
             response.fileChunk = nil
+            response.servers = nil
+            response.preview = nil
         }
         if !granted.contains(.chats) {
             response.inbox = nil

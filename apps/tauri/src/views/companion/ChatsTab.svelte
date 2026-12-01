@@ -4,8 +4,9 @@
   // A computer with `chatActions` gives the Mac's Chats tab instead: the list grouped Pinned / Today / Yesterday / This
   // week / This month / Earlier, filters by read state and app (with an app's Status and Channels), a search on the
   // computer, and a menu per chat with what its app takes.
-  // A chat swipes as in Messages (the iPhone's `swipeActions`): to the right to mark it read or unread, to the left for
-  // Pin in Nook and, where its app takes it, Archive. The whole row is one tap target; touch and hold for the rest.
+  // A chat swipes as in Messages and Mail (the iPhone's `swipeActions`): to the right to mark it read or unread, to the
+  // left for More (every action, as touch and hold), Pin in Nook and, where its app takes it, Archive, which a full swipe
+  // to the left runs. The whole row is one tap target.
   import {
     abilities, chatApps, chatKinds, chatTime, companion, filterChats, filterInbox, groupChats, groupTitle, has, kindTitle, readState, typingText, Feature,
     type ClientView, type InboxChatDigest, type ReadState,
@@ -108,18 +109,24 @@
       run: () => (rich ? run(chat, { kind: read ? "markReadInNook" : "markUnread" }) : mark(chat, read)),
     };
   }
-  /** To the left: pin in Nook, and archive in its app where the app takes it; the outermost last. */
+  /** To the left: More, pin in Nook, and archive in its app where the app takes it; the outermost last, which a full
+   * swipe runs (only Archive: a full swipe never opens the menu by itself). */
   function leftSwipes(chat: InboxChatDigest): Swipe[] {
     if (!rich) return [];
+    const more: Swipe = {
+      label: tr("Meer", "More"), icon: "ellipsis", tone: "smoke",
+      run: () => { const el = document.querySelector(`[data-chat="${CSS.escape(chat.id)}"]`); menu = { chat, anchor: (el ?? document.body).getBoundingClientRect() }; },
+    };
     const pin: Swipe = chat.pinned
       ? { label: tr("Losmaken", "Unpin"), icon: "pin-off", tone: "amber", run: () => run(chat, { kind: "pin", value: false }) }
       : { label: tr("Vastzetten", "Pin"), icon: "pin", tone: "amber", run: () => run(chat, { kind: "pin", value: true }) };
-    return abilities(chat).has("archive")
-      ? [pin, { label: tr("Archiveer", "Archive"), icon: "archive", tone: "smoke", run: () => run(chat, { kind: "archive" }) }]
-      : [pin];
+    return canArchive(chat)
+      ? [more, pin, { label: tr("Archiveer", "Archive"), icon: "archive", tone: "blue", run: () => run(chat, { kind: "archive" }) }]
+      : [more, pin];
   }
+  const canArchive = (chat: InboxChatDigest) => rich && abilities(chat).has("archive");
   function offsetOf(chat: InboxChatDigest, buttons: number): number {
-    if (drag?.id === chat.id && drag.axis === "horizontal") return swipeOffset(drag.dx, { right: true, buttons, open: openRow === chat.id });
+    if (drag?.id === chat.id && drag.axis === "horizontal") return swipeOffset(drag.dx, { right: true, buttons, open: openRow === chat.id, full: canArchive(chat) });
     return openRow === chat.id ? -buttons * SWIPE_BUTTON : 0;
   }
   function move(e: PointerEvent, chat: InboxChatDigest) {
@@ -141,10 +148,13 @@
     drag = null;
     if (!d || d.id !== chat.id || d.axis !== "horizontal") return;
     swiped = true;
-    const buttons = leftSwipes(chat).length;
-    const outcome = swipeRelease(swipeOffset(d.dx, { right: true, buttons, open: openRow === chat.id }), { right: true, buttons });
+    const lefts = leftSwipes(chat);
+    const buttons = lefts.length;
+    const full = canArchive(chat);
+    const outcome = swipeRelease(swipeOffset(d.dx, { right: true, buttons, open: openRow === chat.id, full }), { right: true, buttons, full });
     openRow = outcome === "open" ? chat.id : null;
     if (outcome === "right") { haptic(); readSwipe(chat).run(); }
+    if (outcome === "left") { haptic(); lefts[lefts.length - 1].run(); }
   }
   function cancel() {
     up();
@@ -248,7 +258,7 @@
             </div>
           {/if}
           <div class="slide" class:dragging={drag?.id === c.id && drag.axis === "horizontal"} style:transform={offset ? `translateX(${offset}px)` : undefined}>
-          <button class="row row-press" onclick={() => tap(c)} onpointerdown={(e) => down(e, c)} onpointermove={(e) => move(e, c)} onpointerup={() => release(c)} onpointerleave={() => drag?.axis !== "horizontal" && up()} onpointercancel={cancel} oncontextmenu={(e) => e.preventDefault()}>
+          <button class="row row-press" data-chat={c.id} onclick={() => tap(c)} onpointerdown={(e) => down(e, c)} onpointermove={(e) => move(e, c)} onpointerup={() => release(c)} onpointerleave={() => drag?.axis !== "horizontal" && up()} onpointercancel={cancel} oncontextmenu={(e) => e.preventDefault()}>
             <InboxAvatar id={c.id} name={c.name} app={c.app} size={40} />
             <span class="text">
               <span class="l1"><strong class:unread={c.unread > 0}>{c.name}</strong>{@render marks(c)}<span class="when" class:unread={c.unread > 0}>{chatTime(c.last)}</span></span>

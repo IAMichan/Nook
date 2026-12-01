@@ -214,6 +214,10 @@ enum CompanionOp: String, Codable, Sendable, CaseIterable {
     /// `tunnel`: the same machine turns this connection into a tunnel to the SSH server here. After the answer the bytes
     /// on the connection are SSH's own (encrypted and authenticated by SSH), both ways, until either side closes.
     case machine, tunnel
+    /// A session's local dev servers (`session`; `servers` in the answer), and one request to one of them, answered by
+    /// the server on the computer's loopback address (`preview` in the request and the answer; `CompanionPreview.swift`,
+    /// `CompanionFeature.preview`).
+    case servers, preview
 }
 
 /// What the phone may do to a session besides answering it, as the Mac's Agents list offers it. The Mac lists the ones
@@ -352,7 +356,9 @@ enum CompanionFeature {
     static let gitQuick = "gitQuick"
     /// The Mac answers `tasks` and takes `taskAct`: its scheduled tasks on the phone.
     static let scheduledTasks = "scheduledTasks"
-    static let all = [agentsTab, gitQuick, scheduledTasks, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
+    /// The Mac answers `servers` and `preview`: a session's dev server opens on the phone (`CompanionPreview.swift`).
+    static let preview = "preview"
+    static let all = [agentsTab, gitQuick, scheduledTasks, preview, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
                       steer, liveTimeline, diff, images, clock, revoke, foreground, resume, pullRequests, attachments, history,
                       compression, filePreview, liveChats, avatars, fullTranscript, appIcons, liveConversation, deviceKey, chatActions, nookChats, pullActions, notifySettings,
                       nookComposer, actionSuggestions]
@@ -467,6 +473,8 @@ struct CompanionRequest: Codable, Equatable, Sendable {
     var attachments: [CompanionFile]? = nil
     /// The chats of `avatars`.
     var items: [String]? = nil
+    /// One request to a session's dev server (`CompanionOp.preview`).
+    var preview: PreviewRequest? = nil
     /// This phone opens compressed answers (`CompanionWire`): the Mac may compress a large one. Nil from a phone that
     /// cannot, which always gets plain JSON; a Mac without `CompanionFeature.compression` ignores it.
     var compression: Bool? = nil
@@ -491,12 +499,14 @@ struct CompanionRequest: Codable, Equatable, Sendable {
          item: String? = nil, text: String? = nil, allow: Bool? = nil, conversation: String? = nil, launch: LaunchRequest? = nil,
          replyTo: String? = nil, live: LiveActivityRegistration? = nil, protocolVersion: Int? = nil, appVersion: String? = nil,
          steer: Bool? = nil, images: [CompanionImage]? = nil, foreground: Bool? = nil, pullAction: CompanionPullAction? = nil,
-         pullWork: PullWorkRequest? = nil, attachments: [CompanionFile]? = nil, items: [String]? = nil) {
+         pullWork: PullWorkRequest? = nil, attachments: [CompanionFile]? = nil, items: [String]? = nil,
+         preview: PreviewRequest? = nil) {
         self.id = id; self.sent = sent; self.op = op; self.session = session; self.item = item; self.text = text; self.allow = allow
         self.conversation = conversation; self.launch = launch; self.replyTo = replyTo; self.live = live
         self.protocolVersion = protocolVersion; self.appVersion = appVersion; self.steer = steer; self.images = images
         self.foreground = foreground; self.pullAction = pullAction; self.pullWork = pullWork; self.attachments = attachments
         self.items = items
+        self.preview = preview
     }
 
     /// A request that says which versions this side speaks: `hello`, `list` and `subscribe` carry them.
@@ -613,6 +623,9 @@ struct CompanionResponse: Codable, Equatable, Sendable {
     var tasks: [ScheduledTaskDigest]? = nil
     /// What `machine` found: who logs in over SSH there and whether it is ready.
     var machine: MachineDigest? = nil
+    /// A session's dev servers (`servers`), and the server's answer to one `preview` request, or a piece of it.
+    var servers: [PreviewServerDigest]? = nil
+    var preview: PreviewAnswer? = nil
 
     static func failure(_ id: String, _ error: CompanionError, message: String? = nil) -> CompanionResponse {
         CompanionResponse(id: id, ok: false, error: error, message: message)
@@ -1154,17 +1167,28 @@ struct CompanionFrameReader: Sendable {
 struct RequestGuard: Sendable {
     private var seen = DeliveryLog(capacity: 200)
     private var rate = RateWindow(limit: 120, window: 60)
+    /// A preview's page loads a hundred requests or more: they have a budget of their own, and their ids a log of their
+    /// own, so they neither use up the other requests' rate nor push the ids of those out of the replay log.
+    private var previewSeen = DeliveryLog(capacity: 4000)
+    private var previewRate = RateWindow(limit: PreviewPolicy.requestsPerMinute, window: 60)
 
     /// nil when the request may go on.
     mutating func admit(_ request: CompanionRequest, now: Date) -> CompanionError? {
         if abs(now.timeIntervalSince1970 - request.sent) > CompanionConstants.freshness { return .stale }
+        if request.op == .preview {
+            if case .limited = previewRate.admit(now: now) { return .rateLimited }
+            if seen.contains(request.id) || !previewSeen.record(request.id) { return .replay }
+            return nil
+        }
         if case .limited = rate.admit(now: now) { return .rateLimited }
-        if !seen.record(request.id) { return .replay }
+        if previewSeen.contains(request.id) || !seen.record(request.id) { return .replay }
         return nil
     }
 
     /// A request that failed in passing (`failed`, `busy`) may come again with the same id: it is no repeat then.
-    mutating func forget(_ request: CompanionRequest) { seen.forget(request.id) }
+    mutating func forget(_ request: CompanionRequest) {
+        if request.op == .preview { previewSeen.forget(request.id) } else { seen.forget(request.id) }
+    }
 
     /// For a request whose id already has an answer (`CommandReceipts`): it must still be fresh and within the rate,
     /// but being a repeat is the point.

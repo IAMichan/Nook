@@ -906,6 +906,10 @@ final class CompanionServer: ObservableObject {
             return history(request, app: app)
         case .fileData:
             return await fileData(request, app: app)
+        case .servers:
+            return await previewServers(request, app: app)
+        case .preview:
+            return await preview(request, app: app)
         case .entry:
             return await entry(request, app: app)
         case .bindKey:

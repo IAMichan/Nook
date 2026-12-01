@@ -24,6 +24,7 @@ let chatAgentHandoffTranslations: [AppLanguage: [String: String]] = [
         "chats.agent.attached": "De chat zit erbij als context. Kies het project en de agent en start.",
         "chats.agent.file": "bestand: %@",
         "compose.chip.chat": "Chat",
+        "compose.chip.recipient": "Sturen naar",
     ],
     .en: [
         "chats.agent.detail": "Start an agent with this chat as context",
@@ -45,6 +46,7 @@ let chatAgentHandoffTranslations: [AppLanguage: [String: String]] = [
         "chats.agent.attached": "The chat is attached as context. Choose the project and the agent, then start.",
         "chats.agent.file": "file: %@",
         "compose.chip.chat": "Chat",
+        "compose.chip.recipient": "Send to",
     ],
     .de: [
         "chats.agent.detail": "Einen Agenten mit diesem Chat als Kontext starten",
@@ -66,6 +68,7 @@ let chatAgentHandoffTranslations: [AppLanguage: [String: String]] = [
         "chats.agent.attached": "Der Chat ist als Kontext angehängt. Wähle Projekt und Agent und starte.",
         "chats.agent.file": "Datei: %@",
         "compose.chip.chat": "Chat",
+        "compose.chip.recipient": "Senden an",
     ],
     .fr: [
         "chats.agent.detail": "Lancer un agent avec cette conversation comme contexte",
@@ -87,6 +90,7 @@ let chatAgentHandoffTranslations: [AppLanguage: [String: String]] = [
         "chats.agent.attached": "La conversation est jointe comme contexte. Choisis le projet et l’agent, puis lance.",
         "chats.agent.file": "fichier : %@",
         "compose.chip.chat": "Conversation",
+        "compose.chip.recipient": "Envoyer à",
     ],
     .es: [
         "chats.agent.detail": "Iniciar un agente con este chat como contexto",
@@ -108,5 +112,6 @@ let chatAgentHandoffTranslations: [AppLanguage: [String: String]] = [
         "chats.agent.attached": "El chat va adjunto como contexto. Elige el proyecto y el agente y empieza.",
         "chats.agent.file": "archivo: %@",
         "compose.chip.chat": "Chat",
+        "compose.chip.recipient": "Enviar a",
     ],
 ]

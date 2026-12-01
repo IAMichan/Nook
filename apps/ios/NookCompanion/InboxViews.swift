@@ -19,6 +19,8 @@ struct InboxListView: View {
     /// Groups you folded, as on the Mac.
     @State private var folded: Set<InboxGroup> = []
     @State private var confirm: InboxConfirm?
+    /// The chat whose "More" sheet is open: every action, after a swipe to the left.
+    @State private var acting: InboxChatDigest?
     /// Keeps the list from asking the Mac again each time it comes back on screen.
     @State private var pacer = LoadPacer()
     /// ⌘F asked for search: the field shows also while the list is short.
@@ -98,6 +100,17 @@ struct InboxListView: View {
         .navigationDestination(for: String.self) { InboxChatView(chatID: $0) }
         .screen()
         .inboxConfirm($confirm, client: client)
+        #if DEBUG
+        // `-NookDemoShow chatMore` with `-NookDemo`: the first chat's "More" sheet, as after a swipe to the left.
+        .task {
+            guard UserDefaults.standard.string(forKey: "NookDemoShow") == "chatMore" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            acting = client.inbox.first
+        }
+        #endif
+        .sheet(item: $acting) { chat in
+            InboxChatActionSheet(chat: client.inbox.first { $0.id == chat.id } ?? chat, confirm: { confirm = $0 })
+        }
         // The app's polling keeps the list current from here on (and the badge on the tab): a fresh look only when the
         // list is empty or has not been asked for a while, not on every tab switch or Back from a chat.
         .task { await pacer.run("inbox", every: .seconds(30), fresh: !client.inbox.isEmpty) { await client.loadInbox() } }
@@ -278,7 +291,10 @@ struct InboxListView: View {
             .padding(.horizontal, Theme.Spacing.md)
             .panelRow()
             .swipeActions(edge: .leading, allowsFullSwipe: true) { readSwipe(chat) }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { if full { pinAndArchiveSwipes(chat) } }
+            // A full swipe to the left archives, as in Mail; only where the app can, so it never opens a sheet by itself.
+            .swipeActions(edge: .trailing, allowsFullSwipe: full && chat.can.contains(.archive)) {
+                if full { leftSwipes(chat) }
+            }
         }
     }
 
@@ -305,15 +321,16 @@ struct InboxListView: View {
         .tint(Theme.blue)
     }
 
-    /// To the left: archive it in its app where the app can, and pin it in Nook.
+    /// To the left, as in Mail: archive in its app where the app can (the full swipe), pin in Nook, and "More" with
+    /// everything else the chat takes (`InboxChatActionSheet`).
     @ViewBuilder
-    private func pinAndArchiveSwipes(_ chat: InboxChatDigest) -> some View {
+    private func leftSwipes(_ chat: InboxChatDigest) -> some View {
         if chat.can.contains(.archive) {
             Button {
-                Haptics.tap()
+                Haptics.success()
                 Task { await client.actInInbox(chat.id, .init(kind: .archive)) }
             } label: { Label("Archive", systemImage: "archivebox") }
-                .tint(Theme.smoke)
+                .tint(Theme.blue)
         }
         let pinned = chat.pinned == true
         Button {
@@ -327,6 +344,11 @@ struct InboxListView: View {
             }
         }
         .tint(Theme.amber)
+        Button {
+            Haptics.tap()
+            acting = chat
+        } label: { Label("More", systemImage: "ellipsis.circle") }
+            .tint(Theme.smoke)
     }
 
     /// Read or unread by hand, as the "…" menu of a chat on an older Mac.

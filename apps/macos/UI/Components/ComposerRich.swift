@@ -52,6 +52,9 @@ struct ComposerConfig {
     var apps: [(id: String, title: String, symbol: String)] = []
     /// The chats of every chat app for "@chat …", newest first: name and a short line about it ("Telegram · 2 new").
     var chats: () -> [(name: String, detail: String)] = { [] }
+    /// The chats of every chat app `#` offers as where a message goes ("#Lead"), newest first. An agent gets the chat as
+    /// a reference with its exact id (for `chat_send`); with `plainReferences` it goes in as words, "#Lead (WhatsApp)".
+    var recipients: () -> [ChatRecipientChoice] = { [] }
     /// People `@` names in plain text ("@Arjan"): the chats of every chat app, name and a short line about it.
     var people: () -> [(name: String, detail: String)] = { [] }
     /// A file or session chosen under `@` goes in as plain words (its path or title) instead of a link only an agent
@@ -231,21 +234,26 @@ final class ComposerModel: ObservableObject {
                 self.publish(people + models + rows + sessions)
             }
         case .pullRequest:
-            guard let repo = config.repository else { return close() }
             let query = found.query
+            // "#Lead": the chats of every chat app called that, each with its app, so a message goes to the right one.
+            // A number is a pull request first.
+            let chats = ChatRecipientChoice.matches(query, in: config.recipients()).map(recipientRow)
+            guard let repo = config.repository else { return chats.isEmpty ? close() : publish(chats) }
             // Typing a number is enough; the open pull requests of the repository are added when GitHub is connected.
             var typed: [ComposerSuggestion] = []
             if let number = Int(query), number > 0 {
                 typed = [pullRequestRow(repo: repo, number: number, title: nil)]
             }
-            publish(typed)
+            let numeric = !query.isEmpty && query.allSatisfy(\.isNumber)
+            func merged(_ pulls: [ComposerSuggestion]) -> [ComposerSuggestion] { numeric ? pulls + chats : chats + pulls }
+            publish(merged(typed))
             guard let load = config.pullRequests else { return }
             search = Task { [weak self] in
                 let all = await load(repo)
                 guard !Task.isCancelled, let self else { return }
                 let rows = PullRequestMatch.filter(all, query: query).map { self.pullRequestRow(repo: repo, number: $0.number, title: $0.title) }
                 let known = Set(rows.map(\.id))
-                self.publish(rows + typed.filter { !known.contains($0.id) })
+                self.publish(merged(rows + typed.filter { !known.contains($0.id) }))
             }
         case .skill:
             let rows = SkillIndex.filter(config.skills, query: found.query).map { skill in
@@ -310,6 +318,12 @@ final class ComposerModel: ObservableObject {
         // An agent's own command says what it does in its own words, or nothing.
         if let detail = command.detail { return detail.isEmpty ? nil : detail }
         return tr(AgentCommands.descriptionKey(for: command))
+    }
+
+    /// A chat under `#`: its name, its app and account, and the reference that names exactly it.
+    private func recipientRow(_ choice: ChatRecipientChoice) -> ComposerSuggestion {
+        ComposerSuggestion(id: "recipient:" + choice.id, title: choice.name, detail: choice.detail.isEmpty ? choice.appName : choice.detail,
+                           symbol: "paperplane", payload: .ref(choice.ref))
     }
 
     private func pullRequestRow(repo: String, number: Int, title: String?) -> ComposerSuggestion {

@@ -217,6 +217,9 @@ enum CardDetail: Equatable {
     case command(String, note: String)
     /// Text for people (a pull request, a brief) as Markdown, scrolled when long, with the note under it.
     case prose(String, note: String)
+    /// A Nook action an agent asks to run (a message, an event): where it goes and what it does, as a plan step, with
+    /// the note under it (`ApprovalActionPreview`).
+    case action(ApprovalActionPreview, note: String)
     case waveform
     case steps([PlanStep])
     case choices(ChoiceSet)

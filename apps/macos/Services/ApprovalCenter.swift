@@ -36,6 +36,8 @@ struct AgentApproval: Identifiable {
     var secretKeepable = true
     /// What "Always" would allow and how far it reaches, as a line for under the buttons (`PermissionScope.preview`).
     var alwaysScope: String? = nil
+    /// A Nook action (a message, an event…): drawn as the step Nook Chat's plan shows, not as text.
+    var action: ApprovalActionPreview? = nil
 
     var id: String {
         switch origin {
@@ -52,6 +54,39 @@ struct AgentApproval: Identifiable {
         case .run(_, let request): return "wsapproval-" + request
         case .bridge(let request): return "bridge-" + request
         }
+    }
+}
+
+/// A Nook action an agent asks to run, as Nook Chat's plan shows the step: the app's icon, where it goes ("WhatsApp →
+/// Anna"), what it does (the message itself, as it will be sent), the warning tag ("sends"), and every other argument.
+struct ApprovalActionPreview: Equatable {
+    /// Which call this is, so a chat chosen on the request finds its way back to it (`WorkspaceBridge.retarget`).
+    var id = UUID().uuidString
+    /// The app or source it acts on ("whatsapp", "calendar"), for its icon.
+    var source: String?
+    var lead: String?
+    var body: String
+    var tag: String
+    var tone: StepTone
+    /// The arguments the summary does not already say (`ActionGate.approvalFields`).
+    var fields: [ActionField]
+    /// A message to a chat (`AppModel.messageSendTools`): its text, so the request can send it to another chat instead.
+    var message: String? = nil
+    /// The chat it goes to now, by its inbox id, when Nook knows it: marked in the list of chats to choose from.
+    var chat: String? = nil
+
+    /// The same message to `choice` instead: what the request shows once you picked another chat. It then goes
+    /// through `chat_send`, which every chat app shares.
+    func sending(to choice: ChatRecipientChoice) -> ApprovalActionPreview {
+        guard let message else { return self }
+        let summary = ActionGate.splitSummary(tr("chats.tool.send", choice.appName, choice.name, message))
+        return ApprovalActionPreview(id: id, source: choice.app, lead: summary.lead, body: summary.body, tag: tag,
+                                     tone: tone, fields: [], message: message, chat: choice.id)
+    }
+
+    /// The request's text for the action log and the panel's short notice: plain, no Markdown or JSON.
+    var text: String {
+        ([(lead.map { $0 + "\n\n" } ?? "") + body] + fields.map { "\($0.label): \($0.value)" }).joined(separator: "\n\n")
     }
 }
 
@@ -129,7 +164,8 @@ final class ApprovalCenter {
             canAlways: request.alwaysSite != nil, canTerminal: false, created: request.created,
             prose: request.tool.approvalReadsAsProse, secretName: request.secretName, signInURL: request.signInURL,
             secretKeepable: request.secretKeepable,
-            alwaysScope: request.alwaysSite.map { tr("browserExt.approval.always", $0) }
+            alwaysScope: request.alwaysSite.map { tr("browserExt.approval.always", $0) },
+            action: request.action
         )
     }
 
@@ -159,6 +195,12 @@ final class ApprovalCenter {
     }
 
     /// `reason`: what you told the agent with a denial (see `WorkspaceManager.decide`, `AgentHub.decide`).
+    /// Sends a waiting message to another chat (picked on the request); only a Nook action asked through the bridge has one.
+    func retarget(_ approval: AgentApproval, to choice: ChatRecipientChoice) {
+        guard case .bridge(let request) = approval.origin else { return }
+        bridge.retarget(request, to: choice)
+    }
+
     func decide(_ approval: AgentApproval, _ decision: ApprovalDecision, source: ApprovalSource = .app, reason: String = "") {
         let entry = Self.auditEntry(approval, decision, source: source)
         audit(entry.tool, entry.args, entry.result)
