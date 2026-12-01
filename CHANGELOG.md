@@ -19,6 +19,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 - Chats on your phone swipe as in Mail: to the right to mark a chat read, all the way to the left to archive it, and
   *More* for pinning, muting, opening it in its app and the rest. iPhone and Android.
 
+- The Nook tab on your phone is calmer: what works, waits and is unread is one short line instead of three big tiles,
+  the agenda, limits and music share one card (a meeting already under *For you* is not repeated), the starters are a
+  row of small chips, and the composer's choices show only while you write. iPhone and Android.
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers

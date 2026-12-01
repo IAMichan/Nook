@@ -116,6 +116,12 @@
     const several = home!.accounts.filter((b) => b.agent === a.agent).length > 1;
     return top ? [{ id: a.id, name: several ? `${a.agent} · ${a.account}` : a.agent, percent: top.percent }] : [];
   }).slice(0, 3) : []);
+  // The next meetings, without the ones "For you" already names (the iPhone's `HomeGlanceRow.events`).
+  const events = $derived.by(() => {
+    if (!home) return [];
+    const named = home.lines.map((l) => l.title.toLowerCase());
+    return (todays.length ? todays : home.events.slice(0, 2)).filter((e) => !named.some((n) => n.includes(e.title.toLowerCase())));
+  });
   const time = (s: number) => new Date(s * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 
   // The list as the Mac's Nook tab shows it (`nookChats`): what asks for you on a card, pinned, then by age, a search
@@ -188,10 +194,12 @@
           {#if calm && !macLines?.length}
             <p class="calm"><span style:color="var(--mint)"><Ico name="circle-check" size={16} /></span>{tr("Alles rustig. Er hoeft nu niets van je.", "All calm. Nothing needs you right now.")}</p>
           {:else if !calm}
-            <div class="tiles">
-              {#if waiting.length}{@render tile(waiting.length, tr("Wacht op jou", "Waiting on you"), "hand", "var(--amber)", true, () => ontab("agents"))}{/if}
-              {#if working}{@render tile(working, tr("Aan het werk", "Working"), "circle-dashed", "var(--blue)", false, () => ontab("agents"))}{/if}
-              {#if unread.length}{@render tile(unreadChats(inbox), tr("Ongelezen chats", "Unread chats"), "messages-square", "var(--text2)", false, () => ontab("chats"))}{/if}
+            <!-- One quiet line of pills instead of three tiles; with all three, the grey ones keep only mark and number. -->
+            {@const short = !!waiting.length && !!working && !!unread.length}
+            <div class="pills">
+              {#if working}{@render pill(working, tr("Aan het werk", "Working"), "circle-dashed", "var(--blue)", false, short, () => ontab("agents"))}{/if}
+              {#if waiting.length}{@render pill(waiting.length, tr("Wacht op jou", "Waiting on you"), "hand", "var(--amber)", true, false, () => ontab("agents"))}{/if}
+              {#if unread.length}{@render pill(unreadChats(inbox), tr("Ongelezen chats", "Unread chats"), "messages-square", "var(--text2)", false, short, () => ontab("chats"))}{/if}
             </div>
           {/if}
           {#if macLines?.length}
@@ -234,48 +242,44 @@
       {/if}
     </div>
 
-    {#if home && (home.events.length || limits.length || home.track || offer)}
+    <!-- The glance as one quiet card with a line each (the iPhone's `HomeGlanceRow`); an update that waits for a decision
+         stays a card of its own above it. -->
+    {#if home && (events.length || limits.length || home.track || offer)}
       <div class="glance">
-        <span class="label pad16">{tr("In één oogopslag", "At a glance")}</span>
-        <div class="cards">
-          {#if offer}
-            <div class="gcard">
-              <span class="ghead"><Ico name="circle-arrow-down" size={12} /><span>{tr("Nook-update", "Nook update")}</span><span class="sp"></span><small>{offerStatus}</small></span>
-              <span class="track"><strong>Nook {offer.version}</strong>{#if offer.changes}<span>{tr("{count} wijzigingen", "{count} changes", { count: String(offer.changes) })}</span>{/if}</span>
-              {#if offerAction}<button class="update press" onclick={installUpdate}>{offerAction}</button>{/if}
-            </div>
-          {/if}
-          {#if home.events.length}
-            <div class="gcard">
-              <span class="ghead"><Ico name="calendar" size={12} /><span>{tr("Agenda", "Agenda")}</span><span class="sp"></span>{#if todays.length}<small>{tr("{count} vandaag", "{count} today", { count: String(todays.length) })}</small>{/if}</span>
-              {#each (todays.length ? todays.slice(0, 3) : home.events.slice(0, 2)) as e (e.id)}
-                <button class="event press" onclick={() => ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: e.title }))}><span class="at">{time(e.start)}</span><strong>{e.title}</strong></button>
-              {/each}
-            </div>
-          {/if}
-          {#if limits.length}
-            <button class="gcard press" onclick={ongear}>
-              <span class="ghead"><Ico name="gauge" size={12} /><span>{tr("Limieten", "Limits")}</span></span>
-              {#each limits as l (l.id)}
-                <span class="limit"><span class="lname">{l.name}</span><span class="pct" class:hot={l.percent >= 80}>{Math.round(l.percent)}%</span></span>
-                <span class="bar"><span style:width="{Math.min(100, Math.max(0, l.percent))}%" class:hot={l.percent >= 80}></span></span>
-              {/each}
-            </button>
-          {/if}
-          {#if home.track}{@const t = home.track}
-            <div class="gcard">
-              <span class="ghead"><Ico name="music" size={12} /><span>{t.app || tr("Speelt nu", "Now playing")}</span><span class="sp"></span><small>{t.playing ? tr("Speelt", "Playing") : tr("Gepauzeerd", "Paused")}</small></span>
-              <span class="track"><strong>{t.title}</strong><span>{t.artist}</span></span>
-              {#if music}
-                <span class="player">
-                  <button class="press" aria-label={tr("Vorig nummer", "Previous track")} onclick={() => play("previous")}><Ico name="skip-back" size={15} /></button>
-                  <button class="press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={15} /></button>
-                  <button class="press" aria-label={tr("Volgend nummer", "Next track")} onclick={() => play("next")}><Ico name="skip-forward" size={15} /></button>
-                </span>
-              {/if}
-            </div>
-          {/if}
-        </div>
+        {#if offer}
+          <div class="gcard">
+            <span class="ghead"><Ico name="circle-arrow-down" size={12} /><span>{tr("Nook-update", "Nook update")}</span><span class="sp"></span><small>{offerStatus}</small></span>
+            <span class="track"><strong>Nook {offer.version}</strong>{#if offer.changes}<span>{tr("{count} wijzigingen", "{count} changes", { count: String(offer.changes) })}</span>{/if}</span>
+            {#if offerAction}<button class="update press" onclick={installUpdate}>{offerAction}</button>{/if}
+          </div>
+        {/if}
+        {#if events.length || limits.length || home.track}
+          <div class="lines">
+            {#if events.length}{@const e = events[0]}
+              <button class="gline press" onclick={() => ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: e.title }))}>
+                <span class="gicon"><Ico name="calendar" size={13} /></span><span class="at">{time(e.start)}</span><strong>{e.title}</strong>
+                <span class="sp"></span>{#if events.length > 1}<small>+{events.length - 1}</small>{/if}
+              </button>
+            {/if}
+            {#if limits.length}
+              {#if events.length}<div class="gsep"></div>{/if}
+              <button class="gline press" onclick={ongear}>
+                <span class="gicon"><Ico name="gauge" size={13} /></span>
+                {#each limits as l (l.id)}<span class="limit"><span class="lname">{l.name}</span><span class="pct" class:hot={l.percent >= 80}>{Math.round(l.percent)}%</span></span>{/each}
+              </button>
+            {/if}
+            {#if home.track}{@const t = home.track}
+              {#if events.length || limits.length}<div class="gsep"></div>{/if}
+              <div class="gline">
+                <span class="gicon"><Ico name="music" size={13} /></span>
+                <span class="track"><strong>{t.title}</strong>{#if t.artist}<span>{t.artist}</span>{/if}</span>
+                {#if music}
+                  <button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -297,9 +301,9 @@
         {#if home}
           <div class="starters">
             <span class="label">{tr("Begin met", "Start with")}</span>
-            <div class="grid">
+            <div class="chiprow">
               {#each suggestions as s (s)}
-                <button class="suggestion row-press" onclick={() => ask(s)}><span class="spark"><Ico name="sparkles" size={11} /></span><span>{s}</span></button>
+                <button class="starter press" onclick={() => ask(s)}><Ico name="sparkles" size={12} /><span>{s}</span></button>
               {/each}
             </div>
           </div>
@@ -365,12 +369,9 @@
     } }]} />
 {/if}
 
-{#snippet tile(count: number, title: string, icon: string, tint: string, urgent: boolean, onclick: () => void)}
-  <button class="tile press" {onclick} style:border-color={urgent ? `color-mix(in srgb, ${tint} 35%, transparent)` : undefined}
-    style:background-image="linear-gradient(135deg, color-mix(in srgb, {tint} {urgent ? 14 : 6}%, transparent), transparent 70%)">
-    <span class="tilehead"><span style:color={tint}><Ico name={icon} size={13} stroke={2.4} /></span><span class="sp"></span><span class="chev"><Ico name="chevron-right" size={10} stroke={3} /></span></span>
-    <span class="count">{count}</span>
-    <span class="tiletitle">{title}</span>
+{#snippet pill(count: number, title: string, icon: string, tint: string, urgent: boolean, short: boolean, onclick: () => void)}
+  <button class="pill press" {onclick} aria-label="{count} {title}" style:border-color={urgent ? `color-mix(in srgb, ${tint} 35%, transparent)` : undefined}>
+    <span style:color={tint}><Ico name={icon} size={12} stroke={2.4} /></span><strong>{count}</strong>{#if !short}<span>{title}</span>{/if}
   </button>
 {/snippet}
 
@@ -384,13 +385,11 @@
   .date { font: var(--pt-label); color: var(--text3); }
   h2 { margin: 0; font: var(--pt-heading); color: var(--paper); }
   .calm { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--pt-body); color: var(--text2); }
-  .tiles { display: flex; gap: 8px; }
-  .tile { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 12px; background-color: var(--surface) !important; border: 1px solid var(--line2) !important; text-align: left; }
-  .tilehead { display: flex; align-items: center; }
+  .pills { display: flex; gap: 6px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border-radius: var(--radius-control); background: var(--field) !important; border: 1px solid transparent !important; white-space: nowrap; }
+  .pill strong { font: var(--pt-strong); color: var(--paper); font-variant-numeric: tabular-nums; }
+  .pill span:last-child:not(:first-child) { font: var(--pt-detail); color: var(--text2); }
   .sp { flex: 1; }
-  .chev { color: var(--text3); display: inline-flex; }
-  .count { font: 600 26px/1.1 ui-rounded, var(--font); font-variant-numeric: tabular-nums; color: var(--paper); }
-  .tiletitle { font: var(--pt-detail); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .foryou { display: flex; flex-direction: column; gap: 6px; }
   .label { font: var(--pt-label); color: var(--text3); }
   .card { background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; padding: 4px 0; }
@@ -415,29 +414,32 @@
   .when { font: var(--pt-detail); color: var(--text3); flex: none; }
   .l2 { font: var(--pt-detail); color: var(--text3); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .l2.busy { display: flex; align-items: center; gap: 6px; color: var(--text2); }
-  .glance { display: flex; flex-direction: column; gap: 6px; padding-top: 20px; }
-  .pad16 { padding: 0 16px; }
-  .cards { display: flex; gap: 8px; overflow-x: auto; padding: 0 16px; scrollbar-width: none; }
-  .cards::-webkit-scrollbar { display: none; }
-  .gcard { flex: none; width: 236px; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--field) !important; text-align: left; }
+  .glance { display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 0; }
+  .lines { display: flex; flex-direction: column; padding: 4px 0; border-radius: 12px; background: var(--field); }
+  .gline { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; text-align: left; width: 100%; }
+  .gline small { font: var(--pt-caption); color: var(--text3); }
+  .gline .at { font: var(--pt-detail); color: var(--text2); font-variant-numeric: tabular-nums; }
+  .gline > strong { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gline .track { flex: 1; }
+  .gicon { width: 16px; color: var(--text3); display: inline-flex; justify-content: center; flex: none; }
+  .gsep { height: 1px; background: var(--separator); margin: 2px 12px; }
+  .playbtn { width: 36px; height: 32px; border-radius: 8px; background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .chiprow { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
+  .chiprow::-webkit-scrollbar { display: none; }
+  .starter { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border-radius: var(--radius-control); background: var(--field) !important; color: var(--text-strong) !important; font: var(--pt-detail) !important; white-space: nowrap; }
+  .starter :global(svg) { color: var(--text3); }
+  .gcard { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--field) !important; text-align: left; }
   .ghead { display: flex; align-items: center; gap: 6px; color: var(--text3); }
   .ghead span:not(.sp) { font: var(--pt-label); color: var(--text2); }
   .ghead small { font: var(--pt-caption); color: var(--text3); }
-  .event { display: flex; align-items: baseline; gap: 8px; min-height: 28px; text-align: left; }
-  .event .at { font: var(--pt-detail); color: var(--text2); font-variant-numeric: tabular-nums; }
-  .event strong, .track strong { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track strong { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .update { align-self: flex-start; min-height: 36px; padding: 0 var(--space-12); border: none; border-radius: var(--radius-control); background: var(--smoke); color: var(--paper); font: var(--pt-strong); }
   .track { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .track span { font: var(--pt-detail); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .player { display: flex; gap: 12px; }
-  .player button { width: 44px; height: 36px; border-radius: 8px; background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; }
-  .limit { display: flex; align-items: center; gap: 6px; }
-  .lname { flex: 1; min-width: 0; font: var(--pt-detail); color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pct { font: var(--pt-caption); color: var(--text2); font-variant-numeric: tabular-nums; }
+  .limit { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+  .lname { font: var(--pt-detail); color: var(--text-strong); white-space: nowrap; }
+  .pct { font: var(--pt-detail); color: var(--text3); font-variant-numeric: tabular-nums; }
   .pct.hot { color: var(--amber); }
-  .bar { height: 4px; border-radius: 2px; background: var(--smoke); overflow: hidden; display: block; }
-  .bar span { display: block; height: 100%; background: var(--iris); border-radius: 2px; }
-  .bar span.hot { background: var(--amber); }
   .starters { display: flex; flex-direction: column; gap: 6px; padding: 20px 16px 0; }
   .search { padding-top: 0; padding-bottom: 4px; }
   .none { margin: 0; padding: 8px 28px; font: var(--pt-detail); color: var(--text2); }
