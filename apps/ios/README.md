@@ -27,7 +27,7 @@ NookCompanion/   SwiftUI app: QR pairing, session list, inline actions, APNs pus
   SettingsViews.swift    Settings (pushed from the header's gear): your Mac and the connection, this iPhone, usage, pairing, about
   SessionViews.swift     a session as a conversation, starting a new session
   ChatViews.swift        Nook's own chats as the Mac lists them, their menu, the archive, shared bubble and composer
-  NookHomeViews.swift    the Mac's home on the Nook tab: At a glance (agenda, limits, player) and Start with
+  NookHomeViews.swift    the Mac's home on the Nook tab: the glance as one card of lines (agenda, limits, player) and Start with as chips
   CompanionClient+NookChats.swift  the home, the player, the archive and the conversation menu (`nookChats`)
   InboxViews.swift       the Mac's Chats tab: every chat app in one list, by view, app and day, a chat as bubbles
   InboxActionViews.swift what a chat does besides reading: its menu, emoji, polls, forwarding, its info, pictures and files

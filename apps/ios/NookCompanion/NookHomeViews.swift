@@ -1,10 +1,12 @@
 import SwiftUI
 
-// The Mac's home on the Nook tab (`HomeDigest`, `CompanionOp.home`): "At a glance" with the agenda, the plan limits and
-// what plays, as full-width cards one under the other (nothing cut off at the screen's edge), and "Start with", the
-// Mac's own starters. The agents card of the Mac is the overview's tiles above it.
+// The Mac's home on the Nook tab (`HomeDigest`, `CompanionOp.home`): the glance with the next meeting, the plan limits
+// and what plays as one quiet card of lines, and "Start with", the Mac's own starters. The agents card of the Mac is the
+// overview's pills above it.
 
-/// The glance's cards, in the Mac's order (`HomeGlanceGrid`); a card with nothing to say leaves its place to the next.
+/// The glance, in the Mac's order (`HomeGlanceGrid`), as one quiet card with a line each: the next meeting, the plan
+/// limits and what plays. A line with nothing to say leaves out, and a meeting "For you" already names is not said twice.
+/// A Nook update that waits for a decision stays a card of its own above it.
 struct HomeGlanceRow: View {
     @EnvironmentObject private var client: CompanionClient
     @EnvironmentObject private var router: TabRouter
@@ -18,18 +20,36 @@ struct HomeGlanceRow: View {
         return home.events.filter { $0.start < end }
     }
 
+    /// The next meetings, without the ones "For you" already shows.
+    private var events: [HomeDigest.Event] {
+        let named = home.lines.map { $0.title.lowercased() }
+        let source = today.isEmpty ? Array(home.events.prefix(2)) : today
+        return source.filter { event in !named.contains { $0.contains(event.title.lowercased()) } }
+    }
+
+    /// Per account its fullest window, as the Mac's limits card: what you would run out of first.
+    private var limits: [(UsageDigest.Account, UsageDigest.Limit)] {
+        home.accounts.compactMap { account in account.limits.max { $0.percent < $1.percent }.map { (account, $0) } }
+    }
+
     var body: some View {
-        if !home.events.isEmpty || !home.accounts.isEmpty || home.track != nil || offer != nil {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Text("At a glance")
-                    .font(Theme.TextStyle.label)
-                    .foregroundStyle(Theme.textTertiary)
-                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                    if let offer { HomeUpdateCard(offer: offer) }
-                    if !home.events.isEmpty { agenda }
-                    if home.accounts.contains(where: { !$0.limits.isEmpty }) { limits }
-                    if let track = home.track { HomeMusicCard(track: track) }
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            if let offer { HomeUpdateCard(offer: offer) }
+            if !events.isEmpty || !limits.isEmpty || home.track != nil {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let event = events.first { agenda(event, more: events.count - 1) }
+                    if !limits.isEmpty {
+                        if !events.isEmpty { NookRowSeparator() }
+                        limitsLine
+                    }
+                    if let track = home.track {
+                        if !events.isEmpty || !limits.isEmpty { NookRowSeparator() }
+                        HomeMusicLine(track: track)
+                    }
                 }
+                .padding(.vertical, Theme.Spacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .roundedBackground(Theme.field, radius: Theme.Radius.panel)
             }
         }
     }
@@ -37,62 +57,44 @@ struct HomeGlanceRow: View {
     /// The Mac's update, when this phone may install it: what needs a decision comes first, as on the Mac.
     private var offer: UpdateOffer? { client.installsMacUpdate ? home.update : nil }
 
-    private var agenda: some View {
-        let events = today.isEmpty ? Array(home.events.prefix(2)) : Array(today.prefix(3))
-        return GlanceCard(symbol: "calendar", title: String(localized: "Agenda"),
-                          status: today.isEmpty ? "" : String(localized: "\(today.count) today")) {
-            ForEach(events) { event in
-                Button {
-                    Haptics.tap()
-                    ask(String(localized: "Prepare me for \(event.title)"))
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.md) {
-                        Text(Date(timeIntervalSince1970: event.start), format: .dateTime.hour().minute())
-                            .font(Theme.TextStyle.detail).monospacedDigit().foregroundStyle(Theme.textSecondary)
-                        Text(verbatim: event.title)
-                            .font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 28)
-                    .contentShape(Rectangle())
+    private func agenda(_ event: HomeDigest.Event, more: Int) -> some View {
+        Button {
+            Haptics.tap()
+            ask(String(localized: "Prepare me for \(event.title)"))
+        } label: {
+            GlanceLine(symbol: "calendar") {
+                Text(Date(timeIntervalSince1970: event.start), format: .dateTime.hour().minute())
+                    .font(Theme.TextStyle.detail).monospacedDigit().foregroundStyle(Theme.textSecondary)
+                Text(verbatim: event.title)
+                    .font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
+                Spacer(minLength: Theme.Spacing.sm)
+                if more > 0 {
+                    Text(verbatim: "+\(more)").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
                 }
-                .buttonStyle(PressFade())
-                .accessibilityHint("Asks Nook to prepare you for it")
             }
         }
+        .buttonStyle(PressFade())
+        .accessibilityHint("Asks Nook to prepare you for it")
     }
 
-    /// Per account its fullest window, as the Mac's limits card: what you would run out of first.
-    private var limits: some View {
-        let rows = home.accounts.compactMap { account in
-            account.limits.max { $0.percent < $1.percent }.map { (account, $0) }
-        }
+    /// Each account's fullest window on one line ("Claude 42%  Codex 71%"), amber from 80%.
+    private var limitsLine: some View {
         let several = Dictionary(grouping: home.accounts, by: \.agent).filter { $0.value.count > 1 }.keys
         return Button {
             Haptics.tap()
             router.open(.settings, compact: sizeClass != .regular)
         } label: {
-            GlanceCard(symbol: "gauge.with.dots.needle.50percent", title: String(localized: "Limits")) {
-                ForEach(rows.prefix(3), id: \.0.id) { account, limit in
-                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                        HStack(spacing: Theme.Spacing.sm) {
-                            Text(verbatim: several.contains(account.agent) ? "\(account.agent) · \(account.account)" : account.agent)
-                                .font(Theme.TextStyle.detail).foregroundStyle(Theme.textStrong).lineLimit(1)
-                            Spacer(minLength: Theme.Spacing.sm)
-                            Text(verbatim: "\(Int(limit.percent.rounded()))%")
-                                .font(Theme.TextStyle.caption).monospacedDigit()
-                                .foregroundStyle(limit.percent >= 80 ? Theme.amber : Theme.textSecondary)
-                        }
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Theme.smoke)
-                                Capsule().fill(limit.percent >= 80 ? Theme.amber : Theme.iris)
-                                    .frame(width: proxy.size.width * min(1, max(0, limit.percent / 100)))
-                            }
-                        }
-                        .frame(height: 4)
+            GlanceLine(symbol: "gauge.with.dots.needle.50percent") {
+                ForEach(limits.prefix(3), id: \.0.id) { account, limit in
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Text(verbatim: several.contains(account.agent) ? "\(account.agent) · \(account.account)" : account.agent)
+                            .font(Theme.TextStyle.detail).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Text(verbatim: "\(Int(limit.percent.rounded()))%")
+                            .font(Theme.TextStyle.detail).monospacedDigit()
+                            .foregroundStyle(limit.percent >= 80 ? Theme.amber : Theme.textTertiary)
                     }
                 }
+                Spacer(minLength: 0)
             }
         }
         .buttonStyle(PressFade())
@@ -100,7 +102,65 @@ struct HomeGlanceRow: View {
     }
 }
 
-/// What plays on the Mac, with its buttons when this phone may use them (`CompanionScope.music`).
+/// One line of the glance: its symbol, then what it says.
+private struct GlanceLine<Content: View>: View {
+    let symbol: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.md) {
+            Image(icon: symbol)
+                .font(Theme.font(12, .medium))
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: 16)
+            content()
+        }
+        .padding(.horizontal, Theme.Spacing.lg)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+/// What plays on the Mac on one line, with play or pause where this phone may use it (`CompanionScope.music`); the
+/// previous and next track are a touch and hold away.
+private struct HomeMusicLine: View {
+    @EnvironmentObject private var client: CompanionClient
+    let track: HomeDigest.Track
+
+    var body: some View {
+        GlanceLine(symbol: "music.note") {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: track.title).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
+                if !track.artist.isEmpty {
+                    Text(verbatim: track.artist).font(Theme.TextStyle.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if client.controlsMusic {
+                Button {
+                    Haptics.tap()
+                    Task { await client.music("playpause") }
+                } label: {
+                    Image(icon: track.playing ? "pause.fill" : "play.fill")
+                        .font(Theme.font(13, .semibold))
+                        .foregroundStyle(Theme.paper)
+                        .frame(width: 36, height: 32)
+                        .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
+                }
+                .buttonStyle(PressFade())
+                .accessibilityLabel(track.playing ? Text("Pause") : Text("Play"))
+            }
+        }
+        .padding(.vertical, Theme.Spacing.xxs)
+        .contextMenu {
+            if client.controlsMusic {
+                Button { Task { await client.music("previous") } } label: { Label("Previous track", systemImage: "backward.fill") }
+                Button { Task { await client.music("next") } } label: { Label("Next track", systemImage: "forward.fill") }
+            }
+        }
+    }
+}
+
 /// A new Nook for the Mac: its version and how much it brings, with Install (or Restart now when it waits for agents).
 private struct HomeUpdateCard: View {
     @EnvironmentObject private var client: CompanionClient
@@ -153,47 +213,6 @@ private struct HomeUpdateCard: View {
     }
 }
 
-private struct HomeMusicCard: View {
-    @EnvironmentObject private var client: CompanionClient
-    let track: HomeDigest.Track
-
-    var body: some View {
-        GlanceCard(symbol: "music.note", title: track.app.isEmpty ? String(localized: "Now playing") : track.app,
-                   status: track.playing ? String(localized: "Playing") : String(localized: "Paused")) {
-            // What plays and its buttons on one line, so the card stays as low as the others.
-            HStack(spacing: Theme.Spacing.md) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
-                    Text(verbatim: track.title).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
-                    Text(verbatim: track.artist).font(Theme.TextStyle.detail).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if client.controlsMusic {
-                    HStack(spacing: Theme.Spacing.sm) {
-                        control("backward.fill", label: "Previous track", command: "previous")
-                        control(track.playing ? "pause.fill" : "play.fill", label: track.playing ? "Pause" : "Play", command: "playpause")
-                        control("forward.fill", label: "Next track", command: "next")
-                    }
-                }
-            }
-        }
-    }
-
-    private func control(_ symbol: String, label: LocalizedStringKey, command: String) -> some View {
-        Button {
-            Haptics.tap()
-            Task { await client.music(command) }
-        } label: {
-            Image(icon: symbol)
-                .font(Theme.font(14, .semibold))
-                .foregroundStyle(Theme.paper)
-                .frame(width: 44, height: 36)
-                .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
-        }
-        .buttonStyle(PressFade())
-        .accessibilityLabel(label)
-    }
-}
-
 /// A glance card, the Mac's `GlanceCard`: a symbol and a title with a short status on the right, then its lines.
 private struct GlanceCard<Content: View>: View {
     let symbol: String
@@ -226,7 +245,9 @@ private struct GlanceCard<Content: View>: View {
     }
 }
 
-/// "Start with": the Mac's starters (`HomeDigest.suggestions`), two per row.
+/// "Start with": the Mac's starters (`HomeDigest.suggestions`) as one row of small chips that scrolls sideways, so they
+/// offer a start without taking the screen from what needs you. A chat with Nook that has no conversations yet shows
+/// them large instead (`AskNook`).
 struct HomeStarters: View {
     let suggestions: [String]
     let ask: (String) -> Void
@@ -237,7 +258,32 @@ struct HomeStarters: View {
                 Text("Start with")
                     .font(Theme.TextStyle.label)
                     .foregroundStyle(Theme.textTertiary)
-                SuggestionGrid(suggestions: suggestions, ask: ask)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        ForEach(suggestions, id: \.self) { suggestion in
+                            Button {
+                                Haptics.tap()
+                                ask(suggestion)
+                            } label: {
+                                Label {
+                                    Text(verbatim: suggestion).lineLimit(1)
+                                } icon: {
+                                    Image(icon: "sparkles").foregroundStyle(Theme.textTertiary)
+                                }
+                                .font(Theme.TextStyle.detail)
+                                .foregroundStyle(Theme.textStrong)
+                                .padding(.horizontal, Theme.Spacing.md)
+                                .frame(minHeight: 34)
+                                .roundedBackground(Theme.field, radius: Theme.Radius.control)
+                                .roundedHitShape(Theme.Radius.control)
+                            }
+                            .buttonStyle(PressFade())
+                        }
+                    }
+                    .padding(.horizontal, Theme.Spacing.xl)
+                }
+                .padding(.horizontal, -Theme.Spacing.xl)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
         }
     }
