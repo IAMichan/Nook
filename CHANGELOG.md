@@ -19,6 +19,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 - A Nook setup for Windows downloaded by hand now updates the installed copy in place: no more uninstalling first,
   no folder to pick again, and your shortcuts stay. Only going back to an older version still asks.
 
+- The browser's toolbar is calmer: history, bookmarks, downloads, extensions, opening the page in your default
+  browser and adding it to the session now sit together under one "…" menu. The pointer tool, pinned extensions and
+  asking about the page stay in the bar, and a download button shows up by itself while something downloads (with
+  its progress) and for a minute after it finished, so you can open the file right away.
+
 ## [0.1.5-beta.1] - 2026-11-30
 
 ### Changed
