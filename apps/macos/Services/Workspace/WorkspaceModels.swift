@@ -887,8 +887,10 @@ enum PullRequestNews {
              subject: .failedChecks)
     }
 
+    /// `old` is nil until the forge first answered: a new pull request is often still being worked out at the watch's
+    /// first look, and a conflict it turns out to have then is news like one at the first look (`newConflict` agrees).
     private static func conflictLine(old: Bool?, new: PullRequestSnapshot) -> Line? {
-        guard new.state == "open", new.mergeabilityKnown, let old, new.conflicted != old else { return nil }
+        guard new.state == "open", new.mergeabilityKnown, new.conflicted != (old ?? false) else { return nil }
         return new.conflicted ? Line(text: "The pull request has merge conflicts with its base branch.", subject: .conflict)
             : Line(text: "The merge conflicts are resolved.", subject: .status)
     }
