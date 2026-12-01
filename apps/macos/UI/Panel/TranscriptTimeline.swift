@@ -64,6 +64,9 @@ struct TranscriptConversation: View {
     @State private var newSince: String?
     /// The transcript was read fresh for this view (not only taken from the cache): what is new since shows then.
     @State private var freshRead = false
+    /// A search hit opened the conversation on words (`PanelViewModel.sessionFind`) before it was read: once it is, the view
+    /// goes to their match instead of staying at the end.
+    @State private var findsOnRead = false
     @State private var derived = TranscriptDerived()
     /// "Find in conversation" (⌘F): the bar is open, what it looks for, its matches and the one chosen.
     @State private var finding = false
@@ -329,7 +332,13 @@ struct TranscriptConversation: View {
                 }
                 .onChange(of: path) { _, _ in pinRoom.reset() }
                 // Always the end once it has loaded, with what is new since your last visit under its line.
-                .onChange(of: freshRead) { _, read in if read { land(proxy) } }
+                .onChange(of: freshRead) { _, read in
+                    guard read else { return }
+                    land(proxy)
+                    guard findsOnRead else { return }
+                    findsOnRead = false
+                    revealFound(proxy)
+                }
                 .onAppear {
                     drawnRows.pin = pinRoom
                     rowWindow.reading = reading
@@ -350,6 +359,14 @@ struct TranscriptConversation: View {
                     }
                 }
                 .keyCommand("chat.find") { openFind() }
+                // Opened from a search hit: find what it matched, as in a session Nook runs, whichever agent wrote it.
+                .onReceive(AppModel.shared.viewModel.$sessionFind) { wanted in
+                    guard let wanted, !wanted.isEmpty else { return }
+                    AppModel.shared.viewModel.sessionFind = nil
+                    openFind()
+                    findQuery = wanted
+                    if freshRead { revealFound(proxy) } else { findsOnRead = true }
+                }
                 .onChange(of: findQuery) { _, query in
                     found = TranscriptSearch.search(allRows, query: query)
                     findIndex = found.next(after: nil)
@@ -452,6 +469,13 @@ struct TranscriptConversation: View {
     }
 
     /// Opens the folds around the match, then scrolls to it.
+    /// The chosen match once the conversation settled where it opens (`land`), which would take the view back to its end.
+    private func revealFound(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            if let findIndex { reveal(findIndex, proxy) }
+        }
+    }
+
     private func reveal(_ index: Int, _ proxy: ScrollViewProxy) {
         guard found.matches.indices.contains(index) else { return }
         let match = found.matches[index]

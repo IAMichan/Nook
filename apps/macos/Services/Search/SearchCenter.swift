@@ -41,6 +41,9 @@ final class SearchCenter: ObservableObject {
     private var indexHits: [SearchHit] = []
     /// What the chat apps' history found for `historyWords`, by document id.
     private var history: [String: SearchDocument] = [:]
+    /// The chats the history found, by the id of their document: one the inbox no longer holds (older than what it
+    /// keeps) is brought into it when its hit is opened (`foundChat`).
+    private var historyChats: [String: BridgedChat] = [:]
     private var historyWords: [String] = []
     private var historyTask: Task<Void, Never>?
     private var mergeTask: Task<Void, Never>?
@@ -345,6 +348,16 @@ final class SearchCenter: ObservableObject {
     private func addHistory(_ chats: [BridgedChat]) {
         let found = AppModel.searchHistoryDocuments(chats)
         guard !found.isEmpty else { return }
+        for chat in chats {
+            let id = "chat:" + ChatInbox.key(of: chat)
+            guard var known = historyChats[id] else {
+                historyChats[id] = chat
+                continue
+            }
+            let ids = Set(known.messages.map(\.id))
+            known.messages = (known.messages + chat.messages.filter { !ids.contains($0.id) }).sorted { $0.date < $1.date }
+            historyChats[id] = known
+        }
         for document in found {
             guard var known = history[document.id] else {
                 history[document.id] = document
@@ -388,8 +401,14 @@ final class SearchCenter: ObservableObject {
         historyTask?.cancel()
         mergeTask?.cancel()
         history = [:]
+        historyChats = [:]
         historyWords = []
         searchingHistory = false
+    }
+
+    /// The chat the history found for a chat hit, with the messages that matched: nil for one the index found.
+    func foundChat(_ documentID: String) -> BridgedChat? {
+        historyChats[documentID]
     }
 
     func cancel() {

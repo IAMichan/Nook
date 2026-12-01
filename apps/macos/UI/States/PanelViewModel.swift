@@ -423,6 +423,9 @@ final class PanelViewModel: ObservableObject {
     /// Words the session opened next finds in its timeline (a search hit in it): it takes this once and clears it.
     @Published var sessionFind: String?
 
+    /// The message the open conversation with Nook scrolls to next (a search hit in it): it takes this once and clears it.
+    @Published var nookChatReveal: UUID?
+
     /// Something is open next to the chat (an app, the browser or a terminal): the chat gets the room for it.
     var chatSideOpen: Bool { embeddedAppOpen || browserBesideChat || terminalBesideChat != nil }
 

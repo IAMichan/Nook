@@ -672,6 +672,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **CH-07** Chat history in Search everything (`ChatHistorySearch`, `NookSearch`, `SearchCenter`) · M
 
+- [ ] **CH-09** A search hit opens on the message it matched: the Nook conversation, chat or agent session scrolls to it and lights it, and a chat only its app's history still has comes into the inbox first (`AppModel.openSearchHit`, `ChatTranscript.reveal`, `ChatCaptureService.bringIn`) · S
+
 - [x] **CH-08** People and names across apps, no guessing between equal matches (`ChatIdentity`, `ChatHandle`, `ChatNames`, `ChatRecipients.pick`) · M
 
 ### 5.2 Each chat app

@@ -61,6 +61,8 @@ struct NookChatView: View {
     /// The room under a question held near the top while its answer grows (`TurnPinRoom`).
     @State private var pinRoom = TurnPinRoom()
     @State private var marks = NookChatMarks()
+    /// The message a search hit opened the conversation on, lit for a moment so the eye finds it.
+    @State private var litMessage: UUID?
     @State private var renaming = false
     @State private var titleDraft = ""
     @FocusState private var titleFocused: Bool
@@ -450,6 +452,14 @@ struct NookChatView: View {
                         // (and their Markdown) are not laid out again for every few words.
                         ChatMessageView(message: message, isLast: message.id == newest && !chat.busy && !settling, isNewest: message.id == newest, app: app)
                             .equatable()
+                            .background {
+                                if litMessage == message.id {
+                                    NookTheme.shape(NookTheme.Radius.card)
+                                        .fill(NookTheme.blue.opacity(0.14))
+                                        .padding(-NookTheme.Spacing.xs)
+                                        .transition(.opacity)
+                                }
+                            }
                             .countsAsDrawnRow(drawnRows, id: message.id)
                             .id(message.id)
                             .transition(.opacity.combined(with: .offset(y: 6)))
@@ -597,6 +607,32 @@ struct NookChatView: View {
                 finishGlided += 1
             }
             .onChange(of: scrollKey) { _, _ in followEnd(proxy) }
+            // Opened from a search hit: on to the message that matched, lit for a moment.
+            .onReceive(viewModel.$nookChatReveal) { wanted in
+                guard let wanted else { return }
+                viewModel.nookChatReveal = nil
+                reveal(wanted, proxy)
+            }
+        }
+    }
+
+    /// How long a message a search hit opened on stays lit.
+    private static let litFor: TimeInterval = 1.4
+
+    /// Goes to a message of the open conversation and lights it: after the conversation that was just chosen settled at its
+    /// end (`settleAtEnd`), which would take the view back down otherwise.
+    private func reveal(_ id: UUID, _ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard chat.messages.contains(where: { $0.id == id }) else { return }
+            scroll.userScrolled()
+            // Drawn first when it is above the drawn messages (`RowWindow`).
+            rowWindow.reveal(id)
+            DispatchQueue.main.async { withAnimation(NookTheme.scroll) { proxy.scrollTo(id, anchor: .center) } }
+            withAnimation(NookTheme.reveal) { litMessage = id }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.litFor) {
+                guard litMessage == id else { return }
+                withAnimation(NookTheme.reveal) { litMessage = nil }
+            }
         }
     }
 
