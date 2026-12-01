@@ -74,6 +74,21 @@ enum ChatPictureDisk {
         (try? String(contentsOf: file(key).appendingPathExtension("seconds"), encoding: .utf8)).flatMap(Double.init)
     }
 
+    /// Keeps a small note beside the picture under `key` (a link's title, `ChatLinkPreviews`), in the background and
+    /// after a picture stored before it, so a note never names a picture that is not written yet.
+    static func storeNote(_ data: Data, key: String, ext: String) {
+        queue.async {
+            trimOnce()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file(key).appendingPathExtension(ext), options: .atomic)
+        }
+    }
+
+    /// The note kept beside `key` (`storeNote`), or nil.
+    static func note(_ key: String, ext: String) -> Data? {
+        try? Data(contentsOf: file(key).appendingPathExtension(ext))
+    }
+
     /// Writes one picture at a time, at low priority: storing never competes with showing.
     private static let queue = DispatchQueue(label: "nl.imdigital.nook.chat-pictures", qos: .utility)
 
