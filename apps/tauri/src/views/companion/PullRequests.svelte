@@ -153,12 +153,13 @@
   });
 
   function mark(p: { state: string; conflict?: boolean }): { icon: string; tint: string } {
-    if (p.conflict && (p.state === "open" || p.state === "draft")) return { icon: "triangle-alert", tint: "var(--coral)" };
+    // The Mac's marks and colors (`PullRequestMark`), drawn from the same geometry (`nook-pr-*`).
+    if (p.conflict && (p.state === "open" || p.state === "draft")) return { icon: "nook-pr-conflict", tint: "var(--coral)" };
     switch (p.state) {
-      case "draft": return { icon: "circle-dashed", tint: "var(--text3)" };
-      case "merged": return { icon: "git-merge", tint: "var(--violet)" };
-      case "closed": return { icon: "circle-x", tint: "var(--coral)" };
-      default: return { icon: "git-pull-request", tint: "var(--mint)" };
+      case "draft": return { icon: "nook-pr-draft", tint: "var(--text2)" };
+      case "merged": return { icon: "nook-pr-merged", tint: "var(--violet)" };
+      case "closed": return { icon: "nook-pr-closed", tint: "var(--coral-soft)" };
+      default: return { icon: "nook-pr-open", tint: "var(--mint)" };
     }
   }
   const stateWord = (s: string) => ({ open: tr("Open", "Open"), draft: tr("Concept", "Draft"), merged: tr("Samengevoegd", "Merged"), closed: tr("Gesloten", "Closed") } as Record<string, string>)[s] ?? s;
@@ -239,8 +240,9 @@
     rerunFailed: tr("Mislukte checks opnieuw", "Rerun failed checks"), deleteBranch: tr("Branch verwijderen", "Delete branch"),
   } as Record<string, string>)[k] ?? k;
   const kindIcon = (k: PullAction["kind"]) => ({
-    merge: "git-merge", close: "circle-x", reopen: "rotate-ccw", ready: "git-pull-request", draft: "circle-dashed", updateBranch: "git-branch",
-    rebaseBranch: "git-branch", autoMergeOff: "zap-off", autoMergeOn: "zap", rerunFailed: "refresh-cw", deleteBranch: "trash-2",
+    // As on the Mac (`PullRequestActionPanel.symbol`): an action shows the mark of the state it leads to.
+    merge: "nook-pr-merged", close: "nook-pr-closed", reopen: "nook-pr-open", ready: "nook-pr-open", draft: "nook-pr-draft", updateBranch: "refresh-cw",
+    rebaseBranch: "refresh-cw", autoMergeOff: "zap-off", autoMergeOn: "zap", rerunFailed: "refresh-cw", deleteBranch: "trash-2",
   } as Record<string, string>)[k] ?? "circle";
   const confirmTitle = (k: PullAction["kind"]) => ({
     merge: tr("Deze pull request samenvoegen?", "Merge this pull request?"), close: tr("Deze pull request sluiten?", "Close this pull request?"),
@@ -286,7 +288,7 @@
     <div class="scroll">
       {#if list === null}<div class="spinner"></div>
       {:else if !list.length}
-        <EmptyState icon="git-pull-request" title={tr("Geen pull requests", "No pull requests")} text={session ? tr("Aan deze sessie is nog geen pull request gekoppeld.", "This session has no pull request linked yet.") : tr("Pull requests van je accounts in Nook op je Mac verschijnen hier.", "Pull requests from your accounts in Nook on your Mac show up here.")} />
+        <EmptyState icon="nook-pr-open" title={tr("Geen pull requests", "No pull requests")} text={session ? tr("Aan deze sessie is nog geen pull request gekoppeld.", "This session has no pull request linked yet.") : tr("Pull requests van je accounts in Nook op je Mac verschijnen hier.", "Pull requests from your accounts in Nook on your Mac show up here.")} />
       {:else}
         {#if full}
           <div class="chips scrollx">
@@ -314,11 +316,11 @@
             <button class="row press" onclick={() => !held && openPull(p.url)} onpointerdown={(e) => down(e, p)} onpointerup={up} onpointerleave={up} onpointercancel={up} oncontextmenu={(e) => e.preventDefault()}>
               <span class="mark" style:color={m.tint}><Ico name={m.icon} size={14} stroke={2.4} /></span>
               <span class="text"><strong>{p.title}</strong><small>{p.repo}#{p.number} · {p.author}{p.created ? ` · ${tr("geopend {t}", "opened {t}", { t: age(p.created) })}` : p.updated ? ` · ${relative(p.updated)}` : ""}</small>
-                {#if (p.state === "open" || p.state === "draft") && reviewWord(p.review)}<small class="review" class:ok={p.review === "approved"} class:ask={p.review === "changesRequested"}>{reviewWord(p.review)}</small>{/if}
+                {#if (p.state === "open" || p.state === "draft") && reviewWord(p.review)}<small class="review" class:ok={p.review === "approved"} class:ask={p.review === "changesRequested"}><Ico name={p.review === "approved" ? "badge-check" : p.review === "changesRequested" ? "message-square-warning" : "eye"} size={12} />{reviewWord(p.review)}</small>{/if}
                 {#if p.labels?.length}<span class="labels">{#each p.labels.slice(0, 3) as l (l)}<span class="label"><i style:background={p.labelColors?.[l] ? `#${p.labelColors[l]}` : "var(--text3)"}></i>{l}</span>{/each}{#if p.labels.length > 3}<small>+{p.labels.length - 3}</small>{/if}</span>{/if}
               </span>
               <span class="side">
-                <span class="ci">{#if p.ci === "failing"}<span style:color="var(--coral)"><Ico name="circle-x" size={14} /></span>{:else if p.ci === "pending"}<span style:color="var(--amber)"><Ico name="clock" size={14} /></span>{:else if p.ci === "passing"}<span style:color="var(--mint)"><Ico name="circle-check" size={14} /></span>{/if}{#if p.checksTotal}<small>{p.checksPassed ?? 0}/{p.checksTotal}</small>{/if}</span>
+                <span class="ci">{#if p.ci === "failing"}<span style:color="var(--coral)"><Ico name="circle-x" size={14} /></span>{:else if p.ci === "pending"}<span style:color="var(--text2)"><Ico name="circle-dot" size={14} /></span>{:else if p.ci === "passing"}<span style:color="var(--mint)"><Ico name="circle-check" size={14} /></span>{/if}{#if p.checksTotal}<small>{p.checksPassed ?? 0}/{p.checksTotal}</small>{/if}</span>
                 {#if p.comments}<small class="ci"><Ico name="message-square-text" size={12} />{p.comments}</small>{/if}
                 {#if p.additions != null}<small><span class="add">+{p.additions}</span> <span class="del">−{p.deletions ?? 0}</span></small>{/if}
               </span>
@@ -398,7 +400,7 @@
         {#if allows("rerunFailed")}<button class="act wide" onclick={() => run({ kind: "rerunFailed" })}><Ico name="refresh-cw" size={15} />{tr("Mislukte checks opnieuw", "Rerun failed checks")}</button>{/if}
         {#each detail.checks as c (c.name + c.detail)}
           <div class="check">
-            <span style:color={c.outcome === "failure" || c.outcome === "failing" ? "var(--coral)" : c.outcome === "pending" ? "var(--amber)" : "var(--mint)"}><Ico name={c.outcome === "failure" || c.outcome === "failing" ? "circle-x" : c.outcome === "pending" ? "clock" : "circle-check"} size={14} /></span>
+            <span style:color={c.outcome === "failure" || c.outcome === "failing" ? "var(--coral)" : c.outcome === "pending" ? "var(--text2)" : "var(--mint)"}><Ico name={c.outcome === "failure" || c.outcome === "failing" ? "circle-x" : c.outcome === "pending" ? "circle-dot" : "circle-check"} size={14} /></span>
             <span class="text"><strong>{c.name}</strong>{#if c.detail}<small>{c.detail}</small>{/if}</span>
           </div>
         {:else}<p class="none">{tr("Geen checks op deze kop.", "No checks on this head.")}</p>{/each}
@@ -436,9 +438,9 @@
           <span class="act auto"><Ico name="zap" size={15} />{tr("Auto-merge aan", "Auto-merge on")}</span>
         {:else if (!detail.blocker && detail.methods.length) || allows("autoMergeOn")}
           <button class="act primary" onclick={(e) => (menu = { anchor: (e.currentTarget as HTMLElement).getBoundingClientRect(), sections: [
-            ...(!detail!.blocker ? [detail!.methods.map((m) => ({ label: methodWord(m), icon: "git-merge", onselect: () => { confirmMerge = true; mergeMethod = m; } }))] : []),
+            ...(!detail!.blocker ? [detail!.methods.map((m) => ({ label: methodWord(m), icon: "nook-pr-merged", onselect: () => { confirmMerge = true; mergeMethod = m; } }))] : []),
             ...(allows("autoMergeOn") ? [detail!.methods.map((m) => ({ label: `${kindWord("autoMergeOn")}: ${methodWord(m)}`, icon: "zap", onselect: () => run({ kind: "autoMergeOn", method: m }) }))] : []),
-          ] })}><Ico name="git-merge" size={15} />{tr("Samenvoegen", "Merge")}</button>
+          ] })}><Ico name="nook-pr-merged" size={15} />{tr("Samenvoegen", "Merge")}</button>
         {/if}
       {/if}
     </div>
@@ -542,7 +544,7 @@
   .filter { width: 44px; height: 38px; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; }
   .filter.on { color: var(--iris) !important; }
   .statenote { font: var(--pt-caption); color: var(--text3); }
-  .review { color: var(--text3); }
+  .review { color: var(--text2); display: inline-flex; align-items: center; gap: 4px; }
   .review.ok { color: var(--mint) !important; }
   .review.ask { color: var(--amber) !important; }
   .labels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

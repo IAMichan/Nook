@@ -19,6 +19,7 @@
   import SessionComposer from "./ui/SessionComposer.svelte";
   import ComposerPill from "./ui/ComposerPill.svelte";
   import AgentMark from "./ui/AgentMark.svelte";
+  import PullGlyph from "../agents/pulls/PullGlyph.svelte";
   import EmptyState from "../../components/ui/EmptyState.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
   import Dialog from "../../components/ui/Dialog.svelte";
@@ -231,7 +232,7 @@
         disabled: plan || !actions.has("setAccess"), detail: plan ? tr("Alleen lezen", "Read only") : undefined,
         onselect: () => { if (a.id !== controls.access) void manage("setAccess", a.id); },
       })),
-      mainThread === null ? [] : [{ label: tr("Hoofdlijn", "Main thread"), icon: "git-fork", checked: mainThread, onselect: () => manage(mainThread ? "mainThreadOff" : "mainThreadOn") }],
+      mainThread === null ? [] : [{ label: tr("Hoofdlijn", "Main thread"), icon: "workflow", checked: mainThread, onselect: () => manage(mainThread ? "mainThreadOff" : "mainThreadOn") }],
     ];
   });
   /** The Mac's symbol for each access level (`PermissionPolicy.symbol`). */
@@ -450,10 +451,10 @@
               {/if}
               {#each trayPulls.slice(hiddenPulls) as p (p.url)}
                 <button class="prow" class:earlier={!(session.branch && p.headBranch === session.branch)} onclick={() => openPull(p.url)}>
-                  <span class="pstate {p.conflict && (p.state === 'open' || p.state === 'draft') ? 'conflict' : p.state}"><Ico name={p.state === "merged" ? "git-merge" : p.state === "closed" ? "circle-x" : p.state === "draft" ? "circle-dashed" : "git-pull-request"} size={13} stroke={2.2} /></span>
+                  <span class="pstate"><PullGlyph glyph={p.conflict && (p.state === "open" || p.state === "draft") ? "conflict" : p.state === "merged" || p.state === "closed" || p.state === "draft" ? p.state : "open"} size={15} tinted /></span>
                   <span class="ptitle">{p.title || `#${p.number}`}</span>
                   <span class="pnum">#{p.number}</span>
-                  {#if p.ci === "failing"}<span class="ci fail"><Ico name="circle-x" size={12} /></span>{:else if p.ci === "pending"}<span class="ci wait"><Ico name="clock" size={12} /></span>{:else if p.ci === "passing"}<span class="ci pass"><Ico name="circle-check" size={12} /></span>{/if}
+                  {#if p.ci === "failing"}<span class="ci fail"><Ico name="circle-x" size={12} /></span>{:else if p.ci === "pending"}<span class="ci wait"><Ico name="circle-dot" size={12} /></span>{:else if p.ci === "passing"}<span class="ci pass"><Ico name="circle-check" size={12} /></span>{/if}
                 </button>
               {/each}
               {#if trayPulls.length && session.queued?.length}<span class="divider"></span>{/if}
@@ -504,7 +505,7 @@
 {#if moreMenu}
   <Menu anchor={moreMenu} onclose={() => (moreMenu = null)} sections={[[
     ...(showWorkspace ? [{ label: tr("Bestanden", "Files"), icon: "folder", onselect: () => (sub = "files") }, { label: tr("Terminals", "Terminals"), icon: "terminal", onselect: () => (sub = "terminals") }] : []),
-    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "git-pull-request", onselect: () => { if (onpulls && session) onpulls(session.id); else sub = "pulls"; } }] : []),
+    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "nook-pr-open", onselect: () => { if (onpulls && session) onpulls(session.id); else sub = "pulls"; } }] : []),
   ]]} />
 {/if}
 {#if menu}<Menu sections={menuSections} anchor={menu} onclose={() => (menu = null)} />{/if}
@@ -588,13 +589,10 @@
   .ptitle { flex: 1; min-width: 0; font: var(--pt-detail); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prow.earlier .ptitle { color: var(--text2); }
   .pnum { font: var(--pt-caption); color: var(--text3); font-variant-numeric: tabular-nums; }
-  .pstate { width: 22px; display: inline-flex; justify-content: center; color: var(--mint); }
-  .pstate.merged { color: var(--violet); }
-  .pstate.closed, .pstate.conflict { color: var(--coral); }
-  .pstate.draft { color: var(--text3); }
+  .pstate { width: 22px; display: inline-flex; justify-content: center; }
   .ci { display: inline-flex; }
   .ci.fail { color: var(--coral); }
-  .ci.wait { color: var(--amber); }
+  .ci.wait { color: var(--text2); }
   .ci.pass { color: var(--mint); }
   .divider { height: 0.5px; background: var(--hairline); }
   .qrow { display: flex; align-items: center; gap: 6px; color: var(--text3); }

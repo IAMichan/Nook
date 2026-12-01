@@ -125,7 +125,7 @@ enum WorkspacePane: CaseIterable {
         switch self {
         case .files: return "folder"
         case .terminals: return "terminal"
-        case .pulls: return "arrow.triangle.pull"
+        case .pulls: return PullRequestMark.generic
         }
     }
 }

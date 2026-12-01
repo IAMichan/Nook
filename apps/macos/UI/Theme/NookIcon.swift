@@ -11,9 +11,13 @@ import AppKit
 /// that is not in the table (a brand mark, a keycap, a weather glyph, a filled dot that marks a state) stays an SF Symbol.
 /// To change or add one: add the Lucide icon to the table, then run `scripts/lucide-icons.sh` to regenerate the catalog.
 enum NookIcon {
-    /// The custom symbol that stands in for an SF Symbol name, or nil to keep the SF Symbol.
+    /// The custom symbol that stands in for an SF Symbol name, or nil to keep the SF Symbol. Nook's own pull request
+    /// marks (`nook.pr.open`, `nook.pr.merged`…, from `PullRequestIcon` / `PullRequestMark`) are custom symbols under
+    /// their own name, drawn from the same geometry as `PullRequestStateGlyph` (scripts/pull-request-marks.py), so a
+    /// menu, a button or an empty state shows the same mark as a list row on every Apple platform.
     static func lucide(for symbol: String) -> String? {
-        table[symbol].map { "lucide." + $0 }
+        if symbol.hasPrefix(PullRequestMark.symbolPrefix) { return symbol }
+        return table[symbol].map { "lucide." + $0 }
     }
 
     /// SF Symbol name → Lucide icon name.

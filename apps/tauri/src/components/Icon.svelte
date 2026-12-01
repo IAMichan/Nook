@@ -22,7 +22,7 @@
     memory: "library",
     link: "link",
     brain: "brain",
-    pull: "git-pull-request",
+    pull: "nook-pr-open",
     chart: "chart-column",
     globe: "globe",
     note: "notebook-pen",

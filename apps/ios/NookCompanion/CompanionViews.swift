@@ -665,7 +665,7 @@ struct SessionListView: View {
                 PanelHeader {
                     // The pull requests, as in the Mac's Agents footer (on an iPad they are a section of the sidebar).
                     if sizeClass != .regular, router.available(client).contains(.pulls) {
-                        NookIconButton(systemName: "arrow.triangle.pull", label: String(localized: "Pull requests")) {
+                        NookIconButton(systemName: PullRequestMark.generic, label: String(localized: "Pull requests")) {
                             Haptics.tap()
                             router.open(.pulls, compact: true)
                         }

@@ -143,11 +143,7 @@
           style={entry.depth > 0 ? `padding-left: ${8 + Math.min(entry.depth, 3) * 14}px;` : undefined}
         >
           <span class="glyph {g}">
-            {#if g === "conflict"}
-              <Ico name="triangle-alert" size={13} stroke={2.2} />
-            {:else}
-              <PullGlyph glyph={g} size={13} />
-            {/if}
+            <PullGlyph glyph={g} size={13} />
           </span>
           <button type="button" class="row-main" onclick={() => openExternal(pr.url)}>
             <span class="row-top">

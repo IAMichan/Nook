@@ -106,7 +106,7 @@ struct MarkdownBlockView: View {
         case .pullRequest(let url):
             Link(destination: url) {
                 Label(MarkdownBlock.pullRequestReference(url).map { "\($0.repo) #\($0.number)" } ?? url.absoluteString,
-                      systemImage: "arrow.triangle.pull")
+                      icon: PullRequestMark.generic)
                     .font(Theme.TextStyle.strong)
                     .foregroundStyle(Theme.blue)
             }

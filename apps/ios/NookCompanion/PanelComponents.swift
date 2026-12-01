@@ -67,7 +67,7 @@ enum CompanionTab: Hashable, CaseIterable, Identifiable {
         case .nook: return "sparkles"
         case .agents: return selected ? "square.stack.3d.up.fill" : "square.stack.3d.up"
         case .chats: return selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
-        case .pulls: return "arrow.triangle.pull"
+        case .pulls: return PullRequestMark.generic
         case .settings: return selected ? "gearshape.fill" : "gearshape"
         }
     }

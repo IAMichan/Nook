@@ -10,6 +10,8 @@
   import { pullRequests } from "../../lib/pulls.svelte";
   import { ago } from "../agents/time";
   import PullGlyph from "../agents/pulls/PullGlyph.svelte";
+  import ChecksMark from "../agents/pulls/ChecksMark.svelte";
+  import { pullMark } from "../../lib/pull-request-marks-of";
 
   let { active, onopen }: { active: string | null; onopen: (account: string, item: PullRequestItem) => void } = $props();
 
@@ -192,16 +194,9 @@
   {@const i = t.item}
   <div class="row" class:active={active === `${t.account} ${itemId(i)}`}>
     <button class="open" onclick={() => onopen(t.account, i)} title={tr("Open in Nook", "Open in Nook")}>
-      <span class="mark">
-        {#if i.state === "merged"}<span class="merged"><PullGlyph glyph="merged" size={13} /></span>
-        {:else if i.draft}<span class="faint"><PullGlyph glyph="draft" size={13} /></span>
-        {:else if i.ci === "passing"}<span class="good">✓</span>
-        {:else if i.ci === "failing"}<span class="bad">✕</span>
-        {:else if i.ci === "pending"}<span class="dot waiting"></span>
-        {:else}<span class="dot hollow"></span>{/if}
-      </span>
+      <span class="mark"><PullGlyph glyph={pullMark(i)} size={14} tinted /></span>
       <span class="what">
-        <span class="line"><span class="title">{i.title}</span><span class="when faint">{ago(i.updated, now)}</span></span>
+        <span class="line"><span class="title">{i.title}</span><ChecksMark ci={i.ci} size={12} /><span class="when faint">{ago(i.updated, now)}</span></span>
         <span class="sub faint">
           {itemId(i)}{#if t.lane === "review" && i.author} · @{i.author}{/if}{#if i.comments} · {i.comments} {tr("reacties", "comments")}{/if}{#if sizeLabel(i)} · {sizeLabel(i)}{/if}
         </span>

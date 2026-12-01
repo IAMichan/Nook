@@ -140,7 +140,7 @@
     <div bind:this={header}>
       <PanelHeader title={tr("Agents", "Agents")} {view} onorb={() => header && onorb((header.querySelector(".orb") as HTMLElement).getBoundingClientRect())} {oncomputers} {ongear}>
         {#snippet buttons()}
-          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="git-pull-request" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); onpulls(); }} />{/if}
+          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="nook-pr-open" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); onpulls(); }} />{/if}
           <IconButton icon="square-pen" label={tr("Nieuwe sessie", "New session")} onclick={newSession} />
         {/snippet}
       </PanelHeader>

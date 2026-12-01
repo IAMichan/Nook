@@ -1,22 +1,25 @@
 <script lang="ts">
-  // The pull request marks GitHub uses (`PullRequestStateGlyph` on the Mac), on a 16-point grid: open (a node, a line
-  // and a branch bending back), draft (the branch dashed), merged (the branch joining in) and closed (a cross on top).
-  let { glyph = "open", size = 14 }: { glyph?: "open" | "draft" | "merged" | "closed"; size?: number } = $props();
+  // Nook's pull request marks, drawn from the same geometry as the Mac's `PullRequestStateGlyph` and the iPhone's
+  // `nook.pr.*` symbols (generated into lib/pull-request-marks.ts by scripts/pull-request-marks.py): open, draft,
+  // merged, closed, a conflict and a stack. Takes the color around it; `tinted` gives it the state's own color.
+  import { DOT_RADIUS, NODE_RADIUS, PULL_MARKS, type PullMark } from "../../../lib/pull-request-marks";
+  let { glyph = "open", size = 14, tinted = false }: { glyph?: PullMark; size?: number; tinted?: boolean } = $props();
+  const mark = $derived(PULL_MARKS[glyph] ?? PULL_MARKS.open);
 </script>
 
-<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <circle cx="4" cy="3.5" r="1.8" />
-  <circle cx="4" cy="12.5" r="1.8" />
-  <path d="M4 5.3v5.4" />
-  {#if glyph === "merged"}
-    <circle cx="12" cy="9" r="1.8" />
-    <path d="M4 5.3c0 2.6 2.4 3.7 6.2 3.7" />
-  {:else}
-    <circle cx="12" cy="12.5" r="1.8" />
-    {#if glyph === "closed"}
-      <path d="M12 10.7V8.2M10.4 2.6l3.2 3.2M13.6 2.6l-3.2 3.2" />
-    {:else}
-      <path d="M12 10.7V6.5a2.5 2.5 0 0 0-2.5-2.5H7.2M8.7 2.5 7.2 4l1.5 1.5" stroke-dasharray={glyph === "draft" ? "1.6 1.6" : undefined} />
-    {/if}
-  {/if}
+<svg class="pull-glyph {tinted ? glyph : ''}" width={size} height={size} viewBox="2 2 20 20" fill="none" stroke="currentColor"
+  stroke-width={size < 14 ? 2 : 1.75} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">
+  {#each mark.paths as d}<path {d} />{/each}
+  {#each mark.nodes as [cx, cy]}<circle {cx} {cy} r={NODE_RADIUS} />{/each}
+  {#each mark.dots as [cx, cy]}<circle {cx} {cy} r={DOT_RADIUS} fill="currentColor" stroke="none" />{/each}
 </svg>
+
+<style>
+  /* The Mac's state colors (`PullRequestMark.tint`). */
+  .open { color: var(--mint); }
+  .draft { color: var(--text2); }
+  .conflict { color: var(--coral); }
+  .merged { color: var(--violet); }
+  .closed { color: var(--coral-soft, var(--coral)); }
+  .stack { color: var(--amber); }
+</style>

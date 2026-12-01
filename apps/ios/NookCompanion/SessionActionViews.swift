@@ -120,8 +120,8 @@ struct SessionActionsMenu: View {
         case .restartAgent: Button { run(.restartAgent) } label: { Label("Restart agent", systemImage: "arrow.triangle.2.circlepath") }
         case .regenerateTitle: Button { run(.regenerateTitle) } label: { Label("Regenerate title", systemImage: "sparkles") }
         case .markUnread: Button { run(.markUnread) } label: { Label("Mark as unread", systemImage: "envelope.badge") }
-        case .mainThreadOn: Button { run(.mainThreadOn) } label: { Label("Make main thread", systemImage: "arrow.triangle.branch") }
-        case .mainThreadOff: Button { run(.mainThreadOff) } label: { Label("Stop main thread", systemImage: "arrow.triangle.branch") }
+        case .mainThreadOn: Button { run(.mainThreadOn) } label: { Label(String(localized: "Make main thread"), icon: "app.connected.to.app.below.fill") }
+        case .mainThreadOff: Button { run(.mainThreadOff) } label: { Label(String(localized: "Stop main thread"), icon: "app.connected.to.app.below.fill") }
         case .archive: Button(role: .destructive) { run(.archive) } label: { Label("Archive", systemImage: "archivebox") }
         case .delete: Button(role: .destructive) { ask(.delete) } label: { Label("Delete", systemImage: "trash") }
         case .end: Button(role: .destructive) { ask(.end) } label: { Label("End session", systemImage: "xmark.circle") }

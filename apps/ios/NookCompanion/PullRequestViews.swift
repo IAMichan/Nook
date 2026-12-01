@@ -50,7 +50,7 @@ struct PullRequestListView: View {
                 }
                 if list.isEmpty {
                     if loaded || client.phase != .connected {
-                        WSEmptyState(symbol: "arrow.triangle.pull", title: String(localized: "No pull requests"),
+                        WSEmptyState(symbol: PullRequestMark.generic, title: String(localized: "No pull requests"),
                                      message: session == nil
                                         ? String(localized: "Pull requests from your accounts in Nook on your Mac show up here.")
                                         : String(localized: "This session has no pull request linked yet."))
@@ -242,10 +242,10 @@ struct PullRequestListView: View {
             Divider()
             switch pull.state {
             case "open":
-                Button { asking = PullQuickAsk(pull: pull, kind: .merge) } label: { Label("Merge", systemImage: "arrow.triangle.merge") }
+                Button { asking = PullQuickAsk(pull: pull, kind: .merge) } label: { Label(String(localized: "Merge"), icon: PullRequestMark.merged.symbol) }
                 Button(role: .destructive) { asking = PullQuickAsk(pull: pull, kind: .close) } label: { Label("Close", systemImage: "xmark.circle") }
             case "draft":
-                Button { asking = PullQuickAsk(pull: pull, kind: .ready) } label: { Label("Ready for review", systemImage: "arrow.triangle.pull") }
+                Button { asking = PullQuickAsk(pull: pull, kind: .ready) } label: { Label(String(localized: "Ready for review"), icon: PullRequestMark.open.symbol) }
                 Button(role: .destructive) { asking = PullQuickAsk(pull: pull, kind: .close) } label: { Label("Close", systemImage: "xmark.circle") }
             case "closed":
                 Button { asking = PullQuickAsk(pull: pull, kind: .reopen) } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
@@ -634,7 +634,7 @@ struct PullRequestDetailView: View {
                 if detail.autoMerge != nil {
                     Label("Auto-merge on", systemImage: "bolt.fill").foregroundStyle(Theme.mint)
                 } else if (detail.blocker == nil && !detail.methods.isEmpty) || (mayAct && client.pullAllows(detail, .autoMergeOn)) {
-                    NookPrimaryButton(title: String(localized: "Merge"), symbol: "arrow.triangle.merge") { confirmMerge = true }
+                    NookPrimaryButton(title: String(localized: "Merge"), symbol: PullRequestMark.merged.symbol) { confirmMerge = true }
                         .disabled(!mayAct || busy)
                 }
             }
@@ -700,14 +700,14 @@ struct PullRequestDetailView: View {
 
     private func menuSymbol(_ kind: CompanionPullAction.Kind) -> String {
         switch kind {
-        case .ready: return "arrow.triangle.pull"
-        case .draft: return "circle.dashed"
-        case .updateBranch, .rebaseBranch: return "arrow.triangle.branch"
+        // As on the Mac (`PullRequestActionPanel.symbol`): an action shows the mark of the state it leads to.
+        case .ready, .reopen: return PullRequestMark.open.symbol
+        case .draft: return PullRequestMark.draft.symbol
+        case .updateBranch, .rebaseBranch: return PullRequestMark.behind
         case .autoMergeOff: return "bolt.slash"
         case .rerunFailed: return "arrow.clockwise"
-        case .reopen: return "arrow.uturn.backward"
         case .deleteBranch: return "trash"
-        default: return "xmark.circle"
+        default: return PullRequestMark.closed.symbol
         }
     }
 

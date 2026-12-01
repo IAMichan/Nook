@@ -18,6 +18,14 @@ enum PullRequestMark: String, CaseIterable, Sendable {
         }
     }
 
+    /// Its custom symbol for `Image(icon:)` (`NookIcon`): `nook.pr.open` and so on.
+    static let symbolPrefix = "nook.pr."
+    var symbol: String { Self.symbolPrefix + rawValue }
+    /// Pull requests in general (a tab, a menu row, an empty state): the open mark without a state color.
+    static let generic = PullRequestMark.open.symbol
+    /// A branch behind its base, and the Update branch and Rebase actions (`PullRequestIcon.behind` on the Mac).
+    static let behind = "arrow.triangle.2.circlepath"
+
     /// The mark of a pull request as the companion protocol says it (`PullDigest.state`: open, draft, merged or closed),
     /// a conflict shown only while it is still open.
     init(state: String, conflict: Bool) {

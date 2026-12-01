@@ -19,7 +19,7 @@ export const SIDE_TOOLS: SideToolMeta[] = [
   { id: "terminal", icon: "terminal", key: "T", needsFolder: true },
   { id: "browser", icon: "globe", key: "B", needsFolder: false },
   { id: "changes", icon: "diff", key: "C", needsFolder: true },
-  { id: "pullRequest", icon: "git-pull-request", key: "P", needsFolder: false },
+  { id: "pullRequest", icon: "nook-pr-open", key: "P", needsFolder: false },
   { id: "file", icon: "file-text", key: "F", needsFolder: false },
 ];
 

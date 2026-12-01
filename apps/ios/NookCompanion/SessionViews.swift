@@ -578,9 +578,9 @@ struct SessionDetailView: View {
             } label: { Label("Snooze", systemImage: "clock") }
         }
         if actions.contains(.mainThreadOn) {
-            Button { manage(session, .mainThreadOn) } label: { Label("Make main thread", systemImage: "arrow.triangle.branch") }
+            Button { manage(session, .mainThreadOn) } label: { Label(String(localized: "Make main thread"), icon: "app.connected.to.app.below.fill") }
         } else if actions.contains(.mainThreadOff) {
-            Button { manage(session, .mainThreadOff) } label: { Label("Stop main thread", systemImage: "arrow.triangle.branch") }
+            Button { manage(session, .mainThreadOff) } label: { Label(String(localized: "Stop main thread"), icon: "app.connected.to.app.below.fill") }
         }
         if actions.contains(.rename) {
             Button { newName = session.title; renaming = true } label: { Label("Rename", systemImage: "pencil") }
@@ -1014,7 +1014,7 @@ struct NewSessionView: View {
                             if chosenAgent?.canMainThread == true {
                                 ComposerDivider()
                                 Button { withAnimation(Theme.reveal) { mainThread.toggle() } } label: {
-                                    ComposerPill(symbol: "arrow.triangle.branch", text: String(localized: "Main thread"),
+                                    ComposerPill(symbol: "app.connected.to.app.below.fill", text: String(localized: "Main thread"),
                                                  tint: mainThread ? Theme.paper : nil, showsChevron: false)
                                         .roundedBackground(mainThread ? Theme.smoke : Color.clear, radius: Theme.Radius.control)
                                 }
