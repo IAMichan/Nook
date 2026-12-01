@@ -16,6 +16,9 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
   Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
 
+- Chats on your phone swipe as in Mail: to the right to mark a chat read, all the way to the left to archive it, and
+  *More* for pinning, muting, opening it in its app and the rest. iPhone and Android.
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
