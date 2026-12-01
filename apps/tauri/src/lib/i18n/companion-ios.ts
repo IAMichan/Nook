@@ -10,6 +10,7 @@ export const table: Table = {
   "Checks pass": { de: "Checks bestanden", fr: "Les checks passent", es: "Las comprobaciones pasan" },
   "Checks fail": { de: "Checks schlagen fehl", fr: "Les checks échouent", es: "Las comprobaciones fallan" },
   "Checks run": { de: "Checks laufen", fr: "Les checks tournent", es: "Las comprobaciones se ejecutan" },
+  "No folder": { de: "Kein Ordner", fr: "Aucun dossier", es: "Sin carpeta" },
   "About": { de: "Über", fr: "À propos", es: "Acerca de" },
   "Add a picture": { de: "Bild hinzufügen", fr: "Ajouter une image", es: "Añadir una imagen" },
   "Add to message": { de: "Zur Nachricht hinzufügen", fr: "Ajouter au message", es: "Añadir al mensaje" },

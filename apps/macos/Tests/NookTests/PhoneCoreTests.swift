@@ -113,6 +113,35 @@ final class PhoneCoreTests: XCTestCase {
         XCTAssertTrue(ProjectGroups.group([(String, String)]()) { $0.1 }.isEmpty)
     }
 
+    func testTheListFollowsTheMacsSidebarWhenTheMacSaysWhereEachSessionGoes() {
+        func session(_ id: String, _ place: SessionListPlace?, attention: String = "idle", updated: Double = 0) -> SessionDigest {
+            var digest = SessionDigest(id: id, title: id, agent: "Codex", attention: attention, folder: "nook", updated: updated,
+                                       excerpt: "", items: [])
+            digest.place = place
+            return digest
+        }
+        // An older Mac sends no places: the phone shelves the sessions itself.
+        XCTAssertNil(MacListLanes.place([session("a", nil)], needsYou: { _ in false }))
+        let sessions = [
+            session("settled", .init(shelf: "settled", rank: 5)),
+            session("second", .init(shelf: "active", rank: 2, depth: 1, grouped: true)),
+            session("pin", .init(shelf: "pinned", rank: 0)),
+            session("first", .init(shelf: "active", rank: 1)),
+            session("work", .init(shelf: "working", rank: 3)),
+            session("nap", .init(shelf: "snoozed", rank: 4)),
+            // Not in the Mac's list: on top of Active when it waits for you, else at its end.
+            session("bridge", nil, attention: "approval"),
+            session("loose", nil),
+        ]
+        let lanes = MacListLanes.place(sessions) { $0.attention == "approval" }
+        XCTAssertEqual(lanes?.pinned.map(\.id), ["pin"])
+        XCTAssertEqual(lanes?.active.map(\.id), ["bridge", "first", "second", "loose"])
+        XCTAssertEqual(lanes?.working.map(\.id), ["work"])
+        XCTAssertEqual(lanes?.snoozed.map(\.id), ["nap"])
+        XCTAssertEqual(lanes?.settled.map(\.id), ["settled"])
+        XCTAssertEqual(lanes?.grouped, true)
+    }
+
     func testProjectPathPrefersTheNameTheMacOffersThenTheFolderName() {
         let projects: [(name: String, path: String)] = [(name: "Nook", path: "/Users/me/code/nook"),
                                                         (name: "site", path: "/Users/me/code/website"),

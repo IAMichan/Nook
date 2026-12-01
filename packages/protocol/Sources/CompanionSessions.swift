@@ -42,6 +42,17 @@ struct SessionControls: Codable, Equatable, Sendable {
     var accesses: [LaunchOptions.Model]? = nil
 }
 
+/// Where a session sits in the Mac's Agents list (`InboxLayout.sections` on the Mac), so the phone draws the same list:
+/// the section (`pinned`, `active`, `working`, `snoozed` or `settled`, an `InboxSection.Kind`), its place from the top of
+/// the whole list, how far it is nested under the session it was started from (a sub-thread: 1 or 2), and whether the
+/// Mac groups its Active sessions by project ("Group by project" in its view menu).
+struct SessionListPlace: Codable, Equatable, Sendable {
+    var shelf: String
+    var rank: Int
+    var depth: Int? = nil
+    var grouped: Bool? = nil
+}
+
 /// A message that waits in line for after the turn (`MessageQueue` on the Mac).
 struct QueuedDigest: Codable, Equatable, Identifiable, Sendable {
     var id: String

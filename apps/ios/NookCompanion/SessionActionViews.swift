@@ -875,6 +875,12 @@ extension CompanionClient {
                 }
             }
             session.actions = actions
+            // Where the Mac's sidebar has it (`SessionListPlace`): pinned, what needs you on top of Active, the rest of
+            // Active, then the Working, Snoozed and Settled shelves.
+            let places: [String: (String, Int)] = ["s2": ("pinned", 0), "s1": ("active", 1), "s3": ("active", 2),
+                                                   "s7": ("active", 3), "s6": ("working", 4), "s4": ("snoozed", 5),
+                                                   "s5": ("settled", 6)]
+            if let place = places[session.id] { session.place = SessionListPlace(shelf: place.0, rank: place.1) }
             return session
         }
     }

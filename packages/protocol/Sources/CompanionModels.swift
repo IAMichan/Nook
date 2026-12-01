@@ -749,6 +749,9 @@ struct SessionDigest: Codable, Equatable, Identifiable, Sendable {
     var lineage: [LineageDigest]? = nil
     /// What Nook could do next for this session's last turn (`CompanionFeature.actionSuggestions`).
     var suggestion: ActionSuggestionDigest? = nil
+    /// Where the Mac's Agents list shows it (`SessionListPlace`), so the phone lists the sessions exactly as the Mac's
+    /// sidebar does; nil for a session that list does not show, and from an older Mac (the phone then shelves it itself).
+    var place: SessionListPlace? = nil
 
     static let nextPromptLimit = 600
 }

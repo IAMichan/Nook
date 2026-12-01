@@ -52,6 +52,8 @@ export interface SessionDigest {
   /** The turn that runs now, sent back with Stop and a steer so they reach only that turn. */
   turn?: string;
   /** Where it sits in the Mac's Agents list (`agentsTab`): pinned, settled, snoozed until then. */
+  /** The project the Mac's Agents list groups it under (`InboxProject.key`); absent from an older Mac: `folder` then. */
+  project?: string;
   pinned?: boolean;
   settled?: boolean;
   snoozedUntil?: number;
@@ -60,6 +62,9 @@ export interface SessionDigest {
   controls?: SessionControls;
   /** Messages that wait in line for after the turn. */
   queued?: { id: string; text: string }[];
+  /** Where the Mac's Agents list shows it (`SessionListPlace`): its section, its place from the top, how far it is
+   * nested under the session it came from, and whether the Mac groups Active by project. Absent from an older Mac. */
+  place?: { shelf: string; rank: number; depth?: number; grouped?: boolean };
 }
 
 export type ServerState =
