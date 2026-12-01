@@ -29,6 +29,21 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Changed
 
+- In the companion app a session's composer now looks and works like the one on your Mac: the pull requests the
+  session works on sit in the tray above the box (tap one to open it), and the model pill shows the agent, model and
+  effort and opens one picker with the model, effort, mode, access and main thread. iPhone, Android, Windows and Linux.
+
+- The companion's Agents list is now the same list as the Agents sidebar on your Mac: the same sections and order
+  (pinned, then active with what needs you on top, then working, snoozed and settled), sub-threads under their
+  session, and grouped by project only when you group by project on your Mac. iPhone, Android, Windows and Linux.
+
+- Pull requests look the same everywhere: the iPhone, Windows, Linux and Android apps now draw the Mac's own pull
+  request marks (open, draft, merged, closed, conflict) in the Mac's colors, and checks and reviews use its icons.
+
+- Agent answers read better on the iPhone: more room between lines and paragraphs, three clear heading sizes,
+  inline code on a soft chip that no longer breaks in the middle of a path, code blocks in the same syntax colors as
+  on the Mac, and tables with a header and lines that run edge to edge.
+
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
   the newest stable release, also when it is older than your beta. Nook copies your data to the Backups folder first.
   Mac, Windows and Linux.

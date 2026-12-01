@@ -12,19 +12,25 @@ struct MarkdownBlocksView: View {
 
     var body: some View {
         let blocks = MarkdownParseCache.blocks(text)
-        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 MarkdownBlockView(block: block, color: color)
                     .padding(.top, Self.extraTop(block, first: index == 0))
+                    .padding(.bottom, Self.isHeading(block) ? -Theme.Spacing.sm : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A heading gets room above it, so the sections of a long answer stand apart.
+    /// A heading gets room above it, so the sections of a long answer stand apart, and sits close to what it heads.
     private static func extraTop(_ block: MarkdownBlock, first: Bool) -> CGFloat {
-        guard !first, case .heading = block else { return 0 }
-        return Theme.Spacing.sm
+        guard !first, case .heading(let level, _) = block else { return 0 }
+        return level <= 2 ? Theme.Spacing.lg : Theme.Spacing.sm
+    }
+
+    private static func isHeading(_ block: MarkdownBlock) -> Bool {
+        if case .heading = block { return true }
+        return false
     }
 }
 
@@ -52,9 +58,11 @@ struct MarkdownBlockView: View {
     var body: some View {
         switch block {
         case .heading(let level, let text):
+            // Three clear steps: a title, a section, and a quieter sub-section; deeper levels read as the sub-section.
             Markdown.text(text)
-                .font(level <= 1 ? Theme.TextStyle.heading : level == 2 ? Theme.TextStyle.title : Theme.TextStyle.strong)
-                .foregroundStyle(Theme.paper)
+                .font(level <= 1 ? Theme.TextStyle.display : level == 2 ? Theme.TextStyle.heading : Theme.TextStyle.title)
+                .foregroundStyle(level <= 2 ? Theme.paper : Theme.textStrong)
+                .lineSpacing(Theme.Spacing.xxs)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
@@ -71,10 +79,11 @@ struct MarkdownBlockView: View {
             if let callout = Callout.detect(text) {
                 MarkdownCallout(callout: callout)
             } else {
-                HStack(alignment: .top, spacing: Theme.Spacing.md) {
-                    NookDivider(vertical: true, tint: Theme.separator).frame(width: 3)
-                    prose(text).foregroundStyle(Theme.textSecondary)
+                HStack(alignment: .top, spacing: Theme.Spacing.lg) {
+                    Capsule().fill(Theme.separator).frame(width: 3)
+                    RichMessageText(text: text, color: Theme.textSecondary)
                 }
+                .padding(.vertical, Theme.Spacing.xxs)
                 .fixedSize(horizontal: false, vertical: true)
             }
         case .mail(let mail):
@@ -97,7 +106,7 @@ struct MarkdownBlockView: View {
         case .pullRequest(let url):
             Link(destination: url) {
                 Label(MarkdownBlock.pullRequestReference(url).map { "\($0.repo) #\($0.number)" } ?? url.absoluteString,
-                      systemImage: "arrow.triangle.pull")
+                      icon: PullRequestMark.generic)
                     .font(Theme.TextStyle.strong)
                     .foregroundStyle(Theme.blue)
             }
@@ -146,7 +155,7 @@ struct MarkdownListView: View {
     var color: Color = Theme.textStrong
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 let task = MarkdownBlock.task(item.text)
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.md) {
@@ -156,11 +165,11 @@ struct MarkdownListView: View {
                         .font(Theme.TextStyle.body)
                         .foregroundStyle(task?.done == true ? Theme.textTertiary : color)
                         .strikethrough(task?.done == true, color: Theme.textTertiary)
-                        .lineSpacing(3)
+                        .lineSpacing(Markdown.readingSpacing)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
-                .padding(.leading, CGFloat(item.level) * Theme.Spacing.xl)
+                .padding(.leading, CGFloat(item.level) * Theme.Spacing.xxl)
             }
         }
     }
@@ -260,45 +269,104 @@ extension MarkdownBlockView {
 
 extension MarkdownCodeBlock {
     fileprivate var codeText: some View {
-        Text(verbatim: code)
-            .font(Theme.TextStyle.code)
-            .foregroundStyle(Theme.textStrong)
-            .lineSpacing(2)
-            .textSelection(.enabled)
+        Group {
+            if let colored = PhoneCodeColors.highlighted(code, language: language, title: title) {
+                Text(colored)
+            } else {
+                Text(verbatim: code)
+            }
+        }
+        .font(Theme.TextStyle.code)
+        .foregroundStyle(Theme.textStrong)
+        .lineSpacing(Theme.Spacing.xs)
+        .textSelection(.enabled)
     }
 }
 
-/// A table that keeps its columns: it scrolls sideways when it is wider than the phone.
+/// A code block's tokens in the Mac's syntax colors (`CodeBlockStyle` there), from the same tokenizer; nil for a
+/// language it does not know and for a very long block. Kept per text, since a conversation redraws often.
+@MainActor
+enum PhoneCodeColors {
+    private static let cache = BoundedCache<String, AttributedString>(limit: 60)
+    private static let aliases: [String: String] = [
+        "typescript": "ts", "javascript": "js", "python": "py", "rust": "rs", "golang": "go", "yml": "yaml",
+        "shell": "sh", "console": "sh", "bash": "sh", "zsh": "zsh", "markdown": "md", "kotlin": "kt", "ruby": "rb",
+    ]
+
+    static func highlighted(_ code: String, language: String, title: String?) -> AttributedString? {
+        let name = language.lowercased()
+        let syntax = name.isEmpty ? title.flatMap { SyntaxLanguage.detect(path: $0) }
+            : SyntaxLanguage.detect(path: "x." + (aliases[name] ?? name)) ?? title.flatMap { SyntaxLanguage.detect(path: $0) }
+        guard let syntax, code.utf16.count <= 20_000 else { return nil }
+        let key = syntax.rawValue + "\u{0}" + code
+        if let hit = cache.value(for: key) { return hit }
+        var result = AttributedString()
+        var carry = SyntaxTokenizer.Carry.none
+        for (index, line) in code.components(separatedBy: "\n").enumerated() {
+            if index > 0 { result += AttributedString("\n") }
+            let (tokens, next) = SyntaxTokenizer.tokenize(line, language: syntax, carry: carry)
+            carry = next
+            let units = Array(line.utf16)
+            for segment in DiffSyntax.segments(length: units.count, tokens: tokens, changed: nil) {
+                var part = AttributedString(String(decoding: units[segment.start..<segment.end], as: UTF16.self))
+                if let kind = segment.kind { part.foregroundColor = DiffSyntaxStyle.color(kind) }
+                result += part
+            }
+        }
+        cache.set(result, for: key)
+        return result
+    }
+}
+
+/// A table that keeps its columns: its header on a faint band, a hairline between rows, numbers lined up, and it
+/// scrolls sideways when it is wider than the phone.
 struct MarkdownTableView: View {
     let header: [String]
     let rows: [[String]]
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: Theme.Spacing.xl, verticalSpacing: Theme.Spacing.md) {
-                GridRow {
-                    ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        Markdown.text(cell).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper)
-                    }
+        // As wide as the card when it fits, so its lines run edge to edge; else it scrolls sideways.
+        ViewThatFits(in: .horizontal) {
+            grid.frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView(.horizontal, showsIndicators: false) { grid }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .clipShape(Theme.shape(Theme.Radius.card))
+        .overlay(Theme.shape(Theme.Radius.card).strokeBorder(Theme.hairline, lineWidth: 0.5))
+    }
+
+    private var grid: some View {
+        let columns = max(header.count, rows.map(\.count).max() ?? 0)
+        return Grid(alignment: .leading, horizontalSpacing: Theme.Spacing.xl, verticalSpacing: 0) {
+            GridRow {
+                ForEach(0..<columns, id: \.self) { column in
+                    Markdown.text(column < header.count ? header[column] : "")
+                        .font(Theme.TextStyle.label)
+                        .foregroundStyle(Theme.textTertiary)
+                        .padding(.vertical, Theme.Spacing.md)
                 }
-                NookDivider(tint: Theme.hairline).gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(0..<max(header.count, row.count), id: \.self) { column in
-                            Markdown.text(column < row.count ? row[column] : "")
-                                .font(Theme.TextStyle.body)
-                                .foregroundStyle(Theme.textStrong)
-                                .frame(maxWidth: 260, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+            }
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                Rectangle().fill(index == 0 ? Theme.separator : Theme.hairline).frame(height: index == 0 ? 1 : 0.5)
+                    .gridCellUnsizedAxes(.horizontal)
+                    .padding(.horizontal, -Theme.Spacing.lg)
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { column in
+                        Markdown.text(column < row.count ? row[column] : "")
+                            .font(Theme.TextStyle.body)
+                            .foregroundStyle(column == 0 ? Theme.paper : Theme.textStrong)
+                            .monospacedDigit()
+                            .frame(maxWidth: 260, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, Theme.Spacing.md)
                     }
                 }
             }
-            .textSelection(.enabled)
-            .padding(Theme.Spacing.lg)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .roundedBackground(Theme.surface, radius: Theme.Radius.card)
+        .textSelection(.enabled)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.vertical, Theme.Spacing.xxs)
     }
 }
 

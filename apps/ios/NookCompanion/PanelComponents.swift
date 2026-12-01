@@ -67,7 +67,7 @@ enum CompanionTab: Hashable, CaseIterable, Identifiable {
         case .nook: return "sparkles"
         case .agents: return selected ? "square.stack.3d.up.fill" : "square.stack.3d.up"
         case .chats: return selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
-        case .pulls: return "arrow.triangle.pull"
+        case .pulls: return PullRequestMark.generic
         case .settings: return selected ? "gearshape.fill" : "gearshape"
         }
     }
@@ -699,6 +699,10 @@ struct ComposerPill: View {
     var dot: Color? = nil
     var agent: String? = nil
     let text: String
+    /// A word after the text in a dimmer tone, as the Mac's model pill says the effort ("Opus · High").
+    var detail: String? = nil
+    /// A small symbol at the end, as the Mac's model pill marks a session that works as a main thread.
+    var badge: String? = nil
     var tint: Color? = nil
     var showsChevron = true
 
@@ -712,6 +716,10 @@ struct ComposerPill: View {
                 Image(icon: symbol).font(Theme.font(12, .medium))
             }
             if !text.isEmpty { Text(text).lineLimit(1) }
+            if let detail, !detail.isEmpty {
+                Text(detail).lineLimit(1).foregroundStyle(Theme.textTertiary).layoutPriority(-1)
+            }
+            if let badge { Image(icon: badge).font(Theme.font(11, .medium)).foregroundStyle(Theme.textTertiary) }
             if showsChevron {
                 Image(icon: "chevron.down").font(Theme.font(9, .bold)).opacity(0.6)
             }

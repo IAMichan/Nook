@@ -47,7 +47,7 @@ struct TranscriptUserMessage: View {
                             Text(verbatim: words)
                                 .font(Theme.TextStyle.body)
                                 .foregroundStyle(Theme.paper)
-                                .lineSpacing(3)
+                                .lineSpacing(Markdown.readingSpacing - 1)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -177,14 +177,45 @@ struct MessageCopyButton: View {
 
 enum Markdown {
     /// Inline Markdown (bold, code, links) with the line breaks kept; plain text when it does not parse. Links are
-    /// `Theme.blue`, as on the Mac.
+    /// `Theme.blue`, as on the Mac; inline code is in the code font on a faint chip and never breaks inside (a path or
+    /// a value such as `64 s` stays on one line); bold is a step brighter than the text around it.
     static func text(_ source: String) -> Text {
-        if var styled = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            for run in styled.runs where run.link != nil { styled[run.range].foregroundColor = Theme.blue }
+        if let parsed = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            var styled = AttributedString()
+            for run in parsed.runs {
+                var part = AttributedString(parsed[run.range])
+                let intent = run.inlinePresentationIntent ?? []
+                if run.link != nil {
+                    part.foregroundColor = Theme.blue
+                } else if intent.contains(.code) {
+                    // Spaces, hyphens and slashes that do not break, and a hair space either side inside the chip.
+                    let code = String(part.characters)
+                        .replacingOccurrences(of: " ", with: "\u{00A0}")
+                        .replacingOccurrences(of: "-", with: "\u{2011}")
+                        .replacingOccurrences(of: "/", with: "/\u{2060}")
+                    // The hair spaces stay in the text font: in the code font each would be a whole character wide.
+                    var edge = AttributedString("\u{200A}")
+                    edge.backgroundColor = Theme.wash.opacity(0.1)
+                    var inner = AttributedString(code)
+                    inner.font = Theme.TextStyle.code
+                    inner.foregroundColor = Theme.paper
+                    inner.backgroundColor = Theme.wash.opacity(0.1)
+                    // A word joiner after the first, so the chip never starts at the end of a line and its words on the next.
+                    var join = AttributedString("\u{2060}")
+                    join.backgroundColor = Theme.wash.opacity(0.1)
+                    part = edge + join + inner + edge
+                } else if intent.contains(.stronglyEmphasized) {
+                    part.foregroundColor = Theme.paper
+                }
+                styled += part
+            }
             return Text(styled)
         }
         return Text(verbatim: source)
     }
+
+    /// The room between the lines of reading text on the phone: a 1.55 line height, as `NookTheme.LineHeight.reading`.
+    static var readingSpacing: CGFloat { Theme.LineHeight.spacing(for: UIFontMetrics.default.scaledValue(for: 16)) }
 }
 
 // MARK: Chat apps

@@ -114,7 +114,7 @@
   const actions = $derived.by((): Action[] => [
     { id: "newChat", title: tr("Nieuw gesprek met Nook", "New conversation with Nook"), icon: "square-pen", also: "New Nook Nieuwe Nook", run: async () => { await nook.newNook(); onnavigate("chat"); } },
     { id: "newSession", title: tr("Nieuwe sessie", "New session"), icon: "message-square-plus", run: () => openAgents("new") },
-    { id: "pulls", title: "Pull requests", icon: "git-pull-request", run: () => openAgents("pulls") },
+    { id: "pulls", title: "Pull requests", icon: "nook-pr-open", run: () => openAgents("pulls") },
     { id: "actions", title: "Actions", icon: "play", run: () => openAgents("actions") },
     { id: "usage", title: tr("Gebruik", "Usage"), icon: "chart-column", run: () => openAgents("usage") },
     ...(nook.info?.capabilities.terminals ? [

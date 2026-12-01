@@ -149,7 +149,7 @@ struct GitStepCard: View {
         case "commitPush", "push": return "arrow.up.circle"
         case "pull": return "arrow.down.circle"
         case "branchCommitPushPR", "branchPushPR": return "arrow.triangle.branch"
-        default: return "arrow.triangle.pull"
+        default: return PullRequestMark.generic
         }
     }
 }

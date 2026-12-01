@@ -94,6 +94,16 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
+        #if DEBUG
+        // `-NookDemoShow transcript` with `-NookDemo`: one session's transcript alone from its top (`-NookDemoSession`,
+        // default s5), to judge how answers read; `-NookDemoOffset` scrolls it down by that many points.
+        .overlay {
+            if CompanionClient.isDemo, UserDefaults.standard.string(forKey: "NookDemoShow") == "transcript", !launching {
+                DemoTranscriptPage(sessionID: UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s5",
+                                   offset: CGFloat(UserDefaults.standard.double(forKey: "NookDemoOffset")))
+            }
+        }
+        #endif
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
@@ -567,7 +577,7 @@ struct SessionListView: View {
     @AppStorage("nook.companion.shelf.snoozed") private var snoozedOpen = true
     @AppStorage("nook.companion.shelf.settled") private var settledOpen = false
     /// The recent sessions under their project's folder, as the Mac's Agents list with "Group by project" on. Remembered.
-    @AppStorage("nook.companion.groupByProject") private var groupByProject = true
+    @AppStorage("nook.companion.groupByProject.v2") private var groupByProject = false
     /// The project folders folded away (`ProjectGroups.encode`); remembered.
     @AppStorage("nook.companion.foldedProjects") private var foldedProjectsStored = ""
     /// The project folder the New session sheet opens on (a project's "+", "New session here"); nil for your defaults.
@@ -629,6 +639,67 @@ struct SessionListView: View {
             && (!client.olderEnded || !client.olderSessions.isEmpty)
     }
 
+    /// The list as the Mac's sidebar draws it (`MacListLanes`): Pinned and Active without a header (Active under its
+    /// projects when the Mac groups by project), then the Working, Snoozed and Settled shelves, in the Mac's order, with
+    /// sub-threads under the session they came from.
+    @ViewBuilder
+    private func macList(_ mac: MacListLanes) -> some View {
+        ForEach(mac.pinned) { session in sessionRow(session) }
+        if !mac.pinned.isEmpty, !mac.active.isEmpty {
+            NookDivider(tint: Theme.hairline)
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.vertical, Theme.Spacing.sm)
+        }
+        if mac.grouped {
+            projectShelves(mac.active)
+        } else {
+            ForEach(mac.active) { session in sessionRow(session) }
+        }
+        group(String(localized: "Working"), mac.working, open: $workingOpen)
+        group(String(localized: "Snoozed"), mac.snoozed, open: $snoozedOpen)
+        group(String(localized: "Settled"), mac.settled, open: $settledOpen)
+    }
+
+    /// The phone's own shelves, for a Mac that does not say where its list puts each session: what works, what waits on
+    /// you, then Pinned, the rest (by project or by time), Snoozed and Settled.
+    @ViewBuilder
+    private func phoneList(_ lanes: Lanes, needsYou: [SessionDigest], working: [SessionDigest], rest: [SessionDigest]) -> some View {
+        // Top-down: what happens now, what is left for you, then the rest. With neither, one calm line.
+        if working.isEmpty, needsYou.isEmpty, !lanes.all.isEmpty, query.isEmpty {
+            CalmLine()
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.top, Theme.Spacing.md)
+        }
+        group(String(localized: "Working"), working, open: $workingOpen)
+        if !needsYou.isEmpty {
+            WaitingShelfTitle(count: needsYou.count)
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.top, Theme.Spacing.md)
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                ForEach(needsYou) { session in SessionNotice(session: session) { path.append(session.id) } }
+            }
+            .padding(.horizontal, Theme.Spacing.xl)
+        }
+        group(String(localized: "Pinned"), lanes.pinned, open: $pinnedOpen)
+        if groupByProject {
+            projectShelves(rest)
+        } else {
+            group(String(localized: "Recent"), showsAllRecent || !query.isEmpty ? rest : Array(rest.prefix(Self.recentShown)), total: rest.count,
+                  open: $recentOpen)
+        }
+        if !groupByProject, recentOpen, rest.count > Self.recentShown, !showsAllRecent, query.isEmpty {
+            Button { withAnimation(Theme.reveal) { showsAllRecent = true } } label: {
+                Text("Show \(rest.count - Self.recentShown) more")
+                    .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(PressFade())
+            .padding(.horizontal, Theme.Spacing.xl)
+        }
+        group(String(localized: "Snoozed"), lanes.snoozed, open: $snoozedOpen)
+        group(String(localized: "Settled"), lanes.settled, open: $settledOpen)
+    }
+
     /// How many recent sessions show before "Show more".
     private static let recentShown = 8
 
@@ -645,6 +716,7 @@ struct SessionListView: View {
     }
 
     var body: some View {
+        let mac = MacListLanes.place(ordered, needsYou: Self.needsYou)
         let lanes = self.lanes
         let needsYou = lanes.needsYou
         let working = lanes.working
@@ -655,7 +727,7 @@ struct SessionListView: View {
                 PanelHeader {
                     // The pull requests, as in the Mac's Agents footer (on an iPad they are a section of the sidebar).
                     if sizeClass != .regular, router.available(client).contains(.pulls) {
-                        NookIconButton(systemName: "arrow.triangle.pull", label: String(localized: "Pull requests")) {
+                        NookIconButton(systemName: PullRequestMark.generic, label: String(localized: "Pull requests")) {
                             Haptics.tap()
                             router.open(.pulls, compact: true)
                         }
@@ -677,7 +749,8 @@ struct SessionListView: View {
                     if !client.sessions.isEmpty || hasOlder || searchRequest.asked {
                         HStack(spacing: Theme.Spacing.sm) {
                             NookSearchField(prompt: "Search sessions", text: $query)
-                            viewMenu
+                            // The Mac's list decides its own layout (Show working, Group by project in its view menu).
+                            if mac == nil { viewMenu }
                         }
                     }
                     if lanes.all.isEmpty, foundOlder.isEmpty, !client.sessions.isEmpty {
@@ -687,41 +760,12 @@ struct SessionListView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
-                // Top-down: what happens now, what is left for you, then the rest. With neither, one calm line.
-                if working.isEmpty, needsYou.isEmpty, !lanes.all.isEmpty, query.isEmpty {
-                    CalmLine()
-                        .padding(.horizontal, Theme.Spacing.xl)
-                        .padding(.top, Theme.Spacing.md)
-                }
-                group(String(localized: "Working"), working, open: $workingOpen)
-                if !needsYou.isEmpty {
-                    WaitingShelfTitle(count: needsYou.count)
-                        .padding(.horizontal, Theme.Spacing.md)
-                        .padding(.top, Theme.Spacing.md)
-                    VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                        ForEach(needsYou) { session in SessionNotice(session: session) { path.append(session.id) } }
-                    }
-                    .padding(.horizontal, Theme.Spacing.xl)
-                }
-                group(String(localized: "Pinned"), lanes.pinned, open: $pinnedOpen)
-                if groupByProject {
-                    projectShelves(rest)
+                if let mac {
+                    macList(mac)
                 } else {
-                    group(String(localized: "Recent"), showsAllRecent || !query.isEmpty ? rest : Array(rest.prefix(Self.recentShown)), total: rest.count,
-                          open: $recentOpen)
+                    phoneList(lanes, needsYou: needsYou, working: working, rest: rest)
                 }
-                if !groupByProject, recentOpen, rest.count > Self.recentShown, !showsAllRecent, query.isEmpty {
-                    Button { withAnimation(Theme.reveal) { showsAllRecent = true } } label: {
-                        Text("Show \(rest.count - Self.recentShown) more")
-                            .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(PressFade())
-                    .padding(.horizontal, Theme.Spacing.xl)
-                }
-                group(String(localized: "Snoozed"), lanes.snoozed, open: $snoozedOpen)
-                group(String(localized: "Settled"), lanes.settled, open: $settledOpen)
-                olderShelves(restCount: rest.count)
+                olderShelves(restCount: mac?.active.count ?? rest.count)
                 otherMacs
                 if client.sessions.isEmpty, client.phase == .connected {
                     WSEmptyState(symbol: "square.stack.3d.up", title: String(localized: "No sessions"),
@@ -882,6 +926,8 @@ struct SessionListView: View {
         }
             .buttonStyle(RowPress())
             .padding(.horizontal, Theme.Spacing.md)
+            // A sub-thread sits one step in under the session it came from, as in the Mac's list (`SessionListPlace.depth`).
+            .padding(.leading, CGFloat(session.place?.depth ?? 0) * Theme.Spacing.xl)
             .contextMenu {
                 rowShortcuts(session)
                 // The Mac's row menu, in its order (`SessionMenu.row`).
@@ -1478,3 +1524,23 @@ enum RouteText {
         }
     }
 }
+
+#if DEBUG
+/// A session's transcript alone, from its top, for a look at how it reads (`-NookDemoShow transcript`).
+private struct DemoTranscriptPage: View {
+    @EnvironmentObject private var client: CompanionClient
+    let sessionID: String
+    let offset: CGFloat
+
+    var body: some View {
+        ScrollView {
+            TranscriptConversation(sessionID: sessionID, entries: client.conversation(sessionID), working: false)
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.top, Theme.Spacing.lg)
+                .readingColumn()
+                .offset(y: -offset)
+        }
+        .background(Theme.canvas.ignoresSafeArea())
+    }
+}
+#endif

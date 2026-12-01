@@ -40,4 +40,14 @@ for name in $NAMES; do
   printf '{\n  "info" : {\n    "author" : "xcode",\n    "version" : 1\n  },\n  "symbols" : [\n    {\n      "filename" : "lucide.%s.svg",\n      "idiom" : "universal"\n    }\n  ]\n}\n' "$name" > "$set/Contents.json"
   count=$((count + 1))
 done
+# Nook's own pull request marks (scripts/pull-request-marks.py), as `nook.pr.<mark>`, drawn the same way.
+for svg in "$ROOT"/apps/macos/Resources/PullRequestMarks/*.svg; do
+  name="nook.pr.$(basename "$svg" .svg)"
+  set="$OUT/$name.symbolset"
+  mkdir -p "$set"
+  swiftdraw "$svg" --format sfsymbol --insets 2,2,2,2 --ultralight-insets 2,2,2,2 --black-insets 2,2,2,2 \
+    --output "$set/$name.svg" >/dev/null
+  printf '{\n  "info" : {\n    "author" : "xcode",\n    "version" : 1\n  },\n  "symbols" : [\n    {\n      "filename" : "%s.svg",\n      "idiom" : "universal"\n    }\n  ]\n}\n' "$name" > "$set/Contents.json"
+  count=$((count + 1))
+done
 echo "Wrote $count Lucide symbols to ${OUT#$ROOT/}"

@@ -15,14 +15,7 @@ enum PullRequestIcon {
     static func symbol(_ glyph: PullRequestBadge.Glyph) -> String { "nook.pr." + glyph.rawValue }
 
     static func tint(_ glyph: PullRequestBadge.Glyph) -> Color {
-        switch glyph {
-        case .open: return NookTheme.mint
-        case .draft: return NookTheme.textSecondary
-        case .conflict: return NookTheme.coral
-        case .merged: return NookTheme.violet
-        case .closed: return NookTheme.coralSoft
-        case .stack: return NookTheme.amber
-        }
+        (PullRequestMark(rawValue: glyph.rawValue) ?? .open).tint
     }
 
     /// Pull requests in general (navigation, Create PR, a `#` suggestion, a link whose state is unknown): the open mark

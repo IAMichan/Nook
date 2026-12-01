@@ -116,11 +116,7 @@
             onclick={() => openPullRequest(pr)}
           >
             <span class="pr-glyph">
-              {#if g === "conflict"}
-                <Ico name="triangle-alert" size={11} stroke={2.3} />
-              {:else}
-                <PullGlyph glyph={g} size={11} />
-              {/if}
+              <PullGlyph glyph={g} size={11} />
             </span>
             <span class="pr-num">#{pr.number}</span>
             {#if pr.title}<span class="pr-title">{pr.title}</span>{/if}

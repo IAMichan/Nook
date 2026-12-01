@@ -5,6 +5,12 @@ import type { Table } from "./catalog";
 export const table: Table = {
   "1 line": { de: "1 Zeile", fr: "1 ligne", es: "1 línea" },
   "A draft: mark it ready on your Mac or the forge first.": { de: "Ein Entwurf: Markiere ihn zuerst auf deinem Mac oder der Forge als fertig.", fr: "Un brouillon : marque-le d'abord comme prêt sur ton Mac ou la forge.", es: "Un borrador: márcalo primero como listo en tu Mac o en la forja." },
+  "Hide earlier pull requests": { de: "Frühere Pull Requests ausblenden", fr: "Masquer les pull requests précédentes", es: "Ocultar pull requests anteriores" },
+  "{count} more pull requests": { de: "{count} weitere Pull Requests", fr: "{count} pull requests de plus", es: "{count} pull requests más" },
+  "Checks pass": { de: "Checks bestanden", fr: "Les checks passent", es: "Las comprobaciones pasan" },
+  "Checks fail": { de: "Checks schlagen fehl", fr: "Les checks échouent", es: "Las comprobaciones fallan" },
+  "Checks run": { de: "Checks laufen", fr: "Les checks tournent", es: "Las comprobaciones se ejecutan" },
+  "No folder": { de: "Kein Ordner", fr: "Aucun dossier", es: "Sin carpeta" },
   "About": { de: "Über", fr: "À propos", es: "Acerca de" },
   "Add a picture": { de: "Bild hinzufügen", fr: "Ajouter une image", es: "Añadir una imagen" },
   "Add to message": { de: "Zur Nachricht hinzufügen", fr: "Ajouter au message", es: "Añadir al mensaje" },
