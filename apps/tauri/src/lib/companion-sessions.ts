@@ -3,7 +3,8 @@
 // iPhone's (`SessionShelf`, `SessionMenu`, `SessionAnswers`), so both phones show the same.
 import type { SessionDigest, SessionQuestion } from "./companion";
 
-export type SessionShelf = "needsYou" | "pinned" | "working" | "active" | "snoozed" | "settled";
+/** `done`: finished since you last looked (attention "ready"), the Mac's green "Ready" rows, on the phone only. */
+export type SessionShelf = "needsYou" | "pinned" | "working" | "done" | "active" | "snoozed" | "settled";
 
 /** An approval or a question waits, or the session stopped on something only you can resolve. */
 export function needsYou(s: SessionDigest): boolean {
@@ -21,23 +22,25 @@ export function sessionShelf(s: SessionDigest, showWorking: boolean, now = Date.
 }
 
 /** The shelf in the phone's Agents list (`SessionShelf.onPhone`): what needs you, then every session at work (also a
- * pinned, settled or snoozed one), then the Mac's shelves for the rest. */
+ * pinned, settled or snoozed one), then what finished since you last looked (until you open, read or settle it), then
+ * the Mac's shelves for the rest. */
 export function phoneShelf(s: SessionDigest, now = Date.now() / 1000): SessionShelf {
   if (needsYou(s)) return "needsYou";
   if (s.attention === "working") return "working";
+  if (s.attention === "ready" && !s.settled) return "done";
   return sessionShelf(s, false, now);
 }
 
 /** The sessions per shelf as the phone shows them, newest first within each. */
 export function placeOnPhone(sessions: SessionDigest[], now = Date.now() / 1000): Record<SessionShelf, SessionDigest[]> {
-  const shelves: Record<SessionShelf, SessionDigest[]> = { needsYou: [], pinned: [], working: [], active: [], snoozed: [], settled: [] };
+  const shelves: Record<SessionShelf, SessionDigest[]> = { needsYou: [], pinned: [], working: [], done: [], active: [], snoozed: [], settled: [] };
   for (const s of [...sessions].sort((a, b) => b.updated - a.updated)) shelves[phoneShelf(s, now)].push(s);
   return shelves;
 }
 
 /** The sessions per shelf, newest first within each. */
 export function placeSessions(sessions: SessionDigest[], showWorking: boolean, now = Date.now() / 1000): Record<SessionShelf, SessionDigest[]> {
-  const shelves: Record<SessionShelf, SessionDigest[]> = { needsYou: [], pinned: [], working: [], active: [], snoozed: [], settled: [] };
+  const shelves: Record<SessionShelf, SessionDigest[]> = { needsYou: [], pinned: [], working: [], done: [], active: [], snoozed: [], settled: [] };
   for (const s of [...sessions].sort((a, b) => b.updated - a.updated)) shelves[sessionShelf(s, showWorking, now)].push(s);
   return shelves;
 }
@@ -79,7 +82,7 @@ export type MenuEntry = string;
 /** A row's long press, as the Mac's row menu: sections of actions, in its order (`SessionMenu.row`). */
 export const ROW_MENU: MenuEntry[][] = [
   ["rename", "pin", "unpin", "settle", "reopen", "snooze"],
-  ["fork", "restartAgent", "markUnread", "mainThreadOn", "mainThreadOff"],
+  ["fork", "restartAgent", "markRead", "markUnread", "mainThreadOn", "mainThreadOff"],
   ["copy"],
   ["archive", "delete", "end"],
 ];
@@ -88,9 +91,30 @@ export const ROW_MENU: MenuEntry[][] = [
 export const HEADER_MENU: MenuEntry[][] = [
   ["retry", "settle", "reopen"],
   ["rename", "regenerateTitle", "fork", "restartAgent", "mainThreadOn", "mainThreadOff"],
-  ["pin", "unpin", "snooze", "markUnread", "copy"],
+  ["pin", "unpin", "snooze", "markRead", "markUnread", "copy"],
   ["archive", "delete", "end"],
 ];
+
+/** A session row's swipes (`SessionSwipeRule` on the iPhone), the Mac's row buttons under the pointer: to the left
+ * Settle or Reopen (the full swipe), Pin or Unpin, Snooze or wake, outermost first; without any of them (an older Mac,
+ * an agent outside Nook) Archive or End. */
+export function sessionSwipesLeft(offered: string[] | undefined): string[] {
+  const set = new Set(offered ?? []);
+  const pick = (names: string[]) => names.find((n) => set.has(n));
+  const mac = [pick(["settle", "reopen"]), pick(["unpin", "pin"]), pick(["unsnooze", "snoozeHour"])].filter((n): n is string => !!n);
+  return mac.length ? mac : [pick(["archive"]), pick(["end"])].filter((n): n is string => !!n);
+}
+
+/** To the right: read when it reads as done, else unread; null when neither is offered. */
+export function sessionSwipeRight(offered: string[] | undefined): string | null {
+  const set = new Set(offered ?? []);
+  return set.has("markRead") ? "markRead" : set.has("markUnread") ? "markUnread" : null;
+}
+
+/** Whether a full swipe may run the action by itself: never Pin or Snooze. */
+export function fullSwipes(action: string | undefined): boolean {
+  return !!action && ["settle", "reopen", "archive", "end"].includes(action);
+}
 
 /** The entries of `layout` the session offers, sections without any left out. */
 export function menuEntries(layout: MenuEntry[][], offered: string[] | undefined): MenuEntry[][] {

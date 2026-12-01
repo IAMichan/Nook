@@ -44,7 +44,12 @@ final class CompanionSessionParityTests: XCTestCase {
         XCTAssertEqual(SessionShelf.onPhone(session("e", pinned: true), now: 10), .pinned)
         XCTAssertEqual(SessionShelf.onPhone(session("f", snoozedUntil: 20), now: 10), .snoozed)
         XCTAssertEqual(SessionShelf.onPhone(session("g", settled: true), now: 10), .settled)
-        XCTAssertEqual(SessionShelf.onPhone(session("h", attention: "ready"), now: 10), .active)
+        // Done since you last looked is news: its own shelf, also when pinned or snoozed, until it is settled.
+        XCTAssertEqual(SessionShelf.onPhone(session("h", attention: "ready"), now: 10), .done)
+        XCTAssertEqual(SessionShelf.onPhone(session("i", attention: "ready", pinned: true), now: 10), .done)
+        XCTAssertEqual(SessionShelf.onPhone(session("j", attention: "ready", snoozedUntil: 20), now: 10), .done)
+        XCTAssertEqual(SessionShelf.onPhone(session("k", attention: "ready", settled: true), now: 10), .settled)
+        XCTAssertEqual(SessionShelf.onPhone(session("l", attention: "idle"), now: 10), .active)
     }
 
     func testAnOlderMacPutsEverySessionWhereTheListHadIt() {
@@ -66,6 +71,27 @@ final class CompanionSessionParityTests: XCTestCase {
         XCTAssertEqual(SessionMenu.items(SessionMenu.header, offered: ["delete", "retry", "regenerateTitle", "rename"]),
                        [.retry, .rename, .regenerateTitle, .delete])
         XCTAssertEqual(SessionMenu.items(SessionMenu.row, offered: nil), [])
+    }
+
+    func testRowSwipesAreTheMacsRowButtons() {
+        // The Mac's buttons under the pointer: settle (the full swipe), pin, snooze; read or unread to the right.
+        let done: [SessionAction] = [.rename, .pin, .settle, .markRead, .snoozeHour, .archive, .delete]
+        XCTAssertEqual(SessionSwipeRule.left(done), [.settle, .pin, .snoozeHour])
+        XCTAssertEqual(SessionSwipeRule.right(done), .markRead)
+        XCTAssertTrue(SessionSwipeRule.fullSwipes(.settle))
+        // Settled, pinned and snoozed: each the other way.
+        XCTAssertEqual(SessionSwipeRule.left([.unsnooze, .unpin, .reopen, .markUnread]), [.reopen, .unpin, .unsnooze])
+        XCTAssertEqual(SessionSwipeRule.right([.unsnooze, .unpin, .reopen, .markUnread]), .markUnread)
+        // At work: no settle yet, so a full swipe runs nothing (never Pin by itself).
+        let working: [SessionAction] = [.pin, .snoozeHour, .markUnread]
+        XCTAssertEqual(SessionSwipeRule.left(working).first, .pin)
+        XCTAssertFalse(SessionSwipeRule.fullSwipes(.pin))
+        // An older Mac or an agent outside Nook keeps Archive or End.
+        XCTAssertEqual(SessionSwipeRule.left([.rename, .archive, .snoozeHour]), [.snoozeHour])
+        XCTAssertEqual(SessionSwipeRule.left([.end, .markRead]), [.end])
+        XCTAssertEqual(SessionSwipeRule.right([.end, .markRead]), .markRead)
+        XCTAssertEqual(SessionSwipeRule.left([]), [])
+        XCTAssertNil(SessionSwipeRule.right([.archive]))
     }
 
     func testTheNewActionsAreOnlyThoseOfTheAgentsTab() {

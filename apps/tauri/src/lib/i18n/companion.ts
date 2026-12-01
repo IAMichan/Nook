@@ -71,6 +71,7 @@ export const table: Table = {
   "Loading the conversation…": { de: "Unterhaltung wird geladen…", fr: "Chargement de la conversation…", es: "Cargando la conversación…" },
   "Make it a main thread": { de: "Zum Hauptstrang machen", fr: "En faire un fil principal", es: "Convertir en hilo principal" },
   "Mark as unread": { de: "Als ungelesen markieren", fr: "Marquer comme non lu", es: "Marcar como no leído" },
+  "Settle all": { de: "Alle abschließen", fr: "Tout classer", es: "Dar todas por hechas" },
   "Menu of {name}": { de: "Menü von {name}", fr: "Menu de {name}", es: "Menú de {name}" },
   "New": { de: "Neu", fr: "Nouveau", es: "Nuevo" },
   "New name": { de: "Neuer Name", fr: "Nouveau nom", es: "Nuevo nombre" },
