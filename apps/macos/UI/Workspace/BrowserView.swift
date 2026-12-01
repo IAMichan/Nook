@@ -1119,14 +1119,11 @@ struct BrowserView: View {
                 ToolbarIconButton("cursorarrow", tr(picking ? "browser.annotate.cancel" : "browser.annotate"),
                                   enabled: store.webView.url != nil, selected: picking) { annotate() }
                 BrowserExtensionButtons(store: store)
-                BrowserLibraryButton(store: store) { library = $0 }
                 BrowserDownloadsButton()
-                ToolbarIconButton("arrow.up.forward.app", DefaultBrowser.openOutsideTitle, enabled: store.webView.url != nil) {
-                    store.openInDefaultBrowser()
-                }
-                if session != nil {
-                    ToolbarIconButton("text.badge.plus", tr("browser.addPage"), enabled: store.webView.url != nil && !asking) { addPage() }
-                }
+                // The rest of what you do with a page, in one menu instead of a row of buttons.
+                BrowserMoreMenu(store: store,
+                                addPage: session != nil && !asking ? { addPage() } : nil,
+                                showLibrary: { library = $0 })
                 ToolbarIconButton("plus.bubble", tr("workbench.browser.askHelp"), enabled: store.webView.url != nil && !asking) {
                     askAboutPage()
                 }

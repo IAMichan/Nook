@@ -118,46 +118,55 @@ private struct AddressSuggestionRow: View {
     }
 }
 
-/// The extensions in the browser's toolbar: the buttons of the pinned ones, then the puzzle piece, always there, whose
-/// menu lists every extension (run it, pin it, turn it off, its options, remove it) and adds new ones. A click on a
-/// button runs the extension's action or opens its popup under the button; its right-click menu has the same choices.
+/// The pinned extensions in the browser's toolbar. A click on a button runs the extension's action or opens its popup
+/// under the button; its right-click menu has the same choices as its row in the "…" menu. Every extension, pinned or
+/// not, is listed under Extensions in that menu (`BrowserMoreMenu`).
 struct BrowserExtensionButtons: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject private var extensions = BrowserExtensions.shared
 
     var body: some View {
         let buttons = extensions.buttons(for: store.page)
-        HStack(spacing: NookTheme.Spacing.xxs) {
-            ForEach(buttons) { button in
-                ExtensionButton(button: button, page: store.page)
-            }
-            if BrowserExtensions.isSupported {
-                BrowserExtensionsMenu(store: store)
+        if !buttons.isEmpty {
+            HStack(spacing: NookTheme.Spacing.xxs) {
+                ForEach(buttons) { button in
+                    ExtensionButton(button: button, page: store.page)
+                }
             }
         }
     }
 }
 
-/// The puzzle piece in the browser's toolbar: every extension you added, and the ways to add one.
-private struct BrowserExtensionsMenu: View {
+/// The "…" at the end of the browser's toolbar: what you do with a page now and then, in one menu instead of a row of
+/// buttons. Adding the page to the session and opening it in your default browser, then your history and bookmarks,
+/// then the downloads and the extensions, each folded until you open it. The buttons that stay in the toolbar are the
+/// pointer tool (a toggle you see), pinned extensions, a download while it runs, and asking about the page.
+struct BrowserMoreMenu: View {
     @ObservedObject var store: BrowserStore
+    /// Adds the page to the session's context: nil outside a session, or while that cannot be done now.
+    let addPage: (() -> Void)?
+    let showLibrary: (BrowserLibraryView.Section) -> Void
     @ObservedObject private var extensions = BrowserExtensions.shared
+    @ObservedObject private var downloads = BrowserDownloads.shared
     @State private var anchor = ViewAnchor.Box()
     @State private var hovering = false
     @State private var removing: BrowserExtensions.Installed?
+    @State private var showsDownloads = false
+    @State private var showsExtensions = false
 
     var body: some View {
-        ComposerDropdown(width: 300) {
-            Image(icon: "puzzlepiece.extension")
+        ComposerDropdown(width: 300, scrolls: true) {
+            Image(icon: "ellipsis")
                 .font(NookTheme.font(11, .medium))
                 .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textSecondary)
                 .frame(width: 24, height: 24)
-                .roundedBackground(hovering ? NookTheme.graphite : Color.clear, radius: NookTheme.Radius.chip)
+                .roundedBackground(hovering ? WS.subtle : Color.clear, radius: NookTheme.Radius.control)
                 .contentShape(Rectangle())
+                // An extension run from the menu opens its popup here, once the menu is gone.
                 .background(ViewAnchor(box: anchor))
                 .onHover { hovering = $0 }
-                .nookTip(tr("browser.extensions.menu"))
-                .accessibilityLabel(tr("browser.extensions.menu"))
+                .nookTip(tr("a11y.more"))
+                .accessibilityLabel(tr("a11y.more"))
         } content: {
             menu
         }
@@ -167,22 +176,62 @@ private struct BrowserExtensionsMenu: View {
 
     @ViewBuilder
     private var menu: some View {
-        DropdownHeader(title: tr("browser.extensions.menu"))
+        let hasPage = store.webView.url != nil
+        if hasPage {
+            if let addPage {
+                DropdownRow(symbol: "text.badge.plus", title: tr("browser.addPage"), action: addPage)
+            }
+            DropdownRow(symbol: "arrow.up.forward.app", title: DefaultBrowser.openOutsideTitle) {
+                store.openInDefaultBrowser()
+            }
+            DropdownDivider()
+        }
+        DropdownRow(symbol: "clock", title: tr("browser.history.title"), trailing: "⌘Y") { showLibrary(.history) }
+        DropdownRow(symbol: "star", title: tr("browser.bookmarks.all"), trailing: "⌥⌘B") { showLibrary(.bookmarks) }
+        if !downloads.items.isEmpty || BrowserExtensions.isSupported {
+            DropdownDivider()
+        }
+        if !downloads.items.isEmpty {
+            DropdownRow(symbol: downloads.running ? "arrow.down.circle.fill" : "arrow.down.circle",
+                        title: tr("browser.downloads.title"),
+                        staysOpen: true, expanded: showsDownloads) { showsDownloads.toggle() }
+            if showsDownloads {
+                BrowserDownloadsList()
+                    .onDisappear { downloads.seen() }
+            }
+        }
+        if BrowserExtensions.isSupported {
+            DropdownRow(symbol: "puzzlepiece.extension", title: tr("browser.extensions.menu"),
+                        staysOpen: true, expanded: showsExtensions) { showsExtensions.toggle() }
+            if showsExtensions {
+                BrowserExtensionsList(store: store, anchor: anchor) { removing = $0 }
+            }
+        }
+    }
+}
+
+/// Every extension you added (run it, pin it, turn it off, its options, remove it), and the ways to add one.
+private struct BrowserExtensionsList: View {
+    @ObservedObject var store: BrowserStore
+    let anchor: ViewAnchor.Box
+    let remove: (BrowserExtensions.Installed) -> Void
+    @ObservedObject private var extensions = BrowserExtensions.shared
+
+    var body: some View {
         if extensions.installed.isEmpty {
             Text(tr("browser.extensions.none"))
                 .font(NookTheme.TextStyle.detail)
                 .foregroundStyle(NookTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, NookTheme.Spacing.md)
-                .padding(.bottom, NookTheme.Spacing.sm)
+                .padding(.vertical, NookTheme.Spacing.xs)
         } else {
             let buttons = extensions.allButtons(for: store.page)
             ForEach(extensions.installed) { item in
                 ExtensionMenuRow(item: item, button: buttons[item.id], page: store.page, anchor: anchor,
-                                 remove: { removing = item })
+                                 remove: { remove(item) })
             }
         }
-        DropdownDivider()
         DropdownRow(symbol: "bag", title: tr("settings.browser.extensions.openStore")) {
             if let url = URL(string: "https://chromewebstore.google.com") { BrowserStore.show(url) }
         }
@@ -264,7 +313,7 @@ private struct ExtensionMenuRow: View {
         .onHover { hovering = $0 }
     }
 
-    /// Runs the extension as its toolbar button would, its popup opening under the puzzle piece once the menu is gone.
+    /// Runs the extension as its toolbar button would, its popup opening under the "…" button once the menu is gone.
     private func run() {
         close()
         let id = item.id, page = page, anchor = anchor
