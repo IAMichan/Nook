@@ -94,6 +94,8 @@ struct ChatsFocus: Equatable {
     /// The app's source id to filter on.
     var app: String?
     var query = ""
+    /// The message the chat opens on (a search hit in it): scrolled to and lit for a moment.
+    var message: String?
 }
 
 extension ChatsEntry {
@@ -520,6 +522,8 @@ struct ChatsTab: View {
     @MainActor static var listScrolling = false
     /// The open chat: the one you opened last, also after the tab was closed or Nook restarted; nil shows none.
     @State private var selection: String? = ChatsTab.lastOpened
+    /// The message the chat opened from search goes to (`ChatsFocus.message`).
+    @State private var reveal: TranscriptReveal?
     /// A mail being written, in the pane where a conversation shows (`MailComposeView`); nil while none is.
     @State private var composing: MailDraft?
     /// A mail you started and left by opening a chat: New mail brings it back.
@@ -644,6 +648,7 @@ struct ChatsTab: View {
                                                 onClose: discardComposed)
                             } else if let current {
                                 ChatsDetail(entry: current, capture: capture, readsWhileOpen: readsWhileOpen(current),
+                                            reveal: reveal?.chat == current.id ? reveal : nil,
                                             onMarkUnread: { markUnread(current) }, onClose: closeChat,
                                             onBack: stacked ? closeChat : nil,
                                             onCompose: { draft in withAnimation(NookTheme.reveal) { composing = draft } })
@@ -894,6 +899,7 @@ struct ChatsTab: View {
         // Already open: the selection does not change, so the list is asked to bring it into view itself.
         if chat != nil, chat == selection { revealAgain += 1 }
         selection = chat
+        reveal = chat.flatMap { chat in focus.message.map { TranscriptReveal(chat: chat, message: $0) } }
         collapsed = []
         keptInView = []
     }
@@ -1842,6 +1848,10 @@ private struct ChatsDetail: View, Equatable {
     var onBack: (() -> Void)? = nil
     /// A mail chat's answer to everyone or forward: the tab writes it in the pane (`MailComposeView`).
     var onCompose: (MailDraft) -> Void = { _ in }
+    /// The message the chat opens on (a search hit in it); its older messages are fetched first when it is not in yet.
+    var reveal: TranscriptReveal? = nil
+    /// `reveal` once its message is in the chat: what the transcript goes to.
+    @State private var revealing: TranscriptReveal?
     /// How many messages were new as the chat opened, for the mail view to open them.
     private let newWhenOpened: Int
     /// Asked, not watched, as in the tab: each change of the app model (four a second while an agent works) built the
@@ -1899,11 +1909,12 @@ private struct ChatsDetail: View, Equatable {
     @State private var unreadAtOpen: Int
     @State private var newFrom: String?
 
-    init(entry: ChatsEntry, capture: ChatCaptureService, readsWhileOpen: Bool = false,
+    init(entry: ChatsEntry, capture: ChatCaptureService, readsWhileOpen: Bool = false, reveal: TranscriptReveal? = nil,
          onMarkUnread: @escaping () -> Void = {}, onClose: @escaping () -> Void = {}, onBack: (() -> Void)? = nil,
          onCompose: @escaping (MailDraft) -> Void = { _ in }) {
         self.entry = entry
         self.readsWhileOpen = readsWhileOpen
+        self.reveal = reveal
         self.onCompose = onCompose
         self.newWhenOpened = entry.unread
         self.capture = capture
@@ -1920,6 +1931,7 @@ private struct ChatsDetail: View, Equatable {
     /// alone. The closures do the same for the same chat.
     static func == (lhs: ChatsDetail, rhs: ChatsDetail) -> Bool {
         lhs.entry == rhs.entry && (lhs.onBack == nil) == (rhs.onBack == nil) && lhs.readsWhileOpen == rhs.readsWhileOpen
+            && lhs.reveal == rhs.reveal
     }
 
     /// Where the chat stands as it shows here: what is about to be read in Nook (`readsWhileOpen`) shows as read in Nook,
@@ -2062,7 +2074,7 @@ private struct ChatsDetail: View, Equatable {
                                        typing: typing.line(entry.id),
                                        typingFace: ChatTypingFace.first(typing.typists(entry.id),
                                                                         in: capture.inbox.threads[entry.id]),
-                                       newFrom: newFrom)
+                                       newFrom: newFrom, reveal: revealing)
                             .equatable()
                             .environment(\.chatFetchFile, ChatFileFetch(chat: entry.id) { [entry] in await app.fetchChatFile($0, in: entry) })
                             .padding(.horizontal, NookTheme.Spacing.xs)
@@ -2109,6 +2121,19 @@ private struct ChatsDetail: View, Equatable {
             Button(tr("button.cancel"), role: .cancel) {}
         } message: { bubble in
             Text(deleteDetail(bubble))
+        }
+        // Opened on a message (a search hit): older messages come in, a page at a time, until it is there, the same for
+        // every app; then the transcript goes to it.
+        .task(id: reveal) {
+            guard let reveal, reveal.chat == entry.id else { return }
+            var pages = 0
+            while !Task.isCancelled, capture.inbox.threads[entry.id]?.messages.contains(where: { $0.id == reveal.message }) == false,
+                  canLoadOlder, pages < Self.revealPages {
+                pages += 1
+                guard await loadOlder() else { break }
+            }
+            guard !Task.isCancelled else { return }
+            revealing = reveal
         }
         .task(id: entry.id) {
             // Every app the same: an opened chat is read from its app, so it shows the newest messages. Once it is on
@@ -2690,4 +2715,7 @@ private struct ChatsDetail: View, Equatable {
     private var canLoadOlder: Bool { app.canLoadOlderChat(entry) }
 
     private func loadOlder() async -> Bool { await app.loadOlderChat(entry) }
+
+    /// Most pages of older messages fetched to reach a message a search hit opens the chat on.
+    private static let revealPages = 20
 }

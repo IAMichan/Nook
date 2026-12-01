@@ -1415,6 +1415,25 @@ final class ChatCaptureService: ObservableObject {
         save()
     }
 
+    /// A chat a history search found (`ChatSearchBridge`) that the inbox no longer holds, opened from Search everything:
+    /// brought in with the messages that matched, the same for every app, so the Chats tab can open it on them. Counted
+    /// as listed for a while, so the next read of another chat does not let it go again at once. Its id in the inbox,
+    /// or nil when it stays out (a chat you removed, or hid, or whose app is off).
+    func bringIn(_ found: BridgedChat) -> String? {
+        ensureLoaded()
+        let key = ChatInbox.key(of: found)
+        if let thread = inbox.threads[key] { return isShown(thread) ? key : nil }
+        var chat = found
+        chat.history = true
+        chat.listed = true
+        chat.unread = nil
+        var merged = inbox
+        guard merged.merge(chat), let thread = merged.threads[key], isShown(thread) else { return nil }
+        inbox = merged
+        save()
+        return key
+    }
+
     /// Chats brought over from another app (`BeeperImporter`), merged like a bridge's; how many changed.
     func importChats(_ chats: [BridgedChat]) -> Int {
         ensureLoaded()
