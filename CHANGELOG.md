@@ -24,6 +24,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   asking about the page stay in the bar, and a download button shows up by itself while something downloads (with
   its progress) and for a minute after it finished, so you can open the file right away.
 
+### Fixed
+
+- A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
+  sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
+
 ## [0.1.5-beta.1] - 2026-11-30
 
 ### Changed
