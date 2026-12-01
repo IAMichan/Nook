@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import ImageIO
 import LinkPresentation
 import UniformTypeIdentifiers
 
@@ -136,10 +137,15 @@ private struct ChatRemotePicture: View {
     @State private var hovering = false
     @Environment(\.chatMediaLive) private var live
 
+    /// The picture decoded at a bubble's size, off the main thread (`ChatMediaImages.load`).
+    @State private var image: NSImage?
+
     init(url: URL) {
         self.url = url
-        // Fetched before: the picture shows in the first frame, not a tile of another size first.
-        _file = State(initialValue: ChatLinkPreviews.shared.cachedFile(url))
+        // Fetched and decoded before: the picture shows in the first frame, not a tile of another size first.
+        let file = ChatLinkPreviews.shared.cachedFile(url)
+        _file = State(initialValue: file)
+        _image = State(initialValue: file.flatMap { ChatMediaImages.cached($0) })
     }
 
     private var label: String {
@@ -158,7 +164,7 @@ private struct ChatRemotePicture: View {
         Group {
             if let file, ChatMediaImages.isAnimated(file) {
                 ChatGIFView(url: file, name: url.lastPathComponent)
-            } else if let file, let image = ChatMediaImages.image(file) {
+            } else if file != nil, let image {
                 let size = enlarged
                     ? ImageAttachment.enlargedSize(for: image, maxWidth: 520, maxHeight: 420, minEdge: 380)
                     : normalSize(for: image)
@@ -201,17 +207,33 @@ private struct ChatRemotePicture: View {
             }
         }
         .task(id: live ? url : nil) {
-            guard live, file == nil, !failed else { return }
-            file = await ChatLinkPreviews.shared.file(url)
-            failed = file == nil
+            guard live, image == nil, !failed else { return }
+            let fetched: URL?
+            if let file { fetched = file } else { fetched = await ChatLinkPreviews.shared.file(url) }
+            guard !Task.isCancelled else { return }
+            guard let fetched else {
+                failed = true
+                return
+            }
+            if ChatMediaImages.isAnimated(fetched) {
+                file = fetched
+                return
+            }
+            let decoded = await ChatMediaImages.load(fetched)
+            guard !Task.isCancelled else { return }
+            image = decoded
+            file = fetched
+            failed = decoded == nil
         }
     }
 }
 
 /// What Nook knows of the links in chats: each page's title and picture, and the pictures links point at, fetched once
-/// (the pictures in its caches folder). Only addresses that are in a message you see are asked. The previews stay in
-/// memory up to `previewBytes` of pictures, decoded at the card's size, and go when macOS runs low on memory; a card
-/// whose preview went fetches it again when it comes into view.
+/// and kept on disk (`ChatPictureDisk`), so a chat opened again, also after a restart, shows its cards at once. Only
+/// addresses that are in a message near view (or among a chat's newest, `ChatMediaWarmup`) are asked. A page is read the
+/// quick way first (`LinkMetadata`: a video site's oEmbed answer, else the page's `<head>`), and only when that says
+/// nothing by `LPMetadataProvider`, which loads the whole page and often took seconds. The previews stay in memory up
+/// to `previewBytes` of pictures, decoded at the card's size, and go when macOS runs low on memory.
 @MainActor
 final class ChatLinkPreviews {
     static let shared = ChatLinkPreviews()
@@ -230,6 +252,13 @@ final class ChatLinkPreviews {
     private static let previewBytes = 24 * 1024 * 1024
     /// A card's picture in pixels on its longest side: twice the card's width, for a Retina screen.
     nonisolated private static let previewPixels: CGFloat = 560
+    /// How long a preview kept on disk is shown before its page is asked again (a title may change).
+    nonisolated private static let keptFor: TimeInterval = 14 * 24 * 3600
+    /// How long the quick route may take before the full page load is tried instead.
+    nonisolated private static let quickTimeout: TimeInterval = 6
+    /// How sites see Nook asking: as the link preview it is, as chat apps' own previews ask. Sites answer a preview
+    /// bot with the page and its tags, where a browser first gets a cookie wall (nu.nl, AD) or a page filled by script.
+    nonisolated private static let userAgent = "Mozilla/5.0 (compatible; NookLinkPreview/1.0; bot)"
 
     private let previews: NSCache<NSURL, Box> = {
         let cache = NSCache<NSURL, Box>()
@@ -238,6 +267,8 @@ final class ChatLinkPreviews {
     }()
     private var loading: [URL: Task<Preview, Never>] = [:]
     private var files: [URL: URL] = [:]
+    /// Links whose picture was looked for on disk this launch: a card asks on every draw, the disk once.
+    private var looked: Set<URL> = []
     private var fetching: [URL: Task<URL?, Never>] = [:]
 
     /// The largest picture a link may bring in.
@@ -250,26 +281,27 @@ final class ChatLinkPreviews {
     /// The preview when it was fetched before and is still in memory, without fetching it.
     func cached(_ url: URL) -> Preview? { previews.object(forKey: url as NSURL)?.preview }
 
-    /// The picture a link points at when it was fetched before, without fetching it.
+    /// Whether the preview is in memory, or being fetched.
+    func isKnown(_ url: URL) -> Bool { cached(url) != nil || loading[url] != nil }
+
+    /// The picture a link points at when it was fetched before (also on an earlier launch), without fetching it.
     func cachedFile(_ url: URL) -> URL? {
-        guard let known = files[url], FileManager.default.fileExists(atPath: known.path) else { return nil }
-        return known
+        if let known = files[url] {
+            if FileManager.default.fileExists(atPath: known.path) { return known }
+            files[url] = nil
+            return nil
+        }
+        guard looked.insert(url).inserted else { return nil }
+        let destination = Self.destination(url)
+        guard FileManager.default.fileExists(atPath: destination.path) else { return nil }
+        files[url] = destination
+        return destination
     }
 
     func preview(_ url: URL) async -> Preview {
         if let known = previews.object(forKey: url as NSURL) { return known.preview }
         if let running = loading[url] { return await running.value }
-        let task = Task<Preview, Never> {
-            let provider = LPMetadataProvider()
-            provider.timeout = 10
-            guard let metadata = try? await provider.startFetchingMetadata(for: url) else { return Preview() }
-            let title = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            var image: NSImage?
-            if let provider = metadata.imageProvider ?? metadata.iconProvider {
-                image = await Self.image(from: provider)
-            }
-            return Preview(title: title, image: image)
-        }
+        let task = Task<Preview, Never> { await Self.fetch(url) }
         loading[url] = task
         let preview = await task.value
         loading[url] = nil
@@ -277,19 +309,146 @@ final class ChatLinkPreviews {
         return preview
     }
 
+    /// The preview from disk, else from the web: the quick way, then the full page load when that said nothing.
+    private static func fetch(_ url: URL) async -> Preview {
+        let key = "link-" + LinkMetadata.stableKey("preview|" + url.absoluteString)
+        if let stored = await Task.detached(priority: .userInitiated, operation: { stored(key) }).value { return stored }
+        let page = await withDeadline(quickTimeout) { await quickPage(url) } ?? LinkMetadata.Page()
+        var image: NSImage?
+        if let address = page.image { image = await picture(address) }
+        if image == nil, let thumbnail = LinkMetadata.youTubeThumbnail(url), thumbnail != page.image {
+            image = await picture(thumbnail)
+        }
+        var preview = Preview(title: page.title, image: image)
+        if preview.title == nil, preview.image == nil { preview = await fullPage(url) }
+        // Only what was found is kept: a site that did not answer (offline, down) is asked again next time.
+        if preview.title != nil || preview.image != nil { store(preview, key: key) }
+        return preview
+    }
+
+    /// What a video site's oEmbed answer says (with a YouTube video's own picture when it names none), else what the
+    /// page's `<head>` says.
+    nonisolated private static func quickPage(_ url: URL) async -> LinkMetadata.Page {
+        if let endpoint = LinkMetadata.oEmbed(url) {
+            var page = LinkMetadata.Page()
+            if let (data, response) = try? await ConnectorHTTP.session.data(for: request(endpoint)), succeeded(response) {
+                page = LinkMetadata.parseOEmbed(data)
+            }
+            if page.image == nil { page.image = LinkMetadata.youTubeThumbnail(url) }
+            if !page.isEmpty { return page }
+        }
+        guard let (bytes, response) = try? await ConnectorHTTP.session.bytes(for: request(url)), succeeded(response) else {
+            return LinkMetadata.Page()
+        }
+        defer { bytes.task.cancel() }
+        // A cookie wall's title is not the page's: the full page load reads it instead.
+        if let landed = response.url, LinkMetadata.isConsentWall(landed) { return LinkMetadata.Page() }
+        // A PDF or a download is no page with tags.
+        if let type = response.mimeType?.lowercased(), !type.contains("html") { return LinkMetadata.Page() }
+        var data = Data()
+        data.reserveCapacity(64 * 1024)
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count % 16_384 == 0, data.count >= LinkMetadata.headBytes || LinkMetadata.hasHead(data) { break }
+            }
+        } catch {}
+        return LinkMetadata.parse(LinkMetadata.text(data), base: response.url ?? url)
+    }
+
+    /// The page as `LPMetadataProvider` loads it: slow, but it also reads pages that fill their tags by script.
+    private static func fullPage(_ url: URL) async -> Preview {
+        let provider = LPMetadataProvider()
+        provider.timeout = 10
+        guard let metadata = try? await provider.startFetchingMetadata(for: url) else { return Preview() }
+        let title = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var image: NSImage?
+        if let provider = metadata.imageProvider ?? metadata.iconProvider {
+            image = await Self.image(from: provider)
+        }
+        return Preview(title: title?.isEmpty == true ? nil : title, image: image)
+    }
+
+    /// A page's picture, decoded at the card's size; nil when it cannot be fetched or is too large.
+    nonisolated private static func picture(_ address: URL) async -> NSImage? {
+        guard let (data, response) = try? await ConnectorHTTP.session.data(for: request(address, timeout: 8)),
+              succeeded(response), data.count <= maxBytes else { return nil }
+        return DecodedImage.image(data, maxPixel: previewPixels)
+    }
+
+    nonisolated private static func request(_ url: URL, timeout: TimeInterval = quickTimeout) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml,application/json;q=0.9,image/*;q=0.8,*/*;q=0.5",
+                         forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    nonisolated private static func succeeded(_ response: URLResponse) -> Bool {
+        (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+    }
+
+    /// `operation`'s answer, or nil when it takes longer than `seconds` (it is then cancelled).
+    nonisolated private static func withDeadline<T: Sendable>(_ seconds: TimeInterval,
+                                                              _ operation: @escaping @Sendable () async -> T) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await operation() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    // MARK: On disk
+
+    private struct Note: Codable {
+        var title: String?
+        var image: Bool
+        var at: Date
+    }
+
+    /// The preview kept under `key`, when it is there and not too old. Read off the main thread.
+    nonisolated private static func stored(_ key: String) -> Preview? {
+        guard let data = ChatPictureDisk.note(key, ext: "link"),
+              let note = try? JSONDecoder().decode(Note.self, from: data),
+              Date().timeIntervalSince(note.at) < keptFor else { return nil }
+        var preview = Preview(title: note.title)
+        if note.image {
+            // Its picture went (the folder was trimmed): fetched again.
+            guard let image = ChatPictureDisk.image(key) else { return nil }
+            preview.image = image
+        }
+        return preview
+    }
+
+    private static func store(_ preview: Preview, key: String) {
+        if let image = preview.image { ChatPictureDisk.store(image, key: key) }
+        let note = Note(title: preview.title, image: preview.image != nil, at: Date())
+        if let data = try? JSONEncoder().encode(note) { ChatPictureDisk.storeNote(data, key: key, ext: "link") }
+    }
+
+    /// Where the picture a link points at is kept: the same file on every launch.
+    private static func destination(_ url: URL) -> URL {
+        ChatMedia.destination(key: "link-" + LinkMetadata.stableKey(url.absoluteString),
+                              name: url.lastPathComponent.isEmpty ? "picture" : url.lastPathComponent)
+    }
+
     /// The picture a link points at, as a file on this Mac; nil when it cannot be fetched or is too large.
     func file(_ url: URL) async -> URL? {
-        if let known = files[url], FileManager.default.fileExists(atPath: known.path) { return known }
+        if let known = cachedFile(url) { return known }
         if let running = fetching[url] { return await running.value }
-        let destination = ChatMedia.destination(key: "link-" + String(url.absoluteString.hashValue.magnitude),
-                                                name: url.lastPathComponent.isEmpty ? "picture" : url.lastPathComponent)
-        let task = Task<URL?, Never>.detached(priority: .utility) {
+        let destination = Self.destination(url)
+        let task = Task<URL?, Never>.detached(priority: .userInitiated) {
             if FileManager.default.fileExists(atPath: destination.path) { return destination }
-            guard let (data, response) = try? await ConnectorHTTP.session.data(from: url),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
-                  data.count <= Self.maxBytes, NSImage(data: data) != nil else { return nil }
+            guard let (data, response) = try? await ConnectorHTTP.session.data(for: Self.request(url, timeout: 12)),
+                  Self.succeeded(response), data.count <= Self.maxBytes,
+                  CGImageSourceCreateWithData(data as CFData, nil).map(CGImageSourceGetCount) ?? 0 > 0 else { return nil }
             try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            return (try? data.write(to: destination)) == nil ? nil : destination
+            return (try? data.write(to: destination, options: .atomic)) == nil ? nil : destination
         }
         fetching[url] = task
         let file = await task.value

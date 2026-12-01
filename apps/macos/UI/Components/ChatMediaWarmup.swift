@@ -1,7 +1,8 @@
 import AppKit
 
 /// Readies the pictures of a chat's newest messages before its bubbles are drawn, the same for every chat app: the
-/// photos decoded at a bubble's size and the videos' stills made, a few at a time, newest first. Started when the
+/// photos decoded at a bubble's size, the videos' stills made and the links' previews fetched (`ChatLinkPreviews`), a
+/// few at a time, newest first. Started when the
 /// pointer rests on a chat in the list and again as it opens, so the chat appears with its pictures in place instead
 /// of with placeholders that fill one by one. The bubbles share these decodes (`ChatMediaImages.load`,
 /// `ChatVideoStills.still`): nothing is decoded twice.
@@ -38,13 +39,15 @@ enum ChatMediaWarmup {
     }
 
     private enum Picture: Sendable {
-        case photo(URL), video(URL)
+        case photo(URL), video(URL), link(URL), linkedPicture(URL)
     }
 
-    /// The photos and videos among `messages` that are on this Mac and not made yet, newest first.
+    /// The photos and videos among `messages` that are on this Mac and not made yet, and the links whose preview is
+    /// not here yet, newest first.
     private static func pictures(_ messages: ArraySlice<InboxMessage>) -> [Picture] {
         messages.reversed().compactMap { message in
-            guard let media = message.media, let url = media.url else { return nil }
+            guard let media = message.media else { return link(message) }
+            guard let url = media.url else { return nil }
             switch media.shownKind {
             case .photo:
                 // A file still being written is left to its bubble, which waits for it.
@@ -58,10 +61,25 @@ enum ChatMediaWarmup {
         }
     }
 
+    /// The link a text message shows a preview of (as its bubble finds it), when that preview is not here yet. A video
+    /// or a sound file a message links to is left to its bubble: it plays from the web.
+    private static func link(_ message: InboxMessage) -> Picture? {
+        guard message.poll == nil, let url = ChatFormat.firstLink(message.text) else { return nil }
+        switch ChatFormat.linkKind(url) {
+        case .page: return ChatLinkPreviews.shared.isKnown(url) ? nil : .link(url)
+        case .image: return ChatLinkPreviews.shared.cachedFile(url) == nil ? .linkedPicture(url) : nil
+        case .video, .audio: return nil
+        }
+    }
+
     private static func make(_ picture: Picture) async {
         switch picture {
         case .photo(let url): _ = await ChatMediaImages.load(url)
         case .video(let url): _ = await ChatVideoStills.still(url)
+        case .link(let url): _ = await ChatLinkPreviews.shared.preview(url)
+        case .linkedPicture(let url):
+            guard let file = await ChatLinkPreviews.shared.file(url), !ChatMediaImages.isAnimated(file) else { return }
+            _ = await ChatMediaImages.load(file)
         }
     }
 }
