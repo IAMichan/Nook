@@ -12,6 +12,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Added
 
+- Type `#` and a name in Nook Chat or an agent's message box to pick the chat a message goes to, from any chat app:
+  `#Lead` lists every chat called Lead with its app (WhatsApp, Telegram, Slack…). The agent gets that exact chat, so it
+  no longer guesses between two chats with the same name.
+
 - Open the page an agent is building on your iPhone: *Preview* in a session's menu shows its dev server (Vite, Next.js,
   any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
   Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
@@ -30,6 +34,21 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Changed
 
+- In the companion app a session's composer now looks and works like the one on your Mac: the pull requests the
+  session works on sit in the tray above the box (tap one to open it), and the model pill shows the agent, model and
+  effort and opens one picker with the model, effort, mode, access and main thread. iPhone, Android, Windows and Linux.
+
+- The companion's Agents list is now the same list as the Agents sidebar on your Mac: the same sections and order
+  (pinned, then active with what needs you on top, then working, snoozed and settled), sub-threads under their
+  session, and grouped by project only when you group by project on your Mac. iPhone, Android, Windows and Linux.
+
+- Pull requests look the same everywhere: the iPhone, Windows, Linux and Android apps now draw the Mac's own pull
+  request marks (open, draft, merged, closed, conflict) in the Mac's colors, and checks and reviews use its icons.
+
+- Agent answers read better on the iPhone: more room between lines and paragraphs, three clear heading sizes,
+  inline code on a soft chip that no longer breaks in the middle of a path, code blocks in the same syntax colors as
+  on the Mac, and tables with a header and lines that run edge to edge.
+
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
   the newest stable release, also when it is older than your beta. Nook copies your data to the Backups folder first.
   Mac, Windows and Linux.
@@ -43,6 +62,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   its progress) and for a minute after it finished, so you can open the file right away.
 
 ### Fixed
+
+- When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
+  the way Nook Chat shows a plan step: the app and who it goes to, a "sends" tag, and the message itself as plain,
+  readable text. It no longer looks like a broken pull request with raw JSON under it. Click where it goes
+  ("WhatsApp → Lead") to pick another chat, of any chat app, before you allow it; the notice and the notch card show
+  the change too.
 
 - A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
   sets to work on them. Before, the conflict only showed as a badge and the agent was never told.

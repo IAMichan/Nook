@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionDigest, SessionQuestion } from "./companion";
-import { fullSwipes, HEADER_MENU, menuEntries, phoneShelf, placeSessions, ROW_MENU, sessionShelf, sessionSwipeRight, sessionSwipesLeft, toggleAnswer, validAnswers } from "./companion-sessions";
+import { fullSwipes, HEADER_MENU, macListLanes, menuEntries, phoneShelf, placeSessions, ROW_MENU, sessionShelf, sessionSwipeRight, sessionSwipesLeft, toggleAnswer, validAnswers } from "./companion-sessions";
 
 const session = (id: string, extra: Partial<SessionDigest> = {}): SessionDigest => ({
   id, title: id, agent: "Codex", attention: "idle", folder: "nook", updated: 0, excerpt: "", items: [], ...extra,
@@ -76,5 +76,27 @@ describe("the Agents tab as on the Mac", () => {
     expect(toggleAnswer("A", ["B"], false)).toEqual(["A"]);
     expect(toggleAnswer("A", ["B"], true)).toEqual(["B", "A"]);
     expect(toggleAnswer("B", ["B", "A"], true)).toEqual(["A"]);
+  });
+});
+
+describe("the list as the Mac's sidebar", () => {
+  it("follows the places the Mac sends, and shelves itself without them", () => {
+    expect(macListLanes([session("a")])).toBeNull();
+    const lanes = macListLanes([
+      session("settled", { place: { shelf: "settled", rank: 5 } }),
+      session("second", { place: { shelf: "active", rank: 2, depth: 1, grouped: true } }),
+      session("pin", { place: { shelf: "pinned", rank: 0 } }),
+      session("first", { place: { shelf: "active", rank: 1 } }),
+      session("work", { place: { shelf: "working", rank: 3 } }),
+      session("nap", { place: { shelf: "snoozed", rank: 4 } }),
+      session("bridge", { attention: "approval" }),
+      session("loose"),
+    ]);
+    expect(lanes?.pinned.map((s) => s.id)).toEqual(["pin"]);
+    expect(lanes?.active.map((s) => s.id)).toEqual(["bridge", "first", "second", "loose"]);
+    expect(lanes?.working.map((s) => s.id)).toEqual(["work"]);
+    expect(lanes?.snoozed.map((s) => s.id)).toEqual(["nap"]);
+    expect(lanes?.settled.map((s) => s.id)).toEqual(["settled"]);
+    expect(lanes?.grouped).toBe(true);
   });
 });

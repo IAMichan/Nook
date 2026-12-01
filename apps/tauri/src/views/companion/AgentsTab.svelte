@@ -22,7 +22,7 @@
   import SnoozePicker from "./SnoozePicker.svelte";
   import WaitingRow from "./ui/WaitingRow.svelte";
   import SessionPrompt from "./SessionPrompt.svelte";
-  import { fullSwipes, placeOnPhone, ROW_MENU, sessionSwipeRight, sessionSwipesLeft } from "../../lib/companion-sessions";
+  import { fullSwipes, macListLanes, placeOnPhone, projectGroups, ROW_MENU, sessionSwipeRight, sessionSwipesLeft } from "../../lib/companion-sessions";
   import { sessionMenu } from "./session-menu";
 
   let { view, act, took, onorb, oncomputers, ongear, onopen, onnew, onpulls, onelsewhere }: {
@@ -103,6 +103,9 @@
   let prompt = $state<{ kind: "rename" | "delete" | "end"; session: SessionDigest } | null>(null);
   const all = $derived(sortSessions(view.sessions).filter((s) => !query.trim() || matchesSession(s, query)));
   const shelves = $derived(placeOnPhone(all));
+  // The Mac's own list when the Mac says where each session goes (`SessionListPlace`): the same sections and order as
+  // its sidebar, Active under its projects when it groups by project.
+  const mac = $derived(macListLanes(all));
   const waiting = $derived(sortSessions(shelves.needsYou));
   const working = $derived(shelves.working);
   const done = $derived(shelves.done);
@@ -163,12 +166,16 @@
   });
 </script>
 
+{#snippet row(s: SessionDigest)}
+  <div style:padding-left="{(s.place?.depth ?? 0) * 16}px"><AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} left={leftOf(s)} right={rightOf(s)} full={fullOf(s)} /></div>
+{/snippet}
+
 <div class="tab">
   <div class="scroll">
     <div bind:this={header}>
       <PanelHeader title={tr("Agents", "Agents")} {view} onorb={() => header && onorb((header.querySelector(".orb") as HTMLElement).getBoundingClientRect())} {oncomputers} {ongear}>
         {#snippet buttons()}
-          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="git-pull-request" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); onpulls(); }} />{/if}
+          {#if has(view, Feature.pullRequests) && may(view, "read")}<IconButton icon="nook-pr-open" label={tr("Pull requests", "Pull requests")} onclick={() => { haptic(); onpulls(); }} />{/if}
           <IconButton icon="square-pen" label={tr("Nieuwe sessie", "New session")} onclick={newSession} />
         {/snippet}
       </PanelHeader>
@@ -185,13 +192,32 @@
         <WaitingRow icon="square-pen" title={q.text} detail={tr("Nieuwe sessie · wacht op je Mac", "New session · waiting for your Mac")} ondiscard={async () => took(await companion.discard(q.id))} />
       {/each}
     </div>
+    {#if mac}
+      {#each mac.pinned as s (s.id)}{@render row(s)}{/each}
+      {#if mac.pinned.length && mac.active.length}<div class="rule"></div>{/if}
+      {#if mac.grouped}
+        {#each projectGroups(mac.active) as g (g.folder)}
+          <ShelfHeader title={g.folder || tr("Geen map", "No folder")} count={g.sessions.length} open={open["p:" + g.folder] ?? true} ontoggle={() => toggle("p:" + g.folder)} />
+          {#if open["p:" + g.folder] ?? true}{#each g.sessions as s (s.id)}{@render row(s)}{/each}{/if}
+        {/each}
+      {:else}
+        {#each mac.active as s (s.id)}{@render row(s)}{/each}
+      {/if}
+      {#each [["working", tr("Aan het werk", "Working"), mac.working], ["snoozed", tr("Gesnoozed", "Snoozed"), mac.snoozed], ["settled", tr("Afgerond", "Settled"), mac.settled]] as [key, title, list] (key)}
+        {@const items = list as SessionDigest[]}
+        {#if items.length}
+          <ShelfHeader title={title as string} count={items.length} open={open[key as string] ?? key !== "settled"} ontoggle={() => { haptic(); open[key as string] = !(open[key as string] ?? key !== "settled"); try { localStorage.setItem("companion.shelves", JSON.stringify(open)); } catch { /* remembered for this visit */ } }} />
+          {#if open[key as string] ?? key !== "settled"}{#each items as s (s.id)}{@render row(s)}{/each}{/if}
+        {/if}
+      {/each}
+    {:else}
     {#if !working.length && !waiting.length && !done.length && all.length && !query.trim()}
       <p class="calm"><span class="tick" aria-hidden="true">✓</span>{tr("Alles rustig. Er hoeft nu niets van je.", "All calm. Nothing needs you right now.")}</p>
     {/if}
     {#if working.length}
       <ShelfHeader title={tr("Aan het werk", "Working")} count={working.length} open={open.working ?? true} ontoggle={() => toggle("working")} />
       {#if open.working ?? true}
-        {#each working as s (s.id)}{@render agentRow(s)}{/each}
+        {#each working as s (s.id)}{@render row(s)}{/each}
       {/if}
     {/if}
     {#if waiting.length}
@@ -210,20 +236,20 @@
         {/if}
       </div>
       {#if open.done ?? true}
-        {#each done as s (s.id)}{@render agentRow(s)}{/each}
+        {#each done as s (s.id)}{@render row(s)}{/each}
       {/if}
     {/if}
     {#if shelves.pinned.length}
       <ShelfHeader title={tr("Vastgezet", "Pinned")} count={shelves.pinned.length} open={open.pinned ?? true} ontoggle={() => toggle("pinned")} />
       {#if open.pinned ?? true}
-        {#each shelves.pinned as s (s.id)}{@render agentRow(s)}{/each}
+        {#each shelves.pinned as s (s.id)}{@render row(s)}{/each}
       {/if}
     {/if}
 
     {#if recent.length}
       <ShelfHeader title={tr("Recent", "Recent")} count={recent.length} open={open.recent ?? true} ontoggle={() => toggle("recent")} />
       {#if open.recent ?? true}
-        {#each shownRecent as s (s.id)}{@render agentRow(s)}{/each}
+        {#each shownRecent as s (s.id)}{@render row(s)}{/each}
         {#if shownRecent.length < recent.length}
           <button class="more press" onclick={() => (more = true)}>{tr("Toon er nog {n}", "Show {n} more", { n: recent.length - shownRecent.length })}</button>
         {/if}
@@ -233,17 +259,19 @@
     {#if shelves.snoozed.length}
       <ShelfHeader title={tr("Gesnoozed", "Snoozed")} count={shelves.snoozed.length} open={open.snoozed ?? true} ontoggle={() => toggle("snoozed")} />
       {#if open.snoozed ?? true}
-        {#each shelves.snoozed as s (s.id)}{@render agentRow(s)}{/each}
+        {#each shelves.snoozed as s (s.id)}{@render row(s)}{/each}
       {/if}
     {/if}
     {#if shelves.settled.length}
       <ShelfHeader title={tr("Afgerond", "Settled")} count={shelves.settled.length} open={open.settled ?? false} ontoggle={() => { haptic(); open.settled = !(open.settled ?? false); try { localStorage.setItem("companion.shelves", JSON.stringify(open)); } catch { /* remembered for this visit */ } }} />
       {#if open.settled ?? false}
-        {#each shelves.settled as s (s.id)}{@render agentRow(s)}{/each}
+        {#each shelves.settled as s (s.id)}{@render row(s)}{/each}
       {/if}
     {/if}
 
-    {#if canHistory && !query.trim() && (open.recent ?? true) && shownRecent.length === recent.length}
+    {/if}
+
+    {#if canHistory && !query.trim() && (mac || ((open.recent ?? true) && shownRecent.length === recent.length))}
       {#if older.length}
         <ShelfHeader title={tr("Ouder", "Older")} count={older.length} open={open.older ?? true} ontoggle={() => toggle("older")} />
         {#if open.older ?? true}{#each older as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id, s)} />{/each}{/if}
@@ -271,10 +299,6 @@
     {/if}
   </div>
 </div>
-
-{#snippet agentRow(s: SessionDigest)}
-  <AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} left={leftOf(s)} right={rightOf(s)} full={fullOf(s)} />
-{/snippet}
 
 {#if picking}
   {@const target = picking}
@@ -311,4 +335,5 @@
   .alert { width: 270px; background: rgba(37, 37, 37, 0.96); border-radius: 14px; overflow: hidden; text-align: center; }
   .alert p { margin: 0; padding: 20px 16px; font: var(--pt-control); }
   .alert button { width: 100%; height: 44px; border-top: 0.5px solid rgba(255, 255, 255, 0.12) !important; color: var(--blue) !important; font: 600 17px var(--font) !important; }
+  .rule { height: 0.5px; background: var(--hairline); margin: 6px 16px; }
 </style>

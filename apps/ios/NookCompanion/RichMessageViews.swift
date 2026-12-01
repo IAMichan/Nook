@@ -34,7 +34,7 @@ struct RichMessageText: View {
         Markdown.text(text)
             .font(Theme.TextStyle.body)
             .foregroundStyle(color)
-            .lineSpacing(3)
+            .lineSpacing(Markdown.readingSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }

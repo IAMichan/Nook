@@ -102,7 +102,7 @@ extension WorkspaceBridge {
         guard let spec = agentTools(app).first(where: { $0.name == name }) else {
             return .error("Nook has no tool \"\(name)\" for agents right now. Call nook_tools for the list.")
         }
-        let input = ActionGate.normalized((arguments["arguments"] as? [String: Any]) ?? [:], schema: spec.schema)
+        var input = ActionGate.normalized((arguments["arguments"] as? [String: Any]) ?? [:], schema: spec.schema)
         let action = spec.kind == .action
         if case .refuse(let reason) = verdict(.nookUse, caller, nookAction: action) {
             audit(.nookUse, caller, name, "geweigerd: \(reason.rawValue)")
@@ -154,19 +154,26 @@ extension WorkspaceBridge {
         }
 
         // What you allow is what runs: the step as Nook Chat would show it, and every argument it gets.
-        let detail = "**\(spec.summarize(input))**\n\n```json\n\(Self.prettyJSON(input))\n```"
+        var tool = name
+        let preview = Self.actionPreview(spec, input, tool: name)
+        let detail = preview.text
         var trust: String?
         if case .ask = verdict(.nookUse, caller, nookAction: true) {
             let title = tr("bridge.approval.nookAction", caller.agent), note = tr("bridge.approval.nookActionNote")
             let allowed: Bool
             if let alwaysSite {
                 let answer = await ask(caller, tool: .nookUse, title: title, detail: detail, note: note,
-                                       connection: context.connection, alwaysSite: alwaysSite)
+                                       connection: context.connection, alwaysSite: alwaysSite, action: preview)
                 allowed = answer.allowed
                 if answer.always { trust = alwaysSite }
             } else {
                 allowed = await ask(caller, tool: .nookUse, title: title, detail: detail, note: note, danger: false,
-                                    connection: context.connection)
+                                    connection: context.connection, action: preview)
+            }
+            // Another chat picked on the request: the same message goes there, through the one tool every chat app shares.
+            if let choice = takeRetarget(preview.id), allowed, let message = preview.message {
+                tool = "chat_send"
+                input = ["to": choice.id, "app": choice.app, "message": message]
             }
             guard allowed else {
                 audit(.nookUse, caller, name, "niet toegestaan")
@@ -176,15 +183,15 @@ extension WorkspaceBridge {
         let outcome = await BrowserExtensionConnector.$driver.withValue(driver) {
             await BrowserExtensionConnector.$trust.withValue(trust) {
                 await BridgeChats.$withheldApps.withValue(keptOnMac(app)) {
-                    await app.perform([PlannedAction(tool: name, input: input)])
+                    await app.perform([PlannedAction(tool: tool, input: input)])
                 }
             }
         }
         if let failure = outcome.failure {
-            audit(.nookUse, caller, name, "mislukt: \(failure)")
+            audit(.nookUse, caller, tool, "mislukt: \(failure)")
             return .error(failure)
         }
-        audit(.nookUse, caller, name, "uitgevoerd")
+        audit(.nookUse, caller, tool, "uitgevoerd")
         return BridgeRPC.ToolResult(text: shielded(outcome.results.joined(separator: "\n"), app))
     }
 
@@ -329,6 +336,26 @@ extension WorkspaceBridge {
         let end = text.range(of: ". ")?.lowerBound ?? text.endIndex
         let sentence = String(text[..<end])
         return sentence.count > 180 ? String(sentence.prefix(180)) + "…" : sentence
+    }
+
+    /// The tools that send a message to a chat, whose request can send it to another chat instead (not
+    /// `send_to_source`, which posts to a source's webhook).
+    static let chatMessageTools: Set<String> = ["chat_send", "whatsapp_send"]
+
+    /// A Nook action as its approval draws it: the step as Nook Chat's plan shows it, with every argument it gets.
+    static func actionPreview(_ spec: ToolSpec, _ input: [String: Any], tool: String) -> ApprovalActionPreview {
+        let summary = ActionGate.splitSummary(spec.summarize(input))
+        let tag = spec.tag(input)
+        let source = AppModel.stepSource(PlannedAction(tool: tool, input: input))
+        // A message to a chat can be sent to another chat on the request itself (`WorkspaceBridge.retarget`).
+        let message = Self.chatMessageTools.contains(tool) ? (input["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } : nil
+        let to = AppData.string(input["to"]).trimmingCharacters(in: .whitespaces)
+        let chat = message == nil || to.isEmpty ? nil
+            : ChatCaptureService.shared.loadedInbox.thread(named: to, app: source.flatMap { MessagingApps.app(named: $0)?.id })?.id
+        return ApprovalActionPreview(
+            source: source, lead: summary.lead ?? source.map(SourceCatalog.title), body: summary.body, tag: tag.0,
+            tone: tag.1, fields: ActionGate.approvalFields(input, schema: spec.schema, summary: summary),
+            message: message, chat: chat)
     }
 
     static func prettyJSON(_ object: [String: Any]) -> String {

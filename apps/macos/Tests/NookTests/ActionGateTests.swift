@@ -84,6 +84,24 @@ final class ActionGateTests: XCTestCase {
         XCTAssertTrue(fields.last?.multiline ?? false)
     }
 
+    /// An agent's approval of a chat message shows where it goes and the message once, not again as raw arguments;
+    /// anything the summary does not say (an argument outside the schema too) is still shown.
+    func testApprovalFieldsLeaveOutWhatTheSummarySays() {
+        let schema: [String: Any] = ["type": "object", "properties": [
+            "to": ["type": "string"], "app": ["type": "string"], "message": ["type": "string"]
+        ], "required": ["to", "message"]]
+        let message = "Arjan, my alarm did not go off.\n\nWorks yours?"
+        let input: [String: Any] = ["to": "Lead", "app": "whatsapp", "message": message, "account": "work"]
+        let summary = ActionGate.splitSummary("WhatsApp → Lead: " + message)
+        XCTAssertEqual(summary.lead, "WhatsApp → Lead")
+        let fields = ActionGate.approvalFields(input, schema: schema, summary: summary)
+        XCTAssertEqual(fields.map(\.key), ["account"])
+
+        // A value that only appears inside another word is not taken as said.
+        let other = ActionGate.approvalFields(["to": "Lea", "message": message], schema: schema, summary: summary)
+        XCTAssertEqual(other.map(\.key), ["to"])
+    }
+
     func testIdentityIsStableAndOrderIndependent() {
         let a = ActionGate.identity(tool: "create_event", input: ["title": "A", "start": "x"])
         let b = ActionGate.identity(tool: "create_event", input: ["start": "x", "title": "A"])

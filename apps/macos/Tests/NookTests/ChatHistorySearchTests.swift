@@ -49,6 +49,22 @@ final class ChatHistorySearchTests: XCTestCase {
         XCTAssertFalse(ChatHistorySearch.matches(message("1", "Koffie", 0), ["bier"]))
     }
 
+    // MARK: Opening a found chat
+
+    /// A chat only its app's history still has, opened from search (`ChatCaptureService.bringIn`): it joins the inbox with
+    /// the messages that matched, as read history (nothing unread), and counts as listed so it is not let go at once.
+    func testFoundChatComesIntoTheInboxAsReadHistory() {
+        var chat = BridgedChat(app: "telegram", name: "Anna", messages: [message("2", "bier?", 1, sender: "Anna")], unread: nil)
+        chat.history = true
+        chat.listed = true
+        var inbox = ChatInbox()
+        XCTAssertTrue(inbox.merge(chat))
+        let thread = inbox.threads[ChatInbox.key(of: chat)]
+        XCTAssertEqual(thread?.messages.map(\.id), ["2"], "the message a hit opens on is there to scroll to")
+        XCTAssertEqual(thread?.unread, 0)
+        XCTAssertTrue(thread.map { ChatInbox.isListed($0) } ?? false)
+    }
+
     // MARK: Joining the index
 
     private let inboxChat = SearchDocument(

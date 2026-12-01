@@ -117,6 +117,8 @@ extension AgentRunPanel {
                                                  offered: workspace.acpCommands[runID] ?? [])
         config.skills = skills
         config.pullRequests = { repo in await GitHubPullRequests.openPullRequests(repo: repo) }
+        // "#Lead": the exact chat a message goes to, for `chat_send`. Not for an agent on another machine.
+        if run.remote == nil { config.recipients = { [app] in app.chatRecipients() } }
         config.keepsBigPastes = true
         // A pasted secret goes to this session's private files; a session on another machine could not read them.
         config.secretScope = run.remote == nil ? run.id.uuidString : nil

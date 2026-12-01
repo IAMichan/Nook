@@ -40,3 +40,43 @@ enum ProjectGroups {
         Set(stored.split(separator: "\n", omittingEmptySubsequences: true).map(String.init))
     }
 }
+
+/// The Agents list exactly as the Mac's sidebar draws it, from the place the Mac gives each session
+/// (`SessionDigest.place`): Pinned, Active (what needs you first, as the Mac sorts it; under their projects when the Mac
+/// groups by project), Working, Snoozed and Settled, each in the Mac's order, sub-threads under the session they came
+/// from. A session the Mac's list does not hold (an approval of an agent it only sees) goes on top of Active when it
+/// waits for you, else at its end.
+struct MacListLanes {
+    var pinned: [SessionDigest] = []
+    var active: [SessionDigest] = []
+    var working: [SessionDigest] = []
+    var snoozed: [SessionDigest] = []
+    var settled: [SessionDigest] = []
+    /// The Mac groups its Active sessions by project.
+    var grouped = false
+
+    /// Nil when the Mac sent no places (an older Mac): the phone then shelves the sessions itself.
+    static func place(_ sessions: [SessionDigest], needsYou: (SessionDigest) -> Bool) -> MacListLanes? {
+        guard sessions.contains(where: { $0.place != nil }) else { return nil }
+        var lanes = MacListLanes()
+        var waiting: [SessionDigest] = []
+        var unplaced: [SessionDigest] = []
+        let ranked = sessions.sorted { ($0.place?.rank ?? .max, -$0.updated) < ($1.place?.rank ?? .max, -$1.updated) }
+        for session in ranked {
+            guard let place = session.place else {
+                if needsYou(session) { waiting.append(session) } else { unplaced.append(session) }
+                continue
+            }
+            if place.grouped == true { lanes.grouped = true }
+            switch place.shelf {
+            case "pinned": lanes.pinned.append(session)
+            case "working": lanes.working.append(session)
+            case "snoozed": lanes.snoozed.append(session)
+            case "settled": lanes.settled.append(session)
+            default: lanes.active.append(session)
+            }
+        }
+        lanes.active = waiting + lanes.active + unplaced
+        return lanes
+    }
+}

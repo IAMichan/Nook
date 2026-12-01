@@ -332,6 +332,9 @@ struct PanelRequestNotice: View {
     var command: String? = nil
     /// `command` is text for people, not a command: no mono well.
     var prose: Bool = false
+    /// A Nook action (a message, an event…): drawn as the step it is, where it goes above what it does, instead of
+    /// `command`.
+    var action: ApprovalActionPreview? = nil
     /// The badge on the agent's logo.
     var symbol: String
     var tone: Color
@@ -366,7 +369,9 @@ struct PanelRequestNotice: View {
                 .foregroundStyle(NookTheme.paper)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            if let command, !command.isEmpty {
+            if let action {
+                actionLines(action)
+            } else if let command, !command.isEmpty {
                 if prose {
                     Text(command)
                         .font(NookTheme.TextStyle.detail)
@@ -404,6 +409,37 @@ struct PanelRequestNotice: View {
         .nookTip(help ?? "")
         .accessibilityElement(children: .contain)
         .toastBubble(tone: tone, maxWidth: NookToastView.maxWidth)
+    }
+
+    /// Where it goes with the app's icon and the warning tag, then the start of what it does (the message itself);
+    /// the whole text is under the pointer and on the request in the session.
+    private func actionLines(_ action: ApprovalActionPreview) -> some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
+            if action.lead != nil || !action.tag.isEmpty {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    if let lead = action.lead {
+                        if action.source != nil { StepSourceIcon(source: action.source) }
+                        Text(lead)
+                            .font(NookTheme.TextStyle.label)
+                            .foregroundStyle(NookTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: NookTheme.Spacing.sm)
+                    if !action.tag.isEmpty { NookTag(action.tag, tint: action.tone.color) }
+                }
+            }
+            Text(action.body)
+                .font(NookTheme.TextStyle.detail)
+                .foregroundStyle(NookTheme.textStrong)
+                .lineLimit(4)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, NookTheme.Spacing.md)
+        .padding(.vertical, NookTheme.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardBackground(NookTheme.canvas.opacity(0.6), stroke: NookTheme.line, radius: NookTheme.Radius.control)
     }
 }
 

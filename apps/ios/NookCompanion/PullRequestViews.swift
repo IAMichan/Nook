@@ -50,7 +50,7 @@ struct PullRequestListView: View {
                 }
                 if list.isEmpty {
                     if loaded || client.phase != .connected {
-                        WSEmptyState(symbol: "arrow.triangle.pull", title: String(localized: "No pull requests"),
+                        WSEmptyState(symbol: PullRequestMark.generic, title: String(localized: "No pull requests"),
                                      message: session == nil
                                         ? String(localized: "Pull requests from your accounts in Nook on your Mac show up here.")
                                         : String(localized: "This session has no pull request linked yet."))
@@ -242,10 +242,10 @@ struct PullRequestListView: View {
             Divider()
             switch pull.state {
             case "open":
-                Button { asking = PullQuickAsk(pull: pull, kind: .merge) } label: { Label("Merge", systemImage: "arrow.triangle.merge") }
+                Button { asking = PullQuickAsk(pull: pull, kind: .merge) } label: { Label(String(localized: "Merge"), icon: PullRequestMark.merged.symbol) }
                 Button(role: .destructive) { asking = PullQuickAsk(pull: pull, kind: .close) } label: { Label("Close", systemImage: "xmark.circle") }
             case "draft":
-                Button { asking = PullQuickAsk(pull: pull, kind: .ready) } label: { Label("Ready for review", systemImage: "arrow.triangle.pull") }
+                Button { asking = PullQuickAsk(pull: pull, kind: .ready) } label: { Label(String(localized: "Ready for review"), icon: PullRequestMark.open.symbol) }
                 Button(role: .destructive) { asking = PullQuickAsk(pull: pull, kind: .close) } label: { Label("Close", systemImage: "xmark.circle") }
             case "closed":
                 Button { asking = PullQuickAsk(pull: pull, kind: .reopen) } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
@@ -360,55 +360,42 @@ private struct PullRow: View {
     }
 }
 
-/// The pull request's state as a colored mark: open, draft, merged, closed, or a conflict.
-private struct PullStateMark: View {
+/// The pull request's state as the Mac marks it (`PullRequestStateGlyph`, `PullRequestIcon`): the same drawn marks for
+/// open, draft, merged, closed and a conflict, in the same colors.
+struct PullStateMark: View {
     let state: String
     var conflict = false
 
     var body: some View {
-        Image(icon: symbol).font(Theme.font(14, .semibold)).foregroundStyle(color)
-            .frame(width: 22).accessibilityLabel(Text(word))
+        let mark = PullRequestMark(state: state, conflict: conflict)
+        PullRequestStateGlyph(mark: mark, size: 16, lineWidth: 1.4, nodeRadius: 1.7)
+            .foregroundStyle(mark.tint)
+            .frame(width: 22)
+            .accessibilityElement()
+            .accessibilityLabel(Text(word))
     }
 
-    private var symbol: String {
-        if conflict, state == "open" || state == "draft" { return "exclamationmark.triangle" }
-        switch state {
-        case "merged": return "arrow.triangle.merge"
-        case "closed": return "xmark.circle"
-        case "draft": return "circle.dashed"
-        default: return "arrow.triangle.pull"
-        }
-    }
-
-    private var color: Color {
-        if conflict, state == "open" || state == "draft" { return Theme.coral }
-        switch state {
-        case "merged": return Theme.violet
-        case "closed": return Theme.coral
-        case "draft": return Theme.textTertiary
-        default: return Theme.mint
-        }
-    }
-
+    /// The state in a word, for beside the mark and for VoiceOver.
     var word: String {
-        if conflict, state == "open" || state == "draft" { return String(localized: "Conflict") }
-        switch state {
-        case "merged": return String(localized: "Merged")
-        case "closed": return String(localized: "Closed")
-        case "draft": return String(localized: "Draft")
+        switch PullRequestMark(state: state, conflict: conflict) {
+        case .conflict: return String(localized: "Conflict")
+        case .merged: return String(localized: "Merged")
+        case .closed: return String(localized: "Closed")
+        case .draft: return String(localized: "Draft")
         default: return String(localized: "Open")
         }
     }
 }
 
-/// How the checks stand, as a small mark.
-private struct ChecksMark: View {
+/// How the checks stand, with the Mac's marks (`PullRequestIcon` for a check): filled circles, mint passing, coral
+/// failing, grey while they run (running checks wait on CI, not on you).
+struct ChecksMark: View {
     let ci: String
 
     var body: some View {
         switch ci {
         case "failing": Image(icon: "xmark.circle.fill").foregroundStyle(Theme.coral).accessibilityLabel(Text("Checks fail"))
-        case "pending": Image(icon: "clock").foregroundStyle(Theme.amber).accessibilityLabel(Text("Checks run"))
+        case "pending": Image(icon: "smallcircle.filled.circle").foregroundStyle(Theme.textSecondary).accessibilityLabel(Text("Checks run"))
         case "passing": Image(icon: "checkmark.circle.fill").foregroundStyle(Theme.mint).accessibilityLabel(Text("Checks pass"))
         default: EmptyView()
         }
@@ -647,7 +634,7 @@ struct PullRequestDetailView: View {
                 if detail.autoMerge != nil {
                     Label("Auto-merge on", systemImage: "bolt.fill").foregroundStyle(Theme.mint)
                 } else if (detail.blocker == nil && !detail.methods.isEmpty) || (mayAct && client.pullAllows(detail, .autoMergeOn)) {
-                    NookPrimaryButton(title: String(localized: "Merge"), symbol: "arrow.triangle.merge") { confirmMerge = true }
+                    NookPrimaryButton(title: String(localized: "Merge"), symbol: PullRequestMark.merged.symbol) { confirmMerge = true }
                         .disabled(!mayAct || busy)
                 }
             }
@@ -713,14 +700,14 @@ struct PullRequestDetailView: View {
 
     private func menuSymbol(_ kind: CompanionPullAction.Kind) -> String {
         switch kind {
-        case .ready: return "arrow.triangle.pull"
-        case .draft: return "circle.dashed"
-        case .updateBranch, .rebaseBranch: return "arrow.triangle.branch"
+        // As on the Mac (`PullRequestActionPanel.symbol`): an action shows the mark of the state it leads to.
+        case .ready, .reopen: return PullRequestMark.open.symbol
+        case .draft: return PullRequestMark.draft.symbol
+        case .updateBranch, .rebaseBranch: return PullRequestMark.behind
         case .autoMergeOff: return "bolt.slash"
         case .rerunFailed: return "arrow.clockwise"
-        case .reopen: return "arrow.uturn.backward"
         case .deleteBranch: return "trash"
-        default: return "xmark.circle"
+        default: return PullRequestMark.closed.symbol
         }
     }
 

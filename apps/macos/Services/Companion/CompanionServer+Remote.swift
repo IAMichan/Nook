@@ -463,7 +463,7 @@ extension CompanionServer {
             }
         case .end: return .failure(request.id, .notAllowedFromPhone)
         case .pin, .unpin, .settle, .reopen, .markRead, .markUnread, .fork, .retry, .restartAgent, .regenerateTitle, .delete,
-             .deleteWithWorktree, .setEffort, .setMode, .setModel, .unqueue, .editQueued, .moveQueued, .sendQueuedNow:
+             .deleteWithWorktree, .setEffort, .setMode, .setModel, .setAccess, .unqueue, .editQueued, .moveQueued, .sendQueuedNow:
             return .failure(request.id, .notAllowedFromPhone)
         }
         audit(action.rawValue, run.title)

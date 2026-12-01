@@ -952,7 +952,37 @@ final class CompanionServer: ObservableObject {
 
     /// Workspace sessions, then agents running in a terminal and bridge requests (`CompanionAgents`).
     func digests(_ app: AppModel) -> [SessionDigest] {
-        digests(app.workspace) + CompanionAgents.digests(app, unseen: { self.unseen($0, finished: $1) })
+        Self.placed(digests(app.workspace) + CompanionAgents.digests(app, unseen: { self.unseen($0, finished: $1) }), app: app)
+    }
+
+    /// The sessions with their place in the Mac's Agents list (`SessionListPlace`): the same rows, sections, order and
+    /// nesting as the sidebar draws (`AppModel.agentListEntries`, `InboxLayout.sections`, with your pins, order, Show
+    /// working and Group by project), so the phone's list is the Mac's. The rows are kept (`AgentListMemo`), so this is
+    /// cheap on every update.
+    static func placed(_ digests: [SessionDigest], app: AppModel) -> [SessionDigest] {
+        let store = InboxStore.shared
+        let entries = app.agentListEntries(selected: "")
+        let rows = entries.running.map { InboxRow($0, store: store, finished: FinishedSessions.shared, workspace: app.workspace) }
+        let sections = InboxLayout.sections(rows: rows, state: store.state, showWorking: store.showWorking, now: Date(),
+                                            settledLimit: .max)
+        var places: [String: SessionListPlace] = [:]
+        var rank = 0
+        for section in sections {
+            for entry in section.rows {
+                // A session Nook runs is "run:<id>" in the list and "<id>" on the phone; an agent in a terminal is its own id
+                // in the list and "terminal:<id>" on the phone.
+                let id = entry.id.hasPrefix("run:") ? String(entry.id.dropFirst(4)) : CompanionAgents.terminalPrefix + entry.id
+                places[id] = SessionListPlace(shelf: section.kind.rawValue, rank: rank, depth: entry.depth > 0 ? entry.depth : nil,
+                                              grouped: store.groupByProject ? true : nil)
+                rank += 1
+            }
+        }
+        guard !places.isEmpty else { return digests }
+        return digests.map { digest in
+            var digest = digest
+            digest.place = places[digest.id]
+            return digest
+        }
     }
 
     /// Whether any session works or waits for you, as the digests would say (`KeepAwakePolicy.isBusy`), without making

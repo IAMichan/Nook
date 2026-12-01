@@ -19,6 +19,8 @@
   import { tr } from "../../../lib/i18n.svelte";
   import FilterMenu from "./FilterMenu.svelte";
   import PullGlyph from "./PullGlyph.svelte";
+  import ChecksMark from "./ChecksMark.svelte";
+  import { pullMark } from "../../../lib/pull-request-marks-of";
   import PullRequestView from "./PullRequestView.svelte";
   import ConfirmedButton from "../../../components/ui/ConfirmedButton.svelte";
   import { toast } from "../../../lib/toast.svelte";
@@ -189,17 +191,13 @@
                   {@const item = m.item}
                   <button class="row" title={tr("Bekijk pull request", "View pull request")} onclick={() => (opened = { account: m.accountId, item })}>
                     <span class="mark">
-                      {#if item.state === "merged"}<span class="merged" title={stateNames.merged}><PullGlyph glyph="merged" size={13} /></span>
-                      {:else if item.state === "closed"}<span class="closed" title={stateNames.closed}><PullGlyph glyph="closed" size={13} /></span>
-                      {:else if item.ci === "passing"}<span class="pass">✓</span>
-                      {:else if item.ci === "failing"}<span class="fail">✕</span>
-                      {:else if item.ci === "pending"}<span class="dot waiting"></span>
-                      {:else}<span class="dot hollow"></span>{/if}
+                      <PullGlyph glyph={pullMark(item)} size={14} tinted />
                     </span>
                     <span class="text">
                       <span class="name">{item.title}</span>
                       <span class="meta faint">{itemId(item)}{#if item.author} · @{item.author}{/if}{#if item.draft} · {tr("concept", "draft")}{/if}</span>
                     </span>
+                    <ChecksMark ci={item.ci} />
                     {#if item.updated}<span class="faint small">{ago(item.updated, now)}</span>{/if}
                     <span class="chevron faint">›</span>
                   </button>
@@ -269,17 +267,13 @@
       <button class="row" class:chosen={!!chosen[itemId(item)]} title={selecting && closable ? tr("Kies om te sluiten", "Choose to close") : tr("Bekijk pull request", "View pull request")} onclick={() => (selecting && closable ? toggleChosen(item, account) : (opened = { account, item }))}>
         {#if selecting}<input type="checkbox" class="pick" tabindex="-1" disabled={!closable} checked={!!chosen[itemId(item)]} aria-label={tr("Kies om te sluiten", "Choose to close")} />{/if}
         <span class="mark">
-          {#if item.state === "merged"}<span class="merged" title={stateNames.merged}><PullGlyph glyph="merged" size={13} /></span>
-          {:else if item.state === "closed"}<span class="closed" title={stateNames.closed}><PullGlyph glyph="closed" size={13} /></span>
-          {:else if item.ci === "passing"}<span class="pass">✓</span>
-          {:else if item.ci === "failing"}<span class="fail">✕</span>
-          {:else if item.ci === "pending"}<span class="dot waiting"></span>
-          {:else}<span class="dot hollow"></span>{/if}
+          <PullGlyph glyph={pullMark(item)} size={14} tinted />
         </span>
         <span class="text">
           <span class="name">{item.title}</span>
           <span class="meta faint">{itemId(item)}{#if showAuthor && item.author} · @{item.author}{/if}{#if item.draft} · {tr("concept", "draft")}{/if}</span>
         </span>
+        <ChecksMark ci={item.ci} />
         {#if item.updated}<span class="faint small">{ago(item.updated, now)}</span>{/if}
         <span class="chevron faint">›</span>
       </button>
@@ -307,11 +301,6 @@
   .row .chevron { opacity: 0; }
   .row:hover .chevron { opacity: 1; }
   .mark { width: 16px; display: grid; place-items: center; flex: none; }
-  .pass { color: var(--mint); }
-  .fail { color: var(--coral); }
-  .merged { color: var(--violet); display: grid; }
-  .closed { color: var(--coral); display: grid; }
-  .dot.hollow { border: 1.2px solid var(--text3); }
   .text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

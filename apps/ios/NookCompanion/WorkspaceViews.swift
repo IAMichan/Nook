@@ -137,7 +137,7 @@ enum WorkspacePane: CaseIterable {
         case .files: return "folder"
         case .terminals: return "terminal"
         case .preview: return "safari"
-        case .pulls: return "arrow.triangle.pull"
+        case .pulls: return PullRequestMark.generic
         }
     }
 }

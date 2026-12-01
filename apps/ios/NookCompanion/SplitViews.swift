@@ -224,7 +224,7 @@ struct CompanionSplitView: View {
             if let route = pullPath.first {
                 page(route) { PullRequestDetailView(url: route.url) }
             } else {
-                placeholder(symbol: "arrow.triangle.pull", message: String(localized: "Choose a pull request on the left to read it here."))
+                placeholder(symbol: PullRequestMark.generic, message: String(localized: "Choose a pull request on the left to read it here."))
             }
         case .agents, .settings:
             if let id = sessionPath.first {

@@ -51,9 +51,10 @@ struct PullReviewWord: View {
 
     var body: some View {
         switch review {
-        case "approved": Label("Approved", systemImage: "checkmark.seal").foregroundStyle(Theme.mint)
-        case "changesRequested": Label("Changes requested", systemImage: "exclamationmark.bubble").foregroundStyle(Theme.amber)
-        default: Label("Review required", systemImage: "eye").foregroundStyle(Theme.textTertiary)
+        // The Mac's review marks (`PullRequestIcon.Review`): a seal, a speech bubble, an eye.
+        case "approved": Label(String(localized: "Approved"), icon: "checkmark.seal.fill").foregroundStyle(Theme.mint)
+        case "changesRequested": Label(String(localized: "Changes requested"), icon: "exclamationmark.bubble.fill").foregroundStyle(Theme.amber)
+        default: Label(String(localized: "Review required"), icon: "eye").foregroundStyle(Theme.textSecondary)
         }
     }
 }
@@ -108,7 +109,7 @@ struct PullSideInfo: View {
                 }
                 if detail.behind == true {
                     HStack(spacing: Theme.Spacing.md) {
-                        Label("Behind \(detail.baseBranch)", systemImage: "arrow.triangle.branch")
+                        Label(String(localized: "Behind \(detail.baseBranch)"), icon: PullRequestMark.behind)
                             .font(Theme.TextStyle.detail).foregroundStyle(Theme.amber)
                         Spacer(minLength: 0)
                         if canUpdate {

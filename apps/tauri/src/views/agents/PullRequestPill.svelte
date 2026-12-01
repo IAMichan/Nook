@@ -135,13 +135,7 @@
       }
     }}
   >
-    {#if badge.glyph === "conflict"}
-      <Ico name="triangle-alert" size={11} stroke={2.3} />
-    {:else if badge.glyph === "stack"}
-      <Ico name="layers" size={11} stroke={2.2} />
-    {:else}
-      <PullGlyph glyph={badge.glyph} size={11} />
-    {/if}
+    <PullGlyph glyph={badge.glyph} size={11} />
     <span class="pill-text">{badgeText(badge)}</span>
   </span>
 
@@ -173,11 +167,7 @@
               onclick={(e) => handleOpen(entry.link, e)}
             >
               <span class="row-glyph {g}" title={stateLabel(g)}>
-                {#if g === "conflict"}
-                  <Ico name="triangle-alert" size={13} stroke={2.2} />
-                {:else}
-                  <PullGlyph glyph={g} size={13} />
-                {/if}
+                <PullGlyph glyph={g} size={13} />
               </span>
               <span class="row-body">
                 <span class="row-top">
@@ -212,11 +202,7 @@
               onclick={(e) => handleOpen(entry.link, e)}
             >
               <span class="row-glyph {g}" title={stateLabel(g)}>
-                {#if g === "conflict"}
-                  <Ico name="triangle-alert" size={13} stroke={2.2} />
-                {:else}
-                  <PullGlyph glyph={g} size={13} />
-                {/if}
+                <PullGlyph glyph={g} size={13} />
               </span>
               <span class="row-body">
                 <span class="row-top">

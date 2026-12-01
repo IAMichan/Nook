@@ -380,4 +380,38 @@ final class ComposerCoreTests: XCTestCase {
         XCTAssertEqual(ContextRefs.plainText(ContextRef(kind: .pullRequest, id: "me/app#12", label: "12")), "#12")
         XCTAssertEqual(ContextRefs.plainText(ContextRef(kind: .session, id: "abc", label: "Fix login")), "Fix login")
     }
+
+    // MARK: Chats to send to
+
+    private let recipients = [
+        ChatRecipientChoice(id: "whatsapp|lead", app: "whatsapp", appName: "WhatsApp", name: "Lead", detail: "WhatsApp"),
+        ChatRecipientChoice(id: "slack|team-leads", app: "slack", appName: "Slack", name: "Team Leads", detail: "Slack · Work"),
+        ChatRecipientChoice(id: "telegram|lead", app: "telegram", appName: "Telegram", name: "Lead", detail: "Telegram"),
+        ChatRecipientChoice(id: "whatsapp|anna", app: "whatsapp", appName: "WhatsApp", name: "Anna", detail: "WhatsApp"),
+        ChatRecipientChoice(id: "messages|eleanor", app: "messages", appName: "Messages", name: "Eleanor", detail: "Messages"),
+    ]
+
+    /// "#lead" lists every chat called that in every app (each with its app), before one where a later word starts with
+    /// it and one that only contains it; "#whats" lists the WhatsApp chats.
+    func testRecipientMatchesRankNamesThenWordsThenAppsNewestFirst() {
+        XCTAssertEqual(ChatRecipientChoice.matches("lead", in: recipients).map(\.id),
+                       ["whatsapp|lead", "telegram|lead", "slack|team-leads"])
+        XCTAssertEqual(ChatRecipientChoice.matches("ann", in: recipients).map(\.id), ["whatsapp|anna"])
+        XCTAssertEqual(ChatRecipientChoice.matches("whats", in: recipients).map(\.id), ["whatsapp|lead", "whatsapp|anna"])
+        XCTAssertEqual(ChatRecipientChoice.matches("", in: recipients, limit: 2).map(\.id), ["whatsapp|lead", "slack|team-leads"])
+        XCTAssertTrue(ChatRecipientChoice.matches("zzz", in: recipients).isEmpty)
+    }
+
+    /// The agent reads "#Lead (WhatsApp)" in the text and a record with the chat's exact id for `chat_send`; Nook Chat
+    /// gets the same words without a link.
+    func testRecipientReferenceGivesTheAgentTheExactChat() {
+        let ref = recipients[0].ref
+        XCTAssertEqual(ref.kind, .recipient)
+        XCTAssertEqual(ContextRefs.plainText(ref), "#Lead (WhatsApp)")
+        let projected = ContextRefs.project("Tell " + ContextRefs.link(ref) + " I am late")
+        XCTAssertTrue(projected.hasPrefix("Tell #Lead (WhatsApp) I am late"), projected)
+        XCTAssertTrue(projected.contains("<ref kind=\"recipient\" id=\"whatsapp|lead\">"), projected)
+        XCTAssertTrue(projected.contains("chat_send"), projected)
+        XCTAssertEqual(ContextRefs.find(in: ContextRefs.link(ref)).first?.id, "whatsapp|lead")
+    }
 }

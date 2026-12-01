@@ -244,6 +244,9 @@ enum SessionAction: String, Codable, Sendable, CaseIterable {
     /// agent's default), the mode ("agent" or "plan"), or the model id. And a message waiting in line taken out (`text` its
     /// id, `SessionDigest.queued`).
     case setEffort, setMode, setModel, unqueue
+    /// The access of the next turns (`SessionControls.accesses`): `text` is a `PermissionPolicy` raw value, never above
+    /// "allow edits" from a phone. Listed only while the session is not in Plan, where the agent only reads.
+    case setAccess
     /// A message waiting in line, as the Mac's queue tray handles it: its words changed (`items` its id, `text` the new
     /// words), moved to another place in the line (`items` its id, `text` the place from 0), or sent now, ahead of the rest
     /// (`items` its id: it steers a running turn, or starts the next one, as the tray's arrow does). The Mac lists each
@@ -749,6 +752,9 @@ struct SessionDigest: Codable, Equatable, Identifiable, Sendable {
     var lineage: [LineageDigest]? = nil
     /// What Nook could do next for this session's last turn (`CompanionFeature.actionSuggestions`).
     var suggestion: ActionSuggestionDigest? = nil
+    /// Where the Mac's Agents list shows it (`SessionListPlace`), so the phone lists the sessions exactly as the Mac's
+    /// sidebar does; nil for a session that list does not show, and from an older Mac (the phone then shelves it itself).
+    var place: SessionListPlace? = nil
 
     static let nextPromptLimit = 600
 }

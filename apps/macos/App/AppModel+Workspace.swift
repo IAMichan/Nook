@@ -531,6 +531,15 @@ extension AppModel {
             SystemNotifier.shared.withdraw("bridge-" + id)
             self?.viewModel.dismissCard(id: "bridge-" + id)
         }
+        // Another chat picked for a waiting message: the notch card says the new one, and a macOS banner that still names
+        // the old chat goes (the request itself stays in Nook).
+        bridge.onApprovalChanged = { [weak self] request in
+            let approval = ApprovalCenter.make(request)
+            SystemNotifier.shared.withdraw(approval.cardToken)
+            guard let self, var card = self.viewModel.card(id: approval.cardToken), let action = approval.action else { return }
+            card.detail = .action(action, note: approval.note)
+            self.viewModel.updateCard(card)
+        }
         bridge.start()
         RemoteMCPServer.shared.bridge = bridge
         RemoteMCPServer.shared.set(wanted: WorkspaceSettings.shared.remoteMCPEnabled)

@@ -89,7 +89,7 @@
       items = all
         .filter((p) => (`${p.number} ${p.title} ${p.repo}`.toLowerCase().includes(q)) && !seen.has(`${p.repo}#${p.number}`) && seen.add(`${p.repo}#${p.number}`))
         .slice(0, 6)
-        .map((p) => ({ key: `pr:${p.repo}#${p.number}`, icon: "git-pull-request", title: `#${p.number} ${p.title}`, detail: p.repo, ref: { kind: "pullRequest", id: `${p.repo}#${p.number}`, label: String(p.number) } }));
+        .map((p) => ({ key: `pr:${p.repo}#${p.number}`, icon: "nook-pr-open", title: `#${p.number} ${p.title}`, detail: p.repo, ref: { kind: "pullRequest", id: `${p.repo}#${p.number}`, label: String(p.number) } }));
       index = 0;
       open = items.length > 0;
       return;

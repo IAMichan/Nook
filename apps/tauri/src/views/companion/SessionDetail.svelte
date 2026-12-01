@@ -6,7 +6,7 @@
   import { onDestroy, untrack } from "svelte";
   import {
     applyTimeline, canStop, companion, followsLive, has, may, writingWaits, Feature,
-    type ClientView, type DigestItem, type SessionDigest, type TimelineEntry,
+    type ClientView, type DigestItem, type PullDigest, type SessionDigest, type TimelineEntry,
   } from "../../lib/companion";
   import { renderMarkdown } from "../../lib/markdown";
   import { tr } from "../../lib/i18n.svelte";
@@ -18,6 +18,8 @@
   import DecisionButton from "./ui/DecisionButton.svelte";
   import SessionComposer from "./ui/SessionComposer.svelte";
   import ComposerPill from "./ui/ComposerPill.svelte";
+  import AgentMark from "./ui/AgentMark.svelte";
+  import PullGlyph from "../agents/pulls/PullGlyph.svelte";
   import EmptyState from "../../components/ui/EmptyState.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
   import Dialog from "../../components/ui/Dialog.svelte";
@@ -86,6 +88,8 @@
   let now = $state(Date.now() / 1000);
   let titleEl = $state<HTMLButtonElement | null>(null);
   let sub = $state<null | "changes" | "pulls" | "files" | "terminals">(null);
+  /** The pull request tapped in the tray, opened in the pull request sheet. */
+  let openedPull = $state<string | undefined>(undefined);
   // Android's back button: from Changes, Files or Terminals back to the conversation first.
   $effect(() => {
     if (!sub || sub === "pulls") return;
@@ -205,27 +209,57 @@
   let prompt = $state<"rename" | "delete" | "end" | null>(null);
   let controlsMenu = $state<DOMRect | null>(null);
   const controls = $derived(session?.controls ?? null);
-  const controlActions = $derived(["setMode", "setEffort", "setModel"].filter((a) => actions.has(a)));
-  const controlsWord = $derived.by(() => {
-    if (!controls) return "";
-    const parts: string[] = [];
-    if (controls.mode === "plan") parts.push(tr("Plan", "Plan"));
-    const effort = controls.effort ? controls.efforts?.find((e) => e.id === controls.effort)?.name : undefined;
-    if (effort) parts.push(effort);
-    if (!parts.length) { const m = controls.models?.find((x) => x.id === (controls.model ?? ""))?.name; if (m) parts.push(m); }
-    return parts.length ? parts.join(" · ") : tr("Opties", "Options");
-  });
+  const controlActions = $derived(["setMode", "setEffort", "setModel", "setAccess"].filter((a) => actions.has(a)));
+  const plan = $derived(controls?.mode === "plan");
+  // The Mac composer's model pill: the model, the effort as a dimmer word after it, and Plan in a pill of its own.
+  const modelWord = $derived(controls?.models?.find((x) => x.id === (controls?.model ?? ""))?.name ?? session?.model ?? session?.agent ?? "");
+  const effortWord = $derived(controls?.effort ? controls.efforts?.find((e) => e.id === controls.effort)?.name : undefined);
+  const controlsWord = $derived([modelWord, effortWord].filter(Boolean).join(" · ") || tr("Opties", "Options"));
+  // The Mac's model picker as one menu: the model, the effort, the mode, and at its foot the access and the main thread.
   const controlSections = $derived.by<MenuItem[][]>(() => {
     if (!controls) return [];
+    const accesses = (controls.accesses?.length ?? 0) > 1 ? controls.accesses ?? [] : [];
     return [
-      actions.has("setMode") && controls.mode ? [
-        { label: tr("Agent", "Agent"), checked: controls.mode === "agent", onselect: () => manage("setMode", "agent") },
-        { label: tr("Plan", "Plan"), checked: controls.mode === "plan", onselect: () => manage("setMode", "plan") },
-      ] : [],
-      actions.has("setEffort") ? (controls.efforts ?? []).map((e) => ({ label: e.name, detail: e.id ? undefined : tr("Inspanning", "Effort"), checked: e.id === (controls.effort ?? ""), onselect: () => manage("setEffort", e.id) })) : [],
       actions.has("setModel") ? (controls.models ?? []).map((m) => ({ label: m.name, checked: m.id === (controls.model ?? ""), onselect: () => manage("setModel", m.id) })) : [],
+      actions.has("setEffort") ? (controls.efforts ?? []).map((e) => ({ label: e.name, detail: e.id ? undefined : tr("Inspanning", "Effort"), checked: e.id === (controls.effort ?? ""), onselect: () => manage("setEffort", e.id) })) : [],
+      actions.has("setMode") && controls.mode ? [
+        { label: tr("Agent", "Agent"), icon: "sparkles", checked: controls.mode === "agent", onselect: () => manage("setMode", "agent") },
+        { label: tr("Plan", "Plan"), icon: "clipboard-list", checked: controls.mode === "plan", onselect: () => manage("setMode", "plan") },
+      ] : [],
+      // In Plan the agent only reads: the access waits, as on the Mac.
+      accesses.map((a) => ({
+        label: a.name, icon: ACCESS_ICONS[a.id] ?? "lock", checked: a.id === controls.access,
+        disabled: plan || !actions.has("setAccess"), detail: plan ? tr("Alleen lezen", "Read only") : undefined,
+        onselect: () => { if (a.id !== controls.access) void manage("setAccess", a.id); },
+      })),
+      mainThread === null ? [] : [{ label: tr("Hoofdlijn", "Main thread"), icon: "workflow", checked: mainThread, onselect: () => manage(mainThread ? "mainThreadOff" : "mainThreadOn") }],
     ];
   });
+  /** The Mac's symbol for each access level (`PermissionPolicy.symbol`). */
+  const ACCESS_ICONS: Record<string, string> = { ask: "lock", acceptEdits: "pencil", auto: "shield-check", bypass: "lock-open" };
+
+  // The pull requests it works on, in the tray above the box as on the Mac: its own branch's right above the box, the
+  // others above it with the open ones nearest; more than three fold behind one row.
+  let pulls = $state<PullDigest[]>([]);
+  let olderPulls = $state(false);
+  const PULLS_SHOWN = 3;
+  $effect(() => {
+    const key = `${session?.branch ?? ""}|${session?.attention ?? ""}`;
+    if (!showPulls || !session || offline) return;
+    void key;
+    void companion.call({ op: "pulls", session: id }).then((r) => { if (r.response?.pulls) pulls = r.response.pulls; });
+  });
+  const trayPulls = $derived.by(() => {
+    const branch = session?.branch;
+    const current = (p: PullDigest) => !!branch && p.headBranch === branch;
+    return [...pulls.filter((p) => !current(p)).reverse(), ...pulls.filter(current)];
+  });
+  const hiddenPulls = $derived(olderPulls ? 0 : Math.max(0, trayPulls.length - PULLS_SHOWN));
+  function openPull(url: string) {
+    haptic("tap");
+    openedPull = url;
+    sub = "pulls";
+  }
   function denyWithReason(text: string) {
     if (!session || !item) return;
     reason = "";
@@ -254,6 +288,7 @@
   }
 
   const actions = $derived(new Set(session && has(view, Feature.manage) && canOperate ? (session.actions ?? []) : []));
+  const mainThread = $derived(actions.has("mainThreadOff") ? true : actions.has("mainThreadOn") ? false : null);
   const canStopIt = $derived(!!session && canOperate && session.canSend !== false && canStop(session.attention));
   const menuSections = $derived.by<MenuItem[][]>(() => {
     if (!session) return [];
@@ -406,8 +441,24 @@
                for after this turn, each with a way out. One surface instead of a card, a gap and a box keeps the stack
                under the conversation short. (The iPhone also puts the running sub-agents and the suggested next
                message here; Android does not have those yet.) -->
-          {#if session.queued?.length}
+          {#if trayPulls.length || session.queued?.length}
             <div class="tray">
+              {#if trayPulls.length > PULLS_SHOWN}
+                <button class="fold" onclick={() => (olderPulls = !olderPulls)}>
+                  <Ico name={olderPulls ? "chevron-down" : "chevron-up"} size={10} stroke={3} />
+                  {olderPulls ? tr("Eerdere pull requests verbergen", "Hide earlier pull requests") : tr("Nog {count} pull requests", "{count} more pull requests", { count: hiddenPulls })}
+                </button>
+              {/if}
+              {#each trayPulls.slice(hiddenPulls) as p (p.url)}
+                <button class="prow" class:earlier={!(session.branch && p.headBranch === session.branch)} onclick={() => openPull(p.url)}>
+                  <span class="pstate"><PullGlyph glyph={p.conflict && (p.state === "open" || p.state === "draft") ? "conflict" : p.state === "merged" || p.state === "closed" || p.state === "draft" ? p.state : "open"} size={15} tinted /></span>
+                  <span class="ptitle">{p.title || `#${p.number}`}</span>
+                  <span class="pnum">#{p.number}</span>
+                  {#if p.ci === "failing"}<span class="ci fail"><Ico name="circle-x" size={12} /></span>{:else if p.ci === "pending"}<span class="ci wait"><Ico name="circle-dot" size={12} /></span>{:else if p.ci === "passing"}<span class="ci pass"><Ico name="circle-check" size={12} /></span>{/if}
+                </button>
+              {/each}
+              {#if trayPulls.length && session.queued?.length}<span class="divider"></span>{/if}
+            {#if session.queued?.length}
               <span class="linehead">{tr("Wacht op deze beurt", "Waiting for this turn")}</span>
               {#each session.queued as q, i (q.id)}
                 {#if i > 0}<span class="divider"></span>{/if}
@@ -415,6 +466,7 @@
                   {#if actions.has("unqueue")}<button class="qremove" aria-label={tr("Uit de wachtrij halen", "Remove from the queue")} onclick={() => manage("unqueue", q.id)}><Ico name="x" size={12} /></button>{/if}
                 </div>
               {/each}
+            {/if}
             </div>
           {/if}
           <div class="boxed">
@@ -434,14 +486,18 @@
   <PhotoButton count={images.length} onpick={(more) => (images = [...images, ...more])} ontoolarge={tooLarge} />
 {/snippet}
 {#snippet turnControls()}
+  {#if agentsTab && controlActions.length}
+    <ComposerPill label={controlsWord} chevron={false} lead={session?.agent ? agentLead : undefined} icon="cpu" onclick={(e) => (controlsMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />
+    {#if plan && actions.has("setMode")}<ComposerPill label={tr("Plan", "Plan")} icon="clipboard-list" on onclick={() => manage("setMode", "agent")} />{/if}
+  {/if}
   {#if steerable}
     <ComposerPill label={steer ? tr("Nu bijsturen", "Steer now") : tr("Na deze beurt", "After this turn")} icon={steer ? "corner-down-right" : "list"} onclick={(e) => (steerMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />
   {/if}
-  {#if agentsTab && controlActions.length}<ComposerPill label={controlsWord} icon="cpu" onclick={(e) => (controlsMenu = (e.currentTarget as HTMLElement).getBoundingClientRect())} />{/if}
 {/snippet}
+{#snippet agentLead()}<AgentMark agent={session?.agent ?? ""} size={16} />{/snippet}
 
 {#if sub === "pulls" && session}
-  <Sheet onclose={() => (sub = null)}><PullRequests {view} session={session.id} {took} onclose={() => (sub = null)} onstarted={() => (sub = null)} /></Sheet>
+  <Sheet onclose={() => { sub = null; openedPull = undefined; }}><PullRequests {view} session={session.id} initial={openedPull} {took} onclose={() => { sub = null; openedPull = undefined; }} onstarted={() => (sub = null)} /></Sheet>
 {/if}
 {#if picking && session}
   <Sheet onclose={() => (picking = false)}><SnoozePicker title={session.title} onclose={() => (picking = false)} onpick={(at) => manage("snoozeUntil", String(at))} /></Sheet>
@@ -449,11 +505,11 @@
 {#if moreMenu}
   <Menu anchor={moreMenu} onclose={() => (moreMenu = null)} sections={[[
     ...(showWorkspace ? [{ label: tr("Bestanden", "Files"), icon: "folder", onselect: () => (sub = "files") }, { label: tr("Terminals", "Terminals"), icon: "terminal", onselect: () => (sub = "terminals") }] : []),
-    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "git-pull-request", onselect: () => { if (onpulls && session) onpulls(session.id); else sub = "pulls"; } }] : []),
+    ...(showPulls ? [{ label: tr("Pull requests", "Pull requests"), icon: "nook-pr-open", onselect: () => { if (onpulls && session) onpulls(session.id); else sub = "pulls"; } }] : []),
   ]]} />
 {/if}
 {#if menu}<Menu sections={menuSections} anchor={menu} onclose={() => (menu = null)} />{/if}
-{#if controlsMenu}<Menu title={tr("Modus, inspanning en model", "Mode, effort and model")} sections={controlSections} anchor={controlsMenu} onclose={() => (controlsMenu = null)} />{/if}
+{#if controlsMenu}<Menu title={tr("Model", "Model")} sections={controlSections} anchor={controlsMenu} onclose={() => (controlsMenu = null)} />{/if}
 {#if prompt && session}
   <SessionPrompt kind={prompt} {session} onclose={() => (prompt = null)} onrun={(action, text) => void manage(action, text)} />
 {/if}
@@ -527,6 +583,17 @@
   .tray { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 20px; margin: 0 6px -16px; background: var(--composer-tray); border: 1px solid var(--field-stroke); border-bottom: none; border-radius: 16px 16px 0 0; animation: rise var(--reveal); }
   .boxed { position: relative; z-index: 1; }
   .linehead { font: var(--pt-caption); color: var(--text3); }
+  .fold { display: flex; align-items: center; gap: 6px; min-height: 32px; font: var(--pt-caption); color: var(--text3) !important; background: transparent !important; text-align: left; }
+  .prow { display: flex; align-items: center; gap: 8px; min-height: 40px; background: transparent !important; text-align: left; color: var(--paper) !important; }
+  .prow.earlier { opacity: 0.72; }
+  .ptitle { flex: 1; min-width: 0; font: var(--pt-detail); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prow.earlier .ptitle { color: var(--text2); }
+  .pnum { font: var(--pt-caption); color: var(--text3); font-variant-numeric: tabular-nums; }
+  .pstate { width: 22px; display: inline-flex; justify-content: center; }
+  .ci { display: inline-flex; }
+  .ci.fail { color: var(--coral); }
+  .ci.wait { color: var(--text2); }
+  .ci.pass { color: var(--mint); }
   .divider { height: 0.5px; background: var(--hairline); }
   .qrow { display: flex; align-items: center; gap: 6px; color: var(--text3); }
   .qtext { flex: 1; min-width: 0; font: var(--pt-detail); color: var(--text2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }

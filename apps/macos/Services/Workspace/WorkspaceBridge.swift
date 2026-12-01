@@ -9,7 +9,7 @@ struct BridgeRequest: Identifiable, Equatable {
     let tool: BridgeTool
     let title: String
     /// Everything that will happen, never shortened: what you allow is what you saw.
-    let detail: String
+    var detail: String
     let note: String
     let danger: Bool
     let created: Date
@@ -24,6 +24,8 @@ struct BridgeRequest: Identifiable, Equatable {
     /// A step in the user's browser: "Always" lets Nook act on this site without asking from now on (the extension's
     /// own per-site switch). nil: the card has no "Always".
     var alwaysSite: String? = nil
+    /// A Nook action: the card draws it as a plan step (`ApprovalActionPreview`) instead of `detail`.
+    var action: ApprovalActionPreview? = nil
 }
 
 /// A secret's value typed on the request itself, and whether to keep it in Nook's keychain.
@@ -51,6 +53,8 @@ final class WorkspaceBridge: ObservableObject {
     weak var app: AppModel?
     var onApproval: ((BridgeRequest) -> Void)?
     var onApprovalGone: ((String) -> Void)?
+    /// A waiting request changed (another chat picked for its message): whatever shows it shows the new one.
+    var onApprovalChanged: ((BridgeRequest) -> Void)?
 
     private let server = UnixSocketServer(path: NookPaths.bridgeSocketURL.path)
     /// What ssh forwards sessions on other machines to: everything on it counts as coming from there (`RemoteBridge`).
@@ -62,6 +66,8 @@ final class WorkspaceBridge: ObservableObject {
     private var secretAnswers: [String: BridgeSecretAnswer] = [:]
     /// Requests answered with "Always", until the call that asked picks the answer up.
     private var alwaysAnswers: Set<String> = []
+    /// Another chat picked on a waiting message, by the message's preview id (`ApprovalActionPreview.id`).
+    private var retargets: [String: ChatRecipientChoice] = [:]
     /// Simulators each session opened with device_open, most recent last.
     private var openDevices: [String: [String]] = [:]
     /// Answers to calls that carried a client_request_id (see WorkspaceBridge+Tools).
@@ -149,6 +155,22 @@ final class WorkspaceBridge: ObservableObject {
         finish(id, allowed: allow)
     }
 
+    /// You picked another chat on a waiting message: the request shows it at once, and Allow sends it there.
+    func retarget(_ id: String, to choice: ChatRecipientChoice) {
+        guard let index = pending.firstIndex(where: { $0.id == id }), let action = pending[index].action,
+              action.message != nil else { return }
+        let moved = action.sending(to: choice)
+        pending[index].action = moved
+        pending[index].detail = moved.text
+        retargets[action.id] = choice
+        onApprovalChanged?(pending[index])
+    }
+
+    /// The chat picked on the request for this message, once (nil: it goes where the agent said).
+    func takeRetarget(_ preview: String) -> ChatRecipientChoice? {
+        retargets.removeValue(forKey: preview)
+    }
+
     /// The value typed on a waiting secret request, given just before it is allowed; a denied request drops it.
     func give(_ id: String, _ secret: BridgeSecretAnswer) {
         guard waiters[id] != nil, !secret.value.isEmpty else { return }
@@ -173,29 +195,30 @@ final class WorkspaceBridge: ObservableObject {
     }
 
     func ask(_ caller: BridgeCaller, tool: BridgeTool, title: String, detail: String, note: String, danger: Bool,
-             connection: String) async -> Bool {
+             connection: String, action: ApprovalActionPreview? = nil) async -> Bool {
         await ask(caller, tool: tool, title: title, detail: detail, note: note, danger: danger, connection: connection,
-                  secretName: nil).allowed
+                  secretName: nil, action: action).allowed
     }
 
     /// As `ask`, for a secret: with `secretName` the request shows a field, and what was typed there comes back.
     func ask(_ caller: BridgeCaller, tool: BridgeTool, title: String, detail: String, note: String, danger: Bool,
              connection: String, secretName: String?, signInURL: URL? = nil,
-             keepable: Bool = true) async -> (allowed: Bool, secret: BridgeSecretAnswer?) {
+             keepable: Bool = true, action: ApprovalActionPreview? = nil) async -> (allowed: Bool, secret: BridgeSecretAnswer?) {
         let id = String(UUID().uuidString.prefix(8)).lowercased()
         let request = BridgeRequest(id: id, caller: caller, tool: tool, title: title, detail: detail, note: note,
                                     danger: danger, created: Date(), connection: connection, secretName: secretName,
-                                    signInURL: signInURL, secretKeepable: keepable)
+                                    signInURL: signInURL, secretKeepable: keepable, action: action)
         let allowed = await wait(request)
         return (allowed, secretAnswers.removeValue(forKey: id))
     }
 
     /// As `ask`, for a step in the user's browser whose card also offers "Always on `site`".
     func ask(_ caller: BridgeCaller, tool: BridgeTool, title: String, detail: String, note: String, connection: String,
-             alwaysSite: String) async -> (allowed: Bool, always: Bool) {
+             alwaysSite: String, action: ApprovalActionPreview? = nil) async -> (allowed: Bool, always: Bool) {
         let id = String(UUID().uuidString.prefix(8)).lowercased()
         let request = BridgeRequest(id: id, caller: caller, tool: tool, title: title, detail: detail, note: note,
-                                    danger: false, created: Date(), connection: connection, alwaysSite: alwaysSite)
+                                    danger: false, created: Date(), connection: connection, alwaysSite: alwaysSite,
+                                    action: action)
         let allowed = await wait(request)
         return (allowed, alwaysAnswers.remove(id) != nil && allowed)
     }

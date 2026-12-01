@@ -65,6 +65,11 @@ struct SessionDetailView: View {
                 .task(id: actions(session).contains(.model)) {
                     if actions(session).contains(.model), client.launchOptions == nil { await client.loadLaunchOptions() }
                 }
+                // The pull requests for the tray above the composer, read again when the branch or the state changes (a
+                // turn that ends is when one is opened or pushed to).
+                .task(id: (session.branch ?? "") + "|" + session.attention) {
+                    if client.can(CompanionFeature.pullRequests) { await client.loadLinkedPulls(sessionID) }
+                }
                 .onDisappear {
                     if client.visibleSession == sessionID { client.visibleSession = nil }
                     Task { await client.unwatchSession(sessionID) }
@@ -320,18 +325,23 @@ struct SessionDetailView: View {
                 ImageTray(images: $images)
                 FileTray(files: $files)
                 // One tray tucked against the top of the box, as the Mac's composer shows them: the delegated tasks and
-                // side chats at work (a tap away, the Mac's sub-thread strip), then what waits in line for after this
-                // turn, each with a way out (`CompanionFeature.agentsTab`), or else the Mac's suggested next message.
+                // side chats at work (a tap away, the Mac's sub-thread strip), the pull requests it works on (its own
+                // branch's right above the box), then what waits in line for after this turn, each with a way out
+                // (`CompanionFeature.agentsTab`), or else the Mac's suggested next message.
                 // One surface instead of a card, a gap and a tray keeps the stack under the conversation short.
                 let lineage = !LineageStrip.live(session).isEmpty
+                let pulls = client.can(CompanionFeature.pullRequests)
+                    ? SessionPullTray.ordered(client.linkedPulls[session.id] ?? [], branch: session.branch) : []
                 let queued = !(session.queued ?? []).isEmpty
                 let next = session.nextPrompt.flatMap { !$0.isEmpty && message.isEmpty && dismissedPrompt != $0 ? $0 : nil }
                 VStack(spacing: 0) {
-                    if lineage || queued || next != nil {
+                    if lineage || !pulls.isEmpty || queued || next != nil {
                         ComposerTray(edge: .top) {
                             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                                 if lineage { LineageStrip(session: session, inTray: true) }
-                                if lineage, queued || next != nil { NookDivider() }
+                                if lineage, !pulls.isEmpty || queued || next != nil { NookDivider() }
+                                if !pulls.isEmpty { SessionPullTray(pulls: pulls, branch: session.branch) }
+                                if !pulls.isEmpty, queued || next != nil { NookDivider() }
                                 if queued {
                                     QueuedMessagesStrip(session: session)
                                 } else if let next {
@@ -381,12 +391,15 @@ struct SessionDetailView: View {
                             onStop: canStop(session) ? { confirmStop = true } : nil,
                             focus: $composerFocused, attach: attach,
                             onSend: { send(session, scroll) }) {
-                if steer { steerMenu }
+                // The Mac's order: the model pill (with Plan beside it), then what a message does while it works.
                 if controls {
-                    if steer { ComposerDivider() }
                     SessionControlsMenu(session: session)
                 } else if let models {
                     modelMenu(session, models)
+                }
+                if steer {
+                    if controls || models != nil { ComposerDivider() }
+                    steerMenu
                 }
             }
         } else {
@@ -482,11 +495,13 @@ struct SessionDetailView: View {
     /// The model, as the Mac's composer menu: another one runs from the next turn, in the same conversation.
     private func modelMenu(_ session: SessionDigest, _ models: [LaunchOptions.Model]) -> some View {
         let chosen = session.modelChoice ?? ""
+        let agent = session.agent.isEmpty ? nil : session.agent
         return ComposerDropdown(title: "Model") {
-            ComposerPill(symbol: "cpu", text: models.first { $0.id == chosen }?.name ?? session.model ?? models.first?.name ?? "")
+            ComposerPill(agent: agent, text: models.first { $0.id == chosen }?.name ?? session.model ?? models.first?.name ?? "",
+                         showsChevron: false)
         } content: {
             ForEach(models) { option in
-                DropdownRow(title: option.name, chosen: chosen == option.id) { manage(session, .model, text: option.id) }
+                DropdownRow(agent: agent, title: option.name, chosen: chosen == option.id) { manage(session, .model, text: option.id) }
             }
         }
         .disabled(client.isOffline)
@@ -563,9 +578,9 @@ struct SessionDetailView: View {
             } label: { Label("Snooze", systemImage: "clock") }
         }
         if actions.contains(.mainThreadOn) {
-            Button { manage(session, .mainThreadOn) } label: { Label("Make main thread", systemImage: "arrow.triangle.branch") }
+            Button { manage(session, .mainThreadOn) } label: { Label(String(localized: "Make main thread"), icon: "app.connected.to.app.below.fill") }
         } else if actions.contains(.mainThreadOff) {
-            Button { manage(session, .mainThreadOff) } label: { Label("Stop main thread", systemImage: "arrow.triangle.branch") }
+            Button { manage(session, .mainThreadOff) } label: { Label(String(localized: "Stop main thread"), icon: "app.connected.to.app.below.fill") }
         }
         if actions.contains(.rename) {
             Button { newName = session.title; renaming = true } label: { Label("Rename", systemImage: "pencil") }
@@ -999,7 +1014,7 @@ struct NewSessionView: View {
                             if chosenAgent?.canMainThread == true {
                                 ComposerDivider()
                                 Button { withAnimation(Theme.reveal) { mainThread.toggle() } } label: {
-                                    ComposerPill(symbol: "arrow.triangle.branch", text: String(localized: "Main thread"),
+                                    ComposerPill(symbol: "app.connected.to.app.below.fill", text: String(localized: "Main thread"),
                                                  tint: mainThread ? Theme.paper : nil, showsChevron: false)
                                         .roundedBackground(mainThread ? Theme.smoke : Color.clear, radius: Theme.Radius.control)
                                 }

@@ -201,8 +201,13 @@ final class SystemNotifier: NSObject, ObservableObject, UNUserNotificationCenter
         } else {
             // Too much for a banner: it only says what it is about, Show opens it in full. A dangerous one is only
             // decided after that look.
-            let gist = approval.prose ? BannerText.gist(approval.command, limit: 120)
-                : BannerText.cut(approval.command.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", to: 120)
+            // A Nook action: where it goes and the start of what it does ("WhatsApp → Lead: Arjan, my alarm…").
+            let action = approval.action.map { action in
+                BannerText.cut((action.lead.map { $0 + ": " } ?? "")
+                    + action.body.split(whereSeparator: \.isNewline).joined(separator: " "), to: 120)
+            }
+            let gist = action ?? (approval.prose ? BannerText.gist(approval.command, limit: 120)
+                : BannerText.cut(approval.command.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", to: 120))
             let hint = approval.danger ? tr("noticeDelivery.review") : ""
             content.body = [gist, hint].filter { !$0.isEmpty }.joined(separator: "\n")
             content.categoryIdentifier = approval.danger ? Category.danger : Category.review

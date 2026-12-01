@@ -447,6 +447,30 @@ extension AppModel {
         return choices
     }
 
+    /// The chats `#` offers as where a message goes, newest first: every chat app's, only the ones Nook can write in
+    /// (`chatRoute`) and may show (not hidden, not kept on this Mac), each with its exact id for `chat_send`.
+    func chatRecipients() -> [ChatRecipientChoice] {
+        let capture = ChatCaptureService.shared
+        let key = ChatChoicesCache.Key(inbox: capture.inboxRevision, rules: ChatNoticeRulesStore.shared.rules,
+                                       sources: capture.sources)
+        if key == ChatRecipientsCache.key, Date().timeIntervalSince(ChatRecipientsCache.made) < ChatChoicesCache.lifetime {
+            return ChatRecipientsCache.choices
+        }
+        let choices = capture.loadedInbox.sorted
+            .filter { capture.isShown($0) && ChatInboxConnector.reveals($0) && chatRoute(for: $0) != nil }
+            .map { thread -> ChatRecipientChoice in
+                let context = Self.chatContext(thread)
+                return ChatRecipientChoice(
+                    id: thread.id, app: thread.app, appName: MessagingApps.app(id: thread.app)?.name ?? thread.app,
+                    name: thread.name,
+                    detail: thread.unread > 0 ? context + " · " + tr("whatsapp.card.unread", thread.unread) : context)
+            }
+        ChatRecipientsCache.key = key
+        ChatRecipientsCache.made = Date()
+        ChatRecipientsCache.choices = choices
+        return choices
+    }
+
     // MARK: Nook writes a message
 
     /// "@nook …" in a chat's answer field: the message Nook writes from the chat and what you asked, and what you asked
@@ -604,6 +628,13 @@ private final class LookupCounter {
 
 /// The last `chatChoices`, with what it was made from.
 @MainActor
+/// `chatRecipients` once per inbox change, as `ChatChoicesCache` for `chatChoices`.
+private enum ChatRecipientsCache {
+    static var key: ChatChoicesCache.Key?
+    static var made = Date.distantPast
+    static var choices: [ChatRecipientChoice] = []
+}
+
 private enum ChatChoicesCache {
     struct Key: Equatable {
         let inbox: Int

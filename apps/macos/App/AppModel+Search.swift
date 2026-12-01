@@ -282,6 +282,8 @@ extension AppModel {
         case .conversation:
             guard let uuid = UUID(uuidString: value), chat.conversation(uuid) != nil else { return .chat }
             chat.select(uuid)
+            // It opens on the message that matched, not at its end.
+            viewModel.nookChatReveal = hit.passage?.anchor.flatMap(UUID.init(uuidString:))
             return .chat
         case .session:
             if hit.document.id.hasPrefix("past:") {
@@ -289,16 +291,20 @@ extension AppModel {
             } else if hit.document.id.hasPrefix("run:"), let uuid = UUID(uuidString: value) {
                 workspace.selectedRunID = uuid
                 viewModel.selectedAgentID = "run:" + uuid.uuidString
-                // The session opens on what matched: its find bar takes the first highlighted words.
-                if hit.passage?.anchor != nil, let words = Self.highlighted(hit) { viewModel.sessionFind = words }
             } else {
                 viewModel.selectedAgentID = value
             }
+            // The session opens on what matched, whichever agent wrote it: its find bar takes the first highlighted
+            // words and goes to them.
+            if hit.passage?.anchor != nil, let words = Self.highlighted(hit) { viewModel.sessionFind = words }
             viewModel.sheet = nil
             viewModel.windowSheet = nil
             return .agents
         case .chat:
-            viewModel.chatsFocus = ChatsFocus(chat: value)
+            // A chat only the app's history still has (older than what the inbox keeps) comes into the inbox first.
+            let id = SearchCenter.shared.foundChat(hit.document.id).flatMap { ChatCaptureService.shared.bringIn($0) } ?? value
+            // It opens on the message that matched, not at its newest one.
+            viewModel.chatsFocus = ChatsFocus(chat: id, message: hit.passage?.anchor)
             return .inbox
         case .note:
             guard let uuid = UUID(uuidString: value), let note = NoteTaker.shared.notes.first(where: { $0.id == uuid }) else { return nil }

@@ -11,6 +11,14 @@ import UniformTypeIdentifiers
 /// quotes it at its top, and the emoji people put on it sit under it. Where the chat can be answered, the pointer on a
 /// bubble shows a button to answer that message and one to react with an emoji. Used by the chat card in the notch and
 /// by the Chats tab.
+/// A message a chat opens on (a search hit in it): scrolled to and lit for a moment, as a quote's answered message is.
+/// Each request is new, so opening the same message again goes to it again.
+struct TranscriptReveal: Equatable {
+    let chat: String
+    let message: String
+    var token = UUID()
+}
+
 struct ChatTranscript: View, Equatable {
     let bubbles: [ChatBubble]
     /// Who the chat is with, for the copied chat's lines in a private chat.
@@ -45,6 +53,8 @@ struct ChatTranscript: View, Equatable {
     var typingFace: ChatTypingFace? = nil
     /// The first message that was new when the chat opened: a line above it says so, and it stays put while you read.
     var newFrom: String? = nil
+    /// The message to go to once the chat is open (a search hit in it); nil opens at the newest message.
+    var reveal: TranscriptReveal? = nil
     @State private var loadingOlder = false
     /// The pointer or fingers moved the chat: only then does reaching the top load older messages, not the first layout.
     @State private var scrolledByUser = false
@@ -114,7 +124,7 @@ struct ChatTranscript: View, Equatable {
             && a.newFrom == b.newFrom && (a.onReply == nil) == (b.onReply == nil) && (a.onReact == nil) == (b.onReact == nil)
             && (a.onEdit == nil) == (b.onEdit == nil) && (a.onDelete == nil) == (b.onDelete == nil)
             && (a.onVote == nil) == (b.onVote == nil) && (a.onLoadOlder == nil) == (b.onLoadOlder == nil)
-            && (a.onForward == nil) == (b.onForward == nil)
+            && (a.onForward == nil) == (b.onForward == nil) && a.reveal == b.reveal
     }
 
     /// The messages laid out: the newest `page` (from the first new one, when that is further back), or from `drawnFrom`.
@@ -334,6 +344,13 @@ struct ChatTranscript: View, Equatable {
                 olderAnchor = nil
                 if !atBottom { reading.growsAbove() }
                 drawnFrom = bubbles[max(index - Self.olderPage, 0)].id
+            }
+            // Opened on a message (a search hit): once the chat stands at its newest message, it glides to that one and
+            // lights it, as a click on a quote does.
+            .onChange(of: reveal, initial: true) { _, wanted in
+                guard let id = wanted?.message, bubbles.contains(where: { $0.id == id }) else { return }
+                // After the scroll to the newest message the chat opens with (`onAppear`), not before it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { showQuoted(id) }
             }
             // Someone starts typing: their bubble comes into view under the last message.
             // A click on a quote: the answered message is drawn (with a few before it, so reaching the top does not draw

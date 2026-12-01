@@ -423,6 +423,9 @@ final class PanelViewModel: ObservableObject {
     /// Words the session opened next finds in its timeline (a search hit in it): it takes this once and clears it.
     @Published var sessionFind: String?
 
+    /// The message the open conversation with Nook scrolls to next (a search hit in it): it takes this once and clears it.
+    @Published var nookChatReveal: UUID?
+
     /// Something is open next to the chat (an app, the browser or a terminal): the chat gets the room for it.
     var chatSideOpen: Bool { embeddedAppOpen || browserBesideChat || terminalBesideChat != nil }
 
@@ -810,6 +813,12 @@ final class PanelViewModel: ObservableObject {
 
     /// Updates the currently visible card in-place (same dimensions, avoiding animation), e.g. while speaking. A card
     /// still waiting in line is replaced too, so it comes up with what is true then, not with what it said when it came.
+    /// The card with this id, on screen or waiting its turn.
+    func card(id: String) -> NookCard? {
+        if case .card(let current) = state, current.id == id { return current }
+        return pending.first { $0.id == id }
+    }
+
     func updateCard(_ card: NookCard) {
         if let index = pending.firstIndex(where: { $0.id == card.id }) { pending[index] = card }
         guard case .card(let current) = state, current.id == card.id else { return }

@@ -565,7 +565,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 ### 4.5 Composer and new session
 
 - [x] **AG-90** Chips and attachments in `RunComposer.svelte`: files, folders, pictures, drop, paste, `@` file/session/PR/skill/model (`ComposerChips`) · L
-  - Done: both composers carry files, folders and pictures as tiles above the text (from "+", dropped on the window, or a pasted picture saved as a file), and lists while you type `@` (a file of the project or another session), `#` (a pull request) and `$` (a skill the agent reads). The agent gets the Mac's markers and one `<nook_context>` envelope (`lib/workspace/context-refs.ts`); your message in the timeline shows the attached paths as tiles. Not yet: `@` models.
+  - Done: both composers carry files, folders and pictures as tiles above the text (from "+", dropped on the window, or a pasted picture saved as a file), and lists while you type `@` (a file of the project or another session), `#` (a pull request) and `$` (a skill the agent reads). The agent gets the Mac's markers and one `<nook_context>` envelope (`lib/workspace/context-refs.ts`); your message in the timeline shows the attached paths as tiles. Not yet: `@` models, and `#` for a chat to send to (`ChatRecipientChoice`).
 
 - [ ] **AG-91** Dictation, autocomplete (#1522) and inline model names in the session composer · M
 
@@ -671,6 +671,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 - [ ] **CH-06** Chat history on disk, backfill, edits and deletions (`ChatStore`, `ChatArchive`, `ChatBackfill`, `ChatReconcile`): SQLite in `core/src/chats/archive.rs` · L
 
 - [ ] **CH-07** Chat history in Search everything (`ChatHistorySearch`, `NookSearch`, `SearchCenter`) · M
+
+- [ ] **CH-09** A search hit opens on the message it matched: the Nook conversation, chat or agent session scrolls to it and lights it, and a chat only its app's history still has comes into the inbox first (`AppModel.openSearchHit`, `ChatTranscript.reveal`, `ChatCaptureService.bringIn`) · S
 
 - [x] **CH-08** People and names across apps, no guessing between equal matches (`ChatIdentity`, `ChatHandle`, `ChatNames`, `ChatRecipients.pick`) · M
 
