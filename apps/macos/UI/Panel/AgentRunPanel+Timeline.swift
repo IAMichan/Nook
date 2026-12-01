@@ -81,7 +81,8 @@ extension AgentRunPanel {
             // A command or pull request the agent asks for through Nook's workspace.
             let approval = ApprovalCenter.make(request)
             ApprovalView(approval: approval, inline: true, onDecide: { app.approvals.decide(approval, $0) },
-                         onSecret: { app.approvals.allow(approval, secret: $0) })
+                         onSecret: { app.approvals.allow(approval, secret: $0) },
+                         onRetarget: { app.approvals.retarget(approval, to: $0) })
                 .chatColumn()
                 .sessionComposerBounds()
         } else if let question = workspace.questions[runID]?.first {

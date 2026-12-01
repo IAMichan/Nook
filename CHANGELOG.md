@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Added
+
+- Type `#` and a name in Nook Chat or an agent's message box to pick the chat a message goes to, from any chat app:
+  `#Lead` lists every chat called Lead with its app (WhatsApp, Telegram, Slack…). The agent gets that exact chat, so it
+  no longer guesses between two chats with the same name.
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
@@ -23,6 +29,13 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   browser and adding it to the session now sit together under one "…" menu. The pointer tool, pinned extensions and
   asking about the page stay in the bar, and a download button shows up by itself while something downloads (with
   its progress) and for a minute after it finished, so you can open the file right away.
+
+### Fixed
+
+- When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
+  the way Nook Chat shows a plan step: the app and who it goes to, a "sends" tag, and the message itself as plain,
+  readable text. It no longer looks like a broken pull request with raw JSON under it. Click where it goes ("WhatsApp → Lead")
+  to pick another chat, of any chat app, before you allow it; the notice and the notch card show the change too.
 
 ## [0.1.5-beta.1] - 2026-11-30
 

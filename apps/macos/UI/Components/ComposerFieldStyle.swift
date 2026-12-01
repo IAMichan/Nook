@@ -285,7 +285,8 @@ enum ComposerChipArt {
     static func details(_ ref: ContextRef) -> String {
         switch ref.kind {
         case .file, .pullRequest, .model: return kindName(ref.kind) + "\n" + ref.id
-        case .session, .excerpt, .source, .skill, .paste, .secret, .element, .chat: return kindName(ref.kind) + "\n" + ref.label
+        case .session, .excerpt, .source, .skill, .paste, .secret, .element, .chat, .recipient:
+            return kindName(ref.kind) + "\n" + ref.label
         }
     }
 
@@ -302,6 +303,7 @@ enum ComposerChipArt {
         case .secret: return tr("compose.chip.secret")
         case .element: return tr("compose.chip.element")
         case .chat: return tr("compose.chip.chat")
+        case .recipient: return tr("compose.chip.recipient")
         }
     }
 
@@ -319,6 +321,7 @@ enum ComposerChipArt {
         case .secret: return "key.fill"
         case .element: return "chevron.left.forwardslash.chevron.right"
         case .chat: return "bubble.left.and.bubble.right"
+        case .recipient: return "paperplane"
         }
     }
 

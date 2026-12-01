@@ -254,6 +254,40 @@ enum ActionGate {
         }
     }
 
+    /// What an agent's approval shows under a step's summary: every argument the step gets (also ones its schema does not
+    /// name), minus those the summary already says word for word, so "WhatsApp → Anna" and the message are not
+    /// repeated as "App: whatsapp", "To: Anna" and "Message: …". What is allowed is still everything that is shown.
+    static func approvalFields(_ input: [String: Any], schema: [String: Any],
+                               summary: (lead: String?, body: String)) -> [ActionField] {
+        let named = fields(input, schema: schema)
+        let known = Set(named.map(\.key))
+        let unnamed = fields(input, schema: ["properties": Dictionary(uniqueKeysWithValues:
+            input.keys.filter { !known.contains($0) }.map { ($0, [String: Any]()) })])
+        let body = summary.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (named + unnamed).filter { field in
+            let value = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value == body { return false }
+            guard let lead = summary.lead, !value.contains("\n"), value.count <= 64 else { return true }
+            return !said(value, in: lead)
+        }
+    }
+
+    /// `value` stands in `text` as a whole word or name (case and accents aside): "whatsapp" in "WhatsApp → Anna", not
+    /// "1" in "Calendar 12".
+    static func said(_ value: String, in text: String) -> Bool {
+        guard !value.isEmpty else { return false }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        var from = text.startIndex
+        while let range = text.range(of: value, options: options, range: from..<text.endIndex) {
+            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            let edge: (Character?) -> Bool = { $0.map { !($0.isLetter || $0.isNumber) } ?? true }
+            if edge(before), edge(after) { return true }
+            from = text.index(after: range.lowerBound)
+        }
+        return false
+    }
+
     private static func shortLabel(_ key: String, _ property: [String: Any]) -> String {
         let known: [String: String] = [
             "title": "Titel", "start": "Begin", "end": "Einde", "due": "Wanneer", "location": "Plaats", "notes": "Notities",

@@ -432,7 +432,7 @@ struct PanelApprovalBar: View {
         if let approval = waiting.first(where: { !onScreen($0) }) {
             PanelRequestNotice(
                 agent: approval.agentName, project: approval.project, title: approval.title,
-                command: approval.diff.isEmpty ? approval.command : nil, prose: approval.prose,
+                command: approval.diff.isEmpty ? approval.command : nil, prose: approval.prose, action: approval.action,
                 symbol: approval.danger ? "exclamationmark.triangle.fill" : "hand.raised.fill",
                 tone: approval.danger ? NookTheme.coral : NookTheme.amber, more: waiting.count - 1,
                 help: approval.command,

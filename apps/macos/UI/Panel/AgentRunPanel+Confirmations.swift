@@ -119,7 +119,8 @@ extension AgentRunPanel {
         let request = ApprovalCenter.make(pending, run: run)
         return ApprovalView(approval: request, more: more, inline: true, onDecide: { app.approvals.decide(request, $0) },
                             onSecret: { app.approvals.allow(request, secret: $0) },
-                            onDenyWithReason: { app.approvals.decide(request, .deny, reason: $0) })
+                            onDenyWithReason: { app.approvals.decide(request, .deny, reason: $0) },
+                            onRetarget: { app.approvals.retarget(request, to: $0) })
     }
 
     /// Inline instead of a dialog: the notch is a panel, not a window that sheets can attach to.

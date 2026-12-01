@@ -220,6 +220,8 @@ struct NewSessionComposer: View {
         var rich = ComposerConfig()
         rich.fileRoot = config.projectPath.isEmpty ? nil : config.projectPath
         rich.keepsBigPastes = true
+        // "#Lead": the exact chat a message goes to, for `chat_send`. Not for an agent on another machine.
+        if remoteMachine == nil { rich.recipients = { AppModel.shared.chatRecipients() } }
         // The session has no id yet: its pasted secrets wait in the composer's own folder. Not for another machine.
         rich.secretScope = remoteMachine == nil ? SecretFiles.composerScope : nil
         // `/`: Plan mode, and the agent's own commands and skills as it last offered them; one goes to the agent as the

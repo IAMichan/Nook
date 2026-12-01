@@ -732,6 +732,9 @@ struct NookChatView: View {
         config.apps = EmbeddedAppCatalog.available().map { (id: $0.id, title: $0.title, symbol: $0.symbol) }
         // "@chat …" lists the chats of every chat app, so you open the one you mean.
         config.chats = { [app] in app.chatChoices() }
+        // "#Lead": the chat a message goes to, as words with its app ("#Lead (WhatsApp)"), since the brain reads text.
+        config.recipients = { [app] in app.chatRecipients() }
+        config.plainReferences = true
         config.openApp = { [viewModel] in viewModel.embeddedAppOpen ? EmbeddedAppStore.shared.current?.title : nil }
         config.commands = AgentCommands.commands(for: .claude, hasProject: false, surface: .chat).filter { $0.action == .new }
         config.onCommand = { [app] command in
