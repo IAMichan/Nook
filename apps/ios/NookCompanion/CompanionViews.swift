@@ -561,6 +561,7 @@ struct SessionListView: View {
     @Environment(\.searchFocusRequest) private var searchRequest
     /// The Working and Recent shelves, open or folded; remembered.
     @AppStorage("nook.companion.shelf.working") private var workingOpen = true
+    @AppStorage("nook.companion.shelf.done") private var doneOpen = true
     @AppStorage("nook.companion.shelf.recent") private var recentOpen = true
     @AppStorage("nook.companion.shelf.older") private var olderOpen = true
     @AppStorage("nook.companion.shelf.pinned") private var pinnedOpen = true
@@ -593,6 +594,8 @@ struct SessionListView: View {
         var needsYou: [SessionDigest] = []
         var pinned: [SessionDigest] = []
         var working: [SessionDigest] = []
+        /// Done since you last looked (`SessionShelf.done`), the Mac's green "Ready" rows.
+        var done: [SessionDigest] = []
         var rest: [SessionDigest] = []
         var snoozed: [SessionDigest] = []
         var settled: [SessionDigest] = []
@@ -609,6 +612,7 @@ struct SessionListView: View {
             case .needsYou: lanes.needsYou.append(session)
             case .pinned: lanes.pinned.append(session)
             case .working: lanes.working.append(session)
+            case .done: lanes.done.append(session)
             case .active: lanes.rest.append(session)
             case .snoozed: lanes.snoozed.append(session)
             case .settled: lanes.settled.append(session)
@@ -687,8 +691,9 @@ struct SessionListView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
-                // Top-down: what happens now, what is left for you, then the rest. With neither, one calm line.
-                if working.isEmpty, needsYou.isEmpty, !lanes.all.isEmpty, query.isEmpty {
+                // Top-down: what happens now, what is left for you, what is done since you looked, then the rest. With
+                // none of those, one calm line.
+                if working.isEmpty, needsYou.isEmpty, lanes.done.isEmpty, !lanes.all.isEmpty, query.isEmpty {
                     CalmLine()
                         .padding(.horizontal, Theme.Spacing.xl)
                         .padding(.top, Theme.Spacing.md)
@@ -703,6 +708,7 @@ struct SessionListView: View {
                     }
                     .padding(.horizontal, Theme.Spacing.xl)
                 }
+                doneShelf(lanes.done)
                 group(String(localized: "Pinned"), lanes.pinned, open: $pinnedOpen)
                 if groupByProject {
                     projectShelves(rest)
@@ -955,6 +961,40 @@ struct SessionListView: View {
         }
     }
 
+    /// What finished since you last looked, the Mac's green "Ready" rows: each reads as done until you open it, swipe
+    /// it read or settle it. "Settle all" handles the whole shelf at once, as a Settle sweep over the Mac's rows does.
+    @ViewBuilder
+    private func doneShelf(_ sessions: [SessionDigest]) -> some View {
+        if !sessions.isEmpty {
+            let settles = sessions.filter { ($0.actions ?? []).contains(SessionAction.settle.rawValue) }
+            HStack(spacing: 0) {
+                NookShelfHeader(title: String(localized: "Done"), count: sessions.count, open: doneOpen) {
+                    Haptics.tap()
+                    withAnimation(Theme.reveal) { doneOpen.toggle() }
+                }
+                if doneOpen, settles.count > 1, client.can(CompanionFeature.manage) {
+                    Button {
+                        Haptics.success()
+                        Task { for session in settles { await client.manage(session, .settle) } }
+                    } label: {
+                        Text("Settle all")
+                            .font(Theme.TextStyle.label)
+                            .foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, Theme.Spacing.md)
+                            .frame(minHeight: SharedMetrics.iconButton)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressFade())
+                }
+            }
+            .padding(.top, Theme.Spacing.md)
+            .padding(.horizontal, Theme.Spacing.md)
+            if doneOpen {
+                ForEach(sessions) { session in sessionRow(session) }
+            }
+        }
+    }
+
     /// A shelf of sessions, as the Mac's Agents list: its header folds it; the rows stand without lines between them,
     /// and only the one under your finger lifts.
     @ViewBuilder
@@ -1043,8 +1083,8 @@ extension View {
             .listRowBackground(Color.clear)
     }
 
-    /// A session row's swipes: to the left archive (or end an agent outside Nook), to the
-    /// right snooze it for an hour (or wake it). Long press shows them all.
+    /// A session row's swipes (`SessionSwipes`): to the left settle, pin and snooze, as the Mac's row buttons, to the
+    /// right read or unread. Long press shows them all.
     func sessionSwipeActions(_ session: SessionDigest) -> some View {
         modifier(SessionSwipes(session: session))
     }
@@ -1093,6 +1133,11 @@ private struct DelayedAppearance: ViewModifier {
     }
 }
 
+/// A session row's swipes, the Mac's row buttons under the pointer (snooze, pin, settle) and the Chats list's swipes.
+/// To the left: Settle (or Reopen; the full swipe, the Mac's checkmark), Pin and Snooze (or wake). To the right: read or
+/// unread (the full swipe, as a chat). A session without those (an older Mac, an agent outside Nook) keeps Archive or
+/// End to the left. Only what the Mac lists for the session; long press has the rest. The Android companion has the
+/// same (`sessionSwipes` in `companion-sessions.ts`).
 private struct SessionSwipes: ViewModifier {
     @EnvironmentObject private var client: CompanionClient
     let session: SessionDigest
@@ -1101,32 +1146,50 @@ private struct SessionSwipes: ViewModifier {
         client.can(CompanionFeature.manage) ? (session.actions ?? []).compactMap(SessionAction.init(rawValue:)) : []
     }
 
+    /// The buttons to the left, outermost (the full swipe) first.
+    private var left: [SessionAction] { SessionSwipeRule.left(actions) }
+
     func body(content: Content) -> some View {
         content
             .panelRow()
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                if actions.contains(.archive) {
-                    Button { run(.archive) } label: { Label("Archive", systemImage: "archivebox") }
-                        .tint(Theme.smoke)
-                }
-                if actions.contains(.end) {
-                    Button(role: .destructive) { run(.end) } label: { Label("End session", systemImage: "xmark.circle") }
-                        .tint(Theme.coral)
-                }
+            .swipeActions(edge: .trailing, allowsFullSwipe: left.first.map(SessionSwipeRule.fullSwipes) ?? false) {
+                ForEach(left, id: \.self) { action in button(action) }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                if actions.contains(.unsnooze) {
-                    Button { run(.unsnooze) } label: { Label("Cancel snooze", systemImage: "alarm") }
-                        .tint(Theme.blue)
-                } else if actions.contains(.snoozeHour) {
-                    Button { run(.snoozeHour) } label: { Label("Snooze", systemImage: "clock") }
-                        .tint(Theme.amber)
-                }
+                if let read = SessionSwipeRule.right(actions) { button(read) }
             }
     }
 
-    private func run(_ action: SessionAction) {
-        Haptics.tap()
+    @ViewBuilder
+    private func button(_ action: SessionAction) -> some View {
+        switch action {
+        case .settle:
+            Button { run(.settle, success: true) } label: { Label("Settle", systemImage: "checkmark") }.tint(Theme.mint)
+        case .reopen:
+            Button { run(.reopen) } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(Theme.smoke)
+        case .pin:
+            Button { run(.pin) } label: { Label("Pin", systemImage: "pin") }.tint(Theme.amber)
+        case .unpin:
+            Button { run(.unpin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(Theme.amber)
+        case .snoozeHour:
+            Button { run(.snoozeHour) } label: { Label("Snooze", systemImage: "clock") }.tint(Theme.smoke)
+        case .unsnooze:
+            Button { run(.unsnooze) } label: { Label("Cancel snooze", systemImage: "alarm") }.tint(Theme.smoke)
+        case .archive:
+            Button { run(.archive) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.smoke)
+        case .end:
+            Button(role: .destructive) { run(.end) } label: { Label("End session", systemImage: "xmark.circle") }.tint(Theme.coral)
+        case .markRead:
+            Button { run(.markRead) } label: { Label("Mark as read", systemImage: "envelope.open") }.tint(Theme.blue)
+        case .markUnread:
+            Button { run(.markUnread) } label: { Label("Mark as unread", systemImage: "envelope.badge") }.tint(Theme.blue)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func run(_ action: SessionAction, success: Bool = false) {
+        if success { Haptics.success() } else { Haptics.tap() }
         Task { await client.manage(session, action) }
     }
 }
@@ -1277,8 +1340,9 @@ struct AgentRow: View, Equatable {
     /// "12 min" moved on, not each time the list redraws while an agent streams.
     var minute = Int(Date().timeIntervalSince1970 / 60)
 
-    /// Only what needs you is set in full strength; work in progress and the rest read quieter.
-    private var receded: Bool { !SessionListView.needsYou(session) }
+    /// Only what needs you, and what is done since you last looked, is set in full strength; work in progress and the
+    /// rest read quieter, as on the Mac.
+    private var receded: Bool { !SessionListView.needsYou(session) && session.attention != "ready" }
     private var branch: String? {
         guard let branch = session.branch, !branch.isEmpty, branch != session.folder else { return nil }
         return branch

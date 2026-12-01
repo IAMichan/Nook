@@ -237,6 +237,9 @@ enum SessionAction: String, Codable, Sendable, CaseIterable {
     /// last task again, the agent's process restarted, a new title written, and deleted (with its own worktree when no
     /// other session uses it and Git can remove it cleanly).
     case pin, unpin, settle, reopen, markUnread, fork, retry, restartAgent, regenerateTitle, delete, deleteWithWorktree
+    /// Seen without opening it, as the Mac's "Mark as read": a session done since you last looked (`attention` "ready")
+    /// stops reading as done. The Mac lists it instead of `markUnread` while the session reads as done.
+    case markRead
     /// The composer's choices for the next turns (`SessionDigest.controls`): `text` is the reasoning effort ("" for the
     /// agent's default), the mode ("agent" or "plan"), or the model id. And a message waiting in line taken out (`text` its
     /// id, `SessionDigest.queued`).

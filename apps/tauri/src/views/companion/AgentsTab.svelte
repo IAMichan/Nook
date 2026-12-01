@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Agents tab of the iPhone app (`SessionListView`): the header with Pull requests and New session, a card per
-  // session that needs you, then the shelves Working and Recent (the first eight, then Show more), a search once there
-  // are more than eight. Touch and hold a row for snooze, archive and end.
+  // session that needs you, then the shelves Working, Done (finished since you last looked) and Recent (the first eight,
+  // then Show more), a search once there are more than eight. A row swipes as the Mac's row buttons (settle, pin,
+  // snooze to the left, read or unread to the right); touch and hold it for everything else.
   import {
     companion, has, matchesSession, may, needsYouState, sortSessions, Feature,
     type ClientView, type SessionDigest,
@@ -14,14 +15,14 @@
   import SearchField from "../../components/ui/SearchField.svelte";
   import SessionNotice from "./ui/SessionNotice.svelte";
   import ShelfHeader from "./ui/ShelfHeader.svelte";
-  import AgentRow from "./ui/AgentRow.svelte";
+  import AgentRow, { type RowSwipe } from "./ui/AgentRow.svelte";
   import EmptyState from "../../components/ui/EmptyState.svelte";
   import Menu, { type MenuItem } from "../../components/ui/Menu.svelte";
   import Sheet from "../../components/ui/Sheet.svelte";
   import SnoozePicker from "./SnoozePicker.svelte";
   import WaitingRow from "./ui/WaitingRow.svelte";
   import SessionPrompt from "./SessionPrompt.svelte";
-  import { placeOnPhone, ROW_MENU } from "../../lib/companion-sessions";
+  import { fullSwipes, placeOnPhone, ROW_MENU, sessionSwipeRight, sessionSwipesLeft } from "../../lib/companion-sessions";
   import { sessionMenu } from "./session-menu";
 
   let { view, act, took, onorb, oncomputers, ongear, onopen, onnew, onpulls, onelsewhere }: {
@@ -104,6 +105,8 @@
   const shelves = $derived(placeOnPhone(all));
   const waiting = $derived(sortSessions(shelves.needsYou));
   const working = $derived(shelves.working);
+  const done = $derived(shelves.done);
+  const settles = $derived(done.filter((s) => (s.actions ?? []).includes("settle")));
   const recent = $derived(shelves.active);
   const shownRecent = $derived(more || query.trim() ? recent : recent.slice(0, SHOWN));
 
@@ -119,6 +122,31 @@
     const r = await companion.call({ op: "manage", session: session.id, item: action, text });
     took(r.view);
     return r.response;
+  }
+
+  // A row's swipes (`sessionSwipesLeft`, `sessionSwipeRight`), as the iPhone's `SessionSwipes`.
+  const offeredOf = (s: SessionDigest) => (has(view, Feature.manage) && may(view, "operate") ? (s.actions ?? []) : []);
+  function swipe(s: SessionDigest, action: string): RowSwipe {
+    const run = () => void manage(s, action);
+    switch (action) {
+      case "settle": return { label: tr("Afronden", "Settle"), icon: "check", tone: "mint", run };
+      case "reopen": return { label: tr("Heropenen", "Reopen"), icon: "undo-2", tone: "smoke", run };
+      case "pin": return { label: tr("Vastzetten", "Pin"), icon: "pin", tone: "amber", run };
+      case "unpin": return { label: tr("Losmaken", "Unpin"), icon: "pin-off", tone: "amber", run };
+      case "snoozeHour": return { label: tr("Snooze", "Snooze"), icon: "clock", tone: "smoke", run };
+      case "unsnooze": return { label: tr("Snooze opheffen", "Cancel snooze"), icon: "alarm-clock", tone: "smoke", run };
+      case "archive": return { label: tr("Archiveer", "Archive"), icon: "archive", tone: "smoke", run };
+      case "end": return { label: tr("Beëindig sessie", "End session"), icon: "circle-x", tone: "coral", run };
+      case "markRead": return { label: tr("Markeer als gelezen", "Mark as read"), icon: "mail-open", tone: "blue", run };
+      default: return { label: tr("Markeer als ongelezen", "Mark as unread"), icon: "mail", tone: "blue", run };
+    }
+  }
+  const leftOf = (s: SessionDigest) => sessionSwipesLeft(offeredOf(s)).map((a) => swipe(s, a));
+  const rightOf = (s: SessionDigest) => { const a = sessionSwipeRight(offeredOf(s)); return a ? swipe(s, a) : null; };
+  const fullOf = (s: SessionDigest) => fullSwipes(sessionSwipesLeft(offeredOf(s))[0]);
+  async function settleAll() {
+    haptic();
+    for (const s of settles) await manage(s, "settle");
   }
 
   // The Mac's row menu, in its order (`ROW_MENU`).
@@ -157,13 +185,13 @@
         <WaitingRow icon="square-pen" title={q.text} detail={tr("Nieuwe sessie · wacht op je Mac", "New session · waiting for your Mac")} ondiscard={async () => took(await companion.discard(q.id))} />
       {/each}
     </div>
-    {#if !working.length && !waiting.length && all.length && !query.trim()}
+    {#if !working.length && !waiting.length && !done.length && all.length && !query.trim()}
       <p class="calm"><span class="tick" aria-hidden="true">✓</span>{tr("Alles rustig. Er hoeft nu niets van je.", "All calm. Nothing needs you right now.")}</p>
     {/if}
     {#if working.length}
       <ShelfHeader title={tr("Aan het werk", "Working")} count={working.length} open={open.working ?? true} ontoggle={() => toggle("working")} />
       {#if open.working ?? true}
-        {#each working as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} />{/each}
+        {#each working as s (s.id)}{@render agentRow(s)}{/each}
       {/if}
     {/if}
     {#if waiting.length}
@@ -174,17 +202,28 @@
         {/each}
       </div>
     {/if}
+    {#if done.length}
+      <div class="shelf">
+        <div class="grow"><ShelfHeader title={tr("Klaar", "Done")} count={done.length} open={open.done ?? true} ontoggle={() => toggle("done")} /></div>
+        {#if (open.done ?? true) && settles.length > 1 && has(view, Feature.manage) && may(view, "operate")}
+          <button class="all press" onclick={settleAll}>{tr("Alles afronden", "Settle all")}</button>
+        {/if}
+      </div>
+      {#if open.done ?? true}
+        {#each done as s (s.id)}{@render agentRow(s)}{/each}
+      {/if}
+    {/if}
     {#if shelves.pinned.length}
       <ShelfHeader title={tr("Vastgezet", "Pinned")} count={shelves.pinned.length} open={open.pinned ?? true} ontoggle={() => toggle("pinned")} />
       {#if open.pinned ?? true}
-        {#each shelves.pinned as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} />{/each}
+        {#each shelves.pinned as s (s.id)}{@render agentRow(s)}{/each}
       {/if}
     {/if}
 
     {#if recent.length}
       <ShelfHeader title={tr("Recent", "Recent")} count={recent.length} open={open.recent ?? true} ontoggle={() => toggle("recent")} />
       {#if open.recent ?? true}
-        {#each shownRecent as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} />{/each}
+        {#each shownRecent as s (s.id)}{@render agentRow(s)}{/each}
         {#if shownRecent.length < recent.length}
           <button class="more press" onclick={() => (more = true)}>{tr("Toon er nog {n}", "Show {n} more", { n: recent.length - shownRecent.length })}</button>
         {/if}
@@ -194,13 +233,13 @@
     {#if shelves.snoozed.length}
       <ShelfHeader title={tr("Gesnoozed", "Snoozed")} count={shelves.snoozed.length} open={open.snoozed ?? true} ontoggle={() => toggle("snoozed")} />
       {#if open.snoozed ?? true}
-        {#each shelves.snoozed as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} />{/each}
+        {#each shelves.snoozed as s (s.id)}{@render agentRow(s)}{/each}
       {/if}
     {/if}
     {#if shelves.settled.length}
       <ShelfHeader title={tr("Afgerond", "Settled")} count={shelves.settled.length} open={open.settled ?? false} ontoggle={() => { haptic(); open.settled = !(open.settled ?? false); try { localStorage.setItem("companion.shelves", JSON.stringify(open)); } catch { /* remembered for this visit */ } }} />
       {#if open.settled ?? false}
-        {#each shelves.settled as s (s.id)}<AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} />{/each}
+        {#each shelves.settled as s (s.id)}{@render agentRow(s)}{/each}
       {/if}
     {/if}
 
@@ -233,6 +272,10 @@
   </div>
 </div>
 
+{#snippet agentRow(s: SessionDigest)}
+  <AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} left={leftOf(s)} right={rightOf(s)} full={fullOf(s)} />
+{/snippet}
+
 {#if picking}
   {@const target = picking}
   <Sheet onclose={() => (picking = null)}><SnoozePicker title={target.title} onclose={() => (picking = null)} onpick={async (at) => { const r = await companion.call({ op: "manage", session: target.id, item: "snoozeUntil", text: String(at) }); took(r.view); }} /></Sheet>
@@ -252,6 +295,8 @@
   .top { display: flex; flex-direction: column; gap: 12px; padding: 0 16px; }
   .searchrow { display: flex; align-items: center; gap: 6px; }
   .grow { flex: 1; min-width: 0; }
+  .shelf { display: flex; align-items: center; }
+  .all { flex: none; margin: 8px 16px 0 0; padding: 6px 8px !important; font: var(--pt-label) !important; color: var(--text2) !important; }
   .calm { margin: 0; padding: 12px 20px 0; display: flex; align-items: center; gap: 8px; font: var(--pt-body); color: var(--text2); }
   .tick { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--mint); color: var(--canvas); font: var(--pt-caption); font-weight: 700; }
   .none { margin: 0; padding: 24px 0; text-align: center; font: var(--pt-body); color: var(--text2); }

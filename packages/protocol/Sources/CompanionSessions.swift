@@ -55,7 +55,8 @@ enum ApprovalChoice: String, Codable, Sendable {
 /// The shelves of the Mac's Agents list (`InboxLayout.sections`), as the phone puts a session on one. What needs you is
 /// never folded away: it stays on top, as on the Mac ("What waits for you is never hidden").
 enum SessionShelf: String, CaseIterable, Sendable {
-    case needsYou, pinned, working, active, snoozed, settled
+    /// `done`: finished since you last looked (`attention` "ready"), the Mac's green "Ready" rows, on the phone only.
+    case needsYou, pinned, working, done, active, snoozed, settled
 
     /// The shelf of `session`. `showWorking`: sessions that work and need nothing from you get a shelf of their own, as
     /// the Mac's "Show working" does; off, they stay among the others.
@@ -71,11 +72,13 @@ enum SessionShelf: String, CaseIterable, Sendable {
 
     /// The shelf of `session` in the phone's Agents list, which reads top-down as what happens and what is left to do:
     /// what needs you, then every session at work (also a pinned, settled or snoozed one, so work in progress is never
-    /// tucked away), then the Mac's shelves for the rest. The iPhone and the Tauri/Android companion (`phoneShelf`)
+    /// tucked away), then what finished since you last looked (the Mac's green "Ready", news until you open it, read it
+    /// or settle it), then the Mac's shelves for the rest. The iPhone and the Tauri/Android companion (`phoneShelf`)
     /// share this rule.
     static func onPhone(_ session: SessionDigest, now: Double = Date().timeIntervalSince1970) -> SessionShelf {
         if needsYou(session) { return .needsYou }
         if session.attention == "working" { return .working }
+        if session.attention == "ready", session.settled != true { return .done }
         return of(session, showWorking: false, now: now)
     }
 
@@ -102,13 +105,13 @@ enum SessionMenu {
     /// A row's long press, as the Mac's row menu: rename, pin, settle, snooze, then fork, restart and mark unread, then
     /// archive and delete. Snooze shows as one submenu (`snoozeHour` stands for it).
     static let row: [SessionAction] = [.rename, .pin, .unpin, .settle, .reopen, .unsnooze, .snoozeHour,
-                                       .fork, .restartAgent, .markUnread, .mainThreadOn, .mainThreadOff,
+                                       .fork, .restartAgent, .markRead, .markUnread, .mainThreadOn, .mainThreadOff,
                                        .archive, .delete, .end]
 
     /// The session's own header, as the Mac's: retry and settle first, then rename, a new title, fork and restart, then
     /// pin, snooze and mark unread, then archive and delete.
     static let header: [SessionAction] = [.retry, .settle, .reopen, .rename, .regenerateTitle, .fork, .restartAgent,
-                                          .mainThreadOn, .mainThreadOff, .pin, .unpin, .unsnooze, .snoozeHour, .markUnread,
+                                          .mainThreadOn, .mainThreadOff, .pin, .unpin, .unsnooze, .snoozeHour, .markRead, .markUnread,
                                           .archive, .delete, .end]
 
     /// The actions of `order` the session offers, in that order. `deleteWithWorktree` rides with `delete` (a choice in
@@ -121,6 +124,30 @@ enum SessionMenu {
     /// Whether the action changes nothing you cannot get back: archive and delete ask first.
     static func confirms(_ action: SessionAction) -> Bool {
         action == .delete || action == .deleteWithWorktree || action == .end
+    }
+}
+
+/// A session row's swipes on the phone, the Mac's row buttons under the pointer (snooze, pin, settle) as the Chats list
+/// swipes: one rule for the iPhone (`SessionSwipes`) and the Tauri/Android companion (`sessionSwipes`).
+enum SessionSwipeRule {
+    /// To the left, outermost (the full swipe) first: Settle or Reopen, Pin or Unpin, Snooze or wake. Without any of
+    /// them (an older Mac, an agent outside Nook) Archive or End, as before.
+    static func left(_ actions: [SessionAction]) -> [SessionAction] {
+        let offered = Set(actions)
+        let pick: ([SessionAction]) -> SessionAction? = { $0.first(where: offered.contains) }
+        let mac = [pick([.settle, .reopen]), pick([.unpin, .pin]), pick([.unsnooze, .snoozeHour])].compactMap { $0 }
+        return mac.isEmpty ? [pick([.archive]), pick([.end])].compactMap { $0 } : mac
+    }
+
+    /// To the right: read when it reads as done, else unread; nil when the Mac lists neither.
+    static func right(_ actions: [SessionAction]) -> SessionAction? {
+        actions.contains(.markRead) ? .markRead : actions.contains(.markUnread) ? .markUnread : nil
+    }
+
+    /// Whether a full swipe may run `action` by itself: settling and reopening (undone in one tap), and Archive or End
+    /// where they are the only way left. Never Pin or Snooze.
+    static func fullSwipes(_ action: SessionAction) -> Bool {
+        [.settle, .reopen, .archive, .end].contains(action)
     }
 }
 
@@ -198,7 +225,7 @@ extension QueuedDigest {
 
 extension SessionAction {
     /// The actions that came with the Agents tab (`CompanionFeature.agentsTab`): a Mac lists them only with that feature.
-    static let agentsTab: Set<SessionAction> = [.pin, .unpin, .settle, .reopen, .markUnread, .fork, .retry, .restartAgent,
+    static let agentsTab: Set<SessionAction> = [.pin, .unpin, .settle, .reopen, .markRead, .markUnread, .fork, .retry, .restartAgent,
                                                  .regenerateTitle, .delete, .deleteWithWorktree, .setEffort, .setMode,
                                                  .setModel, .unqueue, .editQueued, .moveQueued, .sendQueuedNow]
 }

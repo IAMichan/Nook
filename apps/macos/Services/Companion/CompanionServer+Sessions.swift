@@ -19,7 +19,8 @@ extension CompanionServer {
         if run.status == .failed || run.status == .stopped { actions.append(.retry) }
         if workspace.canTransfer(id) { actions.append(.fork) }
         if workspace.canRestartAgent(id) { actions.append(.restartAgent) }
-        actions += [.markUnread, .regenerateTitle]
+        // As the Mac's list: read what reads as done, else mark it unread.
+        actions += [unseen(run) ? .markRead : .markUnread, .regenerateTitle]
         if !busy {
             actions.append(.delete)
             // The session's own worktree can go with it when no other session uses it, and only where "remove it when
@@ -46,6 +47,11 @@ extension CompanionServer {
 
     /// The session's id in the Agents list (`AgentListItem.id`): what pins and read marks are kept under.
     static func listID(_ run: WorkspaceRun) -> String { "run:" + run.id.uuidString }
+
+    /// Done since you last looked, as the list shows it: finished, not settled, and not seen since.
+    static func unseen(_ run: WorkspaceRun) -> Bool {
+        run.status == .completed && !settled(run) && SessionVisits.shared.isUnseen(listID(run), finished: run.updatedAt)
+    }
 
     /// Settled as the list counts it: marked finished and not working.
     static func settled(_ run: WorkspaceRun) -> Bool {
@@ -162,6 +168,8 @@ extension CompanionServer {
             FinishedSessions.shared.reopenByUser(key)
         case .markUnread:
             SessionVisits.shared.markUnread(listID)
+        case .markRead:
+            SessionVisits.shared.visit(listID)
         case .fork:
             guard let forked = workspace.fork(id) else { return .failure(request.id, .busy) }
             created = forked.uuidString

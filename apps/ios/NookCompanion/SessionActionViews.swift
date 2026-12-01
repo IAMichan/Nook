@@ -119,6 +119,7 @@ struct SessionActionsMenu: View {
         case .fork: Button { fork() } label: { Label("Fork", systemImage: "arrow.triangle.branch") }
         case .restartAgent: Button { run(.restartAgent) } label: { Label("Restart agent", systemImage: "arrow.triangle.2.circlepath") }
         case .regenerateTitle: Button { run(.regenerateTitle) } label: { Label("Regenerate title", systemImage: "sparkles") }
+        case .markRead: Button { run(.markRead) } label: { Label("Mark as read", systemImage: "envelope.open") }
         case .markUnread: Button { run(.markUnread) } label: { Label("Mark as unread", systemImage: "envelope.badge") }
         case .mainThreadOn: Button { run(.mainThreadOn) } label: { Label("Make main thread", systemImage: "arrow.triangle.branch") }
         case .mainThreadOff: Button { run(.mainThreadOff) } label: { Label("Stop main thread", systemImage: "arrow.triangle.branch") }

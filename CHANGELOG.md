@@ -16,6 +16,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
   Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
 
+- The Agents tab on your phone shows at a glance what works, what waits on you and what is *Done* since you last
+  looked, as your Mac's list marks it in green; opening it on the phone or the Mac clears it in both places. Sessions
+  swipe as your Mac's row buttons: all the way to the left to settle one, *Pin* and *Snooze* beside it, to the right to
+  mark it read or unread, and *Settle all* clears the Done shelf at once. iPhone and Android.
+
 - Chats on your phone swipe as in Mail: to the right to mark a chat read, all the way to the left to archive it, and
   *More* for pinning, muting, opening it in its app and the rest. iPhone and Android.
 

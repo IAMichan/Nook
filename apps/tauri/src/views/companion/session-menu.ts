@@ -32,6 +32,7 @@ function rows(entry: MenuEntry, s: SessionDigest, offered: Set<string>, h: Sessi
     case "fork": return [{ label: tr("Afsplitsen", "Fork"), icon: "git-branch", onselect: h.fork }];
     case "restartAgent": return [{ label: tr("Agent herstarten", "Restart agent"), icon: "refresh-cw", onselect: () => h.run("restartAgent") }];
     case "regenerateTitle": return [{ label: tr("Nieuwe titel schrijven", "Regenerate title"), icon: "sparkles", onselect: () => h.run("regenerateTitle") }];
+    case "markRead": return [{ label: tr("Markeer als gelezen", "Mark as read"), icon: "mail-open", onselect: () => h.run("markRead") }];
     case "markUnread": return [{ label: tr("Markeer als ongelezen", "Mark as unread"), icon: "mail", onselect: () => h.run("markUnread") }];
     case "mainThreadOn": return [{ label: tr("Hoofdthread maken", "Make main thread"), icon: "git-branch", onselect: () => h.run("mainThreadOn") }];
     case "mainThreadOff": return [{ label: tr("Hoofdthread uitzetten", "Stop main thread"), icon: "git-branch", onselect: () => h.run("mainThreadOff") }];

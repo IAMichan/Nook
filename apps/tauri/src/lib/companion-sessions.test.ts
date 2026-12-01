@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionDigest, SessionQuestion } from "./companion";
-import { HEADER_MENU, menuEntries, phoneShelf, placeSessions, ROW_MENU, sessionShelf, toggleAnswer, validAnswers } from "./companion-sessions";
+import { fullSwipes, HEADER_MENU, menuEntries, phoneShelf, placeSessions, ROW_MENU, sessionShelf, sessionSwipeRight, sessionSwipesLeft, toggleAnswer, validAnswers } from "./companion-sessions";
 
 const session = (id: string, extra: Partial<SessionDigest> = {}): SessionDigest => ({
   id, title: id, agent: "Codex", attention: "idle", folder: "nook", updated: 0, excerpt: "", items: [], ...extra,
@@ -19,7 +19,27 @@ describe("the Agents tab as on the Mac", () => {
     expect(phoneShelf(session("e", { pinned: true }), 10)).toBe("pinned");
     expect(phoneShelf(session("f", { snoozedUntil: 20 }), 10)).toBe("snoozed");
     expect(phoneShelf(session("g", { settled: true }), 10)).toBe("settled");
-    expect(phoneShelf(session("h", { attention: "ready" }), 10)).toBe("active");
+    // Done since you last looked is news: its own shelf, also pinned or snoozed, until it is settled.
+    expect(phoneShelf(session("h", { attention: "ready" }), 10)).toBe("done");
+    expect(phoneShelf(session("i", { attention: "ready", pinned: true }), 10)).toBe("done");
+    expect(phoneShelf(session("j", { attention: "ready", snoozedUntil: 20 }), 10)).toBe("done");
+    expect(phoneShelf(session("k", { attention: "ready", settled: true }), 10)).toBe("settled");
+    expect(phoneShelf(session("l", { attention: "idle" }), 10)).toBe("active");
+  });
+
+  it("swipes a row as the Mac's row buttons (SessionSwipeRule)", () => {
+    const done = ["rename", "pin", "settle", "markRead", "snoozeHour", "archive", "delete"];
+    expect(sessionSwipesLeft(done)).toEqual(["settle", "pin", "snoozeHour"]);
+    expect(sessionSwipeRight(done)).toBe("markRead");
+    expect(fullSwipes("settle")).toBe(true);
+    expect(sessionSwipesLeft(["unsnooze", "unpin", "reopen", "markUnread"])).toEqual(["reopen", "unpin", "unsnooze"]);
+    expect(sessionSwipeRight(["unsnooze", "unpin", "reopen", "markUnread"])).toBe("markUnread");
+    expect(sessionSwipesLeft(["pin", "snoozeHour", "markUnread"])[0]).toBe("pin");
+    expect(fullSwipes("pin")).toBe(false);
+    expect(sessionSwipesLeft(["rename", "archive", "snoozeHour"])).toEqual(["snoozeHour"]);
+    expect(sessionSwipesLeft(["end", "markRead"])).toEqual(["end"]);
+    expect(sessionSwipesLeft(undefined)).toEqual([]);
+    expect(sessionSwipeRight(["archive"])).toBeNull();
   });
 
   it("puts every session on the Mac's shelf", () => {

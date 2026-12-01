@@ -45,8 +45,9 @@ enum CompanionAgents {
         return nil
     }
 
-    /// Terminal sessions (newest first) and bridge requests, each with what waits on you.
-    static func digests(_ app: AppModel) -> [SessionDigest] {
+    /// Terminal sessions (newest first) and bridge requests, each with what waits on you. `unseen` says whether a
+    /// session that finished at a time is news to you (`CompanionServer.unseen`): it reads as done (`ready`) then.
+    static func digests(_ app: AppModel, unseen: (String, Date) -> Bool = { _, _ in false }) -> [SessionDigest] {
         let hub = app.hub
         var waiting: [String: [AgentApproval]] = [:]
         for approval in app.approvals.pending {
@@ -60,12 +61,17 @@ enum CompanionAgents {
             let id = terminalPrefix + session.id
             let items = waiting.removeValue(forKey: id) ?? []
             let folder = session.cwd.isEmpty ? session.project : (session.cwd as NSString).lastPathComponent
+            let updated = session.updated ?? session.started ?? Date()
+            let done = session.status == .done && unseen(id, updated)
+            var actions: [SessionAction] = app.canEnd(session) ? [.end] : []
+            if done { actions.append(.markRead) }
             digests.append(SessionDigest(
                 id: id, title: CompanionPolicy.excerpt(session.project), agent: session.name,
-                attention: attention(session.status, approvals: !items.isEmpty), folder: folder, branch: nil,
-                updated: (session.updated ?? session.started ?? Date()).timeIntervalSince1970,
+                attention: attention(session.status, approvals: !items.isEmpty, unseen: done),
+                folder: folder, branch: nil,
+                updated: updated.timeIntervalSince1970,
                 excerpt: CompanionPolicy.excerpt(session.summary), items: items.map(item), canSend: app.canReply(to: session),
-                actions: app.canEnd(session) ? [SessionAction.end.rawValue] : [],
+                actions: actions.map(\.rawValue),
                 // Grouped as the Mac's Agents list groups it: a worktree under its repository.
                 project: session.cwd.isEmpty ? session.project
                     : InboxProject.key(folder: AgentHub.projectName(session.cwd), path: session.cwd)
@@ -183,13 +189,14 @@ enum CompanionAgents {
     }
 
     /// `AgentAttention`'s words, which the phone shows.
-    private static func attention(_ status: AgentStatus, approvals: Bool) -> String {
+    /// `unseen`: done after you last looked, which the Mac's list shows as done in green (`ready`).
+    private static func attention(_ status: AgentStatus, approvals: Bool, unseen: Bool = false) -> String {
         if approvals { return "approval" }
         switch status {
         case .running: return "working"
         case .waiting: return "input"
         case .failed: return "failed"
-        case .done: return "finished"
+        case .done: return unseen ? "ready" : "finished"
         case .detected: return "idle"
         }
     }

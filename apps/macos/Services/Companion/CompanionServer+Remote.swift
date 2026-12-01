@@ -419,6 +419,11 @@ extension CompanionServer {
             return .failure(request.id, .badRequest)
         }
         if CompanionAgents.handles(session) {
+            // A terminal agent that is done reads as seen, as on the Mac's list (only the Mac's visit mark changes).
+            if action == .markRead {
+                Self.visit(session)
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+            }
             guard action == .end else { return .failure(request.id, .notAllowedFromPhone) }
             if let error = CompanionAgents.end(app, session: session) { return .failure(request.id, error) }
             audit("end", session)
@@ -457,7 +462,7 @@ extension CompanionServer {
                 return .failure(request.id, .busy)
             }
         case .end: return .failure(request.id, .notAllowedFromPhone)
-        case .pin, .unpin, .settle, .reopen, .markUnread, .fork, .retry, .restartAgent, .regenerateTitle, .delete,
+        case .pin, .unpin, .settle, .reopen, .markRead, .markUnread, .fork, .retry, .restartAgent, .regenerateTitle, .delete,
              .deleteWithWorktree, .setEffort, .setMode, .setModel, .unqueue, .editQueued, .moveQueued, .sendQueuedNow:
             return .failure(request.id, .notAllowedFromPhone)
         }

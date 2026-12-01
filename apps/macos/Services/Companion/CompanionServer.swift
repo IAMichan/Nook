@@ -60,7 +60,9 @@ final class CompanionServer: ObservableObject {
         // The chats follow too (`pushChats`): a new message, someone typing, or Nook writing in one of its conversations.
         watch = app.workspace.objectWillChange.merge(with: app.workspace.timelines.objectWillChange, app.hub.changes,
                                                      ChatCaptureService.shared.objectWillChange, ChatTypingCenter.shared.objectWillChange,
-                                                     app.chat.objectWillChange, ChatActionSuggestions.shared.objectWillChange)
+                                                     app.chat.objectWillChange, ChatActionSuggestions.shared.objectWillChange,
+                                                     // A session opened on the Mac no longer reads as done on the phone.
+                                                     SessionVisits.shared.objectWillChange)
             .throttle(for: .milliseconds(500), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.pushChanges() } }
         // The open Nook conversation follows faster: while Nook writes, the phone gets its words as the Mac shows them,
@@ -318,7 +320,11 @@ final class CompanionServer: ObservableObject {
         }
         // Whether the app is in front on the phone (`CompanionFeature.foreground`): a phone in front gets no pushes for
         // what its live connection already shows.
-        if let foreground = request.foreground, request.op == .subscribe || request.op == .ping { peer.foreground = foreground }
+        if let foreground = request.foreground, request.op == .subscribe || request.op == .ping {
+            // Back in front with a session open: you see it again, so what it finished meanwhile is no longer news.
+            if foreground, peer.foreground == false, let open = peer.watch { Self.visit(open) }
+            peer.foreground = foreground
+        }
 
         if pairing {
             guard request.op == .hello, store.completePairing(name: request.text ?? "") != nil else {
@@ -596,6 +602,9 @@ final class CompanionServer: ObservableObject {
     /// connection (`pushTimelines`). Answered with the whole recent conversation, which every later update builds on.
     private func watchSession(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
         let peer = streams.first { $0.deviceID == deviceID }
+        // Opening a session on the phone is a look at it, as on the Mac (`SessionVisits`): it no longer reads as done,
+        // here or there, and neither does the one the phone leaves (the Mac marks the one you switch away from too).
+        if let left = peer?.watch, left != request.session { Self.visit(left) }
         guard let session = request.session else {
             peer?.watch = nil
             peer?.sentTimeline = []
@@ -609,6 +618,7 @@ final class CompanionServer: ObservableObject {
             // And what Nook could do next for it, as the suggestion bar over the Mac's composer looks.
             Self.lookForSuggestion(session: id, app: app)
         }
+        Self.visit(session)
         if let peer {
             peer.watch = session
             peer.sentTimeline = entries
@@ -942,7 +952,7 @@ final class CompanionServer: ObservableObject {
 
     /// Workspace sessions, then agents running in a terminal and bridge requests (`CompanionAgents`).
     func digests(_ app: AppModel) -> [SessionDigest] {
-        digests(app.workspace) + CompanionAgents.digests(app)
+        digests(app.workspace) + CompanionAgents.digests(app, unseen: { self.unseen($0, finished: $1) })
     }
 
     /// Whether any session works or waits for you, as the digests would say (`KeepAwakePolicy.isBusy`), without making
@@ -965,6 +975,25 @@ final class CompanionServer: ObservableObject {
         let now = Date()
         let runs = workspace.newestRuns(CompanionHistory.liveCount)
         return runs.map { digest($0, workspace: workspace, now: now) }
+    }
+
+    /// The sessions a phone has open in front right now: they never read as done, as the session open on the Mac never
+    /// does. A phone in the background with a session open does not count, so what finishes meanwhile is news.
+    var watchedSessions: Set<String> { Set(streams.filter { $0.foreground != false }.compactMap(\.watch)) }
+
+    /// The id the Mac's Agents list keeps visits under (`SessionVisits`) for a session the phone names: "run:<uuid>" for
+    /// a session Nook runs, the bare id for an agent in a terminal.
+    static func visitID(_ session: String) -> String {
+        if session.hasPrefix(CompanionAgents.terminalPrefix) { return String(session.dropFirst(CompanionAgents.terminalPrefix.count)) }
+        return UUID(uuidString: session) != nil ? "run:" + session : session
+    }
+
+    static func visit(_ session: String) { SessionVisits.shared.visit(visitID(session)) }
+
+    /// Finished after you last looked, on the Mac or the phone, and not open on a phone now: "done" (`ready`) on the
+    /// phone, as the Mac's list shows it in green until you open it. A settled session is never news.
+    func unseen(_ session: String, finished: Date, settled: Bool = false) -> Bool {
+        !settled && !watchedSessions.contains(session) && SessionVisits.shared.isUnseen(Self.visitID(session), finished: finished)
     }
 
     /// Older sessions than the live list holds, a page at a time, or every session that matches the words of `text`
@@ -1024,7 +1053,9 @@ final class CompanionServer: ObservableObject {
         // also keep them all in memory.
         let lastAnswer = workspace.lastAnswer(run.id)
         var digest = SessionDigest(id: run.id.uuidString, title: CompanionPolicy.excerpt(run.title), agent: run.provider.displayName,
-                             attention: String(describing: workspace.attention(run, unseen: false, now: now)),
+                             attention: String(describing: workspace.attention(run, unseen: unseen(run.id.uuidString, finished: run.updatedAt,
+                                                                                                         settled: Self.settled(run)),
+                                                                               now: now)),
                              folder: (run.workingDirectory as NSString).lastPathComponent, branch: run.branch,
                              updated: run.updatedAt.timeIntervalSince1970, excerpt: CompanionPolicy.excerpt(lastAnswer), items: items,
                              model: (run.resolvedModel ?? run.model).isEmpty ? nil : CompanionPolicy.excerpt(run.resolvedModel ?? run.model),
