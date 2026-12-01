@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Added
+
+- Open the page an agent is building on your iPhone: *Preview* in a session's menu shows its dev server (Vite, Next.js,
+  any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
+  Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers

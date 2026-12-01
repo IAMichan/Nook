@@ -373,7 +373,9 @@ struct CommandReceipts: Sendable {
              .pulls, .pull, .history, .fileData, .watchChat, .watchConversation, .avatars, .entry,
              .inboxOlder, .inboxMedia, .inboxInfo, .inboxSearch, .chatSearch, .notifySettings, .nookComposer, .git, .tasks,
              // Adding the same SSH key again changes nothing; every tunnel is a new one.
-             .machine, .tunnel:
+             .machine, .tunnel,
+             // A page's requests are the browser's own: it repeats them as it sees fit, as on the Mac.
+             .servers, .preview:
             return false
         }
     }

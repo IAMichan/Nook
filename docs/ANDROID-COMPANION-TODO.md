@@ -95,6 +95,11 @@ them, on the same protocol:
 
 On the same protocol, the Android views still need:
 
+- The dev server's page: `servers` and `preview` (`PreviewRequest`, `PreviewAnswer`, `PreviewPolicy`), *Preview* in a
+  session's menu with an address bar, back, forward and reload; the web view's requests go through the Mac
+  (`apps/ios/NookCompanion/PreviewViews.swift`; on Android a `WebViewClient.shouldInterceptRequest` for the same
+  `nook-preview` addresses).
+
 - The git step of a session: `git` and `gitAct` (`GitQuickDigest`), under the conversation and at the top of the changes,
   with the question before a push to the default branch and *View PR* afterwards (`apps/ios/NookCompanion/GitStepViews.swift`).
 - Scheduled tasks: `tasks` and `taskAct` (`ScheduledTaskDigest`), the *Scheduled* row on the Nook tab and its page
