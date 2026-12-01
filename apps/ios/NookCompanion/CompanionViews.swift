@@ -94,6 +94,16 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
+        #if DEBUG
+        // `-NookDemoShow transcript` with `-NookDemo`: one session's transcript alone from its top (`-NookDemoSession`,
+        // default s5), to judge how answers read; `-NookDemoOffset` scrolls it down by that many points.
+        .overlay {
+            if CompanionClient.isDemo, UserDefaults.standard.string(forKey: "NookDemoShow") == "transcript", !launching {
+                DemoTranscriptPage(sessionID: UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s5",
+                                   offset: CGFloat(UserDefaults.standard.double(forKey: "NookDemoOffset")))
+            }
+        }
+        #endif
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
@@ -1478,3 +1488,23 @@ enum RouteText {
         }
     }
 }
+
+#if DEBUG
+/// A session's transcript alone, from its top, for a look at how it reads (`-NookDemoShow transcript`).
+private struct DemoTranscriptPage: View {
+    @EnvironmentObject private var client: CompanionClient
+    let sessionID: String
+    let offset: CGFloat
+
+    var body: some View {
+        ScrollView {
+            TranscriptConversation(sessionID: sessionID, entries: client.conversation(sessionID), working: false)
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.top, Theme.Spacing.lg)
+                .readingColumn()
+                .offset(y: -offset)
+        }
+        .background(Theme.canvas.ignoresSafeArea())
+    }
+}
+#endif

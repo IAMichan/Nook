@@ -35,6 +35,11 @@ struct SessionControls: Codable, Equatable, Sendable {
     /// moves the session, which is done on the Mac).
     var model: String? = nil
     var models: [LaunchOptions.Model]? = nil
+    /// The access chosen now (a `PermissionPolicy` raw value) and the levels a phone may switch to, as the access menu at
+    /// the foot of the Mac's model picker offers them: never above "allow edits" (the one chosen now is listed too, so
+    /// the phone can say it). Nil from an older Mac and for an agent with one access level.
+    var access: String? = nil
+    var accesses: [LaunchOptions.Model]? = nil
 }
 
 /// A message that waits in line for after the turn (`MessageQueue` on the Mac).
@@ -200,5 +205,5 @@ extension SessionAction {
     /// The actions that came with the Agents tab (`CompanionFeature.agentsTab`): a Mac lists them only with that feature.
     static let agentsTab: Set<SessionAction> = [.pin, .unpin, .settle, .reopen, .markUnread, .fork, .retry, .restartAgent,
                                                  .regenerateTitle, .delete, .deleteWithWorktree, .setEffort, .setMode,
-                                                 .setModel, .unqueue, .editQueued, .moveQueued, .sendQueuedNow]
+                                                 .setModel, .setAccess, .unqueue, .editQueued, .moveQueued, .sendQueuedNow]
 }

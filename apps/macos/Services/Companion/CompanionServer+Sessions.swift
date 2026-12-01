@@ -32,6 +32,8 @@ extension CompanionServer {
             if (controls.efforts?.count ?? 0) > 1 { actions.append(.setEffort) }
             if controls.mode != nil { actions.append(.setMode) }
             if (controls.models?.count ?? 0) > 1 { actions.append(.setModel) }
+            // In Plan the agent only reads: the access waits, as the Mac's access menu does.
+            if (controls.accesses?.count ?? 0) > 1, run.mode != .plan { actions.append(.setAccess) }
         }
         if let queue = workspace.queued[id]?.messages, !queue.isEmpty {
             // The queue tray's own actions: edit while no edit runs on the Mac, move with more than one, send now
@@ -70,6 +72,14 @@ extension CompanionServer {
             controls.models = models.map {
                 LaunchOptions.Model(id: $0, name: CompanionPolicy.clip(app.modelName($0, for: run.provider, profileID: run.profileID), limit: 80))
             }
+        }
+        // The access menu at the foot of the model picker, with what a phone may pick (never above "allow edits") and the
+        // one chosen now, so the pill says it even when it is more than a phone may choose.
+        let offered = run.provider.capabilities.policies.filter(\.isUnattendedSafe)
+        if offered.count > 1 {
+            let listed = offered.contains(run.permission) ? offered : offered + [run.permission]
+            controls.access = run.permission.rawValue
+            controls.accesses = listed.map { LaunchOptions.Model(id: $0.rawValue, name: $0.label) }
         }
         return controls == SessionControls() ? nil : controls
     }
@@ -183,6 +193,11 @@ extension CompanionServer {
         case .setMode:
             guard let mode = ExecutionMode(rawValue: text) else { return .failure(request.id, .badRequest) }
             workspace.configure(id, mode: mode)
+        case .setAccess:
+            // Only what a phone may start a session with: never more than "allow edits".
+            guard let policy = PermissionPolicy(rawValue: text), policy.isUnattendedSafe,
+                  run.provider.capabilities.policies.contains(policy) else { return .failure(request.id, .badRequest) }
+            workspace.configure(id, permission: policy)
         case .setModel:
             guard Self.controls(run, workspace: workspace)?.models?.contains(where: { $0.id == text }) == true else {
                 return .failure(request.id, .badRequest)

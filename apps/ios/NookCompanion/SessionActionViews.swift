@@ -193,7 +193,12 @@ struct SessionPromptHost: ViewModifier {
 
 // MARK: Composer
 
-/// The composer's effort, mode and model in one quiet pill, as the Mac's model picker: a menu with a section each.
+/// The Mac composer's model pill for the phone: the agent's logo, the model and the effort in a dimmer word ("Opus 5.5
+/// · High"), marked while it works as a main thread. It opens the Mac's model picker as one sheet: the model, the
+/// reasoning effort, and at its foot the access and the main thread, as `ModelPickerOptions` lays them out. In Plan a
+/// second pill says so and turns it off, as the Mac's mode toggle beside the model pill. Only what the Mac lists for the
+/// session (`setModel`, `setEffort`, `setAccess`, `setMode`, `mainThreadOn`/`Off`) is offered; another agent or account is
+/// switched on the Mac.
 struct SessionControlsMenu: View {
     @EnvironmentObject private var client: CompanionClient
     let session: SessionDigest
@@ -201,53 +206,105 @@ struct SessionControlsMenu: View {
     static func shows(_ session: SessionDigest, client: CompanionClient) -> Bool {
         guard client.can(CompanionFeature.agentsTab), client.allows(.operate) else { return false }
         let actions = session.actions ?? []
-        return [SessionAction.setEffort, .setMode, .setModel].contains { actions.contains($0.rawValue) }
+        return [SessionAction.setEffort, .setMode, .setModel, .setAccess].contains { actions.contains($0.rawValue) }
     }
 
     var body: some View {
         let controls = session.controls ?? SessionControls()
-        let actions = session.actions ?? []
-        let mode = actions.contains(SessionAction.setMode.rawValue) ? controls.mode : nil
-        let efforts = actions.contains(SessionAction.setEffort.rawValue) ? controls.efforts : nil
+        let actions = Set(session.actions ?? [])
+        let plan = controls.mode == "plan"
         let models = actions.contains(SessionAction.setModel.rawValue) ? controls.models : nil
-        ComposerDropdown(title: "Mode, effort and model") {
-            ComposerPill(symbol: controls.mode == "plan" ? "list.bullet.clipboard" : "slider.horizontal.3", text: summary(controls))
-        } content: {
-            if let mode {
-                DropdownHeader(title: "Mode")
-                DropdownRow(symbol: "sparkles", title: String(localized: "Agent"), chosen: mode == "agent") { set(.setMode, "agent") }
-                DropdownRow(symbol: "list.bullet.clipboard", title: String(localized: "Plan"), chosen: mode == "plan") { set(.setMode, "plan") }
-            }
-            if let efforts {
-                if mode != nil { DropdownDivider() }
-                DropdownHeader(title: "Effort")
-                ForEach(efforts) { level in
-                    DropdownRow(title: level.name, chosen: level.id == (controls.effort ?? "")) { set(.setEffort, level.id) }
+        let efforts = actions.contains(SessionAction.setEffort.rawValue) ? controls.efforts : nil
+        // In Plan the agent only reads: the access shows, but waits (the Mac lists `setAccess` again once Plan is off).
+        let accesses = controls.accesses.flatMap { $0.count > 1 ? $0 : nil }
+        let mainThread = actions.contains(SessionAction.mainThreadOff.rawValue) ? true
+            : actions.contains(SessionAction.mainThreadOn.rawValue) ? false : nil
+        HStack(spacing: 0) {
+            ComposerDropdown(title: "Model") {
+                ComposerPill(agent: session.agent.isEmpty ? nil : session.agent, text: modelName(controls),
+                             detail: effortWord(controls), badge: mainThread == true ? "app.connected.to.app.below.fill" : nil,
+                             showsChevron: false)
+            } content: {
+                if let models {
+                    DropdownHeader(title: "Model")
+                    ForEach(models) { model in
+                        DropdownRow(agent: session.agent.isEmpty ? nil : session.agent, title: model.name,
+                                    chosen: model.id == (controls.model ?? "")) { set(.setModel, model.id) }
+                    }
+                }
+                if let efforts {
+                    if models != nil { DropdownDivider() }
+                    DropdownHeader(title: "Effort")
+                    ForEach(efforts) { level in
+                        DropdownRow(symbol: level.id.isEmpty ? "circle.dashed" : "gauge.with.dots.needle.50percent", title: level.name,
+                                    chosen: level.id == (controls.effort ?? "")) { set(.setEffort, level.id) }
+                    }
+                }
+                if controls.mode != nil, actions.contains(SessionAction.setMode.rawValue) {
+                    if models != nil || efforts != nil { DropdownDivider() }
+                    DropdownHeader(title: "Mode")
+                    DropdownRow(symbol: "sparkles", title: String(localized: "Agent"), chosen: !plan) { set(.setMode, "agent") }
+                    DropdownRow(symbol: "list.bullet.clipboard", title: String(localized: "Plan"), chosen: plan) { set(.setMode, "plan") }
+                }
+                if let accesses {
+                    DropdownDivider()
+                    DropdownHeader(title: "Access")
+                    let canSet = actions.contains(SessionAction.setAccess.rawValue)
+                    ForEach(accesses) { level in
+                        DropdownRow(symbol: Self.accessSymbol(level.id), title: level.name, chosen: level.id == controls.access,
+                                    tint: level.id == "bypass" ? Theme.coral : nil,
+                                    disabledReason: plan ? String(localized: "Read only") : canSet ? nil : "") {
+                            // The one chosen now may be more than a phone may pick; choosing it again changes nothing.
+                            if level.id != controls.access { set(.setAccess, level.id) }
+                        }
+                    }
+                }
+                if let mainThread {
+                    DropdownDivider()
+                    DropdownRow(symbol: "app.connected.to.app.below.fill", title: String(localized: "Main thread"), chosen: mainThread) {
+                        set(mainThread ? .mainThreadOff : .mainThreadOn, nil)
+                    }
                 }
             }
-            if let models {
-                if mode != nil || efforts != nil { DropdownDivider() }
-                DropdownHeader(title: "Model")
-                ForEach(models) { model in
-                    DropdownRow(title: model.name, chosen: model.id == (controls.model ?? "")) { set(.setModel, model.id) }
+            .accessibilityLabel("Model")
+            // The Mac's mode toggle beside the model pill, shown while the session plans: a tap goes back to Agent.
+            if plan, actions.contains(SessionAction.setMode.rawValue) {
+                ComposerDivider()
+                Button { set(.setMode, "agent") } label: {
+                    ComposerPill(symbol: "list.bullet.clipboard", text: String(localized: "Plan"), tint: Theme.paper)
                 }
+                .buttonStyle(PressFade())
+                .accessibilityLabel("Plan")
+                .accessibilityHint("Switches back to Agent")
             }
         }
-        .accessibilityLabel("Mode, effort and model")
+        .disabled(client.isOffline)
     }
 
-    /// "Plan · High": what differs from the agent's defaults, else the model.
-    private func summary(_ controls: SessionControls) -> String {
-        var parts: [String] = []
-        if controls.mode == "plan" { parts.append(String(localized: "Plan")) }
-        if let effort = controls.effort, !effort.isEmpty, let name = controls.efforts?.first(where: { $0.id == effort })?.name {
-            parts.append(name)
+    /// The model the pill names: the one chosen, else the one it runs on, else the agent.
+    private func modelName(_ controls: SessionControls) -> String {
+        controls.models?.first { $0.id == (controls.model ?? "") }?.name ?? session.model ?? session.agent
+    }
+
+    /// The chosen effort as the Mac's pill says it ("High"); nil on the agent's default.
+    private func effortWord(_ controls: SessionControls) -> String? {
+        guard let effort = controls.effort, !effort.isEmpty else { return nil }
+        return controls.efforts?.first { $0.id == effort }?.name
+    }
+
+    /// The Mac's symbol for an access level (`PermissionPolicy.symbol`).
+    static func accessSymbol(_ id: String) -> String {
+        switch id {
+        case "ask": return "lock"
+        case "acceptEdits": return "pencil"
+        case "auto": return "checkmark.shield"
+        case "bypass": return "lock.open"
+        default: return "lock"
         }
-        if parts.isEmpty, let model = controls.models?.first(where: { $0.id == (controls.model ?? "") })?.name { parts.append(model) }
-        return parts.isEmpty ? String(localized: "Options") : parts.joined(separator: " · ")
     }
 
-    private func set(_ action: SessionAction, _ value: String) {
+    private func set(_ action: SessionAction, _ value: String?) {
+        Haptics.tap()
         Task { await client.manage(session, action, text: value) }
     }
 }
@@ -771,10 +828,13 @@ extension CompanionClient {
             switch session.id {
             case "s2":
                 session.pinned = true
-                actions += ["unpin", "setEffort", "setMode", "setModel", "unqueue", "editQueued", "moveQueued", "sendQueuedNow"]
+                actions += ["unpin", "setEffort", "setMode", "setModel", "setAccess", "mainThreadOn", "unqueue", "editQueued",
+                            "moveQueued", "sendQueuedNow"]
                 session.controls = SessionControls(effort: "high", efforts: [.init(id: "", name: "Default"), .init(id: "medium", name: "Medium"),
                                                                              .init(id: "high", name: "High")],
-                                                   mode: "agent", model: "gpt-5", models: [.init(id: "", name: "Default"), .init(id: "gpt-5", name: "GPT-5")])
+                                                   mode: "agent", model: "gpt-5", models: [.init(id: "", name: "Default"), .init(id: "gpt-5", name: "GPT-5")],
+                                                   access: "acceptEdits",
+                                                   accesses: [.init(id: "ask", name: "Ask first"), .init(id: "acceptEdits", name: "Allow edits")])
                 session.queued = [QueuedDigest(id: "q1", text: "Then add a test for the wake path."),
                                   QueuedDigest(id: "q2", text: "And update the changelog.")]
                 session.canSteer = true

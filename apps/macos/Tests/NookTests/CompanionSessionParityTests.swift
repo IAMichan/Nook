@@ -109,7 +109,9 @@ final class CompanionSessionParityTests: XCTestCase {
         var digest = session("s", pinned: true, settled: nil, snoozedUntil: 99)
         digest.path = "/Users/me/nook"
         digest.controls = SessionControls(effort: "", efforts: [.init(id: "", name: "Default"), .init(id: "high", name: "High")],
-                                          mode: "plan", model: "opus", models: [.init(id: "opus", name: "Opus")])
+                                          mode: "plan", model: "opus", models: [.init(id: "opus", name: "Opus")],
+                                          access: "acceptEdits",
+                                          accesses: [.init(id: "ask", name: "Ask"), .init(id: "acceptEdits", name: "Allow edits")])
         digest.queued = [QueuedDigest.clipped(id: "m1", text: String(repeating: "x", count: 500))]
         var item = SessionDigest.Item(id: "q", kind: .question, title: "Which?", detail: "", canAllow: false, options: [])
         item.questions = [question("q1", multi: true)]

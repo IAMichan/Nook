@@ -55,6 +55,17 @@ targets:
       - path: ../macos/Brain/MarkdownBlock.swift
         group: Shared from the Mac
         createIntermediateGroups: false
+      # The Mac's code tokenizer and the diff rows it reads (Foundation only), with the token colors, so a code block in
+      # an answer is colored as on the Mac (`MarkdownCodeBlock`).
+      - path: ../macos/Services/Workspace/SyntaxTokenizer.swift
+        group: Shared from the Mac
+        createIntermediateGroups: false
+      - path: ../macos/Services/Workspace/UnifiedDiff.swift
+        group: Shared from the Mac
+        createIntermediateGroups: false
+      - path: ../macos/UI/Workspace/DiffSyntaxStyle.swift
+        group: Shared from the Mac
+        createIntermediateGroups: false
       # The mail block a Markdown answer can hold (`MarkdownBlock.mail`), parsed the same way (Foundation only).
       - path: ../macos/Brain/MailTemplate.swift
         group: Shared from the Mac

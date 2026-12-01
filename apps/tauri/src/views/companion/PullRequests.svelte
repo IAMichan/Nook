@@ -24,8 +24,10 @@
   import Banner from "../../components/ui/Banner.svelte";
   import { onBack } from "../../lib/mobile";
 
-  let { view, session, pushed = false, onclose, took, onstarted }: {
+  let { view, session, initial, pushed = false, onclose, took, onstarted }: {
     view: ClientView; session?: string;
+    /** A pull request to open straight away (one tapped in the tray above a session's composer). */
+    initial?: string;
     /** Pushed on a tab's stack: Back instead of Done, and `onclose` goes back. */
     pushed?: boolean;
     onclose: () => void; took: (v: ClientView) => void; onstarted: (id: string) => void;
@@ -81,7 +83,7 @@
     took(r.view);
     if (r.response?.pull) detail = r.response.pull;
   }
-  onMount(loadList);
+  onMount(() => { void loadList(); if (initial) openPull(initial); });
 
   function openPull(url: string) {
     open = url;

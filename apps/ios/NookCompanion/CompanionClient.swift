@@ -2147,6 +2147,40 @@ extension CompanionClient {
 
     /// Sample sessions, chats and a conversation, without a Mac (launch argument `-NookDemo`, Debug builds only): to look
     /// at the screens in the Simulator and compare them with the Mac's.
+    /// An answer with every kind of block, to judge how the transcript reads (`-NookDemoSession s5`).
+    static let demoRichAnswer = """
+    The notes for **2.4** are in `docs/RELEASE-NOTES.md`. Here is what changed and why.
+
+    ## What is new
+
+    - **Find in a conversation:** search a session's messages from its title menu.
+    - **Turn changes:** each answer ends with the files it changed, with `+` and `−` counts.
+    - The phone keeps the last conversation, so it reads without your Mac.
+      - Pictures stay on the Mac.
+
+    ### The reconnect fix
+
+    The relay waited up to `64 s` after the Mac woke. It now resets its backoff on wake:
+
+    ```swift
+    func macDidWake() {
+        backoff = .initial   // start over after sleep
+        Task { await reconnect(reason: "wake") }
+    }
+    ```
+
+    | Case | Before | After |
+    |---|---|---|
+    | Sleep 5 min | 64 s | 1 s |
+    | Wi-Fi switch | 32 s | 1 s |
+
+    > Mention the relay change first: it is what people noticed.
+
+    1. Review the notes.
+    2. Merge the pull request.
+    3. Tag `v2.4.0`.
+    """
+
     func loadDemo() {
         let now = Date().timeIntervalSince1970
         macName = "MacBook Pro"
@@ -2182,7 +2216,12 @@ extension CompanionClient {
                        conflict: false, additions: 230, deletions: 41, updated: now - 5400, group: "review",
                        headBranch: "feature/usage", baseBranch: "main"),
         ]
-        linkedPulls["s2"] = [pulls[0]]
+        // The pull requests s2 works on: its own branch's, and one it was asked to look at.
+        linkedPulls["s2"] = [pulls[0],
+                             PullDigest(url: "https://github.com/example/nook/pull/1409", repo: "example/nook", number: 1409,
+                                        title: "Keep the relay socket across sleep", author: "you", state: "merged", ci: "passing",
+                                        review: "approved", conflict: false, additions: 31, deletions: 4, updated: now - 86000,
+                                        group: "linked", headBranch: "fix/relay-sleep", baseBranch: "main")]
         loadPullDemo(now: now)
         sessions = [
             SessionDigest(id: "s1", title: "Add the usage page to Settings", agent: "Claude Code", attention: "approval",
@@ -2208,8 +2247,7 @@ extension CompanionClient {
             TimelineEntry(id: "r2", kind: .tool, text: "Read CHANGELOG.md", detail: "Read", date: now - 90300, failed: false),
             TimelineEntry(id: "r3", kind: .change, text: "Edited RELEASE-NOTES.md", detail: "docs/RELEASE-NOTES.md", date: now - 90200,
                           failed: false, output: "@@ -1,3 +1,6 @@\n # Nook\n+## 2.4\n+- The phone shows what each turn changed.\n+- Find in a conversation.\n-Draft"),
-            TimelineEntry(id: "r4", kind: .assistant, text: "The notes for **2.4** are in `docs/RELEASE-NOTES.md`.", date: now - 90100,
-                          failed: false),
+            TimelineEntry(id: "r4", kind: .assistant, text: Self.demoRichAnswer, date: now - 90100, failed: false),
         ]
         timelines["s2"] = [
             TimelineEntry(id: "t1", kind: .user, text: "The relay drops after the Mac sleeps. Can you find out why?", date: now - 600, failed: false),

@@ -27,6 +27,8 @@ export interface SessionQuestion {
 /** The composer's effort, mode and model for the next turns (`SessionControls`). */
 export interface SessionControls {
   effort?: string; efforts?: { id: string; name: string }[]; mode?: string; model?: string; models?: { id: string; name: string }[];
+  /** The access now and the levels a phone may switch to (never above "allow edits"); `setAccess`. */
+  access?: string; accesses?: { id: string; name: string }[];
 }
 
 export interface SessionDigest {
