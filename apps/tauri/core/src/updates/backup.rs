@@ -170,9 +170,12 @@ mod tests {
         assert_eq!(std::fs::read(copy.join("workspace/runs.json")).unwrap(), b"[]");
         assert!(!copy.join("workspace/events").exists());
         assert!(!copy.join("nook.sqlite-wal").exists());
-        let copied = rusqlite::Connection::open(copy.join("nook.sqlite")).unwrap();
-        let value: String = copied.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
-        assert_eq!(value, "kept", "the copy holds what was still in the -wal");
+        // Closed again before pruning: Windows cannot remove a folder with an open database in it.
+        {
+            let copied = rusqlite::Connection::open(copy.join("nook.sqlite")).unwrap();
+            let value: String = copied.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
+            assert_eq!(value, "kept", "the copy holds what was still in the -wal");
+        }
 
         // Two in the same millisecond land in two folders.
         let same = make(&support, "0.3.0-beta.2", at(1)).unwrap();
