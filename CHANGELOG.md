@@ -16,6 +16,13 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   any local server in the session's folder) with back, forward, reload and an address bar, also away from home. Your
   Mac fetches every request for the phone; nothing else on your Mac or its network is reachable.
 
+### Fixed
+
+- A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
+  sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
+
+## [0.1.5-beta.2] - 2026-12-01
+
 ### Changed
 
 - On a beta you can now go back to Stable right away: pick Stable in Settings › Maintenance › Updates and Nook offers
@@ -29,11 +36,6 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   browser and adding it to the session now sit together under one "…" menu. The pointer tool, pinned extensions and
   asking about the page stay in the bar, and a download button shows up by itself while something downloads (with
   its progress) and for a minute after it finished, so you can open the file right away.
-
-### Fixed
-
-- A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
-  sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
 
 ## [0.1.5-beta.1] - 2026-11-30
 
@@ -613,6 +615,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
+[0.1.5-beta.2]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.2
 [0.1.5-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.1
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3
