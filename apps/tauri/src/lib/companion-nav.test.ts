@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  LoadPacer, SWIPE_BUTTON, SWIPE_COMMIT, emptyStacks, only, openSession, pop, push, reselect, sameScreen, swipeAxis, swipeOffset,
+  LoadPacer, SWIPE_BUTTON, SWIPE_COMMIT, SWIPE_FULL, emptyStacks, only, openSession, pop, push, reselect, sameScreen, swipeAxis, swipeOffset,
   swipeRelease, top,
 } from "./companion-nav";
 
@@ -115,5 +115,11 @@ describe("swiping a row", () => {
     expect(swipeRelease(-60, { right: true, buttons: 1 })).toBe("open");
     expect(swipeRelease(-20, { right: true, buttons: 1 })).toBe("close");
     expect(swipeRelease(-60, { right: true, buttons: 0 })).toBe("close");
+    // A full swipe to the left runs the outermost button (Archive), only where the row has one.
+    const far = -3 * SWIPE_BUTTON - SWIPE_FULL;
+    expect(swipeRelease(far, { right: true, buttons: 3, full: true })).toBe("left");
+    expect(swipeRelease(far + 1, { right: true, buttons: 3, full: true })).toBe("open");
+    expect(swipeRelease(far, { right: true, buttons: 3 })).toBe("open");
+    expect(swipeOffset(far, { right: true, buttons: 3, full: true })).toBe(far);
   });
 });

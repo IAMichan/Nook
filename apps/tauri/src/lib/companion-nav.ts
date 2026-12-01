@@ -139,6 +139,9 @@ export const SWIPE_COMMIT = 80;
 export const SWIPE_REVEAL = 40;
 /** The width of each button a row slides open to the left. */
 export const SWIPE_BUTTON = 76;
+/** How far past its buttons a row slides to the left before letting go runs the outermost one (a full swipe, as Mail's
+ * Archive). */
+export const SWIPE_FULL = 72;
 
 /** What a drag is, once the finger moved enough to tell: sideways (a swipe; at least twice as much across as down),
  * up or down (the list scrolls; the swipe never starts), or not yet known. */
@@ -148,19 +151,22 @@ export function swipeAxis(dx: number, dy: number): "pending" | "horizontal" | "v
 }
 
 /** Where a row sits while it is dragged: to the right only with an action there, to the left at most a little past its
- * buttons, rubber-banded beyond. */
-export function swipeOffset(dx: number, opts: { right: boolean; buttons: number; open?: boolean }): number {
+ * buttons, rubber-banded beyond; with `full` the row follows the finger further, for a full swipe. */
+export function swipeOffset(dx: number, opts: { right: boolean; buttons: number; open?: boolean; full?: boolean }): number {
   const start = opts.open ? -opts.buttons * SWIPE_BUTTON : 0;
   const x = start + dx;
   const min = -opts.buttons * SWIPE_BUTTON;
   if (x > 0) return opts.right ? Math.min(x, SWIPE_COMMIT * 1.5) : 0;
   if (!opts.buttons) return 0;
+  if (opts.full) return x < min - SWIPE_FULL * 2 ? min - SWIPE_FULL * 2 + (x - min + SWIPE_FULL * 2) / 3 : x;
   return x < min ? min + (x - min) / 3 : x;
 }
 
-/** What letting go does at `offset`: run the right action, leave the buttons open, or slide back. */
-export function swipeRelease(offset: number, opts: { right: boolean; buttons: number }): "right" | "open" | "close" {
+/** What letting go does at `offset`: run the right action, run the outermost left one (`full`, far enough past the
+ * buttons), leave the buttons open, or slide back. */
+export function swipeRelease(offset: number, opts: { right: boolean; buttons: number; full?: boolean }): "right" | "left" | "open" | "close" {
   if (opts.right && offset >= SWIPE_COMMIT) return "right";
+  if (opts.full && opts.buttons && offset <= -opts.buttons * SWIPE_BUTTON - SWIPE_FULL) return "left";
   if (opts.buttons && offset <= -SWIPE_REVEAL) return "open";
   return "close";
 }

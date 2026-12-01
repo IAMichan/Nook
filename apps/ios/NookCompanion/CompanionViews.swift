@@ -112,7 +112,7 @@ struct RootView: View {
             case "settings":
                 router.tab = .agents
                 router.open(.settings, compact: sizeClass != .regular)
-            case "chats": router.tab = .chats
+            case "chats", "chatMore": router.tab = .chats
             case "chat": router.tab = .chats; inboxPath = [UserDefaults.standard.string(forKey: "NookDemoChat") ?? "w1"]
             default: break
             }

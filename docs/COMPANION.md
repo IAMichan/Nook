@@ -26,7 +26,11 @@ is pushed, so Back always leads where you came from: a session or chat from *For
 (`ChatRoute.session`, `.inboxChat`), a related session or a fork above the session you had open, and a notification
 on the Agents tab with its list behind it. A list that comes back on screen (a tab switch, Back) shows what it kept and
 does not ask the Mac for all of it again at once (`LoadPacer`). A chat in the Chats list swipes to the right to mark it
-read or unread, and to the left to pin it in Nook or archive it in its app, as a session swipes to snooze or archive.
+read or unread (a full swipe does it), and to the left as in Mail: *Archive* in its app where the app can (a full swipe
+to the left archives at once), *Pin* in Nook, and *More*, a sheet half the screen high with everything the chat takes
+(read in Nook or in the app, pin or mute in the app, open in the app, remove from Nook, delete), which closes after an
+action and asks first before a chat goes (`InboxChatActionSheet`). A chat whose app cannot archive has no full swipe to
+the left, so a swipe never opens the sheet by itself. Sessions swipe the same way to snooze or archive.
 
 The **Nook** tab is the Mac's home: the date and a greeting, what waits on you, works and is unread as tiles, and
 **For you**, the sessions that wait on you and the unread chats by name in one card, a tap away (`ForYouCard`). A
@@ -244,7 +248,7 @@ the phone itself (its own brain) is in Settings › *Nook on this phone*, and is
   Agents and Chats along the bottom with their counts, `PanelHeader` with Nook's face (`NookMark`) for the Mac menu and
   the gear for Settings, the cards of what waits on you, the shelves, the transcript in turns ("Worked for 1m 3s", "Ran 3
   commands and read 2 files", `lib/transcript.ts`), the docked approval or question, the composer, New session, Nook's
-  chat, the Chats tab with its WhatsApp skin (rows swipe to mark read or unread, pin or archive), and Settings and
+  chat, the Chats tab with its WhatsApp skin (rows swipe to mark read or unread, and to the left for More, pin and archive, a full swipe archiving), and Settings and
   Pull requests pushed on the open tab. Each tab keeps its own back stack, so Back (also Android's) leads where you came
   from, and a tap on the open tab goes back to its list or to its top (`lib/companion-nav.ts`, with tests). Colors are `NookPalette.nookDark` and the type is
   the phone's scale (`views/companion/ui/phone.css`), the icons are the same Lucide set (`lib/lucide.ts`) and agents carry
