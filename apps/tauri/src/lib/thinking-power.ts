@@ -53,6 +53,8 @@ const FAMILY_WEIGHTS: [string[], number][] = [
   [["haiku"], 40],
   [["fable", "mythos"], 90],
   [["opus"], 70],
+  [["max"], 65],
+  [["codex"], 62],
   [["sonnet"], 60],
 ];
 
@@ -60,6 +62,36 @@ const FAMILY_WEIGHTS: [string[], number][] = [
 export function familyWeight(id: string, name: string): number {
   const words = wordsOf(id, name);
   return FAMILY_WEIGHTS.find(([hints]) => hints.some((h) => words.includes(h)))?.[1] ?? 50;
+}
+
+function parseVersion(text: string): number | null {
+  const lower = text.toLowerCase();
+  const dotted = lower.match(/(?<![0-9a-z])([1-9][0-9]?)\.([0-9]{1,2})(?![0-9a-z])/);
+  if (dotted) {
+    const major = Number(dotted[1]);
+    if (major <= 20) return major + Number(dotted[2]) / 100;
+  }
+  const dashed = lower.match(/(?:^|[-_\s])([1-9][0-9]?)-([0-9]{1,2})(?=$|[-_\s])/);
+  if (dashed) {
+    const major = Number(dashed[1]);
+    if (major <= 20) return major + Number(dashed[2]) / 100;
+  }
+  const solo = lower.match(/(?<![0-9a-z.])([1-9][0-9]?)(?![0-9a-z.])/);
+  if (solo) {
+    const major = Number(solo[1]);
+    if (major <= 20) return major;
+  }
+  return null;
+}
+
+/** Generation/version read from a model's name or id (e.g. 5.5 -> 5.05, 4-6 -> 4.06), ignoring dates and 8b/200k. */
+export function versionNumber(id: string, name: string): number {
+  for (const source of [name, id]) {
+    if (!source) continue;
+    const v = parseVersion(source);
+    if (v !== null) return v;
+  }
+  return 0;
 }
 
 export const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "thinking"];
@@ -78,8 +110,8 @@ const tierRank = (tier: Tier) => TIERS.indexOf(tier);
 /** All steps, lightest first. */
 export function buildSteps(models: readonly ThinkingModel[]): ThinkingStep[] {
   return models
-    .map((m) => ({ m, tier: tierOf(m.id, m.name), weight: familyWeight(m.id, m.name) }))
-    .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.weight - b.weight || a.m.name.localeCompare(b.m.name))
+    .map((m) => ({ m, tier: tierOf(m.id, m.name), weight: familyWeight(m.id, m.name), version: versionNumber(m.id, m.name) }))
+    .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.weight - b.weight || a.version - b.version || a.m.name.localeCompare(b.m.name))
     .flatMap(({ m, tier }) => {
       const base = { baseModel: m.id, name: m.name, tier, local: !!m.local };
       let steps: Omit<ThinkingStep, "modelStart">[];

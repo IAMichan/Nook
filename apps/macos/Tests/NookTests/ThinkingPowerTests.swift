@@ -120,4 +120,16 @@ final class ThinkingPowerTests: XCTestCase {
         XCTAssertEqual(AutoModel.stored(AutoModel.allTiers), [])
         XCTAssertEqual(AutoModel.stored(.light ... .standard), [0, 1])
     }
+
+    func testVersionNumberAndVersionOrdering() {
+        XCTAssertEqual(ThinkingPower.versionNumber(id: "claude-opus-5-5", name: "Claude Opus 5.5"), 5.05, accuracy: 0.0001)
+        XCTAssertEqual(ThinkingPower.versionNumber(id: "claude-opus-4-6-20251117", name: "Claude Opus 4.6"), 4.06, accuracy: 0.0001)
+        XCTAssertEqual(ThinkingPower.versionNumber(id: "gemini-3-pro", name: "Gemini 3 Pro"), 3.0, accuracy: 0.0001)
+        XCTAssertEqual(ThinkingPower.versionNumber(id: "llama-3-8b", name: "Llama 3 8B"), 3.0, accuracy: 0.0001)
+        XCTAssertEqual(ThinkingPower.versionNumber(id: "custom-model", name: "Custom"), 0)
+
+        let older = ThinkingPower.Model(id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6")
+        let newer = ThinkingPower.Model(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5")
+        XCTAssertEqual(ThinkingPower.steps([newer, older]).map(\.model), [older.id, newer.id])
+    }
 }

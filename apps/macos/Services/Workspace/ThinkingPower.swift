@@ -54,9 +54,47 @@ enum ThinkingPower {
             (["haiku"], 40),
             (["fable", "mythos"], 90),
             (["opus"], 70),
+            (["max"], 65),
+            (["codex"], 62),
             (["sonnet"], 60),
         ]
         return hints.first { $0.0.contains(where: words.contains) }?.1 ?? 50
+    }
+
+    /// Generation/version read from a model's name or id ("Claude Opus 5.5" -> 5.05, "claude-opus-4-6-20251117" -> 4.06,
+    /// "gemini-3-pro" -> 3.0), ignoring dates (20251117) and parameter/context counts (8b, 200k, 1m). 0 when none.
+    static func versionNumber(id: String, name: String) -> Double {
+        for source in [name, id] where !source.isEmpty {
+            if let v = parseVersion(source) { return v }
+        }
+        return 0
+    }
+
+    private static func parseVersion(_ text: String) -> Double? {
+        let lower = text.lowercased()
+        let ns = lower as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        // Dotted major.minor ("5.5", "2.5", "5.12"), not followed by parameter/token unit.
+        if let rx = try? NSRegularExpression(pattern: #"(?<![0-9a-z])([1-9][0-9]?)\.([0-9]{1,2})(?![0-9a-z])"#),
+           let m = rx.firstMatch(in: lower, range: full),
+           let major = Int(ns.substring(with: m.range(at: 1))), major <= 20,
+           let minor = Int(ns.substring(with: m.range(at: 2))) {
+            return Double(major) + Double(minor) / 100.0
+        }
+        // Dashed major-minor in ids ("claude-opus-5-5", "claude-fable-5-1"), ignoring 4+ digit dates.
+        if let rx = try? NSRegularExpression(pattern: #"(?:^|[-_\s])([1-9][0-9]?)-([0-9]{1,2})(?=$|[-_\s])"#),
+           let m = rx.firstMatch(in: lower, range: full),
+           let major = Int(ns.substring(with: m.range(at: 1))), major <= 20,
+           let minor = Int(ns.substring(with: m.range(at: 2))) {
+            return Double(major) + Double(minor) / 100.0
+        }
+        // Standalone generation number ("gemini-3-pro", "gpt-5-mini"), skipping dates and 8b/200k/1m.
+        if let rx = try? NSRegularExpression(pattern: #"(?<![0-9a-z.])([1-9][0-9]?)(?![0-9a-z.])"#),
+           let m = rx.firstMatch(in: lower, range: full),
+           let major = Int(ns.substring(with: m.range(at: 1))), major <= 20 {
+            return Double(major)
+        }
+        return nil
     }
 
     /// The band of a model, as Auto reads it.
@@ -79,11 +117,13 @@ enum ThinkingPower {
     static func steps(_ models: [Model]) -> [Step] {
         let rated = models.enumerated().map { entry in
             (offset: entry.offset, model: entry.element, tier: tier(id: entry.element.id, name: entry.element.name),
-             weight: familyWeight(id: entry.element.id, name: entry.element.name))
+             weight: familyWeight(id: entry.element.id, name: entry.element.name),
+             version: versionNumber(id: entry.element.id, name: entry.element.name))
         }
         let ordered = rated.sorted { a, b in
             if a.tier != b.tier { return a.tier < b.tier }
             if a.weight != b.weight { return a.weight < b.weight }
+            if a.version != b.version { return a.version < b.version }
             let byName = a.model.name.localizedStandardCompare(b.model.name)
             if byName != .orderedSame { return byName == .orderedAscending }
             return a.offset < b.offset

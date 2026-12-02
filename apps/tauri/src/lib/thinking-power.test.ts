@@ -11,6 +11,7 @@ import {
   tierOf,
   tierRanges,
   tierStarts,
+  versionNumber,
   type ThinkingModel,
 } from "./thinking-power";
 
@@ -128,5 +129,15 @@ describe("thinking power", () => {
     expect(nearestThumb(7, 2, 8)).toBe("hi");
     expect(nearestThumb(5, 2, 8)).toBe("hi");
     expect(nearestThumb(4, 4, 4)).toBe("lo");
+  });
+
+  it("extracts version numbers and orders newer generations after older ones", () => {
+    expect(versionNumber("claude-opus-5-5", "Claude Opus 5.5")).toBeCloseTo(5.05);
+    expect(versionNumber("claude-opus-4-6-20251117", "Claude Opus 4.6")).toBeCloseTo(4.06);
+    expect(versionNumber("gemini-3-pro", "Gemini 3 Pro")).toBe(3);
+    expect(versionNumber("llama-3-8b", "Llama 3 8B")).toBe(3);
+    expect(versionNumber("custom", "Custom")).toBe(0);
+    const steps = buildSteps([m("claude-sonnet-5-5", "Claude Sonnet 5.5"), m("claude-sonnet-4-6", "Claude Sonnet 4.6")]);
+    expect(steps.map((s) => s.model)).toEqual(["claude-sonnet-4-6", "claude-sonnet-5-5"]);
   });
 });
