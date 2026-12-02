@@ -255,6 +255,7 @@ struct SessionPanel: View {
             if !hidden.contains("machine") { machineRow }
             if !hidden.contains("openIn") { openInRow }
         }
+        if let runID, let run, !run.isRemote { addProjectRow(runID: runID, run: run) }
         scratchRow
         if !compact, !hidden.contains("scripts") { scriptRows }
         if model.isRepository {
@@ -266,33 +267,28 @@ struct SessionPanel: View {
             SessionProjectSection(directory: folder, agentWorking: agentWorking, close: close,
                                   onRemove: removable ? { if let runID { workspace.removeExtraProject(runID, path: folder) } } : nil)
         }
-        if let runID, let run, !run.isRemote {
-            addProjectRow(runID: runID, run: run)
-        }
     }
 
-    /// Dropdown row at the bottom of the session panel to attach or detach additional project folders mid-session.
+    /// Dropdown row at the top of the session panel, with the machine and "Open in", to attach or detach additional
+    /// project folders mid-session. The attached projects show as their own sections further down.
     private func addProjectRow(runID: UUID, run: WorkspaceRun) -> some View {
         let attached = run.attachedProjects
         let primary = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
         let list = SessionProjectPicker.menu(settings: workspace.settings, history: workspace.runs.map(\.projectPath))
-        return VStack(spacing: 0) {
-            DropdownDivider()
-            ComposerDropdown(width: 300, scrolls: true) {
-                SessionPanelAddProjectLabel()
-            } content: {
-                SessionProjectPickerContent(
-                    primaryPath: primary,
-                    selected: attached,
-                    favorites: list.favorites,
-                    recent: list.recent,
-                    showPrimaryRow: true,
-                    onToggle: { workspace.toggleExtraProject(runID, path: $0) },
-                    onAddMultiple: { paths in
-                        for path in paths { workspace.addExtraProject(runID, path: path) }
-                    }
-                )
-            }
+        return ComposerDropdown(width: 300, scrolls: true) {
+            SessionPanelAddProjectLabel()
+        } content: {
+            SessionProjectPickerContent(
+                primaryPath: primary,
+                selected: attached,
+                favorites: list.favorites,
+                recent: list.recent,
+                showPrimaryRow: true,
+                onToggle: { workspace.toggleExtraProject(runID, path: $0) },
+                onAddMultiple: { paths in
+                    for path in paths { workspace.addExtraProject(runID, path: path) }
+                }
+            )
         }
     }
 
