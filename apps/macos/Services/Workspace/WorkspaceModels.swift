@@ -760,6 +760,9 @@ struct PullRequestWatch: Codable, Equatable, Sendable {
     var state: String = "open"
     /// "success", "failure", "pending", or empty when there are no checks.
     var checks: String = ""
+    /// The checks that failed at the last look; nil in watches from before they were kept. While `checks` stays "failure",
+    /// a check that joins them is news of its own (`PullRequestNews.newlyFailedChecks`).
+    var failedChecks: [String]? = nil
     /// Reviews and comments seen so far.
     var reviewCount: Int = 0
     var commentCount: Int = 0
@@ -859,6 +862,11 @@ enum PullRequestNews {
             case "success" where !old.checks.isEmpty: lines.append(Line(text: "CI passed.", subject: .status))
             default: break
             }
+        } else {
+            let more = newlyFailedChecks(old: old, new: new)
+            if !more.isEmpty {
+                lines.append(Line(text: "More checks failed: " + more.prefix(8).joined(separator: ", ") + ".", subject: .failedChecks))
+            }
         }
         if let conflict = conflictLine(old: old.conflicted, new: new) { lines.append(conflict) }
         for review in new.reviews.dropFirst(min(old.reviewCount, new.reviews.count)) {
@@ -885,6 +893,17 @@ enum PullRequestNews {
     private static func failedChecksLine(_ new: PullRequestSnapshot) -> Line {
         Line(text: "CI failed" + (new.failedChecks.isEmpty ? "." : ": " + new.failedChecks.prefix(8).joined(separator: ", ") + "."),
              subject: .failedChecks)
+    }
+
+    /// Checks that fail now and did not at the last look, while CI as a whole was already failing: one red check makes
+    /// the whole pull request "failure", so a check that fails after it (one that was still running) changes nothing
+    /// there. Empty for a watch that did not keep its failed checks yet (so updating Nook wakes no agent), or that knew of
+    /// none by name (the failure itself was the news then).
+    static func newlyFailedChecks(old: PullRequestWatch, new: PullRequestSnapshot) -> [String] {
+        guard new.state == "open", old.checks == "failure", new.checks == "failure", let seen = old.failedChecks, !seen.isEmpty else { return [] }
+        let known = Set(seen)
+        var added = Set<String>()
+        return new.failedChecks.filter { !known.contains($0) && added.insert($0).inserted }
     }
 
     /// `old` is nil until the forge first answered: a new pull request is often still being worked out at the watch's
@@ -937,7 +956,8 @@ enum PullRequestNews {
     /// or a pass.
     static func needsAgent(old: PullRequestWatch, new: PullRequestSnapshot) -> Bool {
         guard new.state == "open" else { return false }
-        return (new.checks == "failure" && old.checks != "failure") || newConflict(old: old, new: new)
+        return (new.checks == "failure" && old.checks != "failure") || !newlyFailedChecks(old: old, new: new).isEmpty
+            || newConflict(old: old, new: new)
             || new.reviews.count > old.reviewCount || new.comments.count > old.commentCount
     }
 
@@ -954,6 +974,7 @@ enum PullRequestNews {
         var next = watch
         next.state = snapshot.state
         next.checks = snapshot.checks
+        next.failedChecks = snapshot.failedChecks
         next.reviewCount = snapshot.reviews.count
         next.commentCount = snapshot.comments.count
         if snapshot.mergeabilityKnown { next.conflicted = snapshot.conflicted }
