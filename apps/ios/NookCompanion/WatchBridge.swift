@@ -13,6 +13,7 @@ final class WatchBridge: NSObject {
 
     private var observers = Set<AnyCancellable>()
     private var lastSent: WatchSnapshot?
+    private var lastGlance: WatchGlance?
 
     func start() {
         guard WCSession.isSupported() else { return }
@@ -44,6 +45,18 @@ final class WatchBridge: NSObject {
         guard let data = try? WatchLink.encode(snapshot) else { return }
         try? session.updateApplicationContext([WatchLink.snapshotKey: data])
         lastSent = snapshot
+        sendGlance(snapshot, over: session)
+    }
+
+    /// The complication's count, sent as complication user info while one is on the face: that wakes the watch app even
+    /// when it is not open, so the face is current. Only for a change in what it shows, since the system allows a
+    /// limited number a day (`remainingComplicationUserInfoTransfers`).
+    private func sendGlance(_ snapshot: WatchSnapshot, over session: WCSession) {
+        let glance = WatchGlance(sessions: snapshot.sessions, connected: snapshot.connected, updated: snapshot.updated)
+        guard session.isComplicationEnabled, !(lastGlance?.sameAs(glance) ?? false),
+              session.remainingComplicationUserInfoTransfers > 0, let data = try? JSONEncoder().encode(glance) else { return }
+        session.transferCurrentComplicationUserInfo([WatchGlance.key: data])
+        lastGlance = glance
     }
 
     /// Sends the watch's request to the active computer and answers with what the watch shows.

@@ -338,6 +338,12 @@ to steer from your wrist: what needs you, and your answer by voice.
 - **At a glance:** whenever the iPhone's list, the computer's name or the connection changes, the iPhone leaves the list
   in the watch's application context (`WatchSnapshot`, at most every two seconds), so the watch shows it the moment it
   opens, also while the iPhone is out of reach, with how old it is.
+- **On the watch face:** a complication (`apps/ios/NookWatchComplication`, circular, corner, rectangular and inline)
+  shows how many sessions wait on you, the first of them and how many work (`WatchGlance`), and opens Nook on the
+  watch. The watch app keeps that glance in the app group whenever its list changes, and redraws the face only when
+  what it shows changed. While a complication is on the face, the iPhone also sends the glance as complication user
+  info when it changes (`WatchBridge.sendGlance`, within the system's daily budget), which wakes the watch app, so the
+  face stays current with the app closed. A glance older than two hours dims and says when it was last updated.
 - **Notifications:** the iPhone's notifications, with their Allow, Deny and Reply buttons, already show on the watch;
   the watch app adds nothing there.
 - **Not on Android:** there is no Wear OS app yet.
@@ -535,7 +541,7 @@ Nook for Windows and Linux (`apps/tauri`) can be the computer the phone pairs wi
 - **Staying connected:** `apps/macos/Services/Companion/CompanionEndpoints.swift` (the Mac's addresses), the live connections in `CompanionServer.swift`; on the phone `apps/ios/NookCompanion/CompanionConnection.swift` (`CompanionChannel`, `RouteProbe`) and the supervisor in `CompanionClient.swift`.
 - **Pull requests, share, widgets:** `packages/protocol/Sources/CompanionPullRequests.swift`, `CompanionShare.swift` (snooze moments, `SharedItem`, `ShareQueue`, `ShareTargets`), `CompanionUsageWidget.swift` and `CompanionAgentWidget.swift` (tested in `CompanionPullRequestsTests`, `CompanionShareTests`, `CompanionUsageWidgetTests`, `CompanionAgentWidgetTests`); the phone's Foundation-only logic in `apps/ios/Core` (tested in `PhoneCoreTests`); `apps/ios/NookShare/` (the share extension), `apps/ios/NookActivity/UsageWidget.swift` and `AgentActivityWidget.swift`.
 - **Older sessions, previews, compression:** `packages/protocol/Sources/CompanionHistory.swift` (pages, cursors, search words), `FileChunk` and `FileAssembly` in `CompanionWorkspace.swift` (tested in `CompanionHistoryTests`), `CompanionWire.swift` (tested in `CompanionWireTests`); on the Mac `history` in `CompanionServer.swift` and `fileData` in `CompanionServer+Remote.swift`; on the phone `CompanionClient+Extras.swift`, `CompanionViews.swift` (the *Older* shelf) and `FilePreviewViews.swift`.
-- **Apple Watch:** `apps/ios/Core/WatchLink.swift` (what the watch and the iPhone say to each other, tested in `PhoneCoreTests`), `apps/ios/NookCompanion/WatchBridge.swift` (the iPhone's half), `apps/ios/NookWatch/` (the watch app).
+- **Apple Watch:** `apps/ios/Core/WatchLink.swift` (what the watch and the iPhone say to each other, tested in `PhoneCoreTests`), `apps/ios/NookCompanion/WatchBridge.swift` (the iPhone's half), `apps/ios/Core/WatchGlance.swift` (the complication's glance, tested in `PhoneCoreTests`), `apps/ios/NookWatch/` (the watch app), `apps/ios/NookWatchComplication/` (the complication).
 - **iOS app:** `apps/ios/NookCompanion/` (XcodeGen project in `apps/ios/project.yml`; see [`apps/ios/README.md`](../apps/ios/README.md)).
 
 ## Shared Fixtures
