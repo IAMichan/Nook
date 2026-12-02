@@ -282,6 +282,9 @@ enum NextPromptSuggestion {
     /// One line to predict: a larger model needs no thinking for it.
     static let agentEffort = "low"
 
+    /// How long Codex app-server's `thread/sample` may take before falling back to the text generator.
+    static let sampleTimeout: TimeInterval = 15
+
     /// What an agent asked on its own thread is told (Codex's `thread/sample`), the words t3code uses.
     static let agentInstruction = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. Always suggest one: when the work looks finished, suggest how to check, test or ship it."
 

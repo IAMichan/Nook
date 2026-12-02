@@ -85,9 +85,15 @@ struct RunComposerHost<Content: View>: View, Equatable {
         /// The panel's own state the tray reads (the folded earlier branches): without it here a click on the fold row
         /// changes the state but the composer is never drawn again, so the list never opens.
         var olderBranchesShown: Bool
+        /// The latest assistant reply (`NextPromptSuggestion.turnKey`) and the setting toggle: the timeline is not
+        /// `@Published` on `WorkspaceManager`, so without these here a timeline loaded from disk, a late reply, or a
+        /// toggle in Settings leaves the composer skipped by `.equatable()` and never asks for a next-prompt suggestion.
+        /// Changes at most once per assistant reply, never per streamed token.
+        var nextPromptTurn: UUID?
+        var suggestNextPrompt: Bool
 
         init(run: WorkspaceRun, subagents: [SubagentInfo], commands: [BackgroundCommandInfo], skills: [Skill], repository: String?,
-             shownSubagents: Bool, olderBranchesShown: Bool) {
+             shownSubagents: Bool, olderBranchesShown: Bool, nextPromptTurn: UUID?, suggestNextPrompt: Bool) {
             // A streaming turn moves `updatedAt` every two seconds; the composer does not show it.
             var run = run
             run.updatedAt = .distantPast
@@ -98,6 +104,8 @@ struct RunComposerHost<Content: View>: View, Equatable {
             self.repository = repository
             self.shownSubagents = shownSubagents
             self.olderBranchesShown = olderBranchesShown
+            self.nextPromptTurn = nextPromptTurn
+            self.suggestNextPrompt = suggestNextPrompt
         }
     }
 
