@@ -240,6 +240,8 @@ jobs:
       - name: Setup over an installed copy updates in place
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          NOOK_RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           $setup = (Get-ChildItem -Path target/release/bundle/nsis/*.exe -ErrorAction Stop | Select-Object -First 1).FullName
           $app = Join-Path $env:LOCALAPPDATA 'Nook\nook.exe'
@@ -257,7 +259,11 @@ jobs:
           }
           Install-Nook 'first'
           $full = (Get-ItemProperty $key -ErrorAction Stop).DisplayVersion
-          if ($full -notmatch '-') { throw "The setup registered '$full', not the full version with its pre-release part." }
+          # A release registers its own full version (0.3.0-beta.2, or 0.3.0 for a stable release); a CI build
+          # registers the configured version with a -ci.N pre-release.
+          if ($env:NOOK_RELEASE_VERSION) {
+            if ($full -ne $env:NOOK_RELEASE_VERSION) { throw "The setup registered '$full', not the release version '$($env:NOOK_RELEASE_VERSION)'." }
+          } elseif ($full -notmatch '-') { throw "The setup registered '$full', not the full version with its pre-release part." }
 
           Set-ItemProperty $key -Name NookCheck -Value 'kept'
           Install-Nook 'same version'
