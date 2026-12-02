@@ -38,6 +38,11 @@ final class WorkspaceSettings: ObservableObject {
     @Published var autoAccountsOff: [String] {
         didSet { defaults.set(autoAccountsOff, forKey: "ws.autoAccountsOff") }
     }
+    /// The thinking-power slider above the models in the model picker; off by default, the plain list stays the way to
+    /// pick. Off, Auto may also pick from every band again (`autoTiers`).
+    @Published var thinkingSlider: Bool {
+        didSet { defaults.set(thinkingSlider, forKey: "ws.thinkingSlider") }
+    }
     /// The lightest and heaviest band "Auto" may pick (`AutoModel.Tier` raw values), set with the two thumbs of the
     /// slider in the model picker; empty: every band.
     @Published var autoTierBounds: [Int] {
@@ -303,6 +308,7 @@ final class WorkspaceSettings: ObservableObject {
         autoAgentsOff = defaults.stringArray(forKey: "ws.autoAgentsOff") ?? []
         autoAccountsOff = defaults.stringArray(forKey: "ws.autoAccountsOff") ?? []
         autoTierBounds = (defaults.array(forKey: "ws.autoTiers") as? [Int]) ?? []
+        thinkingSlider = defaults.bool(forKey: "ws.thinkingSlider")
         onlineModelList = defaults.object(forKey: "ws.onlineModelList") as? Bool ?? true
         defaultMode = ExecutionMode(rawValue: defaults.string(forKey: "ws.defaultMode") ?? "") ?? .agent
         defaultIsolation = IsolationMode(rawValue: defaults.string(forKey: "ws.defaultIsolation") ?? "") ?? .worktree
@@ -425,9 +431,9 @@ final class WorkspaceSettings: ObservableObject {
 
     func resetAutoModels(for provider: RunProvider) { autoModels[provider.rawValue] = nil }
 
-    /// The bands "Auto" may pick from (see `autoTierBounds`).
+    /// The bands "Auto" may pick from (see `autoTierBounds`): every band while the slider is off.
     var autoTiers: ClosedRange<AutoModel.Tier> {
-        get { AutoModel.tiers(stored: autoTierBounds) }
+        get { AutoModel.tiers(stored: thinkingSlider ? autoTierBounds : []) }
         set { autoTierBounds = AutoModel.stored(newValue) }
     }
 

@@ -17,6 +17,7 @@
   import { buildSteps, stepIndex, type ThinkingModel, type ThinkingStep } from "../../../lib/thinking-power";
   import DropdownRow from "../../../components/ui/DropdownRow.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
+  import IconButton from "../../../components/ui/IconButton.svelte";
   import ModelPickerDropdown from "../../../components/ui/ModelPickerDropdown.svelte";
   import ThinkingPowerSlider from "../../../components/ui/ThinkingPowerSlider.svelte";
   import AgentMark from "../../companion/ui/AgentMark.svelte";
@@ -48,6 +49,17 @@
   interface PlaceEntry { id: string; provider: ProviderInfo; profile: AgentProfile | null }
 
   let open = $state(false);
+  /// The thinking-power slider above the models: an extra way to pick, off by default (the Mac's
+  /// `WorkspaceSettings.thinkingSlider`). The list works either way.
+  const sliderKey = "modelPicker.thinkingSlider";
+  let thinkingSlider = $state(readSlider());
+  function readSlider(): boolean {
+    try { return localStorage.getItem(sliderKey) === "1"; } catch { return false; }
+  }
+  function toggleSlider() {
+    thinkingSlider = !thinkingSlider;
+    try { localStorage.setItem(sliderKey, thinkingSlider ? "1" : "0"); } catch { /* stays for this window only */ }
+  }
   let hovered = $state<PermissionPolicy | null>(null);
 
   const visibleProfiles = $derived(pickableProfiles(profiles, profileId));
@@ -235,9 +247,16 @@
       <span class="text">{pillText}{#if account?.label}<span class="detail"> · {account.label}</span>{/if}</span>{#if effortWord}<span class="effort">{effortWord}</span>{/if}
     </button>
   {/snippet}
+  {#snippet headerExtra(place)}
+    {@const entry = placeEntries.find((e) => e.id === place.id)}
+    {#if entry && buildSteps(thinkingModels(entry)).length >= 2}
+      <IconButton size={22} title={thinkingSlider ? tr("Denkkracht-schuif verbergen", "Hide thinking-power slider") : tr("Denkkracht-schuif tonen", "Show thinking-power slider")}
+        class={thinkingSlider ? "slider-on" : ""} onclick={toggleSlider}><Ico name="sliders-horizontal" size={13} /></IconButton>
+    {/if}
+  {/snippet}
   {#snippet above(place)}
     {@const entry = placeEntries.find((e) => e.id === place.id)}
-    {#if entry}
+    {#if entry && thinkingSlider}
       {@const steps = buildSteps(thinkingModels(entry))}
       {#if steps.length >= 2}
         <ThinkingPowerSlider {steps} value={chosenStep(place, steps)} effortLabel={(l) => effortLabels[l] ?? l}
@@ -325,4 +344,5 @@
   .access-head { font: var(--text-label); color: var(--text3); }
   .access-title { font: var(--text-body); color: var(--paper); }
   .access-help { font: var(--text-detail); color: var(--text3); }
+  :global(.icon-button.slider-on) { background: var(--row-hover); color: var(--paper); }
 </style>

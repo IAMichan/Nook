@@ -569,7 +569,8 @@ struct AgentModelPicker: View {
         ModelPicker(places: (local.map { [$0.place] } ?? []) + (auto.map { [$0] } ?? []) + agentPlaces, chosen: chosen,
                     addHelp: tr("agents.picker.add"),
                     openSettings: { app.openSettings(section: .agents) },
-                    above: { picked in thinkingPower(picked) }, footer: footer, trailing: trailing, list: { picked, query in
+                    above: { picked in thinkingPower(picked) }, footer: footer, trailing: trailing,
+                    headerAccessory: { thinkingToggle($0) }, list: { picked, query in
             if let local, picked.id == local.place.id { return local.list(query) }
             if picked == Self.autoPlace { return ModelPickerList(models: [autoRow()]) }
             return shown.first { $0.id == picked.id }.map { models(of: $0, query: query) } ?? ModelPickerList(models: [])
@@ -635,7 +636,9 @@ struct AgentModelPicker: View {
     /// agent or account, two on Auto. Shown from two steps on.
     @ViewBuilder
     private func thinkingPower(_ picked: ModelPickerPlace) -> some View {
-        if picked == Self.autoPlace {
+        if !ws.thinkingSlider {
+            EmptyView()
+        } else if picked == Self.autoPlace {
             autoThinkingPower
         } else if let place = places.first(where: { $0.id == picked.id }) {
             let steps = thinkingSteps(place)
@@ -650,6 +653,17 @@ struct AgentModelPicker: View {
                                           live: isChosen(place))
             }
         }
+    }
+
+    /// The switch beside a place's heading that shows or hides the slider; the list below works either way. Only where
+    /// the slider has something to show.
+    private func thinkingToggle(_ picked: ModelPickerPlace) -> AnyView? {
+        let offered = picked == Self.autoPlace ? autoThinkingSteps.count > 1
+            : places.first(where: { $0.id == picked.id }).map { thinkingSteps($0).count > 1 } ?? false
+        guard offered else { return nil }
+        let on = ws.thinkingSlider
+        return AnyView(ToolbarIconButton("slider.horizontal.3", tr(on ? "thinking.toggle.hide" : "thinking.toggle.show"),
+                                         height: 20, width: 20, selected: on) { ws.thinkingSlider.toggle() })
     }
 
     /// The steps of a place: the models its list shows without a search (older ones only when in use or a favorite),

@@ -4,6 +4,8 @@
 import type { Table } from "./catalog";
 
 export const table: Table = {
+  "Show thinking-power slider": { de: "Denkleistungs-Regler anzeigen", fr: "Afficher le curseur de réflexion", es: "Mostrar el control de razonamiento" },
+  "Hide thinking-power slider": { de: "Denkleistungs-Regler ausblenden", fr: "Masquer le curseur de réflexion", es: "Ocultar el control de razonamiento" },
   "Thinking power": { de: "Denkleistung", fr: "Puissance de réflexion", es: "Capacidad de razonamiento" },
   "drag to select model & effort": { de: "ziehen, um Modell und Aufwand zu wählen", fr: "faites glisser pour choisir le modèle et l’effort", es: "arrastra para elegir modelo y esfuerzo" },
   "Fast": { de: "Schnell", fr: "Rapide", es: "Rápido" },
