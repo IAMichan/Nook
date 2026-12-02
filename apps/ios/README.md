@@ -39,11 +39,15 @@ NookCompanion/   SwiftUI app: QR pairing, session list, inline actions, APNs pus
   ComposerDrop.swift     dragging pictures, a file, links and text into a composer
   PreviewViews.swift     a session's dev server as in Safari: a web view whose requests go through the Mac (`preview`)
   SuggestionViews.swift  what Nook could do next, above the composer of a session, a chat with Nook and a chat
+  WatchBridge.swift      the iPhone's half of the Apple Watch app: sends the watch's requests, leaves it the list
+NookWatch/       Nook on the Apple Watch: what needs you, approve or deny, answer, reply and ask Nook by voice, through the
+                 iPhone (docs/COMPANION.md, "Apple Watch"); the `NookWatch` scheme builds it alone, and a Debug build
+                 with `-NookDemo` (and `-NookDemoShow session|question|conversation|inbox|chat`) shows sample data
 NookActivity/    widget extension: the Live Activity on the Lock Screen and in the Dynamic Island
 Shared/          what the app and the extension share (ActivityKit attributes, how a phase looks)
 Core/            the phone's Foundation-only logic, tested on the Mac (PhoneCoreTests): dictation, diagrams, diff positions,
                  the iPad layout, the Agents list by project, drafts (`PhoneDrafts`), a session as Markdown, what a
-                 turn changed (`PhoneTurnChanges`)
+                 turn changed (`PhoneTurnChanges`), what the watch and the iPhone say to each other (`WatchLink`)
 ```
 
 The wire protocol, ChaCha20-Poly1305 sealing, and SHA-256/HMAC helpers are shared with the macOS app via [`packages/protocol`](../../packages/protocol).

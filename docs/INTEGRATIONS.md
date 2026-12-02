@@ -729,6 +729,14 @@ filled for Nook's sessions and for agents in a terminal alike; bridge requests h
 back to `folder`) and the folders of `LaunchOptions`, so it holds for every coding agent alike. The Linux, Windows and Android scaffolds have no Agents list
 yet.
 
+## Platforms and watches
+
+Nook on the Apple Watch (*Apple Watch* in [`COMPANION.md`](COMPANION.md)) goes through the iPhone companion: it sends
+the same `CompanionRequest`s, so every coding agent and every chat app the iPhone shows reads the same on the watch
+(approvals and questions of every agent; the inbox of every chat app, answered where the app takes answers from Nook,
+`InboxChatDigest.canSend`). Android has no Wear OS app yet: the Tauri companion has no watch half, and its notifications
+are the way to answer from a watch there.
+
 ## Open gaps
 
 - **A Nook computer as a machine** (WORKSPACE-AGENTS.md, *A Nook computer as a machine*). Nook on Windows and Linux can
