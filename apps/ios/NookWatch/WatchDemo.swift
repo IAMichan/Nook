@@ -91,8 +91,10 @@ struct WatchComplicationsDemo: View {
                 HStack(spacing: Theme.Spacing.lg) {
                     ComplicationView(entry: GlanceEntry(date: now, glance: waiting), drawnAs: .accessoryCircular)
                         .frame(width: 52, height: 52)
+                        .clipShape(Circle())
                     ComplicationView(entry: GlanceEntry(date: now, glance: calm), drawnAs: .accessoryCircular)
                         .frame(width: 52, height: 52)
+                        .clipShape(Circle())
                 }
                 ComplicationView(entry: GlanceEntry(date: now, glance: waiting), drawnAs: .accessoryRectangular)
                     .frame(height: 76)
