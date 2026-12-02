@@ -317,4 +317,31 @@ final class PhoneCoreTests: XCTestCase {
             XCTAssertFalse(WatchLink.allowedOps.contains(op), "\(op)")
         }
     }
+
+    func testWatchGlanceCountsWhatWaitsAndNamesTheFirst() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let list = [watchSession("idle", attention: "idle", updated: 900), watchSession("working", attention: "working", updated: 800),
+                    watchSession("ask", attention: "approval", updated: 100, items: 1), watchSession("failed", attention: "failed", updated: 200)]
+        let glance = WatchGlance(sessions: list, connected: true, updated: 999, now: now)
+        XCTAssertEqual(glance.waiting, 2)
+        XCTAssertEqual(glance.working, 1)
+        // The newest that waits first: a failure has no item, so its title.
+        XCTAssertEqual(glance.first, "failed")
+        XCTAssertEqual(WatchGlance(sessions: [], connected: true, updated: 999, now: now).first, nil)
+    }
+
+    func testWatchGlanceRedrawsTheFaceOnlyForAChange() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "watch-glance-\(UUID().uuidString)"))
+        let now = Date().timeIntervalSince1970
+        let glance = WatchGlance(waiting: 1, first: "Run tests", working: 0, connected: true, updated: now)
+        XCTAssertTrue(WatchGlanceStore.save(glance, defaults))
+        XCTAssertEqual(WatchGlanceStore.load(defaults), glance)
+        var later = glance
+        later.updated = now + 60
+        XCTAssertFalse(WatchGlanceStore.save(later, defaults), "a newer time alone does not redraw the face")
+        later.waiting = 0
+        XCTAssertTrue(WatchGlanceStore.save(later, defaults))
+        XCTAssertTrue(WatchGlance(waiting: 1, first: nil, working: 0, connected: true, updated: now - WatchGlance.staleAfter - 1).isStale())
+        XCTAssertFalse(WatchGlance.empty.isStale())
+    }
 }

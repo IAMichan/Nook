@@ -42,6 +42,14 @@ final class WatchClient: NSObject, ObservableObject {
         guard snapshot != self.snapshot else { return }
         self.snapshot = snapshot
         sessions = hidingAnswered(snapshot.sessions)
+        keepGlance()
+    }
+
+    /// The complication's count, from the list as the watch has it now; the face is drawn again only when it changed.
+    private func keepGlance() {
+        let glance = WatchGlance(sessions: sessions, connected: snapshot?.connected ?? false,
+                                 updated: snapshot?.updated ?? Date().timeIntervalSince1970)
+        WatchComplications.keep(glance)
     }
 
     private func hidingAnswered(_ list: [SessionDigest]) -> [SessionDigest] {
@@ -114,6 +122,8 @@ final class WatchClient: NSObject, ObservableObject {
         if let list = response.sessions {
             let next = hidingAnswered(list.map(WatchLink.trim))
             if next != sessions { sessions = next }
+            // The computer answered just now.
+            WatchComplications.keep(WatchGlance(sessions: sessions, connected: true, updated: Date().timeIntervalSince1970))
         }
         if let timeline = response.timeline, let id = request.session { timelines[id] = timeline }
         if let list = response.conversations { conversations = list }
@@ -141,6 +151,7 @@ final class WatchClient: NSObject, ObservableObject {
     func decide(_ session: SessionDigest, _ item: SessionDigest.Item, allow: Bool) async {
         answered.insert(item.id)
         sessions = hidingAnswered(sessions)
+        keepGlance()
         WKInterfaceDevice.current().play(allow ? .success : .click)
         if case .done = await ask(CompanionRequest(op: .decide, session: session.id, item: item.id, allow: allow)) { return }
         answered.remove(item.id)
@@ -150,6 +161,7 @@ final class WatchClient: NSObject, ObservableObject {
     func answer(_ session: SessionDigest, _ item: SessionDigest.Item, text: String) async {
         answered.insert(item.id)
         sessions = hidingAnswered(sessions)
+        keepGlance()
         WKInterfaceDevice.current().play(.success)
         if case .done = await ask(CompanionRequest(op: .answer, session: session.id, item: item.id, text: text)) { return }
         answered.remove(item.id)
@@ -225,6 +237,13 @@ extension WatchClient: WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         Task { @MainActor in self.takeContext(applicationContext) }
+    }
+
+    /// The complication's count from the iPhone, also while the app is not open (`WatchBridge.sendGlance`).
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let data = userInfo[WatchGlance.key] as? Data,
+              let glance = try? JSONDecoder().decode(WatchGlance.self, from: data) else { return }
+        Task { @MainActor in WatchComplications.keep(glance) }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {

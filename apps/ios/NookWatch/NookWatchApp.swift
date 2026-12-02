@@ -12,9 +12,19 @@ struct NookWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WatchHomeView()
-                .environmentObject(client)
-                .tint(Theme.iris)
+            Group {
+                #if DEBUG
+                if UserDefaults.standard.string(forKey: "NookDemoShow") == "complications" {
+                    WatchComplicationsDemo()
+                } else {
+                    WatchHomeView()
+                }
+                #else
+                WatchHomeView()
+                #endif
+            }
+            .environmentObject(client)
+            .tint(Theme.iris)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await client.refresh() } }
