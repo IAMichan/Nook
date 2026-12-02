@@ -258,6 +258,13 @@ test('a step that pays, sends or deletes is final in every language, a plain one
     assert.equal(pointOfNoReturn(words), false, words);
   }
   assert.equal(pointOfNoReturn(undefined), false);
+  // A bare Cancel closes a dialog; a Cancel that names what it cancels stays final.
+  for (const words of ['Annuleren', 'Annuleren · button “Annuleren”', 'button “Cancel”', 'Abbrechen']) {
+    assert.equal(pointOfNoReturn(words), false, words);
+  }
+  for (const words of ['button “Cancel order”', 'Abonnement annuleren', 'Annuleren · button “Annuleer bestelling”']) {
+    assert.equal(pointOfNoReturn(words), true, words);
+  }
 });
 
 test('a step asks unless its site acts without asking, and a final step always asks', () => {
