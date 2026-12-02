@@ -149,11 +149,12 @@ final class BrowserBookmarks: @unchecked Sendable {
     @discardableResult
     func addFolder(_ name: String, in parent: String? = nil) -> Folder {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var made = Folder(name: wanted.isEmpty ? "Folder" : wanted)
+        let baseName = wanted.isEmpty ? tr("browser.bookmarks.folder") : wanted
+        var made = Folder(name: baseName)
         change { library in
             let validParent = parent.flatMap { id in library.folders.contains(where: { $0.id == id }) ? id : nil }
             let taken = library.folders.filter { $0.parent == validParent }.map(\.name)
-            let free = Self.freeName(wanted.isEmpty ? "Folder" : wanted, taken: taken)
+            let free = Self.freeName(baseName, taken: taken)
             made = Folder(name: free, parent: validParent)
             library.folders.append(made)
         }
@@ -256,6 +257,10 @@ final class BrowserBookmarks: @unchecked Sendable {
     /// Breadcrumb name for a folder, e.g. `"Infaris › Eigen diensten"`.
     static func displayPath(for folderId: String, in folders: [Folder]) -> String {
         let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return displayPath(for: folderId, byId: byId)
+    }
+
+    private static func displayPath(for folderId: String, byId: [String: Folder]) -> String {
         var parts: [String] = []
         var current: String? = folderId
         var seen: Set<String> = []
@@ -272,14 +277,19 @@ final class BrowserBookmarks: @unchecked Sendable {
     static func rows(bookmarks: [Bookmark], folders: [Folder], query: String = "", collapsed: Set<String> = []) -> [TreeRow] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let pathById = Dictionary(folders.map { ($0.id, displayPath(for: $0.id, in: folders).lowercased()) },
-                                  uniquingKeysWith: { first, _ in first })
 
-        let matched = words.isEmpty ? bookmarks : bookmarks.filter { bookmark in
-            let url = bookmark.url.lowercased()
-            let title = bookmark.title.lowercased()
-            let folderPath = bookmark.folder.flatMap { pathById[$0] } ?? ""
-            return words.allSatisfy { url.contains($0) || title.contains($0) || folderPath.contains($0) }
+        let matched: [Bookmark]
+        if words.isEmpty {
+            matched = bookmarks
+        } else {
+            let pathById = Dictionary(folders.map { ($0.id, displayPath(for: $0.id, byId: byId).lowercased()) },
+                                      uniquingKeysWith: { first, _ in first })
+            matched = bookmarks.filter { bookmark in
+                let url = bookmark.url.lowercased()
+                let title = bookmark.title.lowercased()
+                let folderPath = bookmark.folder.flatMap { pathById[$0] } ?? ""
+                return words.allSatisfy { url.contains($0) || title.contains($0) || folderPath.contains($0) }
+            }
         }
 
         var bookmarksByFolder: [String?: [Bookmark]] = [:]

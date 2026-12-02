@@ -111,10 +111,11 @@ struct BrowserLibraryView: View {
 
     @ViewBuilder
     private var bookmarkRows: some View {
+        let isQueryEmpty = query.allSatisfy(\.isWhitespace)
         let rows = BrowserBookmarks.rows(bookmarks: bookmarks, folders: folders, query: query, collapsed: collapsed)
         let orderedFolders = BrowserBookmarks.orderedFolders(from: folders)
         if rows.isEmpty {
-            ListEmptyNote(tr(query.isEmpty ? "browser.bookmarks.empty" : "browser.library.noMatch"), padding: NookTheme.Spacing.xl)
+            ListEmptyNote(tr(isQueryEmpty ? "browser.bookmarks.empty" : "browser.library.noMatch"), padding: NookTheme.Spacing.xl)
         }
         ForEach(rows) { row in
             switch row {
@@ -125,7 +126,7 @@ struct BrowserLibraryView: View {
                                     depth: depth,
                                     count: count,
                                     collapsed: isCollapsed,
-                                    canToggle: query.isEmpty,
+                                    canToggle: isQueryEmpty,
                                     onToggle: { toggleCollapsed(folder.id) },
                                     onNewSubfolder: { newFolder(in: folder.id) })
                     .padding(.leading, CGFloat(depth) * NookTheme.Spacing.lg)
