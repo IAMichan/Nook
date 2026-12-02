@@ -15,7 +15,7 @@ async-trait.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 if-addrs = "0.15"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
