@@ -554,6 +554,8 @@ struct WorkspaceSettingsSection: View {
             }
             // Off: the model list that came with the app is used, and nothing goes online for it.
             SettingToggle(tr("settings.ws.onlineModels"), detail: onlineModelsDetail, isOn: $ws.onlineModelList)
+            // Off: the model picker is the plain list; on, the thinking-power slider sits above it.
+            SettingToggle(tr("settings.ws.thinkingSlider"), detail: tr("settings.ws.thinkingSliderDetail"), isOn: $ws.thinkingSlider)
         }
         autoModelChoice
     }

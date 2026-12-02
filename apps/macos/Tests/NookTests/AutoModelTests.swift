@@ -151,4 +151,104 @@ final class AutoModelTests: XCTestCase {
         XCTAssertEqual(placed.first?.profileID, "work")
         XCTAssertEqual(placed.first?.windows.first?.percent, 50)
     }
+
+    // MARK: Model strength, version, task fit and effort
+
+    func testStrongerModelWinsWithinSameTierDespiteSlightlyHigherUsage() {
+        let geminiPro = AutoModel.Candidate(id: "gemini-3-pro", name: "Gemini 3 Pro", provider: .gemini, profileID: "gem",
+                                            windows: [.init(percent: 10, elapsed: 0.5)])
+        let opus = AutoModel.Candidate(id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: .claude, profileID: "cl",
+                                       windows: [.init(percent: 35, elapsed: 0.5)], efforts: ["low", "medium", "high"])
+        let task = AutoModel.profile(prompt: "Refactor the entire sync architecture and debug the race condition in Sync.swift")
+        let decision = AutoModel.pick([geminiPro, opus], task: task)
+        XCTAssertEqual(decision?.model, opus.id, "stronger coding model beats weaker strong-tier model while both are relaxed")
+        XCTAssertEqual(decision?.effort, "high")
+    }
+
+    func testNewerGenerationBeatsOlderWithinSameFamily() {
+        let oldOpus = AutoModel.Candidate(id: "claude-opus-4-6-20251117", name: "Claude Opus 4.6", provider: .claude, profileID: "a",
+                                          windows: [.init(percent: 10, elapsed: 0.5)])
+        let newOpus = AutoModel.Candidate(id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: .claude, profileID: "b",
+                                          windows: [.init(percent: 35, elapsed: 0.5)])
+        let task = AutoModel.profile(prompt: "Redesign the entire database migration architecture and security audit")
+        XCTAssertEqual(AutoModel.pick([oldOpus, newOpus], task: task)?.model, newOpus.id)
+        XCTAssertGreaterThan(AutoModel.strength(of: newOpus), AutoModel.strength(of: oldOpus))
+    }
+
+    func testFlagshipModelChosenForExtremeComplexity() {
+        let opus = AutoModel.Candidate(id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: .claude, profileID: "cl",
+                                       windows: [.init(percent: 15, elapsed: 0.5)], efforts: ["low", "medium", "high"])
+        let fable = AutoModel.Candidate(id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: .claude, profileID: "cl",
+                                        windows: [.init(percent: 15, elapsed: 0.5)], efforts: ["low", "medium", "high", "xhigh"])
+        let extreme = AutoModel.profile(
+            prompt: "Conduct a full security audit and redesign the concurrency architecture across the entire monorepo to eliminate every deadlock and vulnerability in Sync.swift",
+            isPlan: true)
+        let decision = AutoModel.pick([opus, fable], task: extreme)
+        XCTAssertEqual(decision?.model, fable.id)
+        XCTAssertEqual(decision?.effort, "xhigh")
+        XCTAssertEqual(decision.map(AutoModel.reasonKey), "auto.reason.plan")
+    }
+
+    func testPlanModeLiftsTaskAndUsesPlanReason() {
+        let task = AutoModel.profile(prompt: "Plan how to update the sidebar layout", isPlan: true)
+        XCTAssertGreaterThanOrEqual(task.tier, .standard)
+        let sonnet = AutoModel.Candidate(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5",
+                                         windows: [.init(percent: 20, elapsed: 0.5)], efforts: ["low", "medium", "high"])
+        let decision = AutoModel.pick([sonnet], task: task)
+        XCTAssertEqual(decision.map(AutoModel.reasonKey), "auto.reason.plan")
+    }
+
+    func testAutoPicksMatchingEffortAndStepsDownUnderPressure() {
+        let levels = ["minimal", "low", "medium", "high", "xhigh"]
+        let lightTask = AutoModel.profile(prompt: "fix typo")
+        let stdTask = AutoModel.profile(prompt: "fix the crash in Foo.swift")
+        let heavyTask = AutoModel.profile(prompt: "Refactor and redesign the sync engine architecture")
+        let extremeTask = AutoModel.profile(
+            prompt: "Audit security vulnerabilities and rewrite the entire distributed concurrency architecture across all modules in Engine.swift",
+            isPlan: true)
+
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: lightTask, pressure: .relaxed), "minimal")
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: stdTask, pressure: .relaxed), "medium")
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: heavyTask, pressure: .relaxed), "high")
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: extremeTask, pressure: .relaxed), "xhigh")
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: extremeTask, pressure: .tight), "medium",
+                       "tight limits step effort down")
+        XCTAssertEqual(AutoModel.pickEffort(offered: levels, task: extremeTask, pressure: .critical), "minimal",
+                       "critical limits use lowest effort")
+        XCTAssertNil(AutoModel.pickEffort(offered: [], task: heavyTask, pressure: .relaxed))
+    }
+
+    func testTechnicalTaskFavorsCodingFamilyOverGenericStandardModel() {
+        let generic = AutoModel.Candidate(id: "acme-general-5", name: "Acme General 5", provider: .opencode, profileID: "a",
+                                          windows: [.init(percent: 15, elapsed: 0.5)])
+        let codex = AutoModel.Candidate(id: "gpt-5-codex", name: "GPT-5 Codex", provider: .codex, profileID: "b",
+                                        windows: [.init(percent: 30, elapsed: 0.5)], efforts: ["low", "medium", "high"])
+        let task = AutoModel.profile(prompt: "Fix the failing unit test in Parser.swift where parse() throws an exception")
+        XCTAssertEqual(AutoModel.pick([generic, codex], task: task)?.model, codex.id)
+    }
+
+    func testNewerGenerationNeverLosesEvenOnModerateTaskAndStrongestReasonAppliesWithoutPlan() {
+        let oldSonnet = AutoModel.Candidate(id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: .claude, profileID: "a",
+                                            windows: [.init(percent: 10, elapsed: 0.5)])
+        let newSonnet = AutoModel.Candidate(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: .claude, profileID: "b",
+                                            windows: [.init(percent: 35, elapsed: 0.5)])
+        XCTAssertEqual(AutoModel.pick([oldSonnet, newSonnet], need: .standard)?.model, newSonnet.id)
+
+        let fable = AutoModel.Candidate(id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: .claude, profileID: "cl",
+                                        windows: [.init(percent: 15, elapsed: 0.5)], efforts: ["low", "medium", "high", "xhigh"])
+        let extremeNoPlan = AutoModel.profile(
+            prompt: "Audit security vulnerabilities and rewrite the entire distributed concurrency architecture across all modules in Engine.swift")
+        let decision = AutoModel.pick([fable], task: extremeNoPlan)
+        XCTAssertEqual(decision?.effort, "xhigh")
+        XCTAssertEqual(decision.map(AutoModel.reasonKey), "auto.reason.strongest")
+    }
+
+    func testUnderTightPressureHeadroomStillTakesPriorityOverSmallStrengthEdge() {
+        let fuller = AutoModel.Candidate(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: .claude, profileID: "a",
+                                         windows: [.init(percent: 86, elapsed: 0.9)])
+        let roomier = AutoModel.Candidate(id: "gpt-5", name: "GPT-5", provider: .codex, profileID: "b",
+                                          windows: [.init(percent: 71, elapsed: 0.9)])
+        XCTAssertEqual(AutoModel.pick([fuller, roomier], need: .standard)?.model, roomier.id,
+                       "when both accounts are tight, sparing the fuller account still comes first")
+    }
 }

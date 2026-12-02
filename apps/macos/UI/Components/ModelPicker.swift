@@ -92,6 +92,8 @@ struct ModelPicker<Above: View>: View {
     var footer: AnyView? = nil
     /// A column right of the models (the reasoning levels).
     var trailing: AnyView? = nil
+    /// A small control at the end of a place's heading (the switch for the thinking-power slider).
+    var headerAccessory: ((ModelPickerPlace) -> AnyView?)? = nil
     /// The rows for a place and the search text.
     let list: (ModelPickerPlace, String) -> ModelPickerList
     @State private var query = ""
@@ -150,7 +152,14 @@ struct ModelPicker<Above: View>: View {
     @ViewBuilder
     private func column(_ place: ModelPickerPlace) -> some View {
         let shown = list(place, query)
-        DropdownHeader(title: place.name)
+        HStack(spacing: 0) {
+            DropdownHeader(title: place.name)
+            if let accessory = headerAccessory?(place) {
+                accessory
+                    .padding(.top, NookTheme.Spacing.sm)
+                    .padding(.trailing, NookTheme.Spacing.sm)
+            }
+        }
         if let detail = place.detail {
             Text(detail)
                 .font(NookTheme.TextStyle.detail)

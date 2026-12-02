@@ -40,6 +40,7 @@
     hasSideColumn = false,
     trigger,
     above,
+    headerExtra,
     trailing,
     footer,
   }: {
@@ -62,6 +63,8 @@
     hasSideColumn?: boolean;
     trigger: Snippet<[{ open: boolean; toggle: () => void }]>;
     above?: Snippet<[ModelPickerPlace]>;
+    /** A small control at the end of the place's heading (the thinking-power slider's switch). */
+    headerExtra?: Snippet<[ModelPickerPlace]>;
     trailing?: Snippet;
     footer?: Snippet;
   } = $props();
@@ -119,6 +122,8 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // A slider above the list (thinking power) takes its own arrow keys.
+    if ((e.target as HTMLElement | null)?.closest?.('[role="slider"]')) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       const next = stepHighlight(current, 1, enabled);
@@ -194,7 +199,7 @@
       </div>
       <div class="column">
         {#if shown}
-          <div class="dd-header">{shown.name}</div>
+          <div class="head-row"><div class="dd-header">{shown.name}</div>{#if headerExtra}{@render headerExtra(shown)}{/if}</div>
           {#if shown.detail}
             <p class="place-detail">{shown.detail}</p>
           {/if}
@@ -249,6 +254,8 @@
 </Dropdown>
 
 <style>
+  .head-row { display: flex; align-items: center; gap: 4px; padding-right: 6px; }
+  .head-row > .dd-header { flex: 1; min-width: 0; }
   /* The panel's own padding goes: the rail runs to its edges, as `ModelPicker` draws it. */
   .picker { display: flex; align-items: stretch; margin: calc(-1 * var(--space-4)); min-height: 0; }
   .picker.with-footer { margin-bottom: 0; }

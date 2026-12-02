@@ -434,7 +434,8 @@ struct AgentSessionDetail: View {
                              short: model ?? current.provider.displayName)
             } content: {
                 AgentModelPicker(providers: providers, provider: current.provider, profileID: current.profileID,
-                                 model: current.model, showsAccounts: true) { provider, accountID, option in
+                                 model: current.model, showsAccounts: true,
+                                 effort: turnSettings.effort, pickEffort: { turnSettings.effort = $0 }) { provider, accountID, option in
                     let same = provider == current.provider
                     let next = AgentChoice(
                         provider: provider,
