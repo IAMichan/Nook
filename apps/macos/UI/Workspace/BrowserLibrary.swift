@@ -12,7 +12,8 @@ struct BrowserLibraryView: View {
     @State private var query = ""
     @State private var history: [BrowserHistoryEntry] = []
     @State private var bookmarks: [BrowserBookmarks.Bookmark] = []
-    @State private var folders: [String] = []
+    @State private var folders: [BrowserBookmarks.Folder] = []
+    @State private var collapsed: Set<String> = []
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -61,10 +62,7 @@ struct BrowserLibraryView: View {
 
     private func reload() {
         history = section == .history ? BrowserHistory.shared.recent(matching: query) : []
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        bookmarks = BrowserBookmarks.shared.all.filter { bookmark in
-            words.allSatisfy { bookmark.url.lowercased().contains($0) || bookmark.title.lowercased().contains($0) }
-        }
+        bookmarks = BrowserBookmarks.shared.all
         folders = BrowserBookmarks.shared.folders
     }
 
@@ -113,21 +111,33 @@ struct BrowserLibraryView: View {
 
     @ViewBuilder
     private var bookmarkRows: some View {
-        let top = bookmarks.filter { $0.folder == nil }
-        if bookmarks.isEmpty && (folders.isEmpty || !query.isEmpty) {
+        let rows = BrowserBookmarks.rows(bookmarks: bookmarks, folders: folders, query: query, collapsed: collapsed)
+        let orderedFolders = BrowserBookmarks.orderedFolders(from: folders)
+        if rows.isEmpty {
             ListEmptyNote(tr(query.isEmpty ? "browser.bookmarks.empty" : "browser.library.noMatch"), padding: NookTheme.Spacing.xl)
         }
-        ForEach(top) { bookmarkRow($0) }
-        ForEach(folders, id: \.self) { folder in
-            let inFolder = bookmarks.filter { $0.folder == folder }
-            if query.isEmpty || !inFolder.isEmpty {
-                BrowserFolderHeader(name: folder, count: inFolder.count)
-                ForEach(inFolder) { bookmarkRow($0).padding(.leading, NookTheme.Spacing.lg) }
+        ForEach(rows) { row in
+            switch row {
+            case let .folder(folder, depth, count, isCollapsed):
+                BrowserFolderHeader(folder: folder,
+                                    folders: folders,
+                                    orderedFolders: orderedFolders,
+                                    depth: depth,
+                                    count: count,
+                                    collapsed: isCollapsed,
+                                    canToggle: query.isEmpty,
+                                    onToggle: { toggleCollapsed(folder.id) },
+                                    onNewSubfolder: { newFolder(in: folder.id) })
+                    .padding(.leading, CGFloat(depth) * NookTheme.Spacing.lg)
+            case let .bookmark(bookmark, depth):
+                bookmarkRow(bookmark, orderedFolders: orderedFolders)
+                    .padding(.leading, CGFloat(depth) * NookTheme.Spacing.lg)
             }
         }
     }
 
-    private func bookmarkRow(_ bookmark: BrowserBookmarks.Bookmark) -> some View {
+    private func bookmarkRow(_ bookmark: BrowserBookmarks.Bookmark,
+                             orderedFolders: [(folder: BrowserBookmarks.Folder, depth: Int)]) -> some View {
         BrowserLibraryRow(url: bookmark.url, title: bookmark.title, trailing: nil, fallback: "star",
                           open: { open(bookmark.url, newTab: $0) }) {
             Button { open(bookmark.url, newTab: true) } label: { Label(tr("browser.library.openInNewTab"), icon: "plus.square.on.square") }
@@ -142,9 +152,11 @@ struct BrowserLibraryView: View {
             Menu {
                 Button(tr("browser.bookmarks.topLevel")) { BrowserBookmarks.shared.move(url: bookmark.url, to: nil) }
                     .disabled(bookmark.folder == nil)
-                ForEach(folders, id: \.self) { folder in
-                    Button(folder) { BrowserBookmarks.shared.move(url: bookmark.url, to: folder) }
-                        .disabled(bookmark.folder == folder)
+                ForEach(orderedFolders, id: \.folder.id) { entry in
+                    Button(BrowserBookmarks.displayPath(for: entry.folder.id, in: folders)) {
+                        BrowserBookmarks.shared.move(url: bookmark.url, to: entry.folder.id)
+                    }
+                    .disabled(bookmark.folder == entry.folder.id)
                 }
             } label: { Label(tr("browser.bookmarks.moveTo"), icon: "folder") }
             Divider()
@@ -154,10 +166,20 @@ struct BrowserLibraryView: View {
         }
     }
 
-    private func newFolder() {
+    private func toggleCollapsed(_ folderId: String) {
+        if collapsed.contains(folderId) {
+            collapsed.remove(folderId)
+        } else {
+            collapsed.insert(folderId)
+        }
+    }
+
+    private func newFolder(in parent: String? = nil) {
         Task {
-            if let name = await BrowserPageDialogs.askName(tr("browser.bookmarks.newFolder"), value: tr("browser.bookmarks.folder")) {
-                BrowserBookmarks.shared.addFolder(name)
+            let prompt = tr(parent == nil ? "browser.bookmarks.newFolder" : "browser.bookmarks.newSubfolder")
+            if let name = await BrowserPageDialogs.askName(prompt, value: tr("browser.bookmarks.folder")) {
+                BrowserBookmarks.shared.addFolder(name, in: parent)
+                if let parent { collapsed.remove(parent) }
             }
         }
     }
@@ -237,39 +259,93 @@ private struct BrowserLibraryRow<Actions: View>: View {
     }
 }
 
-/// A bookmark folder in the library: its name and how many it holds, with renaming and removing in its menu.
+/// A bookmark folder in the library: collapsible header with its name and subtree count, plus subfolder creation,
+/// renaming, moving, and removing in its menu.
 private struct BrowserFolderHeader: View {
-    let name: String
+    let folder: BrowserBookmarks.Folder
+    let folders: [BrowserBookmarks.Folder]
+    let orderedFolders: [(folder: BrowserBookmarks.Folder, depth: Int)]
+    let depth: Int
     let count: Int
+    let collapsed: Bool
+    let canToggle: Bool
+    let onToggle: () -> Void
+    let onNewSubfolder: () -> Void
+    @State private var hovering = false
     @State private var removing = false
+
+    private var parentName: String? {
+        guard let parentId = folder.parent else { return nil }
+        return folders.first(where: { $0.id == parentId })?.name
+    }
 
     var body: some View {
         HStack(spacing: NookTheme.Spacing.sm) {
-            Image(icon: "folder").font(NookTheme.TextStyle.detail).foregroundStyle(NookTheme.textTertiary)
-            Text(verbatim: name).font(NookTheme.TextStyle.label).foregroundStyle(NookTheme.textSecondary)
-            NookCountBadge(count: count)
-            Spacer()
+            Button {
+                if canToggle { onToggle() }
+            } label: {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    DisclosureChevron(open: !collapsed)
+                        .frame(width: 10)
+                    Image(icon: "folder").font(NookTheme.TextStyle.detail).foregroundStyle(NookTheme.textTertiary)
+                    Text(verbatim: folder.name).font(NookTheme.TextStyle.label).foregroundStyle(NookTheme.textSecondary)
+                    NookCountBadge(count: count)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.nookPlain)
+            Menu { folderActions } label: {
+                Image(icon: "ellipsis").font(NookTheme.font(11, .medium)).frame(width: 22, height: 22)
+            }
+            .menuStyle(.nookButton)
+            .buttonStyle(.nookPlain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .revealOnHover(hovering)
+            .nookTip(tr("a11y.more"))
+            .accessibilityLabel(tr("a11y.more"))
         }
         .padding(.horizontal, NookTheme.Spacing.sm)
-        .padding(.top, NookTheme.Spacing.md)
-        .frame(minHeight: 30)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button {
-                Task {
-                    if let new = await BrowserPageDialogs.askName(tr("browser.bookmarks.renameFolder"), value: name) {
-                        BrowserBookmarks.shared.renameFolder(name, to: new)
-                    }
-                }
-            } label: { Label(tr("browser.bookmarks.renameFolder"), icon: "pencil") }
-            Button(role: .destructive) { removing = true } label: { Label(tr("browser.bookmarks.removeFolder"), icon: "trash") }
-        }
-        .confirmationDialog(tr("confirm.remove", name), isPresented: $removing, titleVisibility: .visible) {
-            Button(tr("browser.bookmarks.removeFolder"), role: .destructive) { BrowserBookmarks.shared.removeFolder(name) }
+        .frame(height: 30)
+        .roundedBackground(hovering ? DropdownStyle.hover : .clear, radius: NookTheme.Radius.control)
+        .padding(.top, depth == 0 ? NookTheme.Spacing.md : NookTheme.Spacing.xs)
+        .onHover { hovering = $0 }
+        .contextMenu { folderActions }
+        .confirmationDialog(tr("confirm.remove", folder.name), isPresented: $removing, titleVisibility: .visible) {
+            Button(tr("browser.bookmarks.removeFolder"), role: .destructive) { BrowserBookmarks.shared.removeFolder(folder.id) }
             Button(tr("button.cancel"), role: .cancel) {}
         } message: {
-            Text(tr("browser.bookmarks.removeFolderDetail"))
+            if let parentName {
+                Text(tr("browser.bookmarks.removeSubfolderDetail", parentName))
+            } else {
+                Text(tr("browser.bookmarks.removeFolderDetail"))
+            }
         }
+    }
+
+    @ViewBuilder
+    private var folderActions: some View {
+        Button { onNewSubfolder() } label: { Label(tr("browser.bookmarks.newSubfolder"), icon: "folder.badge.plus") }
+        Button {
+            Task {
+                if let new = await BrowserPageDialogs.askName(tr("browser.bookmarks.renameFolder"), value: folder.name) {
+                    BrowserBookmarks.shared.renameFolder(folder.id, to: new)
+                }
+            }
+        } label: { Label(tr("browser.bookmarks.renameFolder"), icon: "pencil") }
+        Menu {
+            Button(tr("browser.bookmarks.topLevel")) { BrowserBookmarks.shared.moveFolder(folder.id, to: nil) }
+                .disabled(!BrowserBookmarks.canMoveFolder(folder.id, to: nil, in: folders))
+            ForEach(orderedFolders, id: \.folder.id) { entry in
+                Button(BrowserBookmarks.displayPath(for: entry.folder.id, in: folders)) {
+                    BrowserBookmarks.shared.moveFolder(folder.id, to: entry.folder.id)
+                }
+                .disabled(!BrowserBookmarks.canMoveFolder(folder.id, to: entry.folder.id, in: folders))
+            }
+        } label: { Label(tr("browser.bookmarks.moveTo"), icon: "folder") }
+        Divider()
+        Button(role: .destructive) { removing = true } label: { Label(tr("browser.bookmarks.removeFolder"), icon: "trash") }
     }
 }
 

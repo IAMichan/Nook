@@ -2,20 +2,64 @@ import Foundation
 
 /// The pages you starred in Nook's browser: the star in the address bar adds or removes the page, an empty tab and the
 /// bookmarks menu list them, and they come first under the address bar when they fit what you type. A bookmark sits at
-/// the top or in one of your folders (⌥⌘B arranges them). Newest first. Foundation only, so tests can use it.
+/// the top or in one of your folders, which can be nested (⌥⌘B arranges them). Newest first. Foundation only, so tests
+/// can use it.
 final class BrowserBookmarks: @unchecked Sendable {
     struct Bookmark: Codable, Equatable, Identifiable, Sendable {
         var url: String
         var title: String
-        /// The folder it is in; nil at the top.
+        /// The folder id it is in; nil at the top.
         var folder: String?
         var id: String { url }
+    }
+
+    /// A bookmark folder: at the top (`parent == nil`) or inside another folder. Plain string entries from older
+    /// libraries decode as top-level folders whose `id` is their name so existing bookmarks keep matching.
+    struct Folder: Codable, Equatable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        /// The parent folder's id; nil at the top.
+        var parent: String?
+
+        init(id: String = UUID().uuidString, name: String, parent: String? = nil) {
+            self.id = id
+            self.name = name
+            self.parent = parent
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, name, parent }
+
+        init(from decoder: Decoder) throws {
+            if let legacy = try? decoder.singleValueContainer().decode(String.self) {
+                id = legacy
+                name = legacy
+                parent = nil
+                return
+            }
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            parent = try container.decodeIfPresent(String.self, forKey: .parent)
+        }
+    }
+
+    /// One row in a flattened bookmark tree: either a folder header or a bookmark at its nesting depth.
+    enum TreeRow: Equatable, Identifiable, Sendable {
+        case folder(Folder, depth: Int, count: Int, collapsed: Bool)
+        case bookmark(Bookmark, depth: Int)
+
+        var id: String {
+            switch self {
+            case let .folder(folder, _, _, _): "folder:\(folder.id)"
+            case let .bookmark(bookmark, _): "bookmark:\(bookmark.id)"
+            }
+        }
     }
 
     /// What is saved: the bookmarks, and the folders in your order (also empty ones).
     private struct Library: Codable {
         var bookmarks: [Bookmark] = []
-        var folders: [String] = []
+        var folders: [Folder] = []
     }
 
     static let shared = BrowserBookmarks(file: NookPaths.supportDirectory.appendingPathComponent("browser-bookmarks.json"))
@@ -25,7 +69,7 @@ final class BrowserBookmarks: @unchecked Sendable {
     private let file: URL?
     private let lock = NSLock()
     private var items: [Bookmark] = []
-    private var folderNames: [String] = []
+    private var folderItems: [Folder] = []
     private var loaded = false
 
     /// `file` nil keeps everything in memory (tests).
@@ -41,10 +85,10 @@ final class BrowserBookmarks: @unchecked Sendable {
     }
 
     /// Your folders, in your order.
-    var folders: [String] {
+    var folders: [Folder] {
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
-        return folderNames
+        return folderItems
     }
 
     func contains(_ url: URL?) -> Bool {
@@ -90,9 +134,10 @@ final class BrowserBookmarks: @unchecked Sendable {
         }
     }
 
-    /// Puts a bookmark in a folder, or at the top for nil.
+    /// Puts a bookmark in a folder (by id), or at the top for nil.
     func move(url: String, to folder: String?) {
         change { library in
+            if let folder, !library.folders.contains(where: { $0.id == folder }) { return }
             let key = BrowserHistory.key(url)
             for index in library.items.indices where BrowserHistory.key(library.items[index].url) == key {
                 library.items[index].folder = folder
@@ -100,35 +145,61 @@ final class BrowserBookmarks: @unchecked Sendable {
         }
     }
 
-    /// Adds a folder under a name not taken yet ("Work", "Work 2", …) and returns that name.
+    /// Adds a folder (optionally inside `parent`) under a name not taken among its siblings ("Work", "Work 2", …).
     @discardableResult
-    func addFolder(_ name: String) -> String {
+    func addFolder(_ name: String, in parent: String? = nil) -> Folder {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var made = ""
+        var made = Folder(name: wanted.isEmpty ? "Folder" : wanted)
         change { library in
-            made = Self.freeName(wanted.isEmpty ? "Folder" : wanted, taken: library.folderNames)
-            library.folderNames.append(made)
+            let validParent = parent.flatMap { id in library.folders.contains(where: { $0.id == id }) ? id : nil }
+            let taken = library.folders.filter { $0.parent == validParent }.map(\.name)
+            let free = Self.freeName(wanted.isEmpty ? "Folder" : wanted, taken: taken)
+            made = Folder(name: free, parent: validParent)
+            library.folders.append(made)
         }
         return made
     }
 
-    /// Gives a folder another name; its bookmarks go along. A name already taken gets a number.
-    func renameFolder(_ old: String, to name: String) {
+    /// Gives a folder another name; its bookmarks and subfolders stay inside it. A sibling name already taken gets a number.
+    func renameFolder(_ id: String, to name: String) {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty, wanted != old else { return }
+        guard !wanted.isEmpty else { return }
         change { library in
-            guard let index = library.folderNames.firstIndex(of: old) else { return }
-            let new = Self.freeName(wanted, taken: library.folderNames.filter { $0 != old })
-            library.folderNames[index] = new
-            for item in library.items.indices where library.items[item].folder == old { library.items[item].folder = new }
+            guard let index = library.folders.firstIndex(where: { $0.id == id }) else { return }
+            let current = library.folders[index]
+            guard wanted != current.name else { return }
+            let taken = library.folders.filter { $0.parent == current.parent && $0.id != id }.map(\.name)
+            library.folders[index].name = Self.freeName(wanted, taken: taken)
         }
     }
 
-    /// Removes a folder; its bookmarks stay, at the top.
-    func removeFolder(_ name: String) {
+    /// Moves a folder under another folder (or to the top for nil), refusing to place it inside itself or a descendant.
+    func moveFolder(_ id: String, to parent: String?) {
         change { library in
-            library.folderNames.removeAll { $0 == name }
-            for item in library.items.indices where library.items[item].folder == name { library.items[item].folder = nil }
+            guard Self.canMoveFolder(id, to: parent, in: library.folders),
+                  let index = library.folders.firstIndex(where: { $0.id == id }) else { return }
+            let taken = library.folders.filter { $0.parent == parent && $0.id != id }.map(\.name)
+            library.folders[index].parent = parent
+            library.folders[index].name = Self.freeName(library.folders[index].name, taken: taken)
+        }
+    }
+
+    /// Removes a folder; its bookmarks and subfolders move up to its parent (or to the top for a top-level folder).
+    func removeFolder(_ id: String) {
+        change { library in
+            guard let index = library.folders.firstIndex(where: { $0.id == id }) else { return }
+            let targetParent = library.folders[index].parent
+            library.folders.remove(at: index)
+            for item in library.items.indices where library.items[item].folder == id {
+                library.items[item].folder = targetParent
+            }
+            for child in library.folders.indices where library.folders[child].parent == id {
+                let taken = library.folders.enumerated()
+                    .filter { $0.offset != child && $0.element.parent == targetParent }
+                    .map(\.element.name)
+                library.folders[child].parent = targetParent
+                library.folders[child].name = Self.freeName(library.folders[child].name, taken: taken)
+            }
         }
     }
 
@@ -140,13 +211,130 @@ final class BrowserBookmarks: @unchecked Sendable {
         return "\(name) \(number)"
     }
 
-    private func change(_ body: (inout (items: [Bookmark], folderNames: [String])) -> Void) {
+    /// True when `folderId` is `ancestorId` itself or sits anywhere inside it.
+    static func isSameOrDescendant(_ folderId: String, of ancestorId: String, in folders: [Folder]) -> Bool {
+        let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var current: String? = folderId
+        var seen: Set<String> = []
+        while let id = current, seen.insert(id).inserted {
+            if id == ancestorId { return true }
+            current = byId[id]?.parent
+        }
+        return false
+    }
+
+    /// Whether `id` can move under `parent` (not already there, target exists if non-nil, and no cycle).
+    static func canMoveFolder(_ id: String, to parent: String?, in folders: [Folder]) -> Bool {
+        guard let folder = folders.first(where: { $0.id == id }), folder.parent != parent else { return false }
+        if let parent {
+            guard folders.contains(where: { $0.id == parent }),
+                  !isSameOrDescendant(parent, of: id, in: folders) else { return false }
+        }
+        return true
+    }
+
+    /// All folders in depth-first tree order with their nesting depth (0 at the top).
+    static func orderedFolders(from folders: [Folder]) -> [(folder: Folder, depth: Int)] {
+        let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var children: [String?: [Folder]] = [:]
+        for folder in folders {
+            let parentKey = folder.parent.flatMap { byId[$0] != nil ? $0 : nil }
+            children[parentKey, default: []].append(folder)
+        }
+        var result: [(Folder, Int)] = []
+        var visited: Set<String> = []
+        func walk(_ parent: String?, depth: Int) {
+            for folder in children[parent] ?? [] where visited.insert(folder.id).inserted {
+                result.append((folder, depth))
+                walk(folder.id, depth: depth + 1)
+            }
+        }
+        walk(nil, depth: 0)
+        return result
+    }
+
+    /// Breadcrumb name for a folder, e.g. `"Infaris › Eigen diensten"`.
+    static func displayPath(for folderId: String, in folders: [Folder]) -> String {
+        let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var parts: [String] = []
+        var current: String? = folderId
+        var seen: Set<String> = []
+        while let id = current, seen.insert(id).inserted, let folder = byId[id] {
+            parts.append(folder.name)
+            current = folder.parent
+        }
+        return parts.reversed().joined(separator: " › ")
+    }
+
+    /// Flattens the visible bookmark tree for display: top-level bookmarks first, then folders with their direct
+    /// bookmarks and nested subfolders. While searching (`query` non-empty), matching checks title, address, and folder
+    /// path, empty folders hide, and matching folders expand automatically.
+    static func rows(bookmarks: [Bookmark], folders: [Folder], query: String = "", collapsed: Set<String> = []) -> [TreeRow] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let byId = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pathById = Dictionary(folders.map { ($0.id, displayPath(for: $0.id, in: folders).lowercased()) },
+                                  uniquingKeysWith: { first, _ in first })
+
+        let matched = words.isEmpty ? bookmarks : bookmarks.filter { bookmark in
+            let url = bookmark.url.lowercased()
+            let title = bookmark.title.lowercased()
+            let folderPath = bookmark.folder.flatMap { pathById[$0] } ?? ""
+            return words.allSatisfy { url.contains($0) || title.contains($0) || folderPath.contains($0) }
+        }
+
+        var bookmarksByFolder: [String?: [Bookmark]] = [:]
+        for bookmark in matched {
+            let folderKey = bookmark.folder.flatMap { byId[$0] != nil ? $0 : nil }
+            bookmarksByFolder[folderKey, default: []].append(bookmark)
+        }
+
+        var childrenByParent: [String?: [Folder]] = [:]
+        for folder in folders {
+            let parentKey = folder.parent.flatMap { byId[$0] != nil ? $0 : nil }
+            childrenByParent[parentKey, default: []].append(folder)
+        }
+
+        var countMemo: [String: Int] = [:]
+        func subtreeCount(_ folderId: String, stack: Set<String>) -> Int {
+            if let cached = countMemo[folderId] { return cached }
+            guard !stack.contains(folderId) else { return 0 }
+            var next = stack
+            next.insert(folderId)
+            var total = bookmarksByFolder[folderId]?.count ?? 0
+            for child in childrenByParent[folderId] ?? [] {
+                total += subtreeCount(child.id, stack: next)
+            }
+            countMemo[folderId] = total
+            return total
+        }
+
+        var result: [TreeRow] = (bookmarksByFolder[nil] ?? []).map { .bookmark($0, depth: 0) }
+        var visited: Set<String> = []
+        func walk(_ parent: String?, depth: Int) {
+            for folder in childrenByParent[parent] ?? [] where visited.insert(folder.id).inserted {
+                let count = subtreeCount(folder.id, stack: [])
+                if !words.isEmpty && count == 0 { continue }
+                let isCollapsed = words.isEmpty && collapsed.contains(folder.id)
+                result.append(.folder(folder, depth: depth, count: count, collapsed: isCollapsed))
+                if !isCollapsed {
+                    for bookmark in bookmarksByFolder[folder.id] ?? [] {
+                        result.append(.bookmark(bookmark, depth: depth + 1))
+                    }
+                    walk(folder.id, depth: depth + 1)
+                }
+            }
+        }
+        walk(nil, depth: 0)
+        return result
+    }
+
+    private func change(_ body: (inout (items: [Bookmark], folders: [Folder])) -> Void) {
         lock.lock()
         loadIfNeeded()
-        var library = (items: items, folderNames: folderNames)
+        var library = (items: items, folders: folderItems)
         body(&library)
         items = library.items
-        folderNames = library.folderNames
+        folderItems = library.folders
         lock.unlock()
         saveAndAnnounce()
     }
@@ -175,14 +363,48 @@ final class BrowserBookmarks: @unchecked Sendable {
         guard let file, let data = try? Data(contentsOf: file),
               let library = try? JSONDecoder().decode(Library.self, from: data) else { return }
         items = library.bookmarks
+        folderItems = Self.normalizedFolders(library.folders, referencedBy: library.bookmarks)
+    }
+
+    /// Deduplicates folder ids, restores missing folders referenced by bookmarks, and clears dangling or cyclic parents.
+    private static func normalizedFolders(_ raw: [Folder], referencedBy bookmarks: [Bookmark]) -> [Folder] {
+        var seenIds: Set<String> = []
+        var folders: [Folder] = []
+        for folder in raw where seenIds.insert(folder.id).inserted {
+            folders.append(folder)
+        }
         // A folder a bookmark names that went missing from the list still shows.
-        folderNames = library.folders + Set(library.bookmarks.compactMap(\.folder)).subtracting(library.folders).sorted()
+        for missing in Set(bookmarks.compactMap(\.folder)).subtracting(seenIds).sorted() {
+            folders.append(Folder(id: missing, name: missing, parent: nil))
+            seenIds.insert(missing)
+        }
+        // Drop parents that do not exist.
+        for index in folders.indices {
+            if let parent = folders[index].parent, !seenIds.contains(parent) {
+                folders[index].parent = nil
+            }
+        }
+        // Break any parent cycles so tree walks always terminate.
+        var byId = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+        for index in folders.indices {
+            var current = folders[index].parent
+            var visited: Set<String> = [folders[index].id]
+            while let parentId = current {
+                if !visited.insert(parentId).inserted {
+                    folders[index].parent = nil
+                    byId[folders[index].id] = folders[index]
+                    break
+                }
+                current = byId[parentId]?.parent
+            }
+        }
+        return folders
     }
 
     private func saveAndAnnounce() {
         if let file {
             lock.lock()
-            let library = Library(bookmarks: items, folders: folderNames)
+            let library = Library(bookmarks: items, folders: folderItems)
             lock.unlock()
             if let data = try? JSONEncoder().encode(library) {
                 try? data.write(to: file, options: [.atomic])
