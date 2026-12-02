@@ -47,6 +47,19 @@
   import ChatImageEditor from "./ChatImageEditor.svelte";
   import ChatPollForm from "./ChatPollForm.svelte";
   import ChatPollView from "./ChatPollView.svelte";
+  import ChatAgentHandoffPanel from "./ChatAgentHandoffPanel.svelte";
+  import {
+    AGENT_COMMAND,
+    AGENT_ICON,
+    agentInstruction,
+    linesFromBubbles,
+    loadAgentScope,
+    offersAgentCommand,
+    saveAgentScope,
+    selectHandoffLines,
+    type AgentHandoffScope,
+  } from "../../lib/chat-agent-handoff";
+  import { handChatToAgent } from "../../lib/workspace/composer-inbox.svelte";
   import DropdownRow from "../../components/ui/DropdownRow.svelte";
   import Dropdown from "../../components/ui/Dropdown.svelte";
   import DropdownTileGrid from "../../components/ui/DropdownTileGrid.svelte";
@@ -277,7 +290,12 @@
   let editing = $state<Bubble | null>(null);
   /// Files chosen with "+", dropped or pasted: they go with the next send, the text as the first one's caption.
   let files = $state<File[]>([]);
-  const ready = $derived((!!draft.trim() || files.length > 0) && !sending);
+
+  // "@agent …" (CH-105): open the new-session composer with this chat attached as context; never sends to the chat.
+  let agentScope = $state<AgentHandoffScope>(loadAgentScope());
+  $effect(() => {
+    saveAgentScope(agentScope);
+  });
 
   /** Return or the arrow: the text goes to this chat as typed, as an answer to the quoted message when there is one;
    *  the chat stays open and shows it. When it fails the chat says why and the text and the quote are back. A chat Nook
@@ -286,6 +304,14 @@
   let writing = $state(false);
   let lastNookDraft = $state<string | null>(null);
   let nookLookup = $state<{ question: string; answer: string } | null>(null);
+  const agentTask = $derived(editing || writing ? null : agentInstruction(draft));
+  const asksAgent = $derived(agentTask !== null);
+  const agentContext = $derived(
+    asksAgent ? selectHandoffLines(linesFromBubbles(bubbles, entry.name, tr("Jij", "You")), agentScope) : [],
+  );
+  const ready = $derived(
+    asksAgent ? (agentContext.length > 0 || !!(agentTask ?? "").trim()) && !sending : (!!draft.trim() || files.length > 0) && !sending,
+  );
   function nookInstruction(text: string): string | null {
     const t = text.trim();
     if (!/^@nook(?![\p{L}\p{N}])/iu.test(t)) return null;
@@ -322,6 +348,19 @@
     const current = draft.trim() || lastNookDraft;
     if (!current || writing) return;
     writeWithNook(change, current);
+  }
+
+  function handToAgent() {
+    const task = agentInstruction(draft);
+    if (task === null) return;
+    const contextLines = selectHandoffLines(linesFromBubbles(bubbles, entry.name, tr("Jij", "You")), agentScope);
+    if (!contextLines.length && !task.trim()) return;
+    notice = "";
+    draft = "";
+    prevDraft = "";
+    caret = 0;
+    clearTypingGhost(true);
+    handChatToAgent({ app, chat: entry.name, instruction: task, lines: contextLines });
   }
 
   // The answer you will likely send (`ChatReplySuggestion`): grey in the empty field when the newest message is
@@ -368,7 +407,7 @@
       isEditing: !!editing,
       isWriting: writing,
       isRecording: !!recording,
-      isNookCommand: nookInstruction(snapshot) !== null,
+      isNookCommand: nookInstruction(snapshot) !== null || agentInstruction(snapshot) !== null,
     });
     if (!eligible) {
       typingGhost = "";
@@ -404,6 +443,7 @@
   async function send() {
     const text = draft.trim();
     if (editing) return saveEdit();
+    if (asksAgent) return handToAgent();
     const asked = nookInstruction(text);
     if (asked !== null && entry.sends) return writeWithNook(asked);
     if (files.length) return sendFiles();
@@ -625,8 +665,9 @@
   let caret = $state(0);
   const tagging = $derived(abilities.send ? typingTag(draft.slice(0, caret)) : null);
   const tagMatches = $derived(tagging === null || !isGroup ? [] : people.filter((p) => p.toLowerCase().startsWith(tagging.toLowerCase())).slice(0, 6));
-  /// "@" offers "@nook" first, at the start of the field (`ChatDraft.choices`).
+  /// "@" offers "@nook" first, at the start of the field (`ChatDraft.choices`), and "@agent" under it (`ChatAgentHandoff`).
   const offersNook = $derived(tagging !== null && "nook".startsWith(tagging.toLowerCase()) && draft.slice(0, caret).trim().startsWith("@"));
+  const offersAgent = $derived(!editing && !writing && offersAgentCommand(draft.slice(0, caret)));
   function tagPerson(name: string) {
     const before = insertTag(draft.slice(0, caret), name);
     draft = before + draft.slice(caret);
@@ -708,7 +749,7 @@
     }
   }
 
-  const activeTypingGhost = $derived(draft && caret === draft.length && !editing && !writing && !recording ? typingGhost : "");
+  const activeTypingGhost = $derived(draft && caret === draft.length && !editing && !writing && !recording && !asksAgent ? typingGhost : "");
 
   function keydown(e: KeyboardEvent) {
     if (e.key === "Tab" && !e.shiftKey && ghost) {
@@ -1038,7 +1079,9 @@
 
   <footer class="foot">
     {#if notice || whatsapp.notice}<p class="notice">{notice || whatsapp.notice}</p>{/if}
-    <ActionSuggestionBar turn={suggestionTurn} busy={sending} place={{ kind: "chat", app, name: entry.name }} lines={suggestionLines} />
+    {#if !asksAgent}
+      <ActionSuggestionBar turn={suggestionTurn} busy={sending} place={{ kind: "chat", app, name: entry.name }} lines={suggestionLines} />
+    {/if}
     {#if entry.read === "unread"}
       <!-- Something new sits in the tray above the box (`ChatReadLine`): how much, and reading it. Once read in Nook,
            where it stands moves to the header and the tray holds what Nook cannot do here, if anything. -->
@@ -1121,13 +1164,28 @@
         <button type="button" class="tweak-chip" onclick={() => tweakNookDraft("")}>{tr("Opnieuw", "Try again")}</button>
       </div>
     {/if}
-    {#if tagMatches.length || offersNook}
-      <!-- "@nook" and the group's people whose name fits what follows the "@" (`ChatTags`). -->
+    {#if asksAgent && !nookLookup && !writing}
+      <ChatAgentHandoffPanel
+        bind:scope={agentScope}
+        count={agentContext.length}
+        from={agentContext[0]?.date ?? null}
+        task={agentTask ?? ""}
+        onopen={handToAgent}
+      />
+    {/if}
+    {#if tagMatches.length || offersNook || offersAgent}
+      <!-- "@nook", "@agent" and the group's people whose name fits what follows the "@" (`ChatTags`). -->
       <div class="tags" role="listbox">
         {#if offersNook}
           <button role="option" aria-selected="false" class="tag nook" onmousedown={(e) => { e.preventDefault(); draft = "@nook " + draft.slice(caret).trimStart(); caret = 6; tick().then(() => { field?.focus(); field?.setSelectionRange(6, 6); }); }}>
             <span class="nook-mark"><Ico name="sparkles" size={12} stroke={2.4} /></span>
             <span class="tag-words"><span>@nook</span><span class="tag-detail">{tr("Schrijft je bericht en zoekt zo nodig in je mail, agenda en chats", "Writes your message, looking in your mail, calendar and chats if needed")}</span></span>
+          </button>
+        {/if}
+        {#if offersAgent}
+          <button role="option" aria-selected="false" class="tag nook" onmousedown={(e) => { e.preventDefault(); draft = "@agent " + draft.slice(caret).trimStart(); caret = 7; tick().then(() => { field?.focus(); field?.setSelectionRange(7, 7); }); }}>
+            <span class="nook-mark"><Ico name={AGENT_ICON} size={12} stroke={2.4} /></span>
+            <span class="tag-words"><span>@agent</span><span class="tag-detail">{tr("Zet een agent aan het werk met deze chat als context", "Start an agent with this chat as context")}</span></span>
           </button>
         {/if}
         {#each tagMatches as p (p)}
@@ -1207,7 +1265,7 @@
       {:else if takesVoice && !draft.trim() && !files.length && !editing}
         <button class="send" title={tr("Spraakbericht opnemen", "Record a voice message")} aria-label={tr("Spraakbericht opnemen", "Record a voice message")} onclick={record} disabled={sending}><Ico name="mic" size={15} stroke={2.4} /></button>
       {:else}
-      <button class="send" class:ready disabled={!ready} title={abilities.send ? tr("Verstuur", "Send") : tr("Kopieer voor {app}", "Copy for {app}", { app })} aria-label={abilities.send ? tr("Verstuur", "Send") : tr("Kopieer voor {app}", "Copy for {app}", { app })} onclick={send}><Ico name={abilities.send ? "arrow-up" : "copy"} size={15} stroke={2.6} /></button>
+      <button class="send" class:ready disabled={!ready} title={asksAgent ? tr("Open in composer", "Open in composer") : abilities.send ? tr("Verstuur", "Send") : tr("Kopieer voor {app}", "Copy for {app}", { app })} aria-label={asksAgent ? tr("Open in composer", "Open in composer") : abilities.send ? tr("Verstuur", "Send") : tr("Kopieer voor {app}", "Copy for {app}", { app })} onclick={send}><Ico name={asksAgent ? AGENT_ICON : abilities.send ? "arrow-up" : "copy"} size={15} stroke={2.6} /></button>
       {/if}
     </div>
   </footer>

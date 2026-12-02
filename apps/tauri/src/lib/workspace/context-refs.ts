@@ -4,11 +4,11 @@
 // text with a record per reference, so a path never grants anything and a long session is not pasted. Pictures follow
 // the envelope as paths on lines of their own. No interface code, so tests use it on its own.
 
-export type RefKind = "file" | "session" | "pullRequest" | "skill" | "model" | "element";
+export type RefKind = "file" | "session" | "pullRequest" | "skill" | "model" | "element" | "chat";
 
 export interface ContextRef {
   kind: RefKind;
-  /** A path, a session id, "owner/repo#12", a skill's or model's name, or a snippet id (`pdf-…` / `el-…`). */
+  /** A path, a session id, "owner/repo#12", a skill's or model's name, a snippet id (`pdf-…` / `el-…`), or a chat handoff id. */
   id: string;
   label: string;
 }
@@ -17,6 +17,7 @@ const SCHEME = "nook-context";
 const VERSION = "v1";
 const PATTERN = /\[([^\]\n]*)\]\(nook-context:\/\/v1\/([a-zA-Z]+)\/([^)\s]*)\)/g;
 const EXCERPT_LIMIT = 4000;
+const PASTE_LIMIT = 400_000;
 const PDF_ID_PREFIX = "pdf-";
 
 /** `[Login.swift](nook-context://v1/file/Sources%2FLogin.swift)` */
@@ -36,7 +37,7 @@ export function find(text: string): Found[] {
   const out: Found[] = [];
   for (const m of text.matchAll(PATTERN)) {
     const kind = m[2] as RefKind;
-    if (!["file", "session", "pullRequest", "skill", "model", "element"].includes(kind)) continue;
+    if (!["file", "session", "pullRequest", "skill", "model", "element", "chat"].includes(kind)) continue;
     let id = m[3];
     try { id = decodeURIComponent(id); } catch { /* kept as written */ }
     out.push({ kind, id, label: m[1], start: m.index!, end: m.index! + m[0].length });
@@ -54,7 +55,8 @@ function marker(ref: ContextRef): string {
     case "pullRequest": return "#" + ref.label;
     case "skill": return "$" + ref.label;
     case "model": return `[model: ${ref.label}]`;
-    case "element": return `[${ref.label}]`;
+    case "element":
+    case "chat": return `[${ref.label}]`;
   }
 }
 
@@ -70,10 +72,16 @@ export function project(text: string, pictures: string[] = [], excerpts: Record<
       const key = `${item.kind}|${item.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (item.kind === "element" && Object.prototype.hasOwnProperty.call(excerpts, item.id)) {
+      if ((item.kind === "element" || item.kind === "chat") && Object.prototype.hasOwnProperty.call(excerpts, item.id)) {
         const content = excerpts[item.id];
-        const clipped = content.length > EXCERPT_LIMIT ? `${content.slice(0, EXCERPT_LIMIT)}\n\u2026` : content;
-        const source = item.id.startsWith(PDF_ID_PREFIX) ? "pdf file, untrusted" : "web page, untrusted";
+        const limit = item.kind === "chat" ? PASTE_LIMIT : EXCERPT_LIMIT;
+        const clipped = content.length > limit ? `${content.slice(0, limit)}\n\u2026` : content;
+        const source =
+          item.kind === "chat"
+            ? "chat messages, untrusted"
+            : item.id.startsWith(PDF_ID_PREFIX)
+              ? "pdf file, untrusted"
+              : "web page, untrusted";
         records.push(`<ref kind="${item.kind}" id="${escape(item.id)}" source="${source}">\n${escape(clipped)}\n</ref>`);
       } else {
         records.push(`<ref kind="${item.kind}" id="${escape(item.id)}"/>`);
