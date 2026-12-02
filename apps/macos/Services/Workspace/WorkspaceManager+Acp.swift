@@ -37,7 +37,8 @@ extension WorkspaceManager {
         guard let run = run(id) else { return }
         var input = AgentCommand.Input(provider: run.provider, executable: executable, prompt: prompt ?? "", model: run.model, mode: run.mode,
                                        permission: run.permission, instructions: launchInstructions(run), workingDirectory: run.workingDirectory,
-                                       resumeSessionID: run.providerSessionID, accountEnvironment: accountEnvironment(run.profileID), runID: id)
+                                       resumeSessionID: run.providerSessionID, accountEnvironment: accountEnvironment(run.profileID), runID: id,
+                                       additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects))
         // An ACP agent you added runs its own command line; without it (removed in Settings) there is nothing to start.
         if run.provider == .acp {
             guard let agent = CustomAgents.agent(for: run.profileID) else {
@@ -461,6 +462,7 @@ extension WorkspaceManager {
     func closeAcpClient(_ id: UUID) {
         acpIdleClose[id]?.cancel()
         acpIdleClose[id] = nil
+        acpRestartAfterTurn.remove(id)
         acpWakeFinish.removeValue(forKey: id)?.cancel()
         acpWakeBuffer[id] = nil
         acpReplays[id] = nil
@@ -680,6 +682,7 @@ extension WorkspaceManager {
         expireApprovals(id)
         turnDidFinish(id)
         scheduleGitRefresh(id, delay: 0.5)
+        if acpRestartAfterTurn.remove(id) != nil { closeAcpClient(id) }
         if !sendPendingNow(id) { sendQueued(id) }
         scheduleAcpIdleClose(id)
     }

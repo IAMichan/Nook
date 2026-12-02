@@ -23,6 +23,113 @@ enum SessionProjects {
         return projects + [found.checkout]
     }
 
+    /// Standardizes a project folder path so duplicates (trailing slashes, `~`, `..`) compare equal.
+    static func normalized(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return "" }
+        return URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL.path
+    }
+
+    /// Whether two folders refer to the same project: equal path, or two checkouts/worktrees of the same Git repo.
+    static func isSameProject(_ a: String, as b: String) -> Bool {
+        let lhs = normalized(a), rhs = normalized(b)
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        if let rootA = root(of: lhs), let rootB = root(of: rhs) { return rootA == rootB }
+        return false
+    }
+
+    /// `projects` with an explicitly chosen folder added, or nil when nothing changes (empty, invalid, root/home,
+    /// same project as the session's primary folder or worktree, already listed, or past `limit`).
+    static func adding(project folder: String, own: String, primary: String = "", to projects: [String]) -> [String]? {
+        guard projects.count < limit else { return nil }
+        let clean = normalized(folder)
+        let home = normalized(NSHomeDirectory())
+        guard !clean.isEmpty, clean != "/", clean != home else { return nil }
+        if !own.isEmpty, isSameProject(clean, as: own) { return nil }
+        if !primary.isEmpty, isSameProject(clean, as: primary) { return nil }
+        if projects.contains(where: { isSameProject($0, as: clean) }) { return nil }
+        return projects + [clean]
+    }
+
+    /// `projects` with `folder` (or another checkout of the same project) removed, or nil when it was not listed.
+    static func removing(project folder: String, from projects: [String]) -> [String]? {
+        let clean = normalized(folder)
+        guard !clean.isEmpty else { return nil }
+        let kept = projects.filter { !isSameProject($0, as: clean) }
+        return kept.count == projects.count ? nil : kept
+    }
+
+    /// Deduplicates and validates an initial list of extra projects against the session's primary folder.
+    static func sanitized(_ projects: [String], own: String, primary: String = "") -> [String] {
+        var result: [String] = []
+        for path in projects {
+            if let next = adding(project: path, own: own, primary: primary, to: result) {
+                result = next
+            }
+        }
+        return result
+    }
+
+    /// Only directories that currently exist on disk, so a moved or deleted folder never breaks agent CLI flags.
+    static func existing(_ projects: [String]) -> [String] {
+        let fm = FileManager.default
+        var seen: Set<String> = []
+        return projects.compactMap { raw in
+            let path = normalized(raw)
+            guard !path.isEmpty, seen.insert(path).inserted else { return nil }
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue ? path : nil
+        }
+    }
+
+    /// Symlink-resolved existing directories (needed by macOS Seatbelt / Codex `writableRoots`, e.g. `/var` -> `/private/var`).
+    static func resolvedPaths(_ projects: [String]) -> [String] {
+        var seen: Set<String> = []
+        return existing(projects).compactMap { path in
+            let resolved = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path
+            return seen.insert(resolved).inserted ? resolved : nil
+        }
+    }
+
+    /// A note telling the agent which extra projects are attached when they changed since the agent was last told;
+    /// nil when nothing changed (including when a session starts or stays with no extra projects).
+    static func pendingNote(current: [String], told: [String]?, primary: String, name: (String) -> String) -> String? {
+        let previous = told ?? []
+        guard current != previous else { return nil }
+        let added = current.filter { path in !previous.contains(where: { isSameProject($0, as: path) }) }
+        let removed = previous.filter { path in !current.contains(where: { isSameProject($0, as: path) }) }
+        var lines: [String] = []
+        if previous.isEmpty {
+            lines.append("This session works across multiple projects. Your working directory is the primary project (\(primary)).")
+        } else {
+            if !added.isEmpty {
+                let list = added.map { "\(name($0)) (\($0))" }.joined(separator: ", ")
+                lines.append("Additional project(s) attached to this session: \(list).")
+            }
+            if !removed.isEmpty {
+                let list = removed.map { "\(name($0)) (\($0))" }.joined(separator: ", ")
+                lines.append("Additional project(s) removed from this session: \(list).")
+            }
+        }
+        if current.isEmpty {
+            lines.append("No additional projects are currently attached; focus on the primary project (\(primary)).")
+        } else {
+            lines.append("Currently attached additional projects (you may read and work across them as needed):")
+            for path in current {
+                lines.append("- \(name(path)): \(path)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Attaches a projects update note to `text` inside `<nook_context>` without mutating the system prompt.
+    static func attachNote(_ note: String, to text: String) -> String {
+        ContextRefs.attachMode("projects", note, to: text)
+    }
+
     /// The files a tool call wrote, absolute, as a hook reports it: the path of an edit or write (Claude Code, Gemini CLI,
     /// Cursor, …), or every file a patch touches (Codex's `apply_patch`). Relative paths are read from `cwd`.
     static func writtenFiles(tool: String, input: [String: Any], cwd: String) -> [String] {

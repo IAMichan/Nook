@@ -108,6 +108,8 @@ struct SessionPanel: View {
     /// The name of another project the session changed files in: the panel is then a section inside the session's own
     /// (`SessionProjectSection`), with only that checkout's branch, git action, changes and pull requests.
     var project: String? = nil
+    /// Non-nil when this section represents an explicitly attached extra project that can be detached from the session.
+    var onRemoveProject: (() -> Void)? = nil
 
     @AppStorage("agents.panel.openIn") private var openInID = OpenInTarget.finder
     @State private var targets: [OpenInTarget] = []
@@ -136,7 +138,8 @@ struct SessionPanel: View {
     @AppStorage("agents.panel.pullRequestsOpen") private var pullRequestsOpen = false
 
     init(model: FolderGitModel, runID: UUID?, agentWorking: Bool, showChanges: @escaping () -> Void,
-         close: @escaping () -> Void, docked: Bool = false, project: String? = nil) {
+         close: @escaping () -> Void, docked: Bool = false, project: String? = nil,
+         onRemoveProject: (() -> Void)? = nil) {
         self.model = model
         self.runID = runID
         self.agentWorking = agentWorking
@@ -144,6 +147,7 @@ struct SessionPanel: View {
         self.close = close
         self.docked = docked
         self.project = project
+        self.onRemoveProject = onRemoveProject
         // What this panel showed last time, so switching sessions shows it at once and keeps its height while it is read again.
         let known = SessionPanelMemory.shared.panel(model.directory, runID: runID)
         _targets = State(initialValue: SessionPanelMemory.shared.targets)
@@ -162,13 +166,12 @@ struct SessionPanel: View {
     }
     private var run: WorkspaceRun? { runID.flatMap { workspace.run($0) } }
 
-    /// The checkouts of the other projects the session changed files in, that still exist: an agent in one project's
-    /// worktree that edits another repository leaves its changes there, and they get their own section here, so the
-    /// git action is offered where the work is.
+    /// The checkouts of the other projects attached to or edited by the session, that still exist: each gets its own
+    /// section here, so the git action is offered where the work is.
     private var otherProjects: [String] {
         guard project == nil else { return [] }
-        let found = runID == nil ? seenOtherProjects : (run?.otherProjects ?? [])
-        return found.filter { $0 != directory && FileManager.default.fileExists(atPath: $0) }
+        let found = runID == nil ? seenOtherProjects : (run?.allOtherProjects ?? [])
+        return found.filter { !SessionProjects.isSameProject($0, as: directory) && FileManager.default.fileExists(atPath: $0) }
     }
 
     /// The pull requests always in view; the rest wait behind a fold.
@@ -259,7 +262,37 @@ struct SessionPanel: View {
             gitRows(hidden)
         }
         ForEach(otherProjects, id: \.self) { folder in
-            SessionProjectSection(directory: folder, agentWorking: agentWorking, close: close)
+            let removable = runID != nil && (run?.attachedProjects.contains { SessionProjects.isSameProject($0, as: folder) } == true)
+            SessionProjectSection(directory: folder, agentWorking: agentWorking, close: close,
+                                  onRemove: removable ? { if let runID { workspace.removeExtraProject(runID, path: folder) } } : nil)
+        }
+        if let runID, let run, !run.isRemote {
+            addProjectRow(runID: runID, run: run)
+        }
+    }
+
+    /// Dropdown row at the bottom of the session panel to attach or detach additional project folders mid-session.
+    private func addProjectRow(runID: UUID, run: WorkspaceRun) -> some View {
+        let attached = run.attachedProjects
+        let primary = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
+        let list = SessionProjectPicker.menu(settings: workspace.settings, history: workspace.runs.map(\.projectPath))
+        return VStack(spacing: 0) {
+            DropdownDivider()
+            ComposerDropdown(width: 300, scrolls: true) {
+                SessionPanelAddProjectLabel()
+            } content: {
+                SessionProjectPickerContent(
+                    primaryPath: primary,
+                    selected: attached,
+                    favorites: list.favorites,
+                    recent: list.recent,
+                    showPrimaryRow: true,
+                    onToggle: { workspace.toggleExtraProject(runID, path: $0) },
+                    onAddMultiple: { paths in
+                        for path in paths { workspace.addExtraProject(runID, path: path) }
+                    }
+                )
+            }
         }
     }
 
@@ -280,6 +313,10 @@ struct SessionPanel: View {
                      menu: AnyView(Group {
                          Button(tr("button.openTerminalHere")) { done { app.openTerminal(in: directory) } }
                          Button(tr("agents.panel.copyPath")) { Pasteboard.copy(directory) }
+                         if let onRemoveProject {
+                             Divider()
+                             Button(tr("ws.projects.remove"), role: .destructive) { onRemoveProject() }
+                         }
                      }))
         }
     }
@@ -845,20 +882,21 @@ private struct PanelRow: View {
     }
 }
 
-/// Another project the session changed files in, as a section of its panel: that checkout's branch, the git action it
-/// needs, its changes and pull requests, read from its own folder. An agent started in one project's worktree that edits
-/// another repository would otherwise leave work that no panel offers to commit, push or propose.
+/// Another project attached to or edited by the session, as a section of its panel: that checkout's branch, the git
+/// action it needs, its changes and pull requests, read from its own folder.
 struct SessionProjectSection: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var workspace: WorkspaceManager
     @StateObject private var model: FolderGitModel
     let agentWorking: Bool
     let close: () -> Void
+    let onRemove: (() -> Void)?
 
-    init(directory: String, agentWorking: Bool, close: @escaping () -> Void) {
+    init(directory: String, agentWorking: Bool, close: @escaping () -> Void, onRemove: (() -> Void)? = nil) {
         _model = StateObject(wrappedValue: FolderGitModel.make(directory: directory))
         self.agentWorking = agentWorking
         self.close = close
+        self.onRemove = onRemove
     }
 
     var body: some View {
@@ -866,7 +904,34 @@ struct SessionProjectSection: View {
         let settings = workspace.settings
         SessionPanel(model: model, runID: nil, agentWorking: agentWorking,
                      showChanges: { app.viewModel.open(.folderChanges(model.root ?? folder)) }, close: close, docked: true,
-                     project: settings.projectDisplayName(SessionProjects.root(of: folder) ?? folder))
+                     project: settings.projectDisplayName(SessionProjects.root(of: folder) ?? folder),
+                     onRemoveProject: onRemove)
             .task(id: "\(folder)|\(agentWorking)") { await model.follow(agentWorking: agentWorking) }
+    }
+}
+
+/// Label row matching `PanelRow` styling used as the trigger for attaching extra projects inside `SessionPanel`.
+private struct SessionPanelAddProjectLabel: View {
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(icon: "folder.badge.plus")
+                .font(NookTheme.font(13, .medium))
+                .foregroundStyle(NookTheme.textSecondary)
+                .frame(width: 20)
+            Text(tr("ws.projects.add"))
+                .font(NookTheme.TextStyle.body)
+                .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: NookTheme.Spacing.md)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, NookTheme.Spacing.md)
+        .frame(minHeight: 34)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .roundedBackground(hovering ? DropdownStyle.hover : .clear, radius: NookTheme.Radius.card)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }

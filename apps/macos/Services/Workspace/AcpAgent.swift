@@ -7,17 +7,23 @@ import Foundation
 
 /// How to start an agent's ACP server (the arguments the ACP registry lists for it).
 enum AcpLaunch {
-    static func arguments(_ provider: RunProvider, permission: PermissionPolicy) -> [String] {
+    static func arguments(_ provider: RunProvider, permission: PermissionPolicy,
+                          additionalDirectories: [String] = []) -> [String] {
+        var base: [String]
         switch provider {
-        case .gemini: return ["--acp"]
-        case .opencode, .cursor: return ["acp"]
+        case .gemini: base = ["--acp"]
+        case .opencode, .cursor: base = ["acp"]
         // Grok decides on approvals itself with --always-approve; otherwise it asks Nook.
-        case .grok: return permission == .bypass ? ["agent", "--always-approve", "stdio"] : ["agent", "stdio"]
+        case .grok: base = permission == .bypass ? ["agent", "--always-approve", "stdio"] : ["agent", "stdio"]
         // Antigravity's server takes no arguments on the Mac; its account and harness come from the environment.
-        case .antigravity, .claude, .codex, .pi: return []
+        case .antigravity, .claude, .codex, .pi: base = []
         // An ACP agent you added starts with its own command line (see CustomAgents).
-        case .acp: return []
+        case .acp: base = []
         }
+        if provider.usesACP {
+            base += AgentCommand.additionalDirectoryArguments(provider, directories: additionalDirectories)
+        }
+        return base
     }
 }
 

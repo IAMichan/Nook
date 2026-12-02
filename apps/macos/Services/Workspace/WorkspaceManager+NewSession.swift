@@ -113,6 +113,17 @@ extension WorkspaceManager {
             }
         }
 
+        let extraProjects = SessionProjects.sanitized(config.extraProjects, own: workingDirectory, primary: repoRoot ?? projectPath)
+        let hasTask = !config.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasTask, let note = SessionProjects.pendingNote(
+            current: extraProjects,
+            told: nil,
+            primary: workingDirectory,
+            name: Self.projectLabel(for:)
+        ) {
+            config.task = SessionProjects.attachNote(note, to: config.task)
+        }
+
         let now = Date()
         let title = config.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let visibleTask = ContextRefs.visible(config.task)
@@ -151,6 +162,8 @@ extension WorkspaceManager {
         run.ultracode = config.ultracode
         run.mainThread = config.mainThread
         run.mainThreadTold = MainThread.toldAtStart(config)
+        run.extraProjects = extraProjects.isEmpty ? nil : extraProjects
+        run.extraProjectsTold = (hasTask && !extraProjects.isEmpty) ? extraProjects : nil
         run.lineage = config.lineage
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).
         if config.model == AutoModel.id {
@@ -166,6 +179,7 @@ extension WorkspaceManager {
         runs.insert(run, at: 0)
         events[id] = []
         settings.rememberProject(repoRoot ?? projectPath)
+        for extra in extraProjects { settings.rememberProject(extra) }
         selectedRunID = id
         if let startedBy = config.startedBy, !startedBy.isEmpty { append(id, RunEvent(kind: .system, text: startedBy, tool: "origin")) }
         let shownTask = ContextRefs.timeline(config.task, folder: workingDirectory)

@@ -36,6 +36,8 @@ struct ComposerConfig {
     var tint: Color = NookTheme.iris
     /// The folder `@` searches for files; nil turns `@` off.
     var fileRoot: String?
+    /// Additional local project folders attached to the session, also searched by `@`.
+    var extraFileRoots: [String] = []
     /// "owner/repo": lets `#12` become a pull request reference.
     var repository: String?
     /// Other sessions `@` can point at (id and title).
@@ -218,18 +220,55 @@ final class ComposerModel: ObservableObject {
                                    payload: .ref(ContextRef(kind: .session, id: session.id, label: session.title)))
             }
             guard let root = config.fileRoot else { return publish(people + models + sessions) }
+            let extraRoots = config.extraFileRoots
             search = Task { [weak self] in
                 // A short pause first, so a word typed after `@` reads the folder once and not once per letter.
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else { return }
-                let all = await FileIndex.shared.paths(root: root)
+                let primaryAll = await FileIndex.shared.paths(root: root)
+                var extraEntries: [(display: String, fullPath: String)] = []
+                for extra in extraRoots where !extra.isEmpty && extra != root {
+                    guard !Task.isCancelled else { return }
+                    let label = (extra as NSString).lastPathComponent
+                    let prefix = label.isEmpty ? extra : label
+                    let paths = await FileIndex.shared.paths(root: extra)
+                    for rel in paths {
+                        extraEntries.append((display: prefix + "/" + rel,
+                                             fullPath: (extra as NSString).appendingPathComponent(rel)))
+                    }
+                }
                 guard !Task.isCancelled else { return }
-                let files = await Task.detached(priority: .userInitiated) { FileSearch.rank(all, query: query) }.value
+                let matches: [(id: String, detail: String)] = await Task.detached(priority: .userInitiated) {
+                    if extraEntries.isEmpty {
+                        return FileSearch.rank(primaryAll, query: query).map { ($0, $0) }
+                    }
+                    var lookup: [String: String] = [:]
+                    lookup.reserveCapacity(primaryAll.count + extraEntries.count)
+                    var candidates: [String] = []
+                    candidates.reserveCapacity(primaryAll.count + extraEntries.count)
+                    for rel in primaryAll {
+                        candidates.append(rel)
+                        lookup[rel] = rel
+                    }
+                    for entry in extraEntries where lookup[entry.display] == nil {
+                        candidates.append(entry.display)
+                        lookup[entry.display] = entry.fullPath
+                    }
+                    return FileSearch.rank(candidates, query: query).compactMap { display in
+                        guard let path = lookup[display] else { return nil }
+                        return (id: path, detail: display)
+                    }
+                }.value
                 guard !Task.isCancelled, let self else { return }
-                let rows = files.map { path in
-                    ComposerSuggestion(id: "file:" + path, title: (path as NSString).lastPathComponent, detail: path,
-                                       symbol: "doc", payload: .ref(ContextRef(kind: .file, id: path,
-                                                                                label: (path as NSString).lastPathComponent)))
+                let rows = matches.map { item in
+                    let name = (item.id as NSString).lastPathComponent
+                    return ComposerSuggestion(
+                        id: "file:" + item.id,
+                        title: name,
+                        detail: item.detail,
+                        symbol: "doc",
+                        payload: .ref(ContextRef(kind: .file, id: item.id, label: name))
+                    )
                 }
                 self.publish(people + models + rows + sessions)
             }

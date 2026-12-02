@@ -360,6 +360,7 @@ extension NewSessionComposer {
         remoteMachine = machine
         remoteFolder = shared ?? UserDefaults.standard.string(forKey: "agents.remoteFolder." + machine.id) ?? "~"
         config.isolation = .folder
+        config.extraProjects = []
         // The branches here mean nothing there: a worktree starts from the branch that folder is on, unless you type one.
         config.baseBranch = ""
         error = nil
@@ -378,6 +379,7 @@ extension NewSessionComposer {
             applyFolderDefaults(path)
         }
         config.projectPath = path
+        config.extraProjects = ScratchProjects.isScratch(path) ? [] : SessionProjects.sanitized(config.extraProjects, own: path)
         // The next new session opens on the project you chose last, also when this one never started; a session
         // without a project leaves that alone.
         // Nor does a session in an agent's worktree: the next one opens on the repository.

@@ -103,9 +103,10 @@ enum OpenCodeServe {
     }
 
     /// The session's rules for what it may do without asking. The last rule that matches wins, so the session's rights
-    /// come first, then what you allowed "for this session", then Plan mode's ban on edits, and last Nook's bridge: only
-    /// this session's own (one server serves every session of the folder).
-    static func rules(permission: PermissionPolicy, mode: ExecutionMode, grants: [Rule], bridgeServer: String?) -> [Rule] {
+    /// come first, then attached extra project folders, then what you allowed "for this session", then Plan mode's ban on
+    /// edits, and last Nook's bridge: only this session's own (one server serves every session of the folder).
+    static func rules(permission: PermissionPolicy, mode: ExecutionMode, grants: [Rule], bridgeServer: String?,
+                      additionalDirectories: [String] = []) -> [Rule] {
         var rules: [Rule]
         switch permission {
         case .bypass:
@@ -114,6 +115,13 @@ enum OpenCodeServe {
             // OpenCode has no reviewer of its own: "auto" is not offered, an old setting edits only.
             rules = [Rule(action: "shell", resource: "*", effect: "ask"), Rule(action: "edit", resource: "*", effect: "allow"),
                      Rule(action: "external_directory", resource: "*", effect: "ask")]
+            var seen: Set<String> = []
+            for raw in additionalDirectories {
+                let dir = SessionProjects.normalized(raw)
+                guard !dir.isEmpty, seen.insert(dir).inserted else { continue }
+                rules.append(Rule(action: "external_directory", resource: dir, effect: "allow"))
+                rules.append(Rule(action: "external_directory", resource: dir + "/*", effect: "allow"))
+            }
         case .ask:
             rules = [Rule(action: "shell", resource: "*", effect: "ask"), Rule(action: "edit", resource: "*", effect: "ask"),
                      Rule(action: "external_directory", resource: "*", effect: "ask")]

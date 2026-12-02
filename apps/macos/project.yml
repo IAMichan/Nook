@@ -311,6 +311,7 @@ targets:
       - path: Core/I18n+BrowserExtension.swift
       - path: Core/I18n+BrowserMemory.swift
       - path: Core/I18n+NookTasks.swift
+      - path: Core/I18n+SessionProjects.swift
       - path: Brain/SourceScope.swift
       - path: Brain/LocalQuality.swift
       - path: Brain/MailStats.swift
