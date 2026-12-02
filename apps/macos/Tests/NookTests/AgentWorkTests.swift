@@ -213,6 +213,38 @@ final class AgentWorkTests: XCTestCase {
         XCTAssertFalse(PullRequestNews.needsAgent(old: seen, new: merged))
     }
 
+    /// One red check makes CI "failure" for the whole pull request; a check that was still running and fails after it
+    /// is news for the agent too, not hidden behind the first one.
+    func testCheckThatFailsLaterWakesAgent() {
+        func snapshot(_ checks: String, _ failed: [String]) -> PullRequestSnapshot {
+            PullRequestSnapshot(state: "open", checks: checks, failedChecks: failed, reviews: [], comments: [])
+        }
+        let start = PullRequestWatch(url: "https://github.com/o/r/pull/1", checks: "pending", checkedAt: Date())
+        let audit = snapshot("failure", ["check-audit"])
+        XCTAssertEqual(PullRequestNews.lines(old: start, new: audit).map(\.text), ["CI failed: check-audit."])
+        let seen = PullRequestNews.updated(start, with: audit, at: Date())
+        XCTAssertEqual(seen.failedChecks, ["check-audit"])
+        XCTAssertEqual(PullRequestNews.lines(old: seen, new: audit).map(\.text), [])
+        XCTAssertFalse(PullRequestNews.needsAgent(old: seen, new: audit))
+
+        let tests = snapshot("failure", ["check-audit", "test", "test"])
+        XCTAssertEqual(PullRequestNews.lines(old: seen, new: tests).map(\.text), ["More checks failed: test."])
+        XCTAssertEqual(PullRequestNews.lines(old: seen, new: tests).map(\.subject), [.failedChecks])
+        XCTAssertTrue(PullRequestNews.needsAgent(old: seen, new: tests))
+        let both = PullRequestNews.updated(seen, with: tests, at: Date())
+        XCTAssertFalse(PullRequestNews.needsAgent(old: both, new: tests), "told once")
+        XCTAssertFalse(PullRequestNews.needsAgent(old: both, new: snapshot("failure", ["test"])), "one that passes again is no news")
+
+        var older = seen
+        older.failedChecks = nil
+        XCTAssertFalse(PullRequestNews.needsAgent(old: older, new: tests), "a watch from before kept no names: no wake on update")
+        var unnamed = seen
+        unnamed.failedChecks = []
+        XCTAssertEqual(PullRequestNews.lines(old: unnamed, new: tests).map(\.text), [], "the failure itself was the news")
+        let old = #"{"url":"u","state":"open","checks":"failure","reviewCount":0,"commentCount":0,"wakeAgent":true}"#
+        XCTAssertNil(try JSONDecoder().decode(PullRequestWatch.self, from: Data(old.utf8)).failedChecks, "older watches still load")
+    }
+
     func testWaitingNewsGoesOnceItIsSolved() {
         let url = "https://github.com/o/r/pull/1"
         let failed = PullRequestNews.Line(text: "CI failed: build.", subject: .failedChecks)
