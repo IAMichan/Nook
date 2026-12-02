@@ -1,8 +1,8 @@
 import Foundation
 
 /// Text Nook asks for (titles, commit messages, pull requests, the suggested next prompt): written by the generator
-/// chosen for its task in Settings (`TextGenerator`), by default the session's own agent when that is Claude Code or
-/// Codex, otherwise whichever of the two is connected. Nil when none can.
+/// chosen for its task in Settings (`TextGenerator`), by default the session's own agent, otherwise whichever connected
+/// agent can answer. Nil when none can.
 extension WorkspaceManager {
     /// `task` picks the generator (nil: always an agent, as for review guides, which read the whole diff); `model` is
     /// the Claude model of the agent route (a small one by default) and `effort` its effort; `timeout` how long the
@@ -20,46 +20,86 @@ extension WorkspaceManager {
                                        effort: effort, timeout: timeout)
     }
 
+    private func resolveTextProfile(for pick: RunProvider, preferred: RunProvider?, profileID: String?) -> String? {
+        if pick == preferred, let profileID, !profileID.isEmpty { return profileID }
+        switch pick {
+        case .acp:
+            return CustomAgents.load().first?.profileID
+        case .claude, .codex, .gemini, .opencode, .cursor, .grok, .antigravity, .pi:
+            return pick.kind.rawValue
+        }
+    }
+
     private func generateWithAgent(_ prompt: String, schema: [String: Any], prefer provider: RunProvider?, profileID: String?,
                                    cwd: String, model: String?, effort: String?, timeout: TimeInterval) async -> [String: Any]? {
-        var order: [RunProvider] = [.claude, .codex, .antigravity]
-        if let provider {
-            if let index = order.firstIndex(of: provider) {
-                order.insert(order.remove(at: index), at: 0)
-            } else if provider.usesACP || executable(provider) != nil {
-                order.insert(provider, at: 0)
-            }
+        let deadline = Date().addingTimeInterval(timeout)
+        let candidates: [(provider: RunProvider, profileID: String, executable: String)] = TextGeneration.providerOrder(prefer: provider).compactMap { pick in
+            guard let resolvedProfile = resolveTextProfile(for: pick, preferred: provider, profileID: profileID),
+                  let executable = executable(pick, profileID: resolvedProfile) else { return nil }
+            return (pick, resolvedProfile, executable)
         }
-        for pick in order {
-            guard let executable = executable(pick) else { continue }
-            if pick.usesACP {
-                let resolvedProfile = (pick == provider ? profileID : nil) ?? pick.kind.rawValue
-                if let answer = await generateWithAcp(pick, profileID: resolvedProfile, prompt: prompt, timeout: timeout) {
-                    return answer
-                }
-            } else {
-                let environment = accountEnvironment(pick == provider ? (profileID ?? pick.kind.rawValue) : pick.kind.rawValue)
-                let engine: TextGeneration.Engine
-                switch pick {
-                case .claude: engine = .claude
-                default: engine = .codex
-                }
-                let work = Task.detached(priority: .utility) {
-                    await TextGenerationRunner.run(engine: engine, executable: executable, environment: environment, prompt: prompt,
-                                             schema: schema, cwd: cwd, timeout: timeout, model: model, effort: effort)
-                }
-                // A detached task does not inherit cancellation: pass it on, so a cancelled request stops its agent process.
-                if let answer = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }) {
-                    return answer
-                }
+        for (index, candidate) in candidates.enumerated() {
+            guard !Task.isCancelled else { return nil }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 1 else { break }
+            let attemptTimeout = TextGeneration.attemptTimeout(remaining: remaining, total: timeout,
+                                                               hasFallback: index + 1 < candidates.count)
+            if let answer = await runAgentTextGeneration(candidate.provider, profileID: candidate.profileID,
+                                                         executable: candidate.executable, prompt: prompt, schema: schema,
+                                                         cwd: cwd, model: model, effort: effort, timeout: attemptTimeout) {
+                return answer
             }
         }
         return nil
     }
 
-    /// Runs a quick ACP prompt with an agent (such as Antigravity) in a temporary scratch folder, without MCP bridge or
-    /// session persistence, and parses the structured JSON answer from its reply.
-    func generateWithAcp(_ provider: RunProvider, profileID: String, prompt: String,
+    private func runAgentTextGeneration(_ provider: RunProvider, profileID: String, executable: String, prompt: String,
+                                        schema: [String: Any], cwd: String, model: String?, effort: String?,
+                                        timeout: TimeInterval) async -> [String: Any]? {
+        switch provider {
+        case .claude:
+            return await runHeadlessTextGeneration(engine: .claude, profileID: profileID, executable: executable, prompt: prompt,
+                                                   schema: schema, cwd: cwd, model: model, effort: effort, timeout: timeout)
+        case .codex:
+            return await runHeadlessTextGeneration(engine: .codex, profileID: profileID, executable: executable, prompt: prompt,
+                                                   schema: schema, cwd: cwd, model: nil, effort: effort, timeout: timeout)
+        case .pi:
+            return await runHeadlessTextGeneration(engine: .pi, profileID: profileID, executable: executable, prompt: prompt,
+                                                   schema: schema, cwd: cwd, model: nil, effort: effort, timeout: timeout)
+        case .gemini:
+            let deadline = Date().addingTimeInterval(timeout)
+            if !acpFallback.contains(executable) {
+                let acpBudget = TextGeneration.attemptTimeout(remaining: timeout, total: timeout, hasFallback: true)
+                if let answer = await generateWithAcp(.gemini, profileID: profileID, prompt: prompt, schema: schema, timeout: acpBudget) {
+                    return answer
+                }
+            }
+            guard !Task.isCancelled else { return nil }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 1 else { return nil }
+            return await runHeadlessTextGeneration(engine: .gemini, profileID: profileID, executable: executable, prompt: prompt,
+                                                   schema: schema, cwd: cwd, model: nil, effort: effort, timeout: remaining)
+        case .antigravity, .opencode, .cursor, .grok, .acp:
+            return await generateWithAcp(provider, profileID: profileID, prompt: prompt, schema: schema, timeout: timeout)
+        }
+    }
+
+    private func runHeadlessTextGeneration(engine: TextGeneration.Engine, profileID: String, executable: String, prompt: String,
+                                           schema: [String: Any], cwd: String, model: String?, effort: String?,
+                                           timeout: TimeInterval) async -> [String: Any]? {
+        let environment = accountEnvironment(profileID)
+        let schemaBox = JSONBox(schema)
+        let work = Task.detached(priority: .utility) {
+            await TextGenerationRunner.run(engine: engine, executable: executable, environment: environment, prompt: prompt,
+                                           schema: schemaBox.dictionary, cwd: cwd, timeout: timeout, model: model, effort: effort)
+        }
+        // A detached task does not inherit cancellation: pass it on, so a cancelled request stops its agent process.
+        return await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+    }
+
+    /// Runs a quick ACP prompt with an agent (Antigravity, Gemini CLI, OpenCode, Cursor, Grok, or a custom ACP agent)
+    /// in a temporary scratch folder, without MCP bridge, and parses the structured answer from its reply.
+    func generateWithAcp(_ provider: RunProvider, profileID: String, prompt: String, schema: [String: Any] = [:],
                          timeout: TimeInterval = 120) async -> [String: Any]? {
         switch provider {
         case .antigravity:
@@ -69,26 +109,34 @@ extension WorkspaceManager {
         }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(TextGenerationRunner.folderPrefix + UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)) != nil else { return nil }
-        defer { try? FileManager.default.removeItem(at: temp) }
 
-        guard let client = startAcpProbe(provider, profileID: profileID, folder: temp) else { return nil }
+        guard let client = startAcpProbe(provider, profileID: profileID, folder: temp) else {
+            try? FileManager.default.removeItem(at: temp)
+            return nil
+        }
 
         final class ResponseCollector: @unchecked Sendable {
             private let lock = NSLock()
+            private let schema: JSONBox
             private var message = ""
             private var thought = ""
+            init(schema: [String: Any]) { self.schema = JSONBox(schema) }
             func appendMessage(_ text: String) { lock.withLock { message += text } }
             func appendThought(_ text: String) { lock.withLock { thought += text } }
             func result() -> [String: Any]? {
                 lock.withLock {
-                    if let obj = TextGeneration.object(message) { return obj }
-                    if let obj = TextGeneration.object(thought) { return obj }
-                    return nil
+                    TextGeneration.acpAnswer(message: message, thought: thought, schema: schema.dictionary)
                 }
             }
         }
 
-        let collector = ResponseCollector()
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func claim() -> Bool { lock.withLock { defer { done = true }; return !done } }
+        }
+
+        let collector = ResponseCollector(schema: schema)
         client.onMessage = { _, events in
             for event in events {
                 switch event {
@@ -100,25 +148,36 @@ extension WorkspaceManager {
                     client.respond(rpcID, AcpRPC.cancelledOutcome)
                 case .elicitation(let rpcID, _, _, _):
                     client.respond(rpcID, AcpRPC.elicitationOutcome(nil))
+                case .unsupportedRequest(let rpcID):
+                    client.respondError(rpcID, message: "Not supported.")
                 default:
                     break
                 }
             }
         }
 
-        final class Once: @unchecked Sendable {
-            private let lock = NSLock()
-            private var done = false
-            func claim() -> Bool { lock.withLock { defer { done = true }; return !done } }
-        }
+        let fullPrompt = schema.isEmpty ? prompt : TextGeneration.structuredPrompt(prompt, schema: schema)
+        let deadline = Date().addingTimeInterval(timeout)
+        @Sendable func stepTimeout() -> TimeInterval { max(1, min(15, deadline.timeIntervalSinceNow)) }
+        @Sendable func promptTimeout() -> TimeInterval { max(1, deadline.timeIntervalSinceNow) }
 
         let once = Once()
+        let cleanupOnce = Once()
+        @Sendable func disposeResources() {
+            guard cleanupOnce.claim() else { return }
+            client.stop()
+            try? FileManager.default.removeItem(at: temp)
+        }
+
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                @Sendable func finish(_ answer: [String: Any]?) {
-                    if once.claim() {
-                        client.stop()
-                        continuation.resume(returning: answer)
+                @Sendable func finish(_ answer: [String: Any]?, sessionID: String? = nil, capabilities: AcpSessionCapabilities? = nil) {
+                    guard once.claim() else { return }
+                    continuation.resume(returning: answer)
+                    if let sessionID, let method = capabilities.flatMap(AcpModelProbe.cleanup) {
+                        client.request(method, ["sessionId": sessionID], timeout: 2) { _ in disposeResources() }
+                    } else {
+                        disposeResources()
                     }
                 }
 
@@ -130,26 +189,28 @@ extension WorkspaceManager {
                     finish(nil)
                 }
 
-                client.request("initialize", AcpRPC.initializeParams()) { result in
-                    guard case .success = result else { return finish(nil) }
+                client.request("initialize", AcpRPC.initializeParams(), timeout: stepTimeout()) { result in
+                    guard case .success(let initResponse) = result else { return finish(nil) }
+                    let capabilities = AcpSessionCapabilities(initialize: initResponse.dictionary)
 
-                    func startPrompt() {
+                    @Sendable func startPrompt() {
                         let params = AcpRPC.sessionParams(cwd: temp.path, bridge: nil, loadID: nil)
-                        client.request("session/new", params) { sessionResult in
+                        client.request("session/new", params, timeout: stepTimeout()) { sessionResult in
                             guard case .success(let response) = sessionResult,
                                   let sessionID = response.dictionary["sessionId"] as? String else {
                                 return finish(nil)
                             }
                             let attachments: [[String: Any]] = []
-                            client.request("session/prompt", AcpRPC.promptParams(sessionID: sessionID, text: prompt, attachments: attachments)) { _ in
-                                finish(collector.result())
+                            client.request("session/prompt", AcpRPC.promptParams(sessionID: sessionID, text: fullPrompt, attachments: attachments),
+                                           timeout: promptTimeout()) { _ in
+                                finish(collector.result(), sessionID: sessionID, capabilities: capabilities)
                             }
                         }
                     }
 
                     switch provider {
                     case .antigravity:
-                        client.request("authenticate", ["methodId": AntigravityAcp.authMethod]) { authResult in
+                        client.request("authenticate", ["methodId": AntigravityAcp.authMethod], timeout: stepTimeout()) { authResult in
                             guard case .success = authResult else { return finish(nil) }
                             startPrompt()
                         }
@@ -159,7 +220,7 @@ extension WorkspaceManager {
                 }
             }
         } onCancel: {
-            client.stop()
+            disposeResources()
         }
     }
 

@@ -77,6 +77,7 @@ extension WorkspaceManager {
             // Another agent's conversation: what Nook followed of the old one does not apply to it.
             $0.conversation = nil
             $0.mainThreadTold = nil
+            $0.extraProjectsTold = nil
             $0.pendingRollback = nil
             $0.permission = $0.permission.steppedDown(within: provider.capabilities.policies)
         }
@@ -171,6 +172,7 @@ extension WorkspaceManager {
             run.pendingRollback = nil
             run.conversation = nil
             run.mainThreadTold = nil
+            run.extraProjectsTold = nil
             run.goal = nil
             run.tasks = nil
             run.promptCache = nil
@@ -211,6 +213,7 @@ extension WorkspaceManager {
                                             session: bridge(for: source.id) == nil ? nil : source.id)
             copy.pendingHandoff = handoff?.text
             copy.mainThreadTold = nil
+            copy.extraProjectsTold = nil
         }
         runs.insert(copy, at: 0)
         self.events[newID] = events

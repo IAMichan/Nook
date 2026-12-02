@@ -38,15 +38,52 @@ final class BrowserMemoryTests: XCTestCase {
         let page = URL(string: "https://example.com/a")!
         bookmarks.toggle(url: page, title: "A")
         let work = bookmarks.addFolder("Work")
-        XCTAssertEqual(bookmarks.addFolder("Work"), "Work 2")
-        bookmarks.move(url: page.absoluteString, to: work)
-        XCTAssertEqual(bookmarks.all.first?.folder, "Work")
-        bookmarks.renameFolder("Work", to: "Job")
-        XCTAssertEqual(bookmarks.folders, ["Job", "Work 2"])
-        XCTAssertEqual(bookmarks.all.first?.folder, "Job")
-        bookmarks.removeFolder("Job")
+        XCTAssertEqual(bookmarks.addFolder("Work").name, "Work 2")
+        bookmarks.move(url: page.absoluteString, to: work.id)
+        XCTAssertEqual(bookmarks.all.first?.folder, work.id)
+        bookmarks.renameFolder(work.id, to: "Job")
+        XCTAssertEqual(bookmarks.folders.map(\.name), ["Job", "Work 2"])
+        XCTAssertEqual(bookmarks.all.first?.folder, work.id)
+        bookmarks.removeFolder(work.id)
         XCTAssertNil(bookmarks.all.first?.folder)
         XCTAssertEqual(bookmarks.all.count, 1)
+    }
+
+    func testSubfoldersNestMoveAndReparentWhenRemoved() {
+        let bookmarks = BrowserBookmarks(file: nil)
+        let infaris = bookmarks.addFolder("Infaris")
+        let infra = bookmarks.addFolder("Servers", in: infaris.id)
+        let hosting = bookmarks.addFolder("Hosting", in: infra.id)
+        let other = bookmarks.addFolder("Personal")
+        // Same subfolder name is allowed under a different parent, but deduplicated among siblings.
+        XCTAssertEqual(bookmarks.addFolder("Servers", in: other.id).name, "Servers")
+        XCTAssertEqual(bookmarks.addFolder("Servers", in: infaris.id).name, "Servers 2")
+
+        let page = URL(string: "https://console.hetzner.com/")!
+        bookmarks.toggle(url: page, title: "Hetzner")
+        bookmarks.move(url: page.absoluteString, to: hosting.id)
+        XCTAssertEqual(BrowserBookmarks.displayPath(for: hosting.id, in: bookmarks.folders), "Infaris › Servers › Hosting")
+
+        // Moving a folder into itself or a descendant is refused.
+        XCTAssertFalse(BrowserBookmarks.canMoveFolder(infaris.id, to: infaris.id, in: bookmarks.folders))
+        XCTAssertFalse(BrowserBookmarks.canMoveFolder(infaris.id, to: hosting.id, in: bookmarks.folders))
+        bookmarks.moveFolder(infaris.id, to: hosting.id)
+        XCTAssertNil(bookmarks.folders.first(where: { $0.id == infaris.id })?.parent)
+
+        // Removing a middle folder moves its bookmarks and child folders up to its parent.
+        let infraPage = URL(string: "https://dash.cloudflare.com/")!
+        bookmarks.toggle(url: infraPage, title: "Cloudflare")
+        bookmarks.move(url: infraPage.absoluteString, to: infra.id)
+        bookmarks.removeFolder(infra.id)
+        XCTAssertEqual(bookmarks.folders.first(where: { $0.id == hosting.id })?.parent, infaris.id)
+        XCTAssertEqual(bookmarks.all.first(where: { $0.url == infraPage.absoluteString })?.folder, infaris.id)
+        XCTAssertEqual(bookmarks.all.first(where: { $0.url == page.absoluteString })?.folder, hosting.id)
+
+        // Moving a subfolder to another parent and back to top level works.
+        bookmarks.moveFolder(hosting.id, to: other.id)
+        XCTAssertEqual(bookmarks.folders.first(where: { $0.id == hosting.id })?.parent, other.id)
+        bookmarks.moveFolder(hosting.id, to: nil)
+        XCTAssertNil(bookmarks.folders.first(where: { $0.id == hosting.id })?.parent)
     }
 
     func testFoldersSurviveSaving() throws {
@@ -54,10 +91,85 @@ final class BrowserMemoryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let first = BrowserBookmarks(file: file)
         first.toggle(url: URL(string: "https://example.com/")!, title: "Example")
-        first.move(url: "https://example.com/", to: first.addFolder("Reading"))
+        let reading = first.addFolder("Reading")
+        let tech = first.addFolder("Tech", in: reading.id)
+        first.move(url: "https://example.com/", to: tech.id)
         let again = BrowserBookmarks(file: file)
-        XCTAssertEqual(again.folders, ["Reading"])
-        XCTAssertEqual(again.all.map(\.folder), ["Reading"])
+        XCTAssertEqual(again.folders.map(\.name), ["Reading", "Tech"])
+        XCTAssertEqual(again.folders.last?.parent, reading.id)
+        XCTAssertEqual(again.all.map(\.folder), [tech.id])
+    }
+
+    func testLegacyStringFoldersDecodeAndNormalizeCycles() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("bookmarks-legacy-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let legacyJSON = """
+        {"bookmarks":[{"url":"https://infaris.com/","title":"Infaris","folder":"Infaris"}],"folders":["Infaris"]}
+        """
+        try Data(legacyJSON.utf8).write(to: file)
+        let loaded = BrowserBookmarks(file: file)
+        XCTAssertEqual(loaded.folders, [BrowserBookmarks.Folder(id: "Infaris", name: "Infaris", parent: nil)])
+        XCTAssertEqual(loaded.all.map(\.folder), ["Infaris"])
+
+        let cyclicFile = FileManager.default.temporaryDirectory.appendingPathComponent("bookmarks-cyclic-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: cyclicFile) }
+        let cyclicJSON = """
+        {"bookmarks":[],"folders":[{"id":"a","name":"A","parent":"b"},{"id":"b","name":"B","parent":"a"},{"id":"c","name":"C","parent":"missing"}]}
+        """
+        try Data(cyclicJSON.utf8).write(to: cyclicFile)
+        let normalized = BrowserBookmarks(file: cyclicFile)
+        XCTAssertNil(normalized.folders.first(where: { $0.id == "c" })?.parent)
+        XCTAssertEqual(BrowserBookmarks.orderedFolders(from: normalized.folders).count, 3)
+    }
+
+    func testTreeRowsCountSubtreesCollapseAndSearchByFolderPath() {
+        let bookmarks = BrowserBookmarks(file: nil)
+        let topURL = URL(string: "https://top.example.com/")!
+        let guardURL = URL(string: "https://guard.infaris.com/")!
+        let hetznerURL = URL(string: "https://console.hetzner.com/")!
+        bookmarks.toggle(url: hetznerURL, title: "Hetzner Console")
+        bookmarks.toggle(url: guardURL, title: "Guard")
+        bookmarks.toggle(url: topURL, title: "Top")
+        let infaris = bookmarks.addFolder("Infaris")
+        let services = bookmarks.addFolder("Eigen diensten", in: infaris.id)
+        let servers = bookmarks.addFolder("Servers en infrastructuur", in: infaris.id)
+        bookmarks.move(url: guardURL.absoluteString, to: services.id)
+        bookmarks.move(url: hetznerURL.absoluteString, to: servers.id)
+
+        let expanded = BrowserBookmarks.rows(bookmarks: bookmarks.all, folders: bookmarks.folders)
+        XCTAssertEqual(expanded.map(\.id), [
+            "bookmark:\(topURL.absoluteString)",
+            "folder:\(infaris.id)",
+            "folder:\(services.id)",
+            "bookmark:\(guardURL.absoluteString)",
+            "folder:\(servers.id)",
+            "bookmark:\(hetznerURL.absoluteString)",
+        ])
+        if case let .folder(_, depth, count, collapsed) = expanded[1] {
+            XCTAssertEqual(depth, 0)
+            XCTAssertEqual(count, 2)
+            XCTAssertFalse(collapsed)
+        } else {
+            XCTFail("Expected Infaris folder row")
+        }
+        if case let .bookmark(_, depth) = expanded[3] {
+            XCTAssertEqual(depth, 2)
+        } else {
+            XCTFail("Expected nested bookmark row")
+        }
+
+        // Collapsing the parent hides its subfolders and bookmarks.
+        let folded = BrowserBookmarks.rows(bookmarks: bookmarks.all, folders: bookmarks.folders, collapsed: [infaris.id])
+        XCTAssertEqual(folded.map(\.id), ["bookmark:\(topURL.absoluteString)", "folder:\(infaris.id)"])
+
+        // Searching matches folder names too and auto-expands collapsed ancestors.
+        let searched = BrowserBookmarks.rows(bookmarks: bookmarks.all, folders: bookmarks.folders,
+                                             query: "servers", collapsed: [infaris.id, servers.id])
+        XCTAssertEqual(searched.map(\.id), [
+            "folder:\(infaris.id)",
+            "folder:\(servers.id)",
+            "bookmark:\(hetznerURL.absoluteString)",
+        ])
     }
 
     // MARK: History window

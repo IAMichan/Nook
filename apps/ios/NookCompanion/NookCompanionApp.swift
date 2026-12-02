@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         PushKeyStore.sync(pairingKeys: PairingStore.load().macs.compactMap { $0.link?.key })
         Theme.applyBarAppearance()
         Task { @MainActor in LiveActivities.shared.start() }
+        // Nook on the Apple Watch asks through this iPhone (`WatchBridge`).
+        Task { @MainActor in WatchBridge.shared.start() }
         return true
     }
 

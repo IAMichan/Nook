@@ -8,19 +8,23 @@ import Foundation
 extension WorkspaceManager {
     /// The suggestion to show in a session's composer now, if any.
     func nextPrompt(_ id: UUID) -> String? {
-        nextPrompts[id]?.shown(for: NextPromptSuggestion.turnKey(timeline(id)))
+        guard settings.suggestNextPrompt else { return nil }
+        return nextPrompts[id]?.shown(for: NextPromptSuggestion.turnKey(timeline(id)))
     }
 
     /// What decides whether a suggestion can be written: the composer asks again whenever it changes, so one is written
-    /// when the turn's last reply lands after the status flipped, and when an approval, question or queued message clears.
+    /// when the turn's last reply lands after the status flipped, when an approval, question or queued message clears,
+    /// or when the setting is turned on.
     struct NextPromptTrigger: Equatable {
+        var enabled: Bool
         var status: RunStatus?
         var turn: UUID?
         var holds: Bool
     }
 
     func nextPromptTrigger(_ id: UUID) -> NextPromptTrigger {
-        NextPromptTrigger(status: run(id)?.status, turn: NextPromptSuggestion.turnKey(timeline(id)), holds: nextPromptHolds(id))
+        NextPromptTrigger(enabled: settings.suggestNextPrompt, status: run(id)?.status,
+                          turn: NextPromptSuggestion.turnKey(timeline(id)), holds: nextPromptHolds(id))
     }
 
     private func nextPromptHolds(_ id: UUID) -> Bool {
@@ -68,17 +72,18 @@ extension WorkspaceManager {
     }
 
     /// Codex app-server's `thread/sample`: the thread itself predicts the message, as t3code asks it. A Codex that does not
-    /// know the call, a thread that moved on, or one that predicts nothing leaves it to the generator.
+    /// know the call, a thread that moved on, a timeout, or one that predicts nothing leaves it to the generator.
     private func sampleCodexNextPrompt(_ id: UUID, _ client: CodexAppServerClient, thread: String, turnID: String, turn: UUID) {
         client.request("thread/sample", CodexRPC.sampleParams(threadID: thread, turnID: turnID,
-                                                              prompt: NextPromptSuggestion.agentInstruction)) { [weak self] result in
+                                                              prompt: NextPromptSuggestion.agentInstruction),
+                       timeout: NextPromptSuggestion.sampleTimeout) { [weak self] result in
             Task { @MainActor in
                 guard let self, self.nextPrompts[id]?.turn == turn, self.nextPrompts[id]?.phase == .writing else { return }
                 if case .success(let reply) = result,
                    let text = (reply.dictionary["text"] as? String).flatMap(NextPromptSuggestion.clean) {
                     self.nextPrompts[id] = NextPromptState(turn: turn, phase: .ready(text))
                 } else if let run = self.run(id) {
-                    // Failed or empty: the thread said nothing, so the generator writes it, as for Claude Code.
+                    // Failed, timed out or empty: the thread said nothing, so the generator writes it, as for Claude Code.
                     self.writeNextPrompt(id, run: run, events: self.timeline(id), turn: turn)
                 }
             }
@@ -103,12 +108,12 @@ extension WorkspaceManager {
                                                  effort: NextPromptSuggestion.agentEffort, timeout: 60)
             guard !Task.isCancelled, self.nextPrompts[id]?.turn == turn, self.nextPrompts[id]?.phase == .writing else { return }
             self.nextPromptTasks[id] = nil
-            // The request failed (a timeout, a busy generator): one more try before the turn goes without.
-            if answer == nil, retry {
+            let text = (answer?["prompt"] as? String).flatMap(NextPromptSuggestion.clean)
+            // The request failed or gave nothing usable (a timeout, a busy generator): one more try before the turn goes without.
+            if text == nil, retry {
                 self.writeNextPrompt(id, run: run, events: events, turn: turn, retry: false)
                 return
             }
-            let text = (answer?["prompt"] as? String).flatMap(NextPromptSuggestion.clean)
             self.nextPrompts[id] = NextPromptState(turn: turn, phase: text.map { .ready($0) } ?? .done)
         }
     }

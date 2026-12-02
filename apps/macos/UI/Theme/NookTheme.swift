@@ -1,6 +1,9 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+#elseif os(watchOS)
+import UIKit
+import WatchKit
 #else
 import UIKit
 #endif
@@ -101,6 +104,9 @@ enum NookTheme {
         Color(nsColor: NSColor(name: nil) { appearance in
             platformColor(hex(appearance.bestMatch(from: [.darkAqua, .aqua]) != .aqua))
         })
+        #elseif os(watchOS)
+        // The watch is always dark.
+        Color(uiColor: platformColor(hex(true)))
         #else
         Color(uiColor: UIColor { traits in platformColor(hex(traits.userInterfaceStyle != .light)) })
         #endif
@@ -436,6 +442,8 @@ private struct MotionAnimation<Value: Equatable>: ViewModifier {
 func withNookAnimation<Result>(_ animation: Animation = NookTheme.Motion.standard, _ body: () throws -> Result) rethrows -> Result {
     #if os(macOS)
     let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    #elseif os(watchOS)
+    let reduce = WKAccessibilityIsReduceMotionEnabled()
     #else
     let reduce = UIAccessibility.isReduceMotionEnabled
     #endif
@@ -534,6 +542,8 @@ extension PrimitiveButtonStyle where Self == NookPointerButtonStyle<LinkButtonSt
 }
 #endif
 
+#if !os(watchOS)
+// The Apple Watch app compiles this file too and has no menus.
 /// A system menu style that also shows the pointing hand over an enabled menu button, like `NookPointerButtonStyle`.
 /// Use `.nookBorderlessButton` / `.nookButton` instead of `.borderlessButton` / `.button`.
 ///
@@ -569,6 +579,8 @@ extension MenuStyle where Self == NookPointerMenuStyle<ButtonMenuStyle> {
     /// `.button` with the pointing hand and a plain label (no button chrome).
     static var nookButton: Self { NookPointerMenuStyle(base: .button, plainLabel: true) }
 }
+
+#endif
 
 extension View {
     /// The pointing hand over a view that acts on a click without being a `Button` (a row or tab with

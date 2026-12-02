@@ -245,7 +245,13 @@ extension WorkspaceManager {
     private func openCodeRules(_ id: UUID) -> [OpenCodeServe.Rule] {
         guard let run = run(id) else { return [] }
         let link = openCodeLinks[id]
-        return OpenCodeServe.rules(permission: run.permission, mode: run.mode, grants: link?.grants ?? [], bridgeServer: link?.bridgeServer)
+        return OpenCodeServe.rules(
+            permission: run.permission,
+            mode: run.mode,
+            grants: link?.grants ?? [],
+            bridgeServer: link?.bridgeServer,
+            additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects)
+        )
     }
 
     /// Sets the run's model (with its effort as the variant), agent (build or plan) and rights on the session, each only

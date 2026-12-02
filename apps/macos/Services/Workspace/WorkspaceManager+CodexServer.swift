@@ -131,7 +131,8 @@ extension WorkspaceManager {
         turns[id]?.codexBaseline = codexTotals[id]
         var params = CodexRPC.turnStartParams(threadID: thread, text: text, cwd: run.workingDirectory, model: run.model,
                                               mode: run.mode, permission: run.permission, planModel: planModel,
-                                              effort: run.effort)
+                                              effort: run.effort,
+                                              additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects))
         params.merge(SpeedTiers.codexTurnParam(tier: run.speedTier, offered: speedTiers(for: run))) { $1 }
         // What MCP apps told the agent: text an MCP server wrote, so it goes in as untrusted context.
         let appContexts = takeMcpAppContexts(id)
@@ -223,13 +224,13 @@ extension WorkspaceManager {
                 for steer in steers {
                     show(steer)
                     turns[id]?.steered = true
-                    process.send(ClaudeStreamParser.userMessage(steer.text, steer: true))
+                    process.send(ClaudeStreamParser.userMessage(withExtraProjectsNote(id, steer.text), steer: true))
                 }
                 return true
             case .piRPC:
                 for steer in steers {
                     show(steer)
-                    process.send(PiRPC.prompt(steer.text, steer: true))
+                    process.send(PiRPC.prompt(withExtraProjectsNote(id, steer.text), steer: true))
                 }
                 return true
             case .none:
@@ -239,7 +240,7 @@ extension WorkspaceManager {
         guard let client = codexServers[id], let thread = client.threadID, let turn = client.turnID else { return false }
         for steer in steers {
             show(steer)
-            client.request("turn/steer", CodexRPC.steerParams(threadID: thread, turnID: turn, text: steer.text)) { [weak self] result in
+            client.request("turn/steer", CodexRPC.steerParams(threadID: thread, turnID: turn, text: withExtraProjectsNote(id, steer.text))) { [weak self] result in
                 guard case .failure(let error) = result else { return }
                 Task { @MainActor in self?.append(id, RunEvent(kind: .error, text: tr("ws.steer.failed", error.localizedDescription))) }
             }

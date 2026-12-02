@@ -60,7 +60,8 @@ extension WorkspaceManager {
             thinkingDisplay: capabilities.probesLaunchFlags && claudeThinkingDisplay[executable] == true,
             promptSuggestions: launchesPromptSuggestions(run, executable: executable),
             toolSearch: claudeToolSearch(run), tuning: appliedTuning(run),
-            effort: run.effort, speedTier: speedTier(run), ultracode: ultracode(run))), for: run)
+            effort: run.effort, speedTier: speedTier(run), ultracode: ultracode(run),
+            additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects))), for: run)
         spec.initialInput = []
         let process = AgentProcess(spec: spec)
         process.onLines = { [weak self, weak process] lines in

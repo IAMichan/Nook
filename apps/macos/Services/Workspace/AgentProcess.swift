@@ -80,6 +80,8 @@ enum AgentCommand {
         var customAgent: CustomAgent? = nil
         /// Settings › Agents: no agent credits in commits and pull requests (`AgentCredits.commitsKey`).
         var omitAgentCredits = AgentCredits.omitsFromCommits
+        /// Additional local project directories attached to this session (`WorkspaceRun.attachedProjects`).
+        var additionalDirectories: [String] = []
     }
 
     static func spec(_ input: Input) -> LaunchSpec {
@@ -109,6 +111,7 @@ enum AgentCommand {
             if input.promptSuggestions { arguments += ["--prompt-suggestions", "true"] }
             if !input.model.isEmpty { arguments += ["--model", input.model] }
             arguments += effortArguments(input.provider, effort: input.effort)
+            arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             if let resume = input.resumeSessionID, !resume.isEmpty {
                 arguments += ["--resume", resume]
                 if input.forkSession { arguments.append("--fork-session") }
@@ -131,6 +134,7 @@ enum AgentCommand {
             arguments += ["-c", "model_reasoning_summary=\"detailed\""]
             arguments += effortArguments(input.provider, effort: input.effort)
             arguments += SpeedTiers.codexExecArguments(tier: input.speedTier)
+            arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             if let bridge = input.bridge { arguments += bridge.codexArguments(runID: input.runID) }
             var prompt = input.prompt
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: input.bridge?.note,
@@ -150,6 +154,7 @@ enum AgentCommand {
             var arguments = ["--output-format", "stream-json",
                              "--approval-mode", geminiApprovalMode(mode: input.mode, permission: input.permission)]
             if !input.model.isEmpty { arguments += ["--model", input.model] }
+            arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             if let resume = input.resumeSessionID, !resume.isEmpty { arguments += ["--resume", resume] }
             var prompt = input.prompt
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: nil, omit: input.omitAgentCredits)
@@ -195,6 +200,25 @@ enum AgentCommand {
                           keepsInputOpen: true)
     }
 
+    /// The launch arguments that carry extra project directories, the way `provider` takes them
+    /// (`ProviderCapabilities.additionalDirectories`). Empty for agents that take them via RPC/rules or `<nook_context>`.
+    static func additionalDirectoryArguments(_ provider: RunProvider, directories: [String]) -> [String] {
+        var seen: Set<String> = []
+        let clean = directories.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !clean.isEmpty else { return [] }
+        switch provider.capabilities.additionalDirectories {
+        case .launchFlag(let flag):
+            return clean.flatMap { [flag, $0] }
+        case .launchListFlag(let flag):
+            return [flag, clean.joined(separator: ",")]
+        case .codexWritableRoots:
+            return clean.flatMap { ["--add-dir", $0] }
+        case .openCodeRules, .contextOnly:
+            return []
+        }
+    }
+
     /// The launch arguments that carry a session's reasoning effort, the way its agent takes it (`EffortDelivery`). Empty
     /// without a level, for an agent that takes it over its session (ACP), and for a level that is not a plain word: a
     /// config override is parsed as TOML by Codex, so nothing else may reach it.
@@ -222,7 +246,9 @@ enum AgentCommand {
             return LaunchSpec(executable: input.executable, arguments: ["-ilc", agent.shellLine], extraEnvironment: environment,
                               workingDirectory: input.workingDirectory, initialInput: [], keepsInputOpen: true)
         }
-        return LaunchSpec(executable: input.executable, arguments: AcpLaunch.arguments(input.provider, permission: input.permission),
+        return LaunchSpec(executable: input.executable,
+                          arguments: AcpLaunch.arguments(input.provider, permission: input.permission,
+                                                         additionalDirectories: input.additionalDirectories),
                           extraEnvironment: environment, workingDirectory: input.workingDirectory, initialInput: [],
                           keepsInputOpen: true)
     }

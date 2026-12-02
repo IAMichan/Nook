@@ -239,7 +239,7 @@ private struct AgentListBuilder {
             changedFiles: run.changedFiles,
             // Its own turn ended while sub-threads it delegated still work: busy through them.
             subThreadsWorking: run.status == .completed && attention == .working ? app.workspace.workingSubThreads(of: run.id) : 0,
-            otherProjects: projectNames(run.otherProjects ?? [], own: run.projectPath)
+            otherProjects: projectNames(run.allOtherProjects, own: run.projectPath)
         )
     }
 

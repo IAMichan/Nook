@@ -219,6 +219,7 @@ struct NewSessionComposer: View {
     private var composerConfig: ComposerConfig {
         var rich = ComposerConfig()
         rich.fileRoot = config.projectPath.isEmpty ? nil : config.projectPath
+        rich.extraFileRoots = remoteMachine == nil ? config.extraProjects : []
         rich.keepsBigPastes = true
         // "#Lead": the exact chat a message goes to, for `chat_send`. Not for an agent on another machine.
         if remoteMachine == nil { rich.recipients = { AppModel.shared.chatRecipients() } }
