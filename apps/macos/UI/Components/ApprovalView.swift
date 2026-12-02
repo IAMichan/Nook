@@ -408,33 +408,40 @@ struct ApprovalView: View {
                     if !action.tag.isEmpty { NookTag(action.tag, tint: action.tone.color) }
                 }
             }
-            ScrollView(showsIndicators: true) {
-                VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
-                    Text(action.body)
-                        .font(NookTheme.TextStyle.body)
-                        .foregroundStyle(NookTheme.paper)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(action.fields) { field in
-                        VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                            Text(field.label)
-                                .font(NookTheme.TextStyle.caption)
-                                .foregroundStyle(NookTheme.textTertiary)
-                            Text(field.value)
-                                .font(NookTheme.TextStyle.detail)
-                                .foregroundStyle(NookTheme.textStrong)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
+            // A short step shows at its own height; only a long one scrolls. A bare scroll view always took the full
+            // maximum, so a one-line click left a tall empty card.
+            ViewThatFits(in: .vertical) {
+                actionDetails(action)
+                ScrollView(showsIndicators: true) { actionDetails(action) }
             }
             .frame(maxHeight: effectiveMaxHeight)
         }
         .padding(NookTheme.Spacing.md)
         .roundedBackground(blockFill, radius: NookTheme.Radius.card)
         .roundedStroke(NookTheme.wash.opacity(0.06), radius: NookTheme.Radius.card)
+    }
+
+    private func actionDetails(_ action: ApprovalActionPreview) -> some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
+            Text(action.body)
+                .font(NookTheme.TextStyle.body)
+                .foregroundStyle(NookTheme.paper)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(action.fields) { field in
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+                    Text(field.label)
+                        .font(NookTheme.TextStyle.caption)
+                        .foregroundStyle(NookTheme.textTertiary)
+                    Text(field.value)
+                        .font(NookTheme.TextStyle.detail)
+                        .foregroundStyle(NookTheme.textStrong)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     private func pullRequestCard(_ pr: PullRequestApprovalPreview) -> some View {

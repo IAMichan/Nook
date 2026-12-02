@@ -609,6 +609,11 @@ final class BrowserExtensionTests: XCTestCase {
         // An action in the user's own browser waits for them, whatever the session's rights; a read runs directly.
         XCTAssertEqual(BridgePolicy.verdict(tool: .nookUse, caller: caller, nookAction: true), .ask(.action))
         XCTAssertEqual(BridgePolicy.verdict(tool: .nookUse, caller: caller, nookAction: false), .allow)
+        // "More by itself" lets a browser step that is not final run without the card; a final one still asks.
+        XCTAssertTrue(BridgePolicy.browserStepRunsAlone(BrowserExtensionApproval(site: "example.com", final: false), access: .more))
+        XCTAssertFalse(BridgePolicy.browserStepRunsAlone(BrowserExtensionApproval(site: "example.com", final: true), access: .more))
+        XCTAssertFalse(BridgePolicy.browserStepRunsAlone(BrowserExtensionApproval(site: "example.com", final: false), access: .small))
+        XCTAssertFalse(BridgePolicy.browserStepRunsAlone(BrowserExtensionApproval(site: "example.com", final: false), access: .ask))
         // Another machine never reaches the user's browser.
         XCTAssertFalse(RemoteBridge.allows(.nookUse))
     }

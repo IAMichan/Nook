@@ -135,6 +135,9 @@ extension WorkspaceBridge {
         // switch per site, or "Always" on an earlier card), unless it pays, sends or deletes; any other comes back here
         // for the card below, which then also offers "Always on <site>".
         var alwaysSite: String?
+        // "More by itself" (`NookAccess.more`) lets Nook take whole tasks with mouse and keyboard: a browser step that
+        // is not final runs without the card, as a taken-over task's steps do.
+        var runsAlone = false
         // The page glows in the colors of the agent that drives it, as Nook's own browser does.
         let driver = BrowserExtensionConnector.driver(caller.agent)
         if let step = await BrowserExtensionConnector.$driver.withValue(driver, operation: {
@@ -150,6 +153,7 @@ extension WorkspaceBridge {
                 return .error(failure)
             case .needsApproval(let approval):
                 if !approval.final, !approval.site.isEmpty { alwaysSite = approval.site }
+                runsAlone = BridgePolicy.browserStepRunsAlone(approval, access: app.settings.nookAccess)
             }
         }
 
@@ -158,7 +162,7 @@ extension WorkspaceBridge {
         let preview = Self.actionPreview(spec, input, tool: name)
         let detail = preview.text
         var trust: String?
-        if case .ask = verdict(.nookUse, caller, nookAction: true) {
+        if !runsAlone, case .ask = verdict(.nookUse, caller, nookAction: true) {
             let title = tr("bridge.approval.nookAction", caller.agent), note = tr("bridge.approval.nookActionNote")
             let allowed: Bool
             if let alwaysSite {

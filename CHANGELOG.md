@@ -10,6 +10,17 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
+  an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
+  as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
+
+### Fixed
+
+- The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer
+  leaves a tall empty card.
+
 ## [0.1.5-beta.3] - 2026-12-02
 
 ### Added

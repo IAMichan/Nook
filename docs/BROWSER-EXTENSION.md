@@ -188,14 +188,16 @@ Nook does, and every step lands in the audit log.
 - **What always asks.** A step that cannot be undone always shows the card, also on such a site, and then offers no
   **Always**: typing that submits a form (`submits` from Nook), and a click or Enter whose button says it pays, orders,
   sends, deletes, books, publishes, confirms or cancels, in any of Nook's five languages. The page agent reads the
-  button's own words before the step runs (`intent`), and `pointOfNoReturn` in `lib/core.js` decides.
+  button's own words before the step runs (`intent`), and `pointOfNoReturn` in `lib/core.js` decides. A button that
+  only says *Cancel* (*Annuleren*, *Abbrechen*…) closes a dialog and is not final; *Cancel order* still is.
 - **Your brakes.** **Pause**, the strip's **Stop** and stopping Nook's answer refuse every waiting step. A page cannot
   answer a card: only the side panel may send `decide`.
 - **A coding agent's steps.** A `chrome_*` action through `nook_use` (also `browser_click`/`browser_type`/`browser_open`
   with `in: "user"`) goes to the extension first with `ask.trusted` (`BrowserExtensionConnector.runIfTrusted`). On a
   site that acts without asking it runs at once, with no card anywhere; a final step, or any step elsewhere, does not
   run and comes back with `approval` (its site, and whether it is final). Nook then shows its own approval card, which
-  also offers **Always** (*steps in your browser on <site>*) unless the step is final. **Always** sends the step again
+  also offers **Always** (*steps in your browser on <site>*) unless the step is final. With **More by itself** chosen
+  (`NookAccess.more`) a step that is not final runs without that card (`BridgePolicy.browserStepRunsAlone`). **Always** sends the step again
   with `trust: <site>`: the extension puts the site in `trusted` (only when it is the step's own site and the step is
   not final) and runs it. So one "Always" per site is enough, and the side panel's access and Nook's card share one
   list. Only an extension of 1.5 or newer gets `ask.trusted` (`BrowserTask.firstTrustedVersion`); with an older one
