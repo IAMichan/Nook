@@ -165,6 +165,7 @@ extension WorkspaceManager {
         run.extraProjects = extraProjects.isEmpty ? nil : extraProjects
         run.extraProjectsTold = (hasTask && !extraProjects.isEmpty) ? extraProjects : nil
         run.lineage = config.lineage
+        run.starter = config.starter
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).
         if config.model == AutoModel.id {
             run.autoModel = true

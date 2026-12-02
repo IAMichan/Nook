@@ -525,6 +525,16 @@ struct BridgeCaller: Equatable, Sendable {
     }
 }
 
+extension RunStarter {
+    /// The agent that called `session_start`, for the new session's mark in the Agents list.
+    init(_ caller: BridgeCaller) {
+        switch caller.kind {
+        case .run(let id): self.init(agent: caller.agent, parentID: id, title: caller.title)
+        case .external: self.init(agent: caller.agent, title: caller.title)
+        }
+    }
+}
+
 /// What Nook does with a call.
 enum BridgeVerdict: Equatable, Sendable {
     enum Reason: String, Sendable {
