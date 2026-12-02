@@ -111,3 +111,69 @@ export function multiProjectLabel(ownName: string, otherPaths: string[] | undefi
   const rest = others.length - shown;
   return rest > 0 ? `${ownName} + ${named} +${rest}` : `${ownName} + ${named}`;
 }
+
+/** At most this many extra projects can be attached to a single session (`SessionProjects.limit`, AG-144). */
+export const MAX_EXTRA_PROJECTS = 6;
+
+/** Trims trailing path separators so equivalent paths compare equal. */
+export function cleanProjectPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed === "/" || trimmed === "\\" || /^[A-Za-z]:[\\/]$/.test(trimmed)) return trimmed;
+  return trimmed.replace(/[\\/]+$/, "");
+}
+
+/** Case-normalizing path comparison suitable for Windows & POSIX project paths. */
+export function sameProjectPath(a: string, b: string): boolean {
+  const lhs = cleanProjectPath(a).replace(/\\/g, "/");
+  const rhs = cleanProjectPath(b).replace(/\\/g, "/");
+  if (!lhs || !rhs) return false;
+  if (/^[A-Za-z]:\//.test(lhs) || /^[A-Za-z]:\//.test(rhs)) {
+    return lhs.toLowerCase() === rhs.toLowerCase();
+  }
+  return lhs === rhs;
+}
+
+/** Combines explicitly attached `extraProjects` with auto-detected `otherProjects` without duplicates. */
+export function allOtherProjects(extraProjects: string[] | undefined, otherProjects: string[] | undefined): string[] {
+  const out: string[] = [];
+  const push = (path: string) => {
+    const clean = cleanProjectPath(path);
+    if (!clean) return;
+    if (!out.some((existing) => sameProjectPath(existing, clean))) out.push(clean);
+  };
+  for (const p of extraProjects ?? []) push(p);
+  for (const p of otherProjects ?? []) push(p);
+  return out;
+}
+
+/** Compact label for the mid-session projects pill: empty when none, else `"+ api"` or `"+ api +2"`. */
+export function projectSummaryLabel(extraProjects: string[] | undefined, nameOf: (path: string) => string = leafName): string {
+  if (!extraProjects?.length) return "";
+  const first = nameOf(extraProjects[0]).trim() || leafName(extraProjects[0]);
+  const rest = extraProjects.length - 1;
+  return rest > 0 ? `+ ${first} +${rest}` : `+ ${first}`;
+}
+
+/** Multi-line tooltip listing primary path followed by any extra project paths. */
+export function projectTooltip(primary: string, extraProjects: string[] | undefined): string {
+  const list = [primary, ...(extraProjects ?? [])].map(cleanProjectPath).filter(Boolean);
+  return list.join("\n");
+}
+
+/** Adds `path` to an unsaved list of extra projects (pre-start composer), enforcing dedupe, primary exclusion, and limit. */
+export function addExtraProjectLocal(path: string, primary: string, current: string[]): string[] {
+  if (current.length >= MAX_EXTRA_PROJECTS) return current;
+  const clean = cleanProjectPath(path);
+  if (!clean || clean === "/" || clean === "\\" || /^[A-Za-z]:[\\/]$/.test(clean)) return current;
+  if (primary && sameProjectPath(clean, primary)) return current;
+  if (current.some((p) => sameProjectPath(p, clean))) return current;
+  return [...current, clean];
+}
+
+/** Removes `path` from an unsaved list of extra projects (pre-start composer). */
+export function removeExtraProjectLocal(path: string, current: string[]): string[] {
+  const clean = cleanProjectPath(path);
+  if (!clean) return current;
+  return current.filter((p) => !sameProjectPath(p, clean));
+}

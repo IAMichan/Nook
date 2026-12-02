@@ -7,6 +7,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { tr } from "../../../lib/i18n.svelte";
   import { pullRequests } from "../../../lib/pulls.svelte";
+  import { workspaceApi } from "../../../lib/workspace/api";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { fileRef, isPicture, mentionToken, type ContextRef } from "../../../lib/workspace/context-refs";
   import Ico from "../../../components/ui/Ico.svelte";
@@ -15,6 +16,7 @@
     textarea,
     draft = $bindable(""),
     root,
+    extraRoots = [],
     attached = $bindable([]),
     pictures = $bindable([]),
     mentions = $bindable([]),
@@ -26,6 +28,8 @@
     draft: string;
     /** The project's folder, for the `@` file list; none: no files to offer. */
     root: string | null;
+    /** Additional project folders attached to the session, searched alongside `root` for `@` mentions (AG-144). */
+    extraRoots?: string[];
     attached: ContextRef[];
     pictures: string[];
     mentions: ContextRef[];
@@ -98,15 +102,33 @@
       .filter((r) => `run:${r.id}` !== exclude && r.id !== exclude && r.title.toLowerCase().includes(q))
       .slice(0, 4)
       .map((r) => ({ key: `run:${r.id}`, icon: "terminal", title: r.title, detail: tr("Sessie", "Session"), ref: { kind: "session", id: r.id, label: r.title } }));
-    const done = (files: string[]) => {
+    const done = (files: { path: string; display: string }[]) => {
       if (mine !== request) return;
-      const fileItems: Item[] = files.map((f) => ({ key: `file:${f}`, icon: f.endsWith("/") ? "folder" : "file", title: f.replace(/\/$/, "").split("/").pop() ?? f, detail: f, ref: { kind: "file", id: f.replace(/\/$/, ""), label: f.replace(/\/$/, "").split("/").pop() ?? f } }));
+      const fileItems: Item[] = files.map((f) => {
+        const cleanDisplay = f.display.replace(/[\\/]+$/, "");
+        const cleanPath = f.path.replace(/[\\/]+$/, "");
+        const leaf = cleanDisplay.split(/[\\/]/).pop() ?? cleanDisplay;
+        return {
+          key: `file:${f.path}`,
+          icon: f.display.endsWith("/") ? "folder" : "file",
+          title: leaf,
+          detail: f.display,
+          ref: { kind: "file", id: cleanPath, label: leaf },
+        };
+      });
       items = [...fileItems.slice(0, 8), ...sessions];
       index = 0;
       open = items.length > 0;
     };
     if (!root) return done([]);
-    invoke<string[]>("workspace_files", { root, query: t.query }).then(done).catch(() => done([]));
+    const extras = extraRoots ?? [];
+    if (extras.length) {
+      workspaceApi.searchFiles(root, extras, t.query).then(done).catch(() => done([]));
+    } else {
+      invoke<string[]>("workspace_files", { root, query: t.query })
+        .then((list) => done(list.map((f) => ({ path: f, display: f }))))
+        .catch(() => done([]));
+    }
   });
 
   function pick(item: Item) {

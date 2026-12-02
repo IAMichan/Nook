@@ -220,6 +220,7 @@ pub async fn workspace_start(
         })?;
         config.isolation = IsolationMode::Folder;
         config.base_branch.clear();
+        config.extra_projects.clear();
     }
     // What the project sets for itself (Settings › Projects): its branch prefix, and the instructions for every agent,
     // which go before the session's own (`agentInstructions` on the Mac).
@@ -258,6 +259,11 @@ pub async fn workspace_start(
     let mut s = lock(&state.settings);
     // A folder without a project stays out of Recent until you turn it into a project.
     if !scratch && !elsewhere {
+        for extra in &chosen.extra_projects {
+            if std::path::Path::new(extra).is_dir() {
+                s.remember_project(extra);
+            }
+        }
         s.remember_project(&chosen.project_path);
     }
     s.default_provider = chosen.provider;
@@ -326,23 +332,93 @@ pub fn workspace_models() -> std::collections::BTreeMap<String, Vec<nook_core::w
     nook_core::workspace::model_manifest::all(chrono::Utc::now())
 }
 
+async fn cached_project_files(root: &str) -> Res<std::sync::Arc<Vec<String>>> {
+    type Cache = std::collections::HashMap<String, (std::time::Instant, std::sync::Arc<Vec<String>>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> = std::sync::LazyLock::new(Default::default);
+    let cached = lock(&CACHE).get(root).filter(|(at, _)| at.elapsed().as_secs() < 60).map(|(_, f)| f.clone());
+    match cached {
+        Some(f) => Ok(f),
+        None => {
+            let dir = root.to_string();
+            let f = std::sync::Arc::new(blocking(move || nook_core::workspace::project_files::list(std::path::Path::new(&dir))).await?);
+            lock(&CACHE).insert(root.to_string(), (std::time::Instant::now(), f.clone()));
+            Ok(f)
+        }
+    }
+}
+
 /// The `@` list's files (`FileMentions`): the best matches of `query` in the project at `root`. The walk is kept a
 /// minute per folder, so typing does not walk again.
 #[tauri::command]
 pub async fn workspace_files(root: String, query: String) -> Res<Vec<String>> {
-    type Cache = std::collections::HashMap<String, (std::time::Instant, std::sync::Arc<Vec<String>>)>;
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> = std::sync::LazyLock::new(Default::default);
-    let cached = lock(&CACHE).get(&root).filter(|(at, _)| at.elapsed().as_secs() < 60).map(|(_, f)| f.clone());
-    let files = match cached {
-        Some(f) => f,
-        None => {
-            let dir = root.clone();
-            let f = std::sync::Arc::new(blocking(move || nook_core::workspace::project_files::list(std::path::Path::new(&dir))).await?);
-            lock(&CACHE).insert(root, (std::time::Instant::now(), f.clone()));
-            f
-        }
-    };
+    let files = cached_project_files(&root).await?;
     Ok(nook_core::workspace::project_files::search(&files, &query, 30))
+}
+
+/// Multi-project `@` file search across `root` and any attached `extra_roots` (AG-144).
+#[tauri::command]
+pub async fn workspace_search_files(
+    root: String,
+    extra_roots: Vec<String>,
+    query: String,
+) -> Res<Vec<nook_core::workspace::project_files::FileMatch>> {
+    let primary = cached_project_files(&root).await?;
+    let mut extras_owned: Vec<(String, String, std::sync::Arc<Vec<String>>)> = Vec::new();
+    for extra in nook_core::workspace::session_projects::SessionProjects::existing(&extra_roots) {
+        if nook_core::workspace::session_projects::SessionProjects::is_same_project(&extra, &root) {
+            continue;
+        }
+        let label = nook_core::workspace::session_projects::SessionProjects::project_label(&extra);
+        let files = cached_project_files(&extra).await?;
+        extras_owned.push((extra, label, files));
+    }
+    let refs: Vec<(&str, &str, &[String])> = extras_owned.iter().map(|(r, l, f)| (r.as_str(), l.as_str(), f.as_slice())).collect();
+    Ok(nook_core::workspace::project_files::search_multi(&primary, &refs, &query, 30))
+}
+
+/// Attaches an additional project folder to a local session mid-flight (AG-144).
+#[tauri::command]
+pub fn workspace_add_extra_project(app: AppHandle, state: State<'_, WorkspaceState>, run: String, path: String) -> Res<bool> {
+    let id = id(&run)?;
+    let added = state.manager.add_extra_project(id, &path);
+    if added {
+        let clean = nook_core::workspace::session_projects::SessionProjects::normalized(&path);
+        if !clean.is_empty() && std::path::Path::new(&clean).is_dir() {
+            let mut s = lock(&state.settings);
+            s.remember_project(&clean);
+            s.save_to(&WorkspaceSettings::file());
+        }
+        let _ = app.emit("workspace-changed", ());
+    }
+    Ok(added)
+}
+
+/// Detaches an additional project folder from a local session mid-flight (AG-144).
+#[tauri::command]
+pub fn workspace_remove_extra_project(app: AppHandle, state: State<'_, WorkspaceState>, run: String, path: String) -> Res<bool> {
+    let id = id(&run)?;
+    let removed = state.manager.remove_extra_project(id, &path);
+    if removed {
+        let _ = app.emit("workspace-changed", ());
+    }
+    Ok(removed)
+}
+
+/// Toggles an additional project folder on a local session mid-flight (AG-144).
+#[tauri::command]
+pub fn workspace_toggle_extra_project(app: AppHandle, state: State<'_, WorkspaceState>, run: String, path: String) -> Res<bool> {
+    let id = id(&run)?;
+    let attached = state.manager.toggle_extra_project(id, &path);
+    if attached {
+        let clean = nook_core::workspace::session_projects::SessionProjects::normalized(&path);
+        if !clean.is_empty() && std::path::Path::new(&clean).is_dir() {
+            let mut s = lock(&state.settings);
+            s.remember_project(&clean);
+            s.save_to(&WorkspaceSettings::file());
+        }
+    }
+    let _ = app.emit("workspace-changed", ());
+    Ok(attached)
 }
 
 /// A picture pasted, dropped or captured (PDF spot crop) into a composer, kept as a file the agent reads (`ImageAttachment` on the Mac).

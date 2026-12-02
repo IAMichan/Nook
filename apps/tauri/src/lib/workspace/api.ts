@@ -79,6 +79,8 @@ export interface WorkspaceRun {
   tasks?: { text: string; status: "pending" | "active" | "done" | "cancelled" }[] | null;
   /** Claude Code: how long the prompt cache of the session's last request stays warm (`IdleCompaction`, AG-32). */
   promptCache?: PromptCacheWindow | null;
+  /** Additional project folders explicitly attached to this session (`extraProjects`, AG-144). */
+  extraProjects?: string[];
   /** Other repository roots this session edited besides its own project (`SessionProjects`, #1549, AG-113). */
   otherProjects?: string[];
   /** The machine the agent runs on over SSH, with its folder there; absent on this computer (`RemoteTarget`). */
@@ -364,6 +366,8 @@ export interface NewRunConfig {
   worktreeRoot: string;
   instructions: string;
   effort: string | null;
+  /** Additional project folders to attach before the first turn (`extraProjects`, AG-144). */
+  extraProjects?: string[];
   /** The saved machine to run on (`RemoteMachine.id`); empty or absent runs it on this computer. */
   machineId?: string;
 }
@@ -532,6 +536,15 @@ export const workspaceApi = {
   search: (query: string) => invoke<{ runId: string; snippet: string; archived: boolean }[]>("workspace_search", { query }),
   /** Files in a project folder matching `query`, for `@` mentions and the File side-panel tab. */
   files: (root: string, query = "") => invoke<string[]>("workspace_files", { root, query }),
+  /** Multi-project `@` file search across `root` and attached `extraRoots` (AG-144). */
+  searchFiles: (root: string, extraRoots: string[], query = "") =>
+    invoke<{ path: string; display: string }[]>("workspace_search_files", { root, extraRoots, query }),
+  /** Attaches an additional project folder to a local session mid-flight (AG-144). */
+  addExtraProject: (id: string, path: string) => invoke<boolean>("workspace_add_extra_project", { run: run(id), path }),
+  /** Detaches an additional project folder from a local session mid-flight (AG-144). */
+  removeExtraProject: (id: string, path: string) => invoke<boolean>("workspace_remove_extra_project", { run: run(id), path }),
+  /** Toggles an additional project folder on a local session mid-flight (AG-144). */
+  toggleExtraProject: (id: string, path: string) => invoke<boolean>("workspace_toggle_extra_project", { run: run(id), path }),
   /** The `/` commands the session's agent announced itself (ACP). */
   agentCommands: (id: string) => invoke<{ name: string; detail: string; takesInput: boolean }[]>("workspace_agent_commands", { run: run(id) }),
   /** The CPU and memory of a working session's agent and what it started; null without a process or on a first read. */

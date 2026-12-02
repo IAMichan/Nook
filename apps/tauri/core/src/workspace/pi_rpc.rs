@@ -996,6 +996,7 @@ mod tests {
             permission: PermissionPolicy::Ask,
             instructions: "Stay concise.".into(),
             working_directory: "/tmp/project".into(),
+            additional_directories: vec![],
             resume_session_id: None,
             fork_session: false,
             resume_at: None,
