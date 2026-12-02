@@ -36,6 +36,10 @@ updates:
       # by hand together with `windows`.
       - dependency-name: windows-collections
         versions: [">=0.4"]
+      # cairo-rs must match the cairo of webkit2gtk (0.18, via gtk-rs 0.18): a bump of it alone pulls in a second cairo,
+      # and the Linux snapshot code no longer compiles (cairo::Surface from two crates). Move it with webkit2gtk.
+      - dependency-name: cairo-rs
+        versions: [">=0.19"]
 
   - package-ecosystem: npm
     # The Svelte interface of the Tauri app, and the shared composer it builds for the browser extension
