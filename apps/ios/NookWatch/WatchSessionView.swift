@@ -17,7 +17,9 @@ struct WatchSessionView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
         }
-        .navigationTitle(session?.title ?? "")
+        // The agent as the short title: a session's own title is often too long for the bar and would scroll there, so it
+        // sits on the screen itself, under its state.
+        .navigationTitle(session?.agent ?? "")
         .task(id: sessionID) {
             // While the screen is open: the conversation and the list again every few seconds, so a running turn reads
             // live. Stops with the screen.
@@ -37,12 +39,19 @@ struct WatchSessionView: View {
                     WatchItemView(session: session, item: item)
                 }
             } header: {
-                HStack(spacing: Theme.Spacing.xs) {
-                    Image(systemName: Theme.symbol(session.attention))
-                    Text(Theme.word(session.attention))
+                VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Image(systemName: Theme.symbol(session.attention))
+                        Text(Theme.word(session.attention))
+                    }
+                    .font(Theme.TextStyle.label)
+                    .foregroundStyle(Theme.color(session.attention))
+                    Text(session.title)
+                        .font(Theme.TextStyle.detail)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(3)
+                        .textCase(nil)
                 }
-                .font(Theme.TextStyle.label)
-                .foregroundStyle(Theme.color(session.attention))
             }
             if session.canSend != false {
                 Section {
@@ -84,10 +93,21 @@ private struct WatchItemView: View {
             Text(item.title)
                 .font(Theme.TextStyle.strong)
             if !item.detail.isEmpty {
-                Text(item.detail)
-                    .font(item.kind == .approval ? Theme.TextStyle.code : Theme.TextStyle.detail)
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(8)
+                if item.kind == .approval {
+                    // A command: small mono type on a quiet panel, so a long flag wraps without taking the screen.
+                    Text(item.detail)
+                        .font(Theme.textFont(11, design: .monospaced))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(5)
+                        .padding(Theme.Spacing.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.smoke, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
+                } else {
+                    Text(item.detail)
+                        .font(Theme.TextStyle.detail)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(8)
+                }
             }
         }
         .listRowBackground(Color.clear)
