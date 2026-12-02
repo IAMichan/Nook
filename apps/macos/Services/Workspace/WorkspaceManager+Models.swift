@@ -201,7 +201,7 @@ extension WorkspaceManager {
     /// session of it uses: an agent you added runs its own, and Antigravity its own profile folder. Nil when it cannot
     /// start. It runs as Nook's own (`NOOK_INTERNAL`), so its hooks never show it as a session of yours.
     func startAcpProbe(_ provider: RunProvider, profileID: String, folder: URL? = nil) -> AcpClient? {
-        guard let executable = executable(provider) else { return nil }
+        guard let executable = executable(provider, profileID: profileID) else { return nil }
         var input = AgentCommand.Input(provider: provider, executable: executable, prompt: "", model: "", mode: .agent, permission: .ask,
                                        instructions: "", workingDirectory: folder?.path ?? NSHomeDirectory(), resumeSessionID: nil,
                                        accountEnvironment: accountEnvironment(profileID), runID: UUID())

@@ -1,10 +1,27 @@
 import Foundation
 
-/// Short pieces of text an agent writes for Nook: a session title, a commit message,
-/// a pull request. One headless call to Claude Code (a small model, no tools, no hooks) or Codex (`exec`, read-only,
-/// ephemeral), with a JSON schema for the answer.
+/// Short pieces of text an agent writes for Nook: a session title, a commit message, a pull request, or the suggested
+/// next prompt. Runs one ephemeral headless call on the session's agent (Claude Code, Codex, Pi RPC, Gemini CLI, or an
+/// ACP agent via `WorkspaceManager.generateWithAcp`) with a JSON schema for the answer.
 enum TextGeneration {
-    enum Engine: Equatable, Sendable { case claude, codex }
+    enum Engine: Equatable, Sendable { case claude, codex, gemini, pi }
+
+    /// The order in which connected agents are tried on the agent route: the session's own agent first,
+    /// then fast headless CLIs, then the remaining agents so every installed agent can write text.
+    static func providerOrder(prefer: RunProvider?) -> [RunProvider] {
+        var order: [RunProvider] = [.claude, .codex, .pi, .gemini, .antigravity, .opencode, .cursor, .grok, .acp]
+        if let prefer, let index = order.firstIndex(of: prefer) {
+            order.insert(order.remove(at: index), at: 0)
+        }
+        return order
+    }
+
+    /// How long one agent attempt may take when other connected agents can still fall back within `total`.
+    /// A sole agent gets all remaining time; with fallbacks waiting, one stalled agent cannot spend the whole budget.
+    static func attemptTimeout(remaining: TimeInterval, total: TimeInterval, hasFallback: Bool) -> TimeInterval {
+        guard hasFallback else { return max(1, remaining) }
+        return max(1, min(remaining, max(20, total / 2)))
+    }
 
     // MARK: Prompts
 
@@ -222,6 +239,25 @@ enum TextGeneration {
          "--output-last-message", outputPath, "-"]
     }
 
+    /// Appends explicit no-tools and JSON schema instructions for agents without a native `--json-schema` flag
+    /// (ACP agents, Pi RPC, Gemini CLI headless).
+    static func structuredPrompt(_ prompt: String, schema: [String: Any]) -> String {
+        prompt + "\n\nDo not use tools. " + TextGeneratorAPI.jsonInstruction(schema)
+    }
+
+    /// Headless Gemini CLI (`--output-format stream-json`), used when Gemini CLI's `--acp` mode is unavailable.
+    static func geminiArguments(prompt: String, schema: [String: Any]) -> [String] {
+        ["--output-format", "stream-json", "--approval-mode", "default",
+         "--prompt=" + system + "\n\n" + structuredPrompt(prompt, schema: schema)]
+    }
+
+    /// Ephemeral Pi RPC process: no session file, no extensions, short system prompt, optional thinking level.
+    static func piArguments(effort: String? = nil) -> [String] {
+        var arguments = ["--mode", "rpc", "--no-session", "--no-extensions", "--append-system-prompt", system]
+        if let effort, PiRPC.thinkingLevels.contains(effort) { arguments += ["--thinking", effort] }
+        return arguments
+    }
+
     /// Claude Code's `--output-format json` reply: the `structured_output` of the result (or a JSON answer as text).
     static func claudeAnswer(_ output: String) -> [String: Any]? {
         let data = Data(output.utf8)
@@ -230,6 +266,81 @@ enum TextGeneration {
         let result = envelopes.last { ($0["type"] as? String) == "result" || $0["structured_output"] != nil }
         if let structured = result?["structured_output"] as? [String: Any] { return structured }
         return (result?["result"] as? String).flatMap(object)
+    }
+
+    /// Parses Gemini CLI's `--output-format stream-json` assistant messages into a schema-matching answer.
+    static func geminiAnswer(_ output: String, schema: [String: Any]) -> [String: Any]? {
+        var blocks: [String] = []
+        var current = ""
+        for line in output.split(whereSeparator: \.isNewline) {
+            for event in GeminiStreamParser.parse(String(line)) {
+                if case .text(let chunk, let delta) = event {
+                    if delta {
+                        current += chunk
+                    } else {
+                        if !current.isEmpty { blocks.append(current); current = "" }
+                        blocks.append(chunk)
+                    }
+                }
+            }
+        }
+        if !current.isEmpty { blocks.append(current) }
+        let joined = blocks.joined(separator: "\n")
+        if let answer = structuredAnswer(joined, schema: schema) { return answer }
+        if let found = object(output), matchesSchema(found, schema: schema) { return found }
+        return nil
+    }
+
+    /// Parses Pi's `--mode rpc` output lines into a schema-matching answer.
+    static func piAnswer(_ lines: [String], schema: [String: Any]) -> [String: Any]? {
+        var blocks: [String] = []
+        var current = ""
+        for line in lines {
+            for event in PiStreamParser.parse(line) {
+                switch event {
+                case .textDelta(let delta):
+                    current += delta
+                case .text(let full):
+                    blocks.append(full)
+                    current = ""
+                default:
+                    break
+                }
+            }
+        }
+        if !current.isEmpty { blocks.append(current) }
+        return structuredAnswer(blocks.joined(separator: "\n"), schema: schema)
+    }
+
+    /// Whether a parsed JSON object carries what the schema asks for (the required key for a single-key schema,
+    /// or at least one schema property otherwise), so an unrelated `{...}` snippet is not mistaken for the answer.
+    static func matchesSchema(_ object: [String: Any], schema: [String: Any]) -> Bool {
+        let properties = (schema["properties"] as? [String: Any]) ?? [:]
+        guard !properties.isEmpty else { return !object.isEmpty }
+        let required = (schema["required"] as? [String]) ?? []
+        if required.count == 1 { return object[required[0]] != nil }
+        return properties.keys.contains { object[$0] != nil }
+    }
+
+    /// Extracts a schema-matching JSON object from a model's reply, or wraps plain text for a single-key schema
+    /// (such as `NextPromptSuggestion.schema`) when no JSON object is present.
+    static func structuredAnswer(_ text: String, schema: [String: Any]) -> [String: Any]? {
+        let clean = TextGeneratorAPI.withoutThinking(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if let found = object(clean) {
+            return matchesSchema(found, schema: schema) ? found : nil
+        }
+        let keys = Array(((schema["properties"] as? [String: Any]) ?? [:]).keys)
+        guard keys.count == 1 else { return nil }
+        return [keys[0]: clean]
+    }
+
+    /// Extracts the structured answer from an ACP agent's reply chunks (with plain-text fallback for single-key schemas)
+    /// or a schema-matching JSON object in its thought chunks if the agent wrote its answer there.
+    static func acpAnswer(message: String, thought: String, schema: [String: Any]) -> [String: Any]? {
+        if let answer = structuredAnswer(message, schema: schema) { return answer }
+        if let found = object(thought), matchesSchema(found, schema: schema) { return found }
+        return nil
     }
 
     /// A JSON object in a model's text answer, also inside a ```json fence.
@@ -309,7 +420,16 @@ enum TextGenerationRunner {
         private let lock = NSLock()
         private var lines: [String] = []
         func add(_ more: [String]) { lock.withLock { lines += more } }
+        var allLines: [String] { lock.withLock { lines } }
         var text: String { lock.withLock { lines.joined(separator: "\n") } }
+    }
+
+    /// Tracks Pi's older `agent_end` grace timer so another event cancels it.
+    private final class EndMarker: @unchecked Sendable {
+        private let lock = NSLock()
+        private var token = 0
+        func bump() -> Int { lock.withLock { token += 1; return token } }
+        func matches(_ expected: Int) -> Bool { lock.withLock { token == expected } }
     }
 
     /// How a call ended: its process exited, could not start, or ran past its time.
@@ -332,19 +452,76 @@ enum TextGenerationRunner {
         defer { try? FileManager.default.removeItem(at: temp) }
         let answerFile = temp.appendingPathComponent("answer.txt")
         let arguments: [String]
+        let initialInput: [String]
+        let keepsInputOpen: Bool
+        let closesInputImmediately: Bool
         switch engine {
         case .claude:
             arguments = TextGeneration.claudeArguments(schema: schema, model: model ?? "haiku", effort: effort)
+            initialInput = [prompt]
+            keepsInputOpen = true
+            closesInputImmediately = true
         case .codex:
             let schemaFile = temp.appendingPathComponent("schema.json")
             guard (try? Data(TextGeneration.json(schema).utf8).write(to: schemaFile)) != nil else { return nil }
             arguments = TextGeneration.codexArguments(schemaPath: schemaFile.path, outputPath: answerFile.path)
+            initialInput = [prompt]
+            keepsInputOpen = true
+            closesInputImmediately = true
+        case .gemini:
+            arguments = TextGeneration.geminiArguments(prompt: prompt, schema: schema)
+            initialInput = []
+            keepsInputOpen = false
+            closesInputImmediately = false
+        case .pi:
+            arguments = TextGeneration.piArguments(effort: effort)
+            initialInput = [PiRPC.prompt(TextGeneration.structuredPrompt(prompt, schema: schema), steer: false)]
+            keepsInputOpen = true
+            closesInputImmediately = false
         }
-        // An empty folder of its own, so neither agent reads project instruction files or leaves a trace in the project.
-        let process = AgentProcess(spec: LaunchSpec(executable: executable, arguments: arguments, extraEnvironment: environment,
-                                                    workingDirectory: temp.path, initialInput: [prompt], keepsInputOpen: true))
+        var extraEnvironment = environment
+        extraEnvironment["NOOK_INTERNAL"] = "1"
+        // An empty folder of its own, so no agent reads project instruction files or leaves a trace in the project.
+        let process = AgentProcess(spec: LaunchSpec(executable: executable, arguments: arguments, extraEnvironment: extraEnvironment,
+                                                    workingDirectory: temp.path, initialInput: initialInput, keepsInputOpen: keepsInputOpen))
         let output = Output()
-        process.onLines = { output.add($0) }
+        switch engine {
+        case .pi:
+            let piClosing = Once()
+            let endMarker = EndMarker()
+            @Sendable func closePi() {
+                guard piClosing.claim() else { return }
+                process.closeInput()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+                    process.stop(grace: 1)
+                }
+            }
+            process.onLines = { lines in
+                output.add(lines)
+                for line in lines {
+                    for event in PiStreamParser.parse(line) {
+                        if event != .ended { _ = endMarker.bump() }
+                        switch event {
+                        case .confirm(let requestID, _, _):
+                            process.send(PiRPC.confirmResponse(requestID: requestID, confirmed: false))
+                        case .dialog(let requestID, _):
+                            process.send(PiRPC.dialogResponse(requestID: requestID, value: nil))
+                        case .settled, .failed:
+                            closePi()
+                        case .ended:
+                            let token = endMarker.bump()
+                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                                if endMarker.matches(token) { closePi() }
+                            }
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+        case .claude, .codex, .gemini:
+            process.onLines = { output.add($0) }
+        }
         let once = Once()
         guard !Task.isCancelled else { return nil }
         // Cancelled (a suggestion you started typing over): the process stops, and its exit ends the wait.
@@ -355,7 +532,7 @@ enum TextGenerationRunner {
                     if once.claim() { continuation.resume(returning: .failed) }
                     return
                 }
-                process.closeInput()
+                if closesInputImmediately { process.closeInput() }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
                     if once.claim() { continuation.resume(returning: .timedOut) }
                 }
@@ -373,7 +550,9 @@ enum TextGenerationRunner {
         }
         switch engine {
         case .claude: return TextGeneration.claudeAnswer(output.text)
-        case .codex: return (try? String(contentsOf: answerFile, encoding: .utf8)).flatMap(TextGeneration.object)
+        case .codex: return (try? String(contentsOf: answerFile, encoding: .utf8)).flatMap { TextGeneration.structuredAnswer($0, schema: schema) }
+        case .gemini: return TextGeneration.geminiAnswer(output.text, schema: schema)
+        case .pi: return TextGeneration.piAnswer(output.allLines, schema: schema)
         }
     }
 }

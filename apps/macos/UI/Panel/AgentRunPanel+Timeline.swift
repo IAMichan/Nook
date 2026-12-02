@@ -103,7 +103,9 @@ extension AgentRunPanel {
             RunComposerHost(state: composerState, workspace: workspace, app: app, pullRequests: pullRequestSync,
                             key: RunComposerHost.Key(run: run, subagents: derived.subagents, commands: derived.commands, skills: skills,
                                                      repository: repository, shownSubagents: outputsLink.subagentsShown,
-                                                     olderBranchesShown: showsOlderBranches)) {
+                                                     olderBranchesShown: showsOlderBranches,
+                                                     nextPromptTurn: NextPromptSuggestion.turnKey(derived.events),
+                                                     suggestNextPrompt: workspaceSettings.suggestNextPrompt)) {
                 composer(run)
             }
             .equatable()
