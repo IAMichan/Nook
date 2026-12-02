@@ -1,7 +1,6 @@
 // node_modules/svelte/src/constants.js
 var HYDRATION_ERROR = {};
 var UNINITIALIZED = Symbol("uninitialized");
-var NAMESPACE_HTML = "http://www.w3.org/1999/xhtml";
 var NAMESPACE_SVG = "http://www.w3.org/2000/svg";
 var NAMESPACE_MATHML = "http://www.w3.org/1998/Math/MathML";
 // node_modules/svelte/src/internal/shared/utils.js
@@ -65,6 +64,10 @@ var EFFECT_OFFSCREEN = 1 << 25;
 var REACTION_IS_UPDATING = 1 << 21;
 var ASYNC = 1 << 22;
 var ERROR_VALUE = 1 << 23;
+/** A run of the reaction asked for an abort signal (see `getAbortSignal`) */
+var HAS_ABORT_CONTROLLER = 1 << 27;
+/** The global state of the derived is a value that was assigned to it, rather than a run of it */
+var ASSIGNED = 1 << 26;
 var STATE_SYMBOL = Symbol("$state");
 /** Marks component export objects, so that `proxy(...)` leaves them untouched */
 var COMPONENT_SYMBOL = Symbol("component");
@@ -81,6 +84,12 @@ var STALE_REACTION = new class StaleReactionError extends Error {
 	message = "The reaction that called `getAbortSignal()` was re-run or destroyed";
 }();
 var IS_XHTML = !!globalThis.document?.contentType && /* @__PURE__ */ globalThis.document.contentType.includes("xml");
+var CUSTOM_RENDERER_NODE_TYPE_MAP = {
+	fragment: 11,
+	element: 1,
+	text: 3,
+	comment: 8
+};
 /**
 * Reading a derived belonging to a now-destroyed effect may result in stale values
 */
@@ -155,15 +164,15 @@ function skip_nodes(remove = true) {
 	var depth = 0;
 	var node = hydrate_node;
 	while (true) {
-		if (node.nodeType === 8) {
-			var data = node.data;
+		if (node_type(node) === 8) {
+			var data = get_node_value(node) ?? "";
 			if (data === "]") {
 				if (depth === 0) return node;
 				depth -= 1;
-			} else if (data === "[" || data === "[!" || data[0] === "[" && !isNaN(Number(data.slice(1)))) depth += 1;
+			} else if (data === "[" || data === "[!" || data.startsWith("[?") || data[0] === "[" && !isNaN(Number(data.slice(1)))) depth += 1;
 		}
 		var next = /* @__PURE__ */ get_next_sibling(node);
-		if (remove) node.remove();
+		if (remove) remove_node(node);
 		node = next;
 	}
 }
@@ -172,11 +181,11 @@ function skip_nodes(remove = true) {
 * @param {TemplateNode} node
 */
 function read_hydration_instruction(node) {
-	if (!node || node.nodeType !== 8) {
+	if (!node || node_type(node) !== 8) {
 		hydration_mismatch();
 		throw HYDRATION_ERROR;
 	}
-	return node.data;
+	return get_node_value(node) ?? "";
 }
 // node_modules/svelte/src/internal/client/reactivity/equality.js
 /** @import { Equals } from '#client' */
@@ -196,13 +205,13 @@ function safe_not_equal(a, b) {
 function safe_equals(value) {
 	return !safe_not_equal(value, this.v);
 }
-// node_modules/svelte/src/internal/client/errors.js
 /**
-* Cannot create a `$derived(...)` with an `await` expression outside of an effect tree
+* `%operation%` is not supported when rendering with a custom renderer
+* @param {string} operation
 * @returns {never}
 */
-function async_derived_orphan() {
-	throw new Error(`https://svelte.dev/e/async_derived_orphan`);
+function custom_renderer_unsupported_operation(operation) {
+	throw new Error(`https://svelte.dev/e/custom_renderer_unsupported_operation`);
 }
 /**
 * Keyed each block has duplicate key `%value%` at indexes %a% and %b%
@@ -285,6 +294,52 @@ function svelte_boundary_reset_onerror() {
 var async_mode_flag = false;
 /** True if we're not certain that we only have Svelte 5 code in the compilation */
 var legacy_mode_flag = false;
+/** True if custom renderers are used */
+var custom_renderers_flag = false;
+// node_modules/svelte/src/internal/client/dom/task.js
+/** @type {Array<() => void>} */
+var micro_tasks = [];
+function run_micro_tasks() {
+	var tasks = micro_tasks;
+	micro_tasks = [];
+	run_all(tasks);
+}
+/**
+* @param {() => void} fn
+*/
+function queue_micro_task(fn) {
+	if (micro_tasks.length === 0 && !is_flushing_sync) {
+		var tasks = micro_tasks;
+		queueMicrotask(() => {
+			if (tasks === micro_tasks) run_micro_tasks();
+		});
+	}
+	micro_tasks.push(fn);
+}
+/**
+* Synchronously run any queued tasks.
+*/
+function flush_tasks() {
+	while (micro_tasks.length > 0) run_micro_tasks();
+}
+// node_modules/svelte/src/internal/client/reactivity/status.js
+/** @import { Derived, Signal } from '#client' */
+var STATUS_MASK = ~(DIRTY | MAYBE_DIRTY | CLEAN);
+/**
+* @param {Signal} signal
+* @param {number} status
+*/
+function set_signal_status(signal, status) {
+	signal.f = signal.f & STATUS_MASK | status;
+}
+/**
+* Set a derived's status to CLEAN or MAYBE_DIRTY based on its connection state.
+* @param {Derived} derived
+*/
+function update_derived_status(derived) {
+	if ((derived.f & 512) !== 0 || derived.edges === null) set_signal_status(derived, CLEAN);
+	else set_signal_status(derived, MAYBE_DIRTY);
+}
 // node_modules/svelte/src/internal/client/context.js
 /** @import { ComponentContext, DevStackEntry, Effect } from '#client' */
 /** @type {ComponentContext | null} */
@@ -344,122 +399,57 @@ function mark_as_component(component = {}) {
 function is_runes() {
 	return !legacy_mode_flag || component_context !== null && component_context.l === null;
 }
-// node_modules/svelte/src/internal/client/dom/task.js
-/** @type {Array<() => void>} */
-var micro_tasks = [];
-function run_micro_tasks() {
-	var tasks = micro_tasks;
-	micro_tasks = [];
-	run_all(tasks);
-}
+// node_modules/svelte/src/internal/client/custom-renderer/state.js
+/** @import { Renderer } from './types.js'; */
 /**
-* @param {() => void} fn
+* @type {Renderer<any> | null}
 */
-function queue_micro_task(fn) {
-	if (micro_tasks.length === 0 && !is_flushing_sync) {
-		var tasks = micro_tasks;
-		queueMicrotask(() => {
-			if (tasks === micro_tasks) run_micro_tasks();
-		});
+var current_renderer = null;
+/**
+* @param {Renderer<any> | null} value
+*/
+function set_renderer(value) {
+	current_renderer = value;
+}
+/** How many `push_renderer` calls haven't been matched by a `pop_renderer` yet */
+var depth = 0;
+/** @type {number[]} Depths of pushes that suspended hydration, including nested hydrate calls */
+var suspended_hydration_at = [];
+/**
+* Makes `value` the current renderer (`null` for the DOM), returning the previous one.
+* Every call must be matched by a call to `pop_renderer` with the returned value
+* (in a `finally` block, if anything in between can throw).
+*
+* Custom renderers never hydrate, so hydration is suspended while one is active.
+* This doesn't allocate, since it runs for every effect when custom renderers are used.
+* @param {Renderer<any> | null} value
+* @returns {Renderer<any> | null}
+*/
+function push_renderer(value) {
+	var previous = current_renderer;
+	current_renderer = value;
+	depth += 1;
+	if (hydrating && value !== null) {
+		set_hydrating(false);
+		suspended_hydration_at.push(depth);
 	}
-	micro_tasks.push(fn);
+	return previous;
 }
 /**
-* Synchronously run any queued tasks.
+* Restores the renderer that was current before the matching `push_renderer` call
+* @param {Renderer<any> | null} previous The value returned by `push_renderer`
 */
-function flush_tasks() {
-	while (micro_tasks.length > 0) run_micro_tasks();
-}
-// node_modules/svelte/src/internal/client/reactivity/status.js
-/** @import { Derived, Signal } from '#client' */
-var STATUS_MASK = ~(DIRTY | MAYBE_DIRTY | CLEAN);
-/**
-* @param {Signal} signal
-* @param {number} status
-*/
-function set_signal_status(signal, status) {
-	signal.f = signal.f & STATUS_MASK | status;
-}
-/**
-* Set a derived's status to CLEAN or MAYBE_DIRTY based on its connection state.
-* @param {Derived} derived
-*/
-function update_derived_status(derived) {
-	if ((derived.f & 512) !== 0 || derived.deps === null) set_signal_status(derived, CLEAN);
-	else set_signal_status(derived, MAYBE_DIRTY);
-}
-// node_modules/svelte/src/internal/client/reactivity/utils.js
-/** @import { Effect } from '#client' */
-/**
-* @param {Effect} effect
-* @param {Map<Effect, number>} dirty_reactions
-*/
-function defer_effect(effect, dirty_reactions) {
-	if ((effect.f & 2048) !== 0) dirty_reactions.set(effect, DIRTY);
-	else if ((effect.f & 4096) !== 0 && dirty_reactions.get(effect) !== 2048) dirty_reactions.set(effect, MAYBE_DIRTY);
-	set_signal_status(effect, CLEAN);
-}
-// node_modules/svelte/src/internal/client/dom/elements/misc.js
-/**
-* The child of a textarea actually corresponds to the defaultValue property, so we need
-* to remove it upon hydration to avoid a bug when someone resets the form value.
-* @param {HTMLTextAreaElement} dom
-* @returns {void}
-*/
-function remove_textarea_child(dom) {
-	if (hydrating && /* @__PURE__ */ get_first_child(dom) !== null) clear_text_content(dom);
-}
-var listening_to_form_reset = false;
-function add_form_reset_listener() {
-	if (!listening_to_form_reset) {
-		listening_to_form_reset = true;
-		document.addEventListener("reset", (evt) => {
-			Promise.resolve().then(() => {
-				if (!evt.defaultPrevented) for (const e of evt.target.elements)
- /** @type {any} */ e[FORM_RESET_HANDLER]?.();
-			});
-		}, { capture: true });
+function pop_renderer(previous) {
+	if (suspended_hydration_at[suspended_hydration_at.length - 1] === depth) {
+		suspended_hydration_at.pop();
+		set_hydrating(true);
 	}
-}
-// node_modules/svelte/src/internal/client/dom/elements/bindings/shared.js
-/**
-* @template T
-* @param {() => T} fn
-*/
-function without_reactive_context(fn) {
-	var previous_reaction = active_reaction;
-	var previous_effect = active_effect;
-	set_active_reaction(null);
-	set_active_effect(null);
-	try {
-		return fn();
-	} finally {
-		set_active_reaction(previous_reaction);
-		set_active_effect(previous_effect);
-	}
-}
-/**
-* Listen to the given event, and then instantiate a global form reset listener if not already done,
-* to notify all bindings when the form is reset
-* @param {HTMLElement} element
-* @param {string} event
-* @param {(is_reset?: true) => void} handler
-* @param {(is_reset?: true) => void} [on_reset]
-*/
-function listen_to_event_and_reset_event(element, event, handler, on_reset = handler) {
-	element.addEventListener(event, () => without_reactive_context(handler));
-	const prev = element[FORM_RESET_HANDLER];
-	if (prev)
- /** @type {any} */ element[FORM_RESET_HANDLER] = () => {
-		prev();
-		on_reset(true);
-	};
-	else
- /** @type {any} */ element[FORM_RESET_HANDLER] = () => on_reset(true);
-	add_form_reset_listener();
+	depth -= 1;
+	current_renderer = previous;
 }
 // node_modules/svelte/src/internal/client/reactivity/async.js
-/** @import { Blocker, Effect, Source, Value } from '#client' */
+/** @import { Effect, Source, Value } from '#client' */
+/** @import { Batch } from './batch.js' */
 /**
 * @param {Blocker[]} blockers
 * @param {Array<() => any>} sync
@@ -467,47 +457,48 @@ function listen_to_event_and_reset_event(element, event, handler, on_reset = han
 * @param {(values: Value[]) => any} fn
 */
 function flatten(blockers, sync, async, fn) {
-	const d = is_runes() ? derived : derived_safe_equal;
-	var pending = blockers.filter((b) => !b.settled);
-	var deriveds = sync.map(d);
-	if (async.length === 0 && pending.length === 0) {
-		fn(deriveds);
-		return;
-	}
 	var parent = active_effect;
-	var restore = capture();
-	var blocker_promise = pending.length === 1 ? pending[0].promise : pending.length > 1 ? Promise.all(pending.map((b) => b.promise)) : null;
-	/**
-	* @param {Source[]} async
-	*/
-	function finish(async) {
-		if ((parent.f & 16384) !== 0) return;
-		restore();
-		try {
-			fn([...deriveds, ...async]);
-		} catch (error) {
-			invoke_error_boundary(error, parent);
-		}
-		unset_context();
-	}
-	var decrement_pending = increment_pending();
-	if (async.length === 0) {
-		/** @type {Promise<any>} */ blocker_promise.then(() => finish([])).finally(decrement_pending);
-		return;
-	}
+	var deriveds = sync.map(is_runes() ? derived : derived_safe_equal);
+	var pending = blockers.filter((b) => !b.settled);
+	if (pending.length > 0) {
+		var restore = capture();
+		var decrement_pending = increment_pending();
+		(pending.length === 1 ? pending[0].promise : Promise.all(pending.map((b) => b.promise))).then(() => {
+			if ((parent.f & 16384) !== 0) return;
+			restore(pending[0].run.get_batch());
+			try {
+				run();
+			} catch (error) {
+				invoke_error_boundary(error, parent);
+			}
+			unset_context();
+		}).finally(decrement_pending);
+	} else run();
 	function run() {
-		Promise.all(async.map((expression) => /* @__PURE__ */ async_derived(expression))).then(finish).catch((error) => invoke_error_boundary(error, parent)).finally(decrement_pending);
-	}
-	if (blocker_promise) blocker_promise.then(() => {
-		if ((parent.f & 16384) !== 0) {
-			decrement_pending();
+		if (blockers.some((b) => b.failed)) return;
+		if (async.length === 0) {
+			fn(deriveds);
 			return;
 		}
-		restore();
-		run();
-		unset_context();
-	});
-	else run();
+		var signals = async.map((fn) => /* @__PURE__ */ async_expression(fn));
+		/** @type {Effect | null} */
+		var effect = null;
+		block(() => {
+			for (var s of signals) if (is_uninitialized(s)) {
+				get(s);
+				return;
+			}
+			if (effect !== null)
+ /** @type {Batch} */ current_batch.revalidate_branch(effect);
+			else effect = branch(() => {
+				try {
+					fn([...deriveds, ...signals]);
+				} catch (error) {
+					invoke_error_boundary(error, parent);
+				}
+			});
+		}, EFFECT_TRANSPARENT);
+	}
 }
 /**
 * Captures the current effect context so that we can restore it after
@@ -519,36 +510,60 @@ function capture() {
 	var previous_reaction = active_reaction;
 	var previous_component_context = component_context;
 	var previous_batch = current_batch;
-	return function restore(activate_batch = true) {
+	var previous_renderer = custom_renderers_flag ? current_renderer : null;
+	/**
+	* @param {Batch | null} [batch] the batch to continue in, if not the one that was active before
+	*/
+	return function restore(batch = previous_batch) {
 		set_active_effect(previous_effect);
 		set_active_reaction(previous_reaction);
 		set_component_context(previous_component_context);
-		if (activate_batch && (previous_effect.f & 16384) === 0) {
-			previous_batch?.activate();
-			previous_batch?.apply();
-		}
+		if (custom_renderers_flag) set_renderer(previous_renderer);
+		if (batch !== null && (previous_effect.f & 16384) === 0) merge_target(batch).activate();
 	};
 }
 function unset_context(deactivate_batch = true) {
 	set_active_effect(null);
 	set_active_reaction(null);
 	set_component_context(null);
+	if (custom_renderers_flag) set_renderer(null);
 	if (deactivate_batch) current_batch?.deactivate();
 }
 /**
-* @returns {(skip?: boolean) => void}
+* The script's state while a `run` step executes.
+* Async expressions set `batch` when they deliver their first value. `continued` holds callbacks
+* to run after the script resumes, and `signals` lists the expressions in creation order.
+* @type {Runner | null}
+*/
+var current_runner = null;
+/**
+* Adds pending work to the current batch, and to the boundary of the active effect. If the batch is merged
+* into another one before the work is done, it's that batch's from then on (see `Batch#merge`)
+* @returns {() => void}
 */
 function increment_pending() {
 	var effect = active_effect;
 	var boundary = effect.b;
-	var batch = current_batch;
-	var blocking = !!boundary?.is_rendered();
-	boundary?.update_pending_count(1, batch);
-	batch.increment(blocking, effect);
+	var batch = merge_target(current_batch);
+	/** The nearest boundary with a pending snippet, if there is one */
+	var pending = boundary;
+	while (pending && !pending.is_pending) pending = pending.parent;
+	batch.increment(effect);
+	pending?.increment(effect, batch);
+	boundary?.update_effect_pending(1);
 	return () => {
-		boundary?.update_pending_count(-1, batch);
-		batch.decrement(blocking, effect);
+		merge_target(batch).decrement(effect);
+		pending?.decrement(effect, batch);
+		boundary?.update_effect_pending(-1);
 	};
+}
+/**
+* The batch that `batch` was merged into, if any (transitively), else `batch` itself
+* @param {Batch} batch
+*/
+function merge_target(batch) {
+	while (batch.merged !== null) batch = batch.merged;
+	return batch;
 }
 /**
 * @template V
@@ -562,6 +577,8 @@ function derived(fn) {
 	return {
 		ctx: component_context,
 		deps: null,
+		dv: null,
+		edges: null,
 		effects: null,
 		equals,
 		f: flags,
@@ -580,72 +597,106 @@ var OBSOLETE = Symbol("obsolete");
 * @param {() => V | Promise<V>} fn
 * @param {string} [label]
 * @param {string} [location] If provided, print a warning if the value is not read immediately after update
-* @returns {Promise<Source<V>>}
+* @param {(error: unknown) => void} [onready] Called when the first result is captured; receives its error, if any
+* @returns {Source<V>}
 */
 /*#__NO_SIDE_EFFECTS__*/
-function async_derived(fn, label, location) {
-	let parent = active_effect;
-	if (parent === null) async_derived_orphan();
-	var promise = void 0;
+function async_expression(fn, label, location, onready) {
 	var signal = source(UNINITIALIZED);
-	var should_suspend = !active_reaction;
+	signal.f |= ASYNC;
 	/** @type {Set<ReturnType<typeof deferred<V>>>} */
 	var deferreds = /* @__PURE__ */ new Set();
+	var runner = current_runner;
+	/**
+	* The batch whose run delivers the first value (`null`: whichever comes first)
+	* @type {Batch | null}
+	*/
+	var resolver = runner && current_batch;
+	/**
+	* Results buffered until the script continues; `null` disables buffering.
+	* @type {Array<() => void> | null}
+	*/
+	var waiting = runner && [];
+	/**
+	* Retry buffered results, or release them once the script has continued.
+	* @param {boolean} [continued]
+	*/
+	function flush_waiting(continued = false) {
+		var fns = waiting;
+		waiting = continued ? null : [];
+		if (continued) resolver = null;
+		for (const fn of fns) fn();
+	}
 	async_effect(() => {
 		var effect = active_effect;
 		/** @type {ReturnType<typeof deferred<V>>} */
 		var d = deferred();
-		promise = d.promise;
 		try {
-			Promise.resolve(fn()).then(d.resolve, (e) => {
-				if (e !== STALE_REACTION) d.reject(e);
+			var result = fn();
+			if (result === UNINITIALIZED) return;
+			var promise = Promise.resolve(result);
+			var abort_signal = abort_controller?.signal;
+			promise.then((value) => {
+				if (!abort_signal?.aborted) d.resolve(value);
+			}, (e) => {
+				if (abort_signal?.aborted || e === STALE_REACTION && runner === null) return;
+				d.reject(e === STALE_REACTION ? OBSOLETE : e);
 			}).finally(unset_context);
 		} catch (error) {
 			d.reject(error);
-			unset_context();
 		}
 		var batch = current_batch;
-		if (should_suspend) {
-			if ((effect.f & 32768) !== 0) var decrement_pending = increment_pending();
-			if (parent.b?.is_rendered()) batch.async_deriveds.get(effect)?.reject(OBSOLETE);
-			else for (const d of deferreds.values()) d.reject(OBSOLETE);
-			deferreds.add(d);
-			batch.async_deriveds.set(effect, d);
-		}
+		var decrement_pending = increment_pending();
+		batch.async_deriveds.get(effect)?.reject(OBSOLETE);
+		deferreds.add(d);
+		batch.async_deriveds.set(effect, d);
 		/**
 		* @param {any} value
 		* @param {unknown} error
 		*/
 		const handler = (value, error = void 0) => {
-			decrement_pending?.();
-			deferreds.delete(d);
-			if (error === OBSOLETE) return;
-			batch.activate();
-			if (error) {
-				signal.f |= ERROR_VALUE;
-				internal_set(signal, error);
-			} else {
-				if ((signal.f & 8388608) !== 0) signal.f ^= ERROR_VALUE;
-				internal_set(signal, value);
+			if (waiting !== null && error !== OBSOLETE) {
+				resolver ??= batch;
+				if (merge_target(batch) !== merge_target(resolver)) {
+					waiting.push(() => {
+						var obsolete = (effect.f & 16384) !== 0 || (batch.linked ? batch.async_deriveds.get(effect) !== d : !merge_target(batch).linked);
+						handler(value, obsolete ? OBSOLETE : error);
+					});
+					return;
+				}
 			}
-			batch.deactivate();
+			decrement_pending();
+			deferreds.delete(d);
+			if (error) {
+				if (waiting !== null && resolver !== null && (deferreds.size > 0 || error === OBSOLETE) && merge_target(resolver) === merge_target(batch) && merge_target(batch).async_deriveds.get(effect) === d) {
+					resolver = null;
+					flush_waiting();
+					return;
+				} else if (error === OBSOLETE) return;
+			}
+			var same = signal.equals(value) && !error && (signal.f & 8388608) === 0;
+			merge_target(batch).capture(signal, error ?? value, same, !!error);
+			if (runner !== null) {
+				runner.switch(batch);
+				runner.continued.push(() => flush_waiting(true));
+				runner = null;
+			}
+			onready?.(error);
+			onready = void 0;
 		};
 		d.promise.then(handler, (e) => handler(null, e || "unknown"));
 	});
 	teardown(() => {
 		for (const d of deferreds) d.reject(OBSOLETE);
 	});
-	return new Promise((fulfil) => {
-		/** @param {Promise<V>} p */
-		function next(p) {
-			function go() {
-				if (p === promise) fulfil(signal);
-				else next(promise);
-			}
-			p.then(go, go);
-		}
-		next(promise);
-	});
+	return signal;
+}
+/**
+* Whether the signal of an async expression has no value yet in the active view of the world
+* @param {Source} signal
+*/
+function is_uninitialized(signal) {
+	return (batch_values?.get(signal) ?? signal).v === UNINITIALIZED;
 }
 /**
 * @template V
@@ -686,59 +737,77 @@ function destroy_derived_effects(derived) {
 * @returns {T}
 */
 function execute_derived(derived) {
-	var value;
 	var prev_active_effect = active_effect;
 	var parent = derived.parent;
 	if (!is_destroying_effect && parent !== null && derived.v !== UNINITIALIZED && (parent.f & 24576) !== 0) {
 		derived_inert();
+		update_derived_status(derived);
 		return derived.v;
 	}
 	set_active_effect(parent);
 	try {
 		destroy_derived_effects(derived);
-		value = update_reaction(derived);
+		return update_reaction(derived);
 	} finally {
 		set_active_effect(prev_active_effect);
 	}
-	return value;
 }
 /**
-* @param {Derived} derived
+* Update the global state of a derived, adopting the active batch's run if its view has
+* become the real world (e.g. because a fork was committed), or re-evaluating it otherwise.
+* `signal` can be a source, too, which is cheaper than checking first (this is called for every dependency that
+* is checked): only reactions ever get a dirty status, so `is_dirty` returns `false` for a source right away
+* @param {Value} signal
 * @returns {void}
 */
-function update_derived(derived) {
-	var value = execute_derived(derived);
-	if (!derived.equals(value)) {
-		derived.wv = increment_write_version();
-		if (!current_batch?.is_fork || derived.deps === null) {
-			if (current_batch !== null) {
-				current_batch.capture(derived, value, true);
-				previous_batch?.capture(derived, value, true);
-			} else derived.v = value;
-			if (derived.deps === null) {
-				set_signal_status(derived, CLEAN);
-				return;
-			}
-		}
+function update_derived(signal) {
+	var derived = signal;
+	if (!is_dirty(derived)) return;
+	var records = view_batch?.records;
+	var record = records?.get(derived);
+	if (record !== void 0 && is_current(record.deps, record.dv)) {
+		/** @type {Map<Reaction, BatchRecord>} */ records.delete(derived);
+		promote_record(derived, record);
+	} else execute_derived(derived);
+}
+/**
+* The value of `derived` as the view of the world of the active batch sees it, with its version: an
+* assigned value that holds, or a run of it whose versions are what the view holds — a record in the
+* batch, or the derived itself (i.e. its global state) — or else a new run. Results are cached for the
+* lifetime of the view (see `view_cache`), unless the derived is disconnected, in which case nothing
+* would remove them from the cache when they become stale.
+* @param {Derived} derived
+* @returns {Derived | DerivedRecord | BatchValue}
+*/
+function get_view(derived) {
+	var cache = view_cache;
+	var entry = cache.get(derived);
+	if (entry !== void 0) return entry;
+	var batch = view_batch;
+	var written = batch_values.get(derived);
+	var held = written ?? derived;
+	var assigned = written === void 0 ? (derived.f & ASSIGNED) !== 0 : written.assigned;
+	var record = batch.get_record(derived);
+	if (assigned && !changed_since((record ?? derived).deps, held.wv)) entry = held;
+	else if (record !== void 0 && is_current(record.deps, record.dv)) entry = record;
+	else if (written === void 0 && !assigned && derived.dv !== null && is_current(derived.deps, derived.dv)) entry = derived;
+	else {
+		execute_derived(derived);
+		entry = batch.records?.get(derived) ?? derived;
 	}
-	if (is_destroying_effect) return;
-	if (batch_values !== null) {
-		if (effect_tracking() || current_batch?.is_fork) batch_values.set(derived, value);
-	} else update_derived_status(derived);
+	if ((derived.f & 512) !== 0) cache.set(derived, entry);
+	return entry;
 }
 /**
 * @param {Derived} derived
 */
 function freeze_derived_effects(derived) {
 	if (derived.effects === null) return;
-	for (const e of derived.effects) if (e.teardown || e.ac) {
+	for (const e of derived.effects) if (e.teardown || (e.f & 134217728) !== 0) {
 		e.teardown?.();
-		if (e.ac !== null) without_reactive_context(() => {
-			/** @type {AbortController} */ e.ac.abort(STALE_REACTION);
-			e.ac = null;
-		});
+		abort_all(e);
 		if (e.fn !== null) e.teardown = noop;
-		remove_reactions(e, 0);
+		remove_reactions(e);
 		destroy_effect_children(e);
 	}
 }
@@ -751,7 +820,8 @@ function unfreeze_derived_effects(derived) {
 }
 // node_modules/svelte/src/internal/client/reactivity/batch.js
 /** @import { Fork } from 'svelte' */
-/** @import { Derived, Effect, Reaction, Source, Value } from '#client' */
+/** @import { BatchRecord, BatchValue, Derived, DerivedRecord, Effect, Reaction, Source, Value } from '#client' */
+/** @import { Boundary } from '../dom/blocks/boundary.js' */
 /** @type {Batch | null} */
 var first_batch = null;
 /** @type {Batch | null} */
@@ -759,21 +829,86 @@ var last_batch = null;
 /** @type {Batch | null} */
 var current_batch = null;
 /**
-* This is needed to avoid overwriting inputs
+* The batch currently being processed (see `#process`)
 * @type {Batch | null}
 */
-var previous_batch = null;
+var processing_batch = null;
+/**
+* @typedef {Object} TeardownContext
+* @property {Map<Value, BatchValue>} reverted_values What teardowns see instead of the values sources hold: the values
+* from before the writes that caused the teardowns (the `previous` of the batch being processed, see `flush`). For
+* block effects that re-run right away because of a user effect's writes, also the writes of the effects that ran
+* before it in the same commit, which apply (see `flush_queued_effects`)
+* @property {Map<Derived, BatchValue>} derived_cache The values of deriveds in this view (see `runtime.js#teardown_view`),
+* until it changes
+* @property {TeardownContext | null} parent The context to restore after a nested flush or eager block
+*/
+/**
+* Effect teardowns revert the writes that caused them (see `runtime.js#teardown_view`).
+* (A teardown outside of a flush reverts nothing, but gets a context to cache its deriveds in, for as long as it
+* runs — see `execute_effect_teardown`)
+* @type {TeardownContext | null}
+*/
+var teardown_context = null;
+/** @param {TeardownContext | null} context */
+function set_teardown_context(context) {
+	teardown_context = context;
+}
+/** @param {Map<Value, BatchValue>} [values] */
+function push_teardown_context(values) {
+	var context = teardown_context = {
+		reverted_values: new Map(teardown_context?.reverted_values),
+		derived_cache: /* @__PURE__ */ new Map(),
+		parent: teardown_context
+	};
+	for (const [source, value] of values ?? []) context.reverted_values.set(source, value);
+	return context;
+}
+/**
+* A write in a teardown remains visible after returning to an enclosing teardown view,
+* and the deriveds that teardowns evaluated may depend on it
+* @param {Value} source
+*/
+function teardown_write(source) {
+	for (var context = teardown_context; context !== null; context = context.parent) {
+		context.reverted_values.delete(source);
+		context.derived_cache.clear();
+	}
+}
 /**
 * When time travelling (i.e. working in one batch, while other batches
 * still have ongoing work), we ignore the real values of affected
-* signals in favour of their values within the batch
-* @type {Map<Value, any> | null}
+* signals in favour of their values within the batch — along with their
+* versions: the batch's writes, and the values from before the writes of
+* other batches, which its view of the world undoes (see `activate`).
+* `null` means that the real world (i.e. the latest values) applies.
+* Doesn't contain computed deriveds, these are in {@link view_cache}.
+* @type {Map<Value, BatchValue> | null}
 */
 var batch_values = null;
+/**
+* The values of deriveds in the active view of the world, for as long as it is active (see `get_view`):
+* a record of a run (in which case `e` tells whether its value is an error), the derived itself if its
+* global state applies, or the write to it that holds (an assignment). Exists whenever `batch_values` does
+* @type {Map<Derived, Derived | DerivedRecord | BatchValue> | null}
+*/
+var view_cache = null;
+/**
+* The batch whose view of the world is active (see `activate`). Block and async
+* effects that run while it is processed, and deriveds evaluated with values
+* that are not the latest, are recorded in this batch
+* @type {Batch | null}
+*/
+var view_batch = null;
 /** @type {Effect | null} */
 var last_scheduled_effect = null;
+/**
+* Batches whose view of the world changed because another batch committed, and that
+* therefore need to be processed again once the current flush is done (see `#commit`)
+* @type {Set<Batch>}
+*/
+var rebases = /* @__PURE__ */ new Set();
 var is_flushing_sync = false;
-var is_processing = false;
 /**
 * During traversal, this is an array. Newly created effects are (if not immediately
 * executed) pushed to this array, rather than going through the scheduling
@@ -790,7 +925,19 @@ var collected_effects = null;
 */
 var legacy_updates = null;
 var flush_count = 0;
+/**
+* A set of signals we have already seen while traversing in `batch.mark`.
+* Not always set to balance the common case of sources only having a couple
+* of (transitive) dependencies (where always creating a Set would be bad for perf)
+* with the edge case of extremely deep or wide dependency arrays with cycles.
+* @type {Set<any> | null}
+*/
+var seen = null;
+/** Number of transitive dependencies, see {@link seen} for more info */
+var count_deps = 0;
 var uid = 1;
+/** @type {number | null} */
+var last_processed = null;
 var Batch = class Batch {
 	id = uid++;
 	/** True as soon as `#process` was called */
@@ -803,44 +950,67 @@ var Batch = class Batch {
 	/** @type {Map<Effect, ReturnType<typeof deferred<any>>>} */
 	async_deriveds = /* @__PURE__ */ new Map();
 	/**
-	* The current values of any signals that are updated in this batch.
-	* Tuple format: [value, is_derived] (note: is_derived is false for deriveds, too, if they were overridden via assignment)
-	* The keys of this map are identical to `this.previous`
-	* @type {Map<Value, [any, boolean]>}
+	* The current values (and their versions) of any sources that are updated in this batch,
+	* including deriveds that were overridden via assignment — until it commits them (see `#commit`).
+	* Its keys are those of `this.previous`, plus the sources this batch gave their first value. `e` says whether
+	* the value is an error
+	* @type {Map<Value, BatchValue>}
 	*/
 	current = /* @__PURE__ */ new Map();
 	/**
-	* The values of any signals (sources and deriveds) that are updated in this batch _before_ those updates took place.
-	* The keys of this map are identical to `this.current`
-	* @type {Map<Value, any>}
+	* The values (and their versions) of any sources that are updated in this batch _before_ those updates took place.
+	* For a derived, `assigned` says whether its value before was assigned, too (otherwise it was computed).
+	* A source that this batch gave its first value (e.g. an async expression that resolved for the first time) has
+	* no entry: there's no value from before it, so other views can't undo the write, and teardowns don't revert it.
+	* @type {Map<Value, BatchValue>}
 	*/
 	previous = /* @__PURE__ */ new Map();
 	/**
-	* When the batch is committed (and the DOM is updated), we need to remove old branches
-	* and append new ones by calling the functions added inside (if/each/key/etc) blocks
-	* @type {Set<(batch: Batch) => void>}
+	* Results of reactions that belong to this batch rather than to the real world:
+	* deriveds evaluated in this batch's view of the world with values that are not the
+	* latest ones, and block/async effects that ran while this batch was processed.
+	* Effect records become global state when the batch commits (see `promote_record`)
+	* @type {Map<Reaction, BatchRecord> | null}
 	*/
-	#commit_callbacks = /* @__PURE__ */ new Set();
+	records = null;
+	/**
+	* Earlier batches whose changes are part of this batch's view of the world, because
+	* they intersect with it (this batch will be merged into them, see `#merge`)
+	* @type {Batch[]}
+	*/
+	folded = [];
+	/**
+	* When the batch is committed (and the DOM is updated), we need to remove old branches
+	* and append new ones by calling the functions added inside (if/each/key/etc) blocks.
+	* Each callback maps to the writes that apply in the teardowns it causes, if it was added
+	* while block effects re-ran eagerly (see `eager_block_writes`)
+	* @type {Map<(batch: Batch) => void, Map<Value, BatchValue> | null>}
+	*/
+	#commit_callbacks = /* @__PURE__ */ new Map();
 	/**
 	* If a fork is discarded, we need to destroy any effects that are no longer needed
-	* @type {Set<(batch: Batch) => void>}
+	* (see `#commit_callbacks`)
+	* @type {Map<(batch: Batch) => void, Map<Value, BatchValue> | null>}
 	*/
-	#discard_callbacks = /* @__PURE__ */ new Set();
+	#discard_callbacks = /* @__PURE__ */ new Map();
 	/**
-	* The number of async effects that are currently in flight
-	*/
-	#pending = 0;
-	/**
-	* Async effects that are currently in flight, _not_ inside a pending boundary
+	* Async effects that are currently in flight
 	* @type {Map<Effect, number>}
 	*/
-	#blocking_pending = /* @__PURE__ */ new Map();
+	#pending = /* @__PURE__ */ new Map();
 	/**
 	* A deferred that resolves when the batch is committed, used with `settled()`
 	* TODO replace with Promise.withResolvers once supported widely enough
 	* @type {{ promise: Promise<void>, resolve: (value?: any) => void, reject: (reason: unknown) => void } | null}
 	*/
 	#deferred = null;
+	/**
+	* Effects to (re-)validate when this batch is processed next, and their status (DIRTY or MAYBE_DIRTY):
+	* those that were scheduled while it wasn't being processed (see {@link schedule}), and those whose run
+	* was deferred because it has pending work (see `#defer_effects`)
+	* @type {Map<Effect, number>}
+	*/
+	#unprocessed = /* @__PURE__ */ new Map();
 	/**
 	* Effects that were scheduled in this batch but not yet 'resolved' into the
 	* root effects that need to be flushed. Resolving — the upwards traversal that
@@ -854,29 +1024,31 @@ var Batch = class Batch {
 	*/
 	#scheduled = [];
 	/**
-	* Effects created while this batch was active.
-	* @type {Effect[]}
+	* Branches that still exist, but will be destroyed when this batch
+	* is committed — we skip over these during `#process`
+	* @type {Set<Effect>}
 	*/
-	#new_effects = [];
+	#skipped_branches = /* @__PURE__ */ new Set();
 	/**
-	* Deferred effects (which run after async work has completed) and their status (DIRTY or MAYBE_DIRTY)
-	* @type {Map<Effect, number>}
-	*/
-	#dirty_reactions = /* @__PURE__ */ new Map();
-	/**
-	* A map of branches that still exist, but will be destroyed when this batch
-	* is committed — we skip over these during `process`.
-	* The value contains child effects that were dirty/maybe_dirty before being reset,
-	* so they can be rescheduled if the branch survives.
-	* @type {Map<Effect, { d: Effect[], m: Effect[] }>}
-	*/
-	#skipped_branches = /* @__PURE__ */ new Map();
-	/**
-	* Inverse of #skipped_branches which we need to tell prior batches to unskip them when committing
+	* Branches that this batch selected (see `unskip_effect`). A branch that is offscreen until
+	* it is committed (see `EFFECT_OFFSCREEN`) only exists in the views of the batches that selected it
 	* @type {Set<Effect>}
 	*/
 	#unskipped_branches = /* @__PURE__ */ new Set();
 	is_fork = false;
+	/**
+	* The batch that this one was merged into, if any (see `#merge`). Its async work that is still in flight
+	* continues as part of that one
+	* @type {Batch | null}
+	*/
+	merged = null;
+	/**
+	* Batches whose runs this batch aborted. Merge into them before waiting for pending work.
+	* Requests belong to this batch because a synchronous derived can abort outside traversal,
+	* before an unrelated batch is processed (e.g. a fork being committed).
+	* @type {Set<Batch>}
+	*/
+	merge_requests = /* @__PURE__ */ new Set();
 	#decrement_queued = false;
 	constructor() {
 		if (last_batch === null) first_batch = last_batch = this;
@@ -888,48 +1060,75 @@ var Batch = class Batch {
 	}
 	#is_deferred() {
 		if (this.is_fork) return true;
-		for (const effect of this.#blocking_pending.keys()) if (!this.#is_skipped(effect)) return true;
+		for (const effect of this.#pending.keys()) if (this.is_blocked_by(effect)) return true;
 		return false;
 	}
 	/**
-	* Whether `effect` is inside a branch that this batch skips
+	* Whether `effect` is a branch that this batch skips, or that only exists offscreen for other batches
 	* @param {Effect} effect
 	*/
-	#is_skipped(effect) {
-		for (var e = effect; e !== null; e = e.parent) if (this.#skipped_branches.has(e)) return true;
+	#skips(effect) {
+		return this.#skipped_branches.has(effect) || (effect.f & 33554432) !== 0 && !this.#unskipped_branches.has(effect);
+	}
+	/**
+	* Whether `effect` is inside a branch that this batch skips, i.e. doesn't exist in its view of the world
+	* @param {Effect} effect
+	*/
+	is_skipped(effect) {
+		for (var e = effect; e !== null; e = e.parent) if (this.#skips(e)) return true;
 		return false;
 	}
 	/**
-	* Add an effect to the #skipped_branches map and reset its children
+	* Whether async work in `effect` holds up this batch — or, with `root`, the boundary whose content `root` is.
+	* It doesn't if the effect is inside a branch that this batch skips (the branch is going to be destroyed),
+	* or inside a boundary that is pending (which shows its pending snippet in the meantime).
+	* Unlike a skipped branch, the content of a pending boundary does exist in the view of the batch: its
+	* effects are still re-validated (see `#revalidate`), they just don't keep the batch from committing
+	* @param {Effect} effect
+	* @param {Effect | null} [root]
+	*/
+	is_blocked_by(effect, root = null) {
+		for (var e = effect; e !== null && e !== root; e = e.parent) {
+			if (this.#skips(e)) return false;
+			if ((e.f & 16512) === 128 && e.b.is_pending) return false;
+		}
+		return true;
+	}
+	/**
 	* @param {Effect} effect
 	*/
 	skip_effect(effect) {
-		if (!this.#skipped_branches.has(effect)) this.#skipped_branches.set(effect, {
-			d: [],
-			m: []
-		});
+		this.#skipped_branches.add(effect);
 		this.#unskipped_branches.delete(effect);
 	}
 	/**
-	* Remove an effect from the #skipped_branches map and reschedule
-	* any tracked dirty/maybe_dirty child effects
 	* @param {Effect} effect
-	* @param {(e: Effect) => void} callback
 	*/
-	unskip_effect(effect, callback = (e) => this.schedule(e)) {
-		var tracked = this.#skipped_branches.get(effect);
-		if (tracked) {
-			this.#skipped_branches.delete(effect);
-			for (var e of tracked.d) {
-				set_signal_status(e, DIRTY);
-				callback(e);
-			}
-			for (e of tracked.m) {
-				set_signal_status(e, MAYBE_DIRTY);
-				callback(e);
+	unskip_effect(effect) {
+		if (this.#skipped_branches.delete(effect) || !this.#unskipped_branches.has(effect) && ((effect.f & 33554432) !== 0 || this.folded.some((batch) => batch.#skipped_branches.has(effect)))) this.revalidate_branch(effect);
+		this.#unskipped_branches.add(effect);
+	}
+	/**
+	* Like `unskip_effect`, for a branch that was just created offscreen while this batch is processed.
+	* Its effects ran in this batch's view of the world when they were created, so there's nothing to re-validate
+	* TODO can we skip revalidation in `unskip_effect` in more cases, by detecting whether things changed
+	* inside a branch while it was skipped?
+	* @param {Effect} effect
+	*/
+	unskip_new_effect(effect) {
+		this.#unskipped_branches.add(effect);
+	}
+	/**
+	* @param {Effect} effect
+	*/
+	revalidate_branch(effect) {
+		for (var e = effect.first; e !== null; e = e.next) {
+			var flags = e.f;
+			if ((flags & 24576) === 0 && !this.#skips(e)) {
+				if ((flags & 131168) === 0 && e.fn !== null) this.schedule(e, MAYBE_DIRTY);
+				this.revalidate_branch(e);
 			}
 		}
-		this.#unskipped_branches.add(effect);
 	}
 	/**
 	* Convert the effects that were scheduled in this batch into the root effects
@@ -964,16 +1163,22 @@ var Batch = class Batch {
 		return roots;
 	}
 	#process() {
+		current_batch = processing_batch = this;
+		teardown_context?.derived_cache.clear();
+		if (async_mode_flag && this.started && last_processed !== this.id) this.#revalidate(this.current.keys());
 		this.started = true;
-		for (const [e, status] of this.#dirty_reactions) {
-			set_signal_status(e, status);
-			this.schedule(e);
+		last_processed = this.id;
+		if (this.#unprocessed.size > 0) {
+			for (const [e, status] of this.#unprocessed) this.#add(e, status);
+			this.#unprocessed.clear();
 		}
-		this.apply();
+		this.activate();
 		/** @type {Effect[]} */
 		var effects = collected_effects = [];
 		/** @type {Effect[]} */
 		var render_effects = [];
+		/** @type {Boundary[]} */
+		var revealed_boundaries = [];
 		/**
 		* @type {Effect[]}
 		* @deprecated when we get rid of legacy mode and stores, we can get rid of this
@@ -985,24 +1190,49 @@ var Batch = class Batch {
 				infinite_loop_guard();
 			}
 			for (const root of this.#resolve()) try {
-				this.#traverse(root, effects, render_effects);
+				this.#traverse(root, effects, render_effects, revealed_boundaries);
 			} catch (e) {
-				reset_all(root);
+				reset_branch(root, true);
 				if (!this.#is_deferred()) this.discard();
 				throw e;
+			}
+			if (this.#scheduled.length > 0) {
+				for (const effect of render_effects) this.#scheduled.push(effect);
+				for (const effect of effects) this.#scheduled.push(effect);
+				render_effects.length = 0;
+				effects.length = 0;
 			}
 		}
 		current_batch = null;
 		if (updates.length > 0) {
 			var batch = Batch.ensure();
-			for (const e of updates) batch.schedule(e);
+			for (const e of updates) if ((e.f & 1024) === 0) batch.schedule(e, MAYBE_DIRTY);
 		}
 		collected_effects = null;
 		legacy_updates = null;
+		if (this.merge_requests.size > 0) {
+			const sorted = Array.from(this.merge_requests, merge_target).filter((batch) => batch !== this && batch.linked && !batch.is_fork).sort((a, b) => a.id - b.id);
+			this.merge_requests.clear();
+			if (sorted.length > 0) {
+				this.#defer_effects(render_effects);
+				this.#defer_effects(effects);
+				/** @type {Batch} */
+				var target = this;
+				var i = sorted.length;
+				while (i--) {
+					var earlier = sorted[i];
+					if (earlier === target) continue;
+					earlier.#merge(target);
+					target = earlier;
+				}
+				target.#process();
+				return;
+			}
+		}
 		if (this.#is_deferred()) {
 			this.#defer_effects(render_effects);
 			this.#defer_effects(effects);
-			for (const [e, t] of this.#skipped_branches) reset_branch(e, t);
+			for (const e of this.#skipped_branches) reset_branch(e);
 			if (updates.length > 0)
  /** @type {Batch} */ current_batch.#process();
 			return;
@@ -1012,27 +1242,52 @@ var Batch = class Batch {
 			this.#defer_effects(render_effects);
 			this.#defer_effects(effects);
 			earlier_batch.#merge(this);
+			earlier_batch.#process();
 			return;
 		}
-		this.#dirty_reactions.clear();
-		for (const fn of this.#commit_callbacks) fn(this);
-		this.#commit_callbacks.clear();
-		previous_batch = this;
-		flush_queued_effects(render_effects);
-		flush_queued_effects(effects);
-		previous_batch = null;
+		for (const boundary of revealed_boundaries) if (boundary.is_pending && boundary.is_ready(this)) boundary.reveal(effects);
+		this.#release_records(true);
+		this.#run_callbacks(this.#commit_callbacks);
+		var earlier_writes = flush_queued_effects(render_effects);
+		if (custom_renderers_flag && before_effects !== null) before_effects();
+		flush_queued_effects(effects, earlier_writes);
 		this.#deferred?.resolve();
 		var next_batch = current_batch;
-		if (this.#pending === 0 && (this.#scheduled.length === 0 || next_batch !== null)) {
-			this.#unlink();
-			if (async_mode_flag) {
-				this.#commit();
-				current_batch = next_batch;
-			}
-		}
+		if (this.#pending.size === 0 && (this.#scheduled.length === 0 || next_batch !== null)) this.#unlink();
+		if (async_mode_flag) this.commit_writes();
 		if (next_batch !== null) {
-			old_values.clear();
+			if (teardown_context !== null) {
+				for (const [source, snapshot] of teardown_context.reverted_values) if (next_batch.previous.get(source)?.wv !== snapshot.wv) teardown_context.reverted_values.delete(source);
+			}
 			next_batch.#process();
+		}
+	}
+	/**
+	* Schedule the reactions that (transitively) depend on `sources` for re-validation in this batch.
+	* They are marked MAYBE_DIRTY, which means that they are only re-run if the exact versions
+	* of their dependencies differ from the ones they last saw (in this batch's view of the world)
+	* @param {Iterable<Source>} sources
+	*/
+	#revalidate(sources) {
+		/** @type {Set<Value>} */
+		var values = new Set(sources);
+		/** @type {Set<Effect>} */
+		var effects = /* @__PURE__ */ new Set();
+		for (const value of values) {
+			var reactions = value.reactions;
+			if (reactions === null) continue;
+			for (const reaction of reactions) {
+				var flags = reaction.f;
+				if ((flags & 2) !== 0) {
+					if ((flags & 1024) !== 0) set_signal_status(reaction, MAYBE_DIRTY);
+					values.add(reaction);
+					continue;
+				}
+				var effect = reaction;
+				if (effects.has(effect)) continue;
+				effects.add(effect);
+				if ((flags & 155648) === 0 && !this.is_skipped(effect)) this.schedule(effect, MAYBE_DIRTY);
+			}
 		}
 	}
 	/**
@@ -1041,21 +1296,19 @@ var Batch = class Batch {
 	* @param {Effect} root
 	* @param {Effect[]} effects
 	* @param {Effect[]} render_effects
+	* @param {Boundary[]} revealed_boundaries
 	*/
-	#traverse(root, effects, render_effects) {
+	#traverse(root, effects, render_effects, revealed_boundaries) {
 		root.f ^= CLEAN;
 		var effect = root.first;
 		while (effect !== null) {
 			var flags = effect.f;
 			var is_branch = (flags & 96) !== 0;
-			if (!(is_branch && (flags & 1024) !== 0 || (flags & 8192) !== 0 || this.#skipped_branches.has(effect)) && effect.fn !== null) {
+			if (!(is_branch && (flags & 1024) !== 0 || (flags & 139264) !== 0 || this.#skips(effect)) && effect.fn !== null) {
 				if (is_branch) effect.f ^= CLEAN;
 				else if ((flags & 4) !== 0) effects.push(effect);
 				else if (async_mode_flag && (flags & 16777224) !== 0) render_effects.push(effect);
-				else if (is_dirty(effect)) {
-					if ((flags & 16) !== 0) this.add_dirty_reaction(effect, MAYBE_DIRTY);
-					update_effect(effect);
-				}
+				else if (is_dirty(effect)) update_effect(effect);
 				var child = effect.first;
 				if (child !== null) {
 					effect = child;
@@ -1063,6 +1316,10 @@ var Batch = class Batch {
 				}
 			}
 			while (effect !== null) {
+				if ((effect.f & 16512) === 128) {
+					var boundary = effect.b;
+					if (boundary.is_pending && boundary.is_ready(this)) revealed_boundaries.push(boundary);
+				}
 				var next = effect.next;
 				if (next !== null) {
 					effect = next;
@@ -1078,191 +1335,202 @@ var Batch = class Batch {
 	}
 	/** @param {Batch} batch */
 	#intersects(batch) {
-		for (const [source, [, is_derived]] of this.current) {
-			if (is_derived) continue;
-			if (batch.current.has(source)) return true;
-		}
+		for (const source of this.current.keys()) if (batch.current.has(source)) return true;
 		return false;
 	}
 	/**
+	* Take over the writes of a later batch that depends on this one, because it finished first
+	* or aborted one of this batch's runs.
+	* Values it produced (async results, deriveds) remain valid; block effects select their
+	* branches again for this batch, if needed (their selections are keyed by batch)
 	* @param {Batch} batch
 	*/
 	#merge(batch) {
-		for (const [source, value] of batch.current) {
-			if (!this.previous.has(source) && batch.previous.has(source)) this.previous.set(source, batch.previous.get(source));
-			this.current.set(source, value);
+		for (const target of batch.merge_requests) this.merge_requests.add(target);
+		batch.merge_requests.clear();
+		for (const [source, entry] of batch.current) {
+			if (!this.previous.has(source)) {
+				const previous = batch.previous.get(source);
+				if (previous) this.previous.set(source, previous);
+			}
+			this.current.set(source, entry);
 		}
 		for (const [effect, deferred] of batch.async_deriveds) {
 			const d = this.async_deriveds.get(effect);
-			if (d) deferred.promise.then(d.resolve).catch(d.reject);
+			if (d && d !== deferred) deferred.promise.then(d.resolve, d.reject);
+			this.async_deriveds.set(effect, deferred);
+		}
+		for (const [reaction, record] of batch.records ?? []) if ((reaction.f & 16) === 0) {
+			var replaced = this.records?.get(reaction);
+			(this.records ??= /* @__PURE__ */ new Map()).set(reaction, record);
+			batch.records?.delete(reaction);
+			abort_record(reaction, replaced);
 		}
 		batch.async_deriveds.clear();
-		this.transfer_reactions(batch.#dirty_reactions);
-		/**
-		* mark all effects that depend on `batch.current`, except the
-		* async effects that we just resolved (TODO unless they depend
-		* on values in this batch that are NOT in the later batch?).
-		* Through this we also will populate the correct #skipped_branches,
-		* oncommit callbacks etc, so we don't need to merge them separately.
-		* @param {Value} value
-		*/
-		const mark = (value) => {
-			var reactions = value.reactions;
-			if (reactions === null) return;
-			if ((value.f & 2) !== 0 && (value.f & 6144) === 0) return;
-			for (const reaction of reactions) {
-				var flags = reaction.f;
-				if ((flags & 2) !== 0) mark(reaction);
-				else {
-					var effect = reaction;
-					if (flags & 4194320 && !this.async_deriveds.has(effect)) {
-						this.#dirty_reactions.delete(effect);
-						set_signal_status(effect, DIRTY);
-						this.schedule(effect);
-					}
-				}
-			}
-		};
-		for (const source of this.current.keys()) mark(source);
-		this.oncommit(() => batch.discard());
+		if (batch.#pending.size > 0) {
+			for (const [effect, count] of batch.#pending) this.#pending.set(effect, (this.#pending.get(effect) ?? 0) + count);
+			batch.#pending.clear();
+		}
+		if (batch.#unprocessed.size > 0) {
+			for (const [effect, status] of batch.#unprocessed) this.#add_dirty_effect(effect, status);
+			batch.#unprocessed.clear();
+		}
+		const discard = () => batch.discard();
+		this.oncommit(discard);
+		this.ondiscard(discard);
+		batch.merged = this;
 		batch.#unlink();
-		current_batch = this;
-		this.#process();
+	}
+	/**
+	* Note that `effect` needs to be (re-)validated, without downgrading a DIRTY effect to MAYBE_DIRTY
+	* @param {Effect} effect
+	* @param {number} status DIRTY or MAYBE_DIRTY
+	*/
+	#add_dirty_effect(effect, status) {
+		if (status === 2048 || this.#unprocessed.get(effect) !== 2048) this.#unprocessed.set(effect, status);
 	}
 	/**
 	* @param {Effect[]} effects
 	*/
 	#defer_effects(effects) {
-		for (var i = 0; i < effects.length; i += 1) defer_effect(effects[i], this.#dirty_reactions);
+		for (var i = 0; i < effects.length; i += 1) {
+			var effect = effects[i];
+			var status = effect.f & (DIRTY | MAYBE_DIRTY);
+			if (status !== 0) {
+				this.#add_dirty_effect(effect, effect.dv === null ? MAYBE_DIRTY : status);
+				set_signal_status(effect, CLEAN);
+			}
+		}
 	}
 	/**
 	* Associate a change to a given source with the current
-	* batch, noting its previous and current values
+	* batch, noting its previous and current values (and versions).
+	* The source itself is only updated if this is its latest value, i.e. unless this
+	* is a fork (whose writes only exist in its own view of the world) or a later batch
+	* already wrote to it (e.g. because an async expression resolved in an earlier batch).
 	* @param {Value} source
 	* @param {any} value
-	* @param {boolean} [is_derived]
+	* @param {boolean} same whether the value equals the real one (it can, if this batch sees another one, see
+	* `internal_set`) — in which case the source isn't updated, and the value gets the same version
+	* @param {boolean} [error] whether the value is an error (thrown when read, see `runtime.js#get`)
+	* @param {Effect[] | null} [updated_during_traversal]
 	*/
-	capture(source, value, is_derived = false) {
-		if (source.v !== UNINITIALIZED && !this.previous.has(source)) this.previous.set(source, source.v);
-		if ((source.f & 8388608) === 0) {
-			this.current.set(source, [value, is_derived]);
-			batch_values?.set(source, value);
+	capture(source, value, same, error = false, updated_during_traversal = null) {
+		var previous = this.previous.get(source);
+		var later = later_writer(this, source);
+		if (previous === void 0) {
+			previous = later?.previous.get(source);
+			if (previous === void 0 && source.v !== UNINITIALIZED) previous = {
+				v: source.v,
+				wv: source.wv,
+				e: (source.f & ERROR_VALUE) !== 0,
+				assigned: (source.f & ASSIGNED) !== 0
+			};
+			if (previous !== void 0) this.previous.set(source, previous);
 		}
-		if (!this.is_fork) source.v = value;
-	}
-	activate() {
-		current_batch = this;
+		if (is_destroying_effect) teardown_write(source);
+		else if (previous !== void 0) {
+			teardown_context?.reverted_values.set(source, previous);
+			teardown_context?.derived_cache.clear();
+		}
+		/** @type {BatchValue} */
+		var entry = {
+			v: value,
+			wv: same ? source.wv : increment_write_version(),
+			e: error,
+			assigned: (source.f & 2) !== 0,
+			async: (source.f & ASYNC) !== 0
+		};
+		this.current.set(source, entry);
+		batch_values?.set(source, entry);
+		view_cache?.delete(source);
+		if (!this.is_fork && later !== null) later.previous.set(source, entry);
+		if (!this.is_fork && !same && later === null) apply(source, entry);
+		if (!same) {
+			seen = null;
+			count_deps = 0;
+			this.mark(source, DIRTY, updated_during_traversal);
+			seen = null;
+			if (eager_effects.size > 0 && !eager_effects_deferred) flush_eager_effects();
+		}
 	}
 	deactivate() {
-		current_batch = null;
-		batch_values = null;
+		current_batch = processing_batch = batch_values = view_cache = view_batch = null;
 	}
 	flush() {
+		var context = push_teardown_context(this.previous);
 		try {
-			is_processing = true;
-			current_batch = this;
 			this.#process();
+			if (rebases.size > 0) for (const batch of rebases) {
+				rebases.delete(batch);
+				if (batch.linked && !batch.#decrement_queued) batch.#process();
+			}
 		} finally {
 			flush_count = 0;
 			last_scheduled_effect = null;
 			collected_effects = null;
 			legacy_updates = null;
-			is_processing = false;
-			current_batch = null;
-			batch_values = null;
-			old_values.clear();
+			teardown_context = context.parent;
+			this.deactivate();
 		}
 	}
 	discard() {
-		for (const fn of this.#discard_callbacks) fn(this);
-		this.#discard_callbacks.clear();
+		this.#run_callbacks(this.#discard_callbacks);
 		for (const deferred of this.async_deriveds.values()) deferred.reject(OBSOLETE);
 		this.#unlink();
 		this.#deferred?.resolve();
 	}
-	/**
-	* @param {Effect} effect
-	*/
-	register_created_effect(effect) {
-		this.#new_effects.push(effect);
-	}
 	#commit() {
 		for (let batch = first_batch; batch !== null; batch = batch.next) {
+			if (batch === this) continue;
 			var is_earlier = batch.id < this.id;
 			/** @type {Source[]} */
 			var sources = [];
-			for (const [source, [value, is_derived]] of this.current) {
-				if (batch.current.has(source)) {
-					var batch_value = batch.current.get(source)[0];
-					if (is_earlier && value !== batch_value) batch.current.set(source, [value, is_derived]);
+			for (const [source, entry] of this.current) {
+				var own = batch.current.get(source);
+				if (own !== void 0) {
+					if (is_earlier && entry.v !== own.v && !own.async) batch.current.set(source, entry);
 					else continue;
 				}
 				sources.push(source);
 			}
-			if (is_earlier) for (const [effect, deferred] of this.async_deriveds) {
-				const d = batch.async_deriveds.get(effect);
-				if (d) deferred.promise.then(d.resolve).catch(d.reject);
+			if (!batch.started || batch.current.size === 0) continue;
+			var obsolete = true;
+			for (const source of batch.current.keys()) if (!this.current.has(source)) {
+				obsolete = false;
+				break;
 			}
-			var current = [...batch.current.keys()].filter((source) => !batch.current.get(source)[1]);
-			if (!batch.started || current.length === 0) continue;
-			var others = current.filter((source) => !this.current.has(source));
-			if (others.length === 0) {
-				if (is_earlier) batch.discard();
-			} else if (sources.length > 0) {
-				if (is_earlier) for (const unskipped of this.#unskipped_branches) batch.unskip_effect(unskipped, (e) => {
-					if ((e.f & 4194320) !== 0) batch.schedule(e);
-					else batch.#defer_effects([e]);
-				});
-				batch.activate();
-				/** @type {Set<Value>} */
-				var marked = /* @__PURE__ */ new Set();
-				/** @type {Map<Reaction, boolean>} */
-				var checked = /* @__PURE__ */ new Map();
-				for (var source of sources) mark_effects(source, others, marked, checked);
-				checked = /* @__PURE__ */ new Map();
-				var current_unequal = [...batch.current].filter(([c, v1]) => {
-					const v2 = this.current.get(c);
-					if (!v2) return true;
-					return v2[0] !== v1[0] || v2[1] !== v1[1];
-				}).map(([c]) => c);
-				if (current_unequal.length > 0) {
-					for (const effect of this.#new_effects) if ((effect.f & 155648) === 0 && depends_on(effect, current_unequal, checked)) {
-						if ((effect.f & 4194320) !== 0) {
-							set_signal_status(effect, DIRTY);
-							batch.schedule(effect);
-						} else batch.add_dirty_reaction(effect, DIRTY);
-					}
-				}
-				if (batch.#scheduled.length > 0 && !batch.#decrement_queued) {
-					batch.apply();
-					for (var root of batch.#resolve()) batch.#traverse(root, [], []);
-				}
-				batch.deactivate();
+			if (obsolete && is_earlier) batch.discard();
+			else if (sources.length > 0) {
+				batch.#revalidate(sources);
+				rebases.add(batch);
 			}
 		}
+		this.current.clear();
+		this.previous.clear();
 	}
 	/**
-	* @param {boolean} blocking
-	* @param {Effect} effect
+	* Make this batch's writes the real world, part of every other batch's view (see `#commit`).
+	* If it has pending work it stays linked, coming first from now on (see `#move_to_front`)
 	*/
-	increment(blocking, effect) {
-		this.#pending += 1;
-		if (blocking) {
-			let blocking_pending_count = this.#blocking_pending.get(effect) ?? 0;
-			this.#blocking_pending.set(effect, blocking_pending_count + 1);
-		}
+	commit_writes() {
+		this.#commit();
+		if (this.linked && this.prev !== null) this.#move_to_front();
 	}
 	/**
-	* @param {boolean} blocking
 	* @param {Effect} effect
 	*/
-	decrement(blocking, effect) {
-		this.#pending -= 1;
-		if (blocking) {
-			let blocking_pending_count = this.#blocking_pending.get(effect) ?? 0;
-			if (blocking_pending_count === 1) this.#blocking_pending.delete(effect);
-			else this.#blocking_pending.set(effect, blocking_pending_count - 1);
-		}
+	increment(effect) {
+		var count = this.#pending.get(effect) ?? 0;
+		this.#pending.set(effect, count + 1);
+	}
+	/**
+	* @param {Effect} effect
+	*/
+	decrement(effect) {
+		var count = this.#pending.get(effect) ?? 0;
+		if (count === 1) this.#pending.delete(effect);
+		else this.#pending.set(effect, count - 1);
 		if (this.#decrement_queued) return;
 		this.#decrement_queued = true;
 		queue_micro_task(() => {
@@ -1270,27 +1538,40 @@ var Batch = class Batch {
 			if (this.linked) this.flush();
 		});
 	}
-	/**
-	* @param {Map<Effect, number>} dirty_reactions
-	*/
-	transfer_reactions(dirty_reactions) {
-		for (const [effect, status] of dirty_reactions) this.add_dirty_reaction(effect, status);
-		dirty_reactions.clear();
-	}
-	/**
-	* @param {Effect} effect
-	* @param {number} status
-	*/
-	add_dirty_reaction(effect, status) {
-		if (status === 2048 || this.#dirty_reactions.get(effect) !== 2048) this.#dirty_reactions.set(effect, status);
-	}
 	/** @param {(batch: Batch) => void} fn */
 	oncommit(fn) {
-		this.#commit_callbacks.add(fn);
+		this.#commit_callbacks.set(fn, eager_block_writes?.size ? eager_block_writes : null);
 	}
 	/** @param {(batch: Batch) => void} fn */
 	ondiscard(fn) {
-		this.#discard_callbacks.add(fn);
+		this.#discard_callbacks.set(fn, eager_block_writes?.size ? eager_block_writes : null);
+	}
+	/**
+	* Runs the commit/discard callbacks.
+	* A callback that was added while block effects re-ran eagerly detaches the branches that such a run
+	* deselected (see `flush_queued_effects`). The teardowns it causes see the writes that applied in the
+	* run's view, like they would have during the run: of the values that the current teardown context
+	* reverts, the writes of the effects that ran before the one whose writes caused the run are restored.
+	* Callbacks run untracked, because a batch can commit while an effect runs (e.g. one that calls `flushSync`)
+	* @param {Map<(batch: Batch) => void, Map<Value, BatchValue> | null>} callbacks
+	*/
+	#run_callbacks(callbacks) {
+		untrack(() => {
+			for (const [fn, writes] of callbacks) {
+				if (writes === null) {
+					fn(this);
+					continue;
+				}
+				var context = push_teardown_context();
+				for (const [source, write] of writes) if (context.reverted_values.has(source)) context.reverted_values.set(source, write);
+				try {
+					fn(this);
+				} finally {
+					teardown_context = context.parent;
+				}
+			}
+		});
+		callbacks.clear();
 	}
 	settled() {
 		return (this.#deferred ??= deferred()).promise;
@@ -1298,37 +1579,159 @@ var Batch = class Batch {
 	static ensure() {
 		if (current_batch === null) {
 			const batch = current_batch = new Batch();
-			if (!is_processing && !is_flushing_sync) queue_micro_task(() => {
+			if (processing_batch === null && !is_flushing_sync) queue_micro_task(() => {
 				if (!batch.started) batch.flush();
 			});
 		}
 		return current_batch;
 	}
-	apply() {
-		if (!async_mode_flag || !this.is_fork && this.prev === null && this.next === null) {
-			batch_values = null;
+	/**
+	* Make this the current batch, and its view of the world the active one
+	*/
+	activate() {
+		current_batch = this;
+		view_batch = this;
+		if (last_processed !== this.id) last_processed = null;
+		if (!async_mode_flag) {
+			batch_values = view_cache = null;
 			return;
 		}
-		batch_values = /* @__PURE__ */ new Map();
-		for (const [source, [value]] of this.current) batch_values.set(source, value);
+		this.folded = [];
+		if (!this.is_fork && this.prev === null && this.next === null) {
+			batch_values = view_cache = null;
+			return;
+		}
+		batch_values = new Map(this.current);
+		view_cache = /* @__PURE__ */ new Map();
 		for (let batch = first_batch; batch !== null; batch = batch.next) {
 			if (batch === this || batch.is_fork) continue;
-			if (batch.id >= this.id || !batch.#intersects(this)) {
-				for (const [source, previous] of batch.previous) if (!batch_values.has(source)) batch_values.set(source, previous);
+			if (batch.id < this.id && batch.#intersects(this)) this.folded.push(batch);
+			else for (const [source, previous] of batch.previous) if (!batch_values.has(source) && ((source.f & 2) !== 0 || !source.equals(previous.v))) batch_values.set(source, previous);
+		}
+	}
+	/**
+	* The record of `reaction` in this batch's view of the world, i.e. that of this batch
+	* or of the (earlier) batches whose changes it includes, if any
+	* @param {Reaction} reaction
+	* @returns {BatchRecord | undefined}
+	*/
+	get_record(reaction) {
+		var record = this.records?.get(reaction);
+		var i = this.folded.length;
+		while (record === void 0 && i--) record = this.folded[i].records?.get(reaction);
+		return record;
+	}
+	/**
+	* @param {Value} signal
+	* @param {number} status should be DIRTY or MAYBE_DIRTY
+	* @param {Effect[] | null} [updated_during_traversal]
+	* @returns {void}
+	*/
+	mark(signal, status, updated_during_traversal = null) {
+		var reactions = signal.reactions;
+		if (reactions === null) return;
+		var runes = is_runes();
+		var length = reactions.length;
+		count_deps += length;
+		if (count_deps > 1e5 && seen === null) seen = /* @__PURE__ */ new Set();
+		if (seen !== null) {
+			if (seen.has(signal)) return;
+			seen.add(signal);
+		}
+		for (var i = 0; i < length; i++) {
+			var reaction = reactions[i];
+			var flags = reaction.f;
+			if (!runes && reaction === active_effect) continue;
+			var not_dirty = (flags & DIRTY) === 0;
+			if ((flags & 131072) !== 0) {
+				if (!this.is_fork) {
+					if (not_dirty) set_signal_status(reaction, status);
+					eager_effects.add(reaction);
+				}
+			} else if ((flags & 2) !== 0) {
+				if (not_dirty) set_signal_status(reaction, status);
+				var derived = reaction;
+				view_cache?.delete(derived);
+				this.mark(derived, MAYBE_DIRTY, updated_during_traversal);
+			} else if (not_dirty) {
+				var effect = reaction;
+				if ((flags & 16) !== 0 && eager_block_effects !== null) {
+					set_signal_status(effect, status);
+					eager_block_effects.add(effect);
+				}
+				if (updated_during_traversal !== null) {
+					set_signal_status(effect, status);
+					updated_during_traversal.push(effect);
+				} else this.schedule(effect, status);
 			}
 		}
 	}
 	/**
-	*
+	* Schedule `effect` to be (re-)validated when this batch is processed. Its status only applies right
+	* away if this is the batch that the current flush processes (next), or if a reaction is running (which
+	* may have read what changed). Otherwise, whether an effect is dirty depends on this batch's view of the
+	* world, so other batches (which may be processed first) mustn't see it: it is kept with this batch until
+	* it is processed, and then checked against the exact versions of its dependencies (i.e. MAYBE_DIRTY)
 	* @param {Effect} effect
+	* @param {number} status DIRTY or MAYBE_DIRTY
 	*/
-	schedule(effect) {
+	schedule(effect, status) {
 		last_scheduled_effect = effect;
-		if (effect.b?.is_pending && (effect.f & 16777228) !== 0 && (effect.f & 32768) === 0) {
-			effect.b.defer_effect(effect);
+		if (view_batch !== null && view_batch !== this && effect !== active_reaction) {
+			this.#add_dirty_effect(effect, (effect.f & 2097152) !== 0 ? status : MAYBE_DIRTY);
 			return;
 		}
+		if (processing_batch !== this && active_reaction === null) {
+			if (this.prev !== null || this.next !== null || this.is_fork) {
+				this.#add_dirty_effect(effect, MAYBE_DIRTY);
+				return;
+			}
+			status = MAYBE_DIRTY;
+		}
+		this.#add(effect, status);
+	}
+	/**
+	* @param {Effect} effect
+	* @param {number} status
+	*/
+	#add(effect, status) {
+		if ((effect.f & 2048) === 0) set_signal_status(effect, status);
 		this.#scheduled.push(effect);
+	}
+	/** @param {boolean} commit whether the effects' runs become global state */
+	#release_records(commit = false) {
+		var records = this.records;
+		if (records === null) return;
+		this.records = null;
+		for (const [reaction, record] of records) {
+			if ((reaction.f & 16386) === 0) {
+				var replaced = (reaction.f & 4194304) !== 0 && is_outdated(record) && !is_outdated(reaction);
+				if (commit && !replaced) {
+					promote_record(reaction, record);
+					if ((reaction.f & 4194304) !== 0) {
+						for (let b = first_batch; b !== null; b = b.next) if (b !== this && !b.records?.has(reaction)) b.async_deriveds.get(reaction)?.reject(OBSOLETE);
+					}
+				}
+				prune_edges(reaction);
+			}
+			abort_record(reaction, record);
+		}
+	}
+	/**
+	* A batch that committed while work inside a pending boundary was in flight stays linked, so that the results
+	* arrive in it. Its writes are the real world now, part of every other batch's view, so it comes first from now
+	* on: This ensures logic about who sees what values in intersects/merge/etc work correctly.
+	*/
+	#move_to_front() {
+		var prev = this.prev;
+		var first = first_batch;
+		prev.next = this.next;
+		if (this.next === null) last_batch = prev;
+		else this.next.prev = prev;
+		this.prev = null;
+		this.next = first;
+		first.prev = first_batch = this;
+		this.id = first.id - 1;
 	}
 	#unlink() {
 		if (!this.linked) return;
@@ -1339,8 +1742,16 @@ var Batch = class Batch {
 		if (next === null) last_batch = prev;
 		else next.prev = prev;
 		this.linked = false;
+		this.#release_records();
 	}
 };
+/**
+* Called each time a batch has updated the content, before its user effects run, if set. Custom renderers
+* use this to keep the content of crossings that share a container in the order of their host nodes
+* (see `custom-renderer/containers.js`), so that effects never see them in a stale order
+* @type {(() => void) | null}
+*/
+var before_effects = null;
 /**
 * Synchronously flush any pending updates.
 * Returns void if no callback is provided, otherwise returns the result of calling the callback.
@@ -1350,8 +1761,7 @@ var Batch = class Batch {
 */
 function flushSync(fn) {
 	var was_flushing_sync = is_flushing_sync;
-	var prev_previous_batch = previous_batch;
-	previous_batch = null;
+	var previous_view_batch = view_batch !== current_batch ? view_batch : null;
 	is_flushing_sync = true;
 	try {
 		var result;
@@ -1366,7 +1776,7 @@ function flushSync(fn) {
 		}
 	} finally {
 		is_flushing_sync = was_flushing_sync;
-		previous_batch = prev_previous_batch;
+		view_batch = previous_view_batch;
 	}
 }
 function infinite_loop_guard() {
@@ -1379,118 +1789,140 @@ function infinite_loop_guard() {
 /** @type {Set<Effect> | null} */
 var eager_block_effects = null;
 /**
-* @param {Array<Effect>} effects
-* @returns {void}
+* While block effects re-run eagerly (see `flush_queued_effects`), the writes of the effects that ran before the one
+* whose writes caused the re-runs, which apply in their view (possibly none). `null` otherwise. The branches that
+* these runs select/unskip are only appended (and those they skip detached) when the batch with the writes commits
+* (see `should_defer_append`), and the teardowns that this causes see these writes, too (see `#run_callbacks`)
+* @type {Map<Value, BatchValue> | null}
 */
-function flush_queued_effects(effects) {
+var eager_block_writes = null;
+/**
+* An effect (as opposed to a render effect, which keeps the offscreen content up to date) inside a boundary
+* that is still pending doesn't run when the batch commits. The boundary keeps it until it is revealed,
+* and hands it to the batch that reveals it (see `Boundary#reveal`)
+* TODO I feel like there's probably a less roundabout way to achieve this
+* @param {Effect} effect
+* @returns {boolean} whether the effect was deferred
+*/
+function defer_if_pending(effect) {
+	if ((effect.f & 32772) !== 4) return false;
+	for (var boundary = effect.b; boundary !== null; boundary = boundary.parent) if (boundary.is_pending) {
+		boundary.defer_effect(effect);
+		return true;
+	}
+	return false;
+}
+/**
+* `earlier_writes` includes writes from the pre-effect phase. Eager block teardowns
+* revert the running effect's writes, but not these earlier writes.
+* @param {Array<Effect>} effects
+* @param {Map<Value, BatchValue> | null} [earlier_writes]
+* @returns {Map<Value, BatchValue> | null}
+*/
+function flush_queued_effects(effects, earlier_writes = null) {
 	var length = effects.length;
-	if (length === 0) return;
+	if (length === 0) return earlier_writes;
 	var i = 0;
 	while (i < length) {
 		var effect = effects[i++];
-		if ((effect.f & 24576) === 0 && is_dirty(effect)) {
+		if ((effect.f & 24576) === 0 && !current_batch?.is_skipped(effect) && !defer_if_pending(effect) && is_dirty(effect)) {
 			eager_block_effects = /* @__PURE__ */ new Set();
+			var version = write_version;
 			update_effect(effect);
-			if (effect.deps === null && effect.first === null && effect.nodes === null && effect.teardown === null && effect.ac === null) unlink_effect(effect);
+			if (effect.edges === null && effect.first === null && effect.nodes === null && effect.teardown === null && effect.ac === null) unlink_effect(effect);
 			if (eager_block_effects?.size > 0) {
-				old_values.clear();
-				for (const e of eager_block_effects) {
-					if ((e.f & 24576) !== 0) continue;
-					/** @type {Effect[]} */
-					const ordered_effects = [e];
-					let ancestor = e.parent;
-					while (ancestor !== null) {
-						if (eager_block_effects.has(ancestor)) {
-							eager_block_effects.delete(ancestor);
-							ordered_effects.push(ancestor);
+				var previous_teardown_context = teardown_context;
+				if (earlier_writes !== null) push_teardown_context(earlier_writes);
+				var previous_eager_block_writes = eager_block_writes;
+				eager_block_writes = new Map(earlier_writes);
+				try {
+					for (const e of eager_block_effects) {
+						if ((e.f & 24576) !== 0 || current_batch?.is_skipped(e)) continue;
+						/** @type {Effect[]} */
+						const ordered_effects = [e];
+						let ancestor = e.parent;
+						while (ancestor !== null) {
+							if (eager_block_effects.has(ancestor)) {
+								eager_block_effects.delete(ancestor);
+								ordered_effects.push(ancestor);
+							}
+							ancestor = ancestor.parent;
 						}
-						ancestor = ancestor.parent;
+						for (let j = ordered_effects.length - 1; j >= 0; j--) {
+							const e = ordered_effects[j];
+							if ((e.f & 24576) !== 0 || current_batch?.is_skipped(e)) continue;
+							update_effect(e);
+						}
 					}
-					for (let j = ordered_effects.length - 1; j >= 0; j--) {
-						const e = ordered_effects[j];
-						if ((e.f & 24576) !== 0) continue;
-						update_effect(e);
-					}
+				} finally {
+					eager_block_writes = previous_eager_block_writes;
+					eager_block_effects?.clear();
+					teardown_context = previous_teardown_context;
 				}
-				eager_block_effects.clear();
+			}
+			if (write_version !== version && current_batch !== null) {
+				for (const [value, write] of current_batch.current) if (write.wv > version) (earlier_writes ??= /* @__PURE__ */ new Map()).set(value, write);
 			}
 		}
 	}
 	eager_block_effects = null;
+	return earlier_writes;
 }
 /**
-* This is similar to `mark_reactions`, but it only marks async/block effects
-* depending on `value` and at least one of the other `sources`, so that
-* these effects can re-run after another batch has been committed
-* @param {Value} value
-* @param {Source[]} sources
-* @param {Set<Value>} marked
-* @param {Map<Reaction, boolean>} checked
+* The next batch after `batch` that wrote `source`, if any. Its write comes after one of `batch` in order, so
+* that one isn't the real-world value. Forks are skipped: their writes only exist in their own view of the world
+* @param {Batch} batch
+* @param {Value} source
 */
-function mark_effects(value, sources, marked, checked) {
-	if (marked.has(value)) return;
-	marked.add(value);
-	if (value.reactions !== null) for (const reaction of value.reactions) {
-		const flags = reaction.f;
-		if ((flags & 2) !== 0) mark_effects(reaction, sources, marked, checked);
-		else if ((flags & 4194320) !== 0 && (flags & 2048) === 0 && depends_on(reaction, sources, checked)) {
-			set_signal_status(reaction, DIRTY);
-			schedule_effect(reaction);
-		}
+function later_writer(batch, source) {
+	var later = batch.next;
+	while (later !== null && (later.is_fork || !later.current.has(source))) later = later.next;
+	return later;
+}
+/**
+* Make a write the real-world value of `source`. A write to a derived is an assignment, whose
+* value holds until one of the derived's dependencies is written after it (see `changed_since`)
+* @param {Value} source
+* @param {BatchValue} entry
+*/
+function apply(source, entry) {
+	source.v = entry.v;
+	source.wv = entry.wv;
+	source.f = entry.e ? source.f | ERROR_VALUE : source.f & ~ERROR_VALUE;
+	if ((source.f & 2) !== 0) {
+		source.f |= ASSIGNED;
+		update_derived_status(source);
 	}
 }
 /**
-* @param {Reaction} reaction
-* @param {Source[]} sources
-* @param {Map<Reaction, boolean>} checked
+* Run `fn` with the real world (i.e. the latest values) as the active view, regardless of which batch is active
+* @param {() => void} fn
 */
-function depends_on(reaction, sources, checked) {
-	const depends = checked.get(reaction);
-	if (depends !== void 0) return depends;
-	if (reaction.deps !== null) for (const dep of reaction.deps) {
-		if (includes.call(sources, dep)) return true;
-		if ((dep.f & 2) !== 0 && depends_on(dep, sources, checked)) {
-			checked.set(dep, true);
-			return true;
-		}
+function in_real_world(fn) {
+	var previous_batch_values = batch_values;
+	var previous_view_cache = view_cache;
+	var previous_view_batch = view_batch;
+	batch_values = view_cache = view_batch = null;
+	try {
+		fn();
+	} finally {
+		batch_values = previous_batch_values;
+		view_cache = previous_view_cache;
+		view_batch = previous_view_batch;
 	}
-	checked.set(reaction, false);
-	return false;
 }
 /**
+* Mark all the effects inside a skipped branch CLEAN, so that they can be correctly
+* rescheduled later (if the branch survives, its effects are re-validated, see `unskip_effect`)
 * @param {Effect} effect
-* @returns {void}
+* @param {boolean} force reset even clean branches following an error
 */
-function schedule_effect(effect) {
-	/** @type {Batch} */ current_batch.schedule(effect);
-}
-/**
-* Mark all the effects inside a skipped branch CLEAN, so that
-* they can be correctly rescheduled later. Tracks dirty and maybe_dirty
-* effects so they can be rescheduled if the branch survives.
-* @param {Effect} effect
-* @param {{ d: Effect[], m: Effect[] }} tracked
-*/
-function reset_branch(effect, tracked) {
-	if ((effect.f & 32) !== 0 && (effect.f & 1024) !== 0) return;
-	if ((effect.f & 2048) !== 0) tracked.d.push(effect);
-	else if ((effect.f & 4096) !== 0) tracked.m.push(effect);
+function reset_branch(effect, force = false) {
+	if (!force && (effect.f & 32) !== 0 && (effect.f & 1024) !== 0) return;
 	set_signal_status(effect, CLEAN);
 	var e = effect.first;
 	while (e !== null) {
-		reset_branch(e, tracked);
-		e = e.next;
-	}
-}
-/**
-* Mark an entire effect tree clean following an error
-* @param {Effect} effect
-*/
-function reset_all(effect) {
-	set_signal_status(effect, CLEAN);
-	var e = effect.first;
-	while (e !== null) {
-		reset_all(e);
+		reset_branch(e, force);
 		e = e.next;
 	}
 }
@@ -1498,8 +1930,6 @@ function reset_all(effect) {
 /** @import { Derived, Effect, Source, Value } from '#client' */
 /** @type {Set<Effect>} */
 var eager_effects = /* @__PURE__ */ new Set();
-/** @type {Map<Value, any>} */
-var old_values = /* @__PURE__ */ new Map();
 var eager_effects_deferred = false;
 /**
 * @template V
@@ -1553,16 +1983,6 @@ function set(source, value, should_proxy = false) {
 	return internal_set(source, should_proxy ? proxy(value) : value, legacy_updates);
 }
 /**
-* A set of signals we have already seen while traversing in mark_reactions.
-* Not always set to balance the common case of sources only having a couple
-* of (transitive) dependencies (where always creating a Set would be bad for perf)
-* with the edge case of extremely deep or wide dependency arrays with cycles.
-* @type {Set<any> | null}
-*/
-var seen = null;
-/** Number of transitive dependencies, see {@link seen} for more info */
-var count_deps = 0;
-/**
 * @template V
 * @param {Value<V>} source
 * @param {V} value
@@ -1570,31 +1990,24 @@ var count_deps = 0;
 * @returns {V}
 */
 function internal_set(source, value, updated_during_traversal = null) {
-	if (!source.equals(value)) {
-		if (is_destroying_effect) old_values.set(source, value);
-		else if (!old_values.has(source)) old_values.set(source, source.v);
+	var same = source.equals(value) && (source.f & 8388608) === 0;
+	var entry = batch_values?.get(source);
+	if (!same || entry !== void 0 && (entry.e || !source.equals.call(entry, value))) {
 		var batch = Batch.ensure();
-		batch.capture(source, value);
-		if ((source.f & 2) !== 0) {
-			const derived = source;
-			if ((source.f & 2048) !== 0) execute_derived(derived);
-			if (batch_values === null) update_derived_status(derived);
-		}
-		source.wv = increment_write_version();
-		seen = null;
-		count_deps = 0;
-		mark_reactions(source, DIRTY, updated_during_traversal);
-		seen = null;
+		if ((source.f & 67110914) === 2050) execute_derived(source);
+		batch.capture(source, value, same, false, updated_during_traversal);
 		if (is_runes() && active_effect !== null && (active_effect.f & 1024) !== 0 && (active_effect.f & 96) === 0) {
 			if (untracked_writes === null) set_untracked_writes([source]);
 			else untracked_writes.push(source);
 		}
-		if (!batch.is_fork && eager_effects.size > 0 && !eager_effects_deferred) flush_eager_effects();
-	}
+	} else if (is_destroying_effect) teardown_write(source);
 	return value;
 }
 function flush_eager_effects() {
 	eager_effects_deferred = false;
+	in_real_world(run_eager_effects);
+}
+function run_eager_effects() {
 	for (const effect of eager_effects) {
 		if ((effect.f & 1024) !== 0) set_signal_status(effect, MAYBE_DIRTY);
 		let dirty;
@@ -1613,42 +2026,6 @@ function flush_eager_effects() {
 */
 function increment(source) {
 	set(source, source.v + 1);
-}
-/**
-* @param {Value} signal
-* @param {number} status should be DIRTY or MAYBE_DIRTY
-* @param {Effect[] | null} updated_during_traversal
-* @returns {void}
-*/
-function mark_reactions(signal, status, updated_during_traversal) {
-	var reactions = signal.reactions;
-	if (reactions === null) return;
-	var runes = is_runes();
-	var length = reactions.length;
-	count_deps += length;
-	if (count_deps > 1e5 && seen === null) seen = /* @__PURE__ */ new Set();
-	if (seen !== null) {
-		if (seen.has(signal)) return;
-		seen.add(signal);
-	}
-	for (var i = 0; i < length; i++) {
-		var reaction = reactions[i];
-		var flags = reaction.f;
-		if (!runes && reaction === active_effect) continue;
-		var not_dirty = (flags & DIRTY) === 0;
-		if (not_dirty) set_signal_status(reaction, status);
-		if ((flags & 131072) !== 0) eager_effects.add(reaction);
-		else if ((flags & 2) !== 0) {
-			var derived = reaction;
-			batch_values?.delete(derived);
-			mark_reactions(derived, MAYBE_DIRTY, updated_during_traversal);
-		} else if (not_dirty) {
-			var effect = reaction;
-			if ((flags & 16) !== 0 && eager_block_effects !== null) eager_block_effects.add(effect);
-			if (updated_during_traversal !== null) updated_during_traversal.push(effect);
-			else schedule_effect(effect);
-		}
-	}
 }
 /**
 * @template T
@@ -1845,6 +2222,7 @@ function init_operations() {
 * @returns {Text}
 */
 function create_text(value = "") {
+	if (current_renderer) return current_renderer.createText(value);
 	return document.createTextNode(value);
 }
 /**
@@ -1853,6 +2231,7 @@ function create_text(value = "") {
 */
 /*@__NO_SIDE_EFFECTS__*/
 function get_first_child(node) {
+	if (current_renderer) return current_renderer.getFirstChild(node);
 	return first_child_getter.call(node);
 }
 /**
@@ -1861,6 +2240,7 @@ function get_first_child(node) {
 */
 /*@__NO_SIDE_EFFECTS__*/
 function get_next_sibling(node) {
+	if (current_renderer) return current_renderer.getNextSibling(node);
 	return next_sibling_getter.call(node);
 }
 /**
@@ -1873,10 +2253,10 @@ function get_next_sibling(node) {
 function child(node, is_text) {
 	if (!hydrating) return /* @__PURE__ */ get_first_child(node);
 	var child = /* @__PURE__ */ get_first_child(hydrate_node);
-	if (child === null) child = hydrate_node.appendChild(create_text());
-	else if (is_text && child.nodeType !== 3) {
+	if (child === null) child = append_child(hydrate_node, create_text());
+	else if (is_text && node_type(child) !== 3) {
 		var text = create_text();
-		child?.before(text);
+		insert_before(child, text);
 		set_hydrate_node(text);
 		return text;
 	}
@@ -1893,13 +2273,13 @@ function child(node, is_text) {
 function first_child(node, is_text = false) {
 	if (!hydrating) {
 		var first = /* @__PURE__ */ get_first_child(node);
-		if (first instanceof Comment && first.data === "") return /* @__PURE__ */ get_next_sibling(first);
+		if (is_comment(first) && get_node_value(first) === "") return /* @__PURE__ */ get_next_sibling(first);
 		return first;
 	}
 	if (is_text) {
-		if (hydrate_node?.nodeType !== 3) {
+		if (node_type(hydrate_node) !== 3) {
 			var text = create_text();
-			hydrate_node?.before(text);
+			if (hydrate_node) insert_before(hydrate_node, text);
 			set_hydrate_node(text);
 			return text;
 		}
@@ -1938,10 +2318,11 @@ function sibling(node, count = 1, is_text = false) {
 	}
 	if (!hydrating) return next_sibling;
 	if (is_text) {
-		if (next_sibling?.nodeType !== 3) {
+		if (node_type(next_sibling) !== 3) {
 			var text = create_text();
-			if (next_sibling === null) last_sibling?.after(text);
-			else next_sibling.before(text);
+			if (next_sibling === null) {
+				if (last_sibling) insert_after(last_sibling, text);
+			} else insert_before(next_sibling, text);
 			set_hydrate_node(text);
 			return text;
 		}
@@ -1956,6 +2337,15 @@ function sibling(node, count = 1, is_text = false) {
 * @returns {void}
 */
 function clear_text_content(node) {
+	if (current_renderer) {
+		var child = current_renderer.getFirstChild(node);
+		while (child !== null) {
+			var next = current_renderer.getNextSibling(child);
+			current_renderer.remove(child);
+			child = next;
+		}
+		return;
+	}
 	node.textContent = "";
 }
 /**
@@ -1965,8 +2355,7 @@ function clear_text_content(node) {
 * current `<svelte:boundary>`
 */
 function should_defer_append() {
-	if (!async_mode_flag) return false;
-	if (eager_block_effects !== null) return false;
+	if (!async_mode_flag && eager_block_writes === null) return false;
 	return (active_effect.f & REACTION_RAN) !== 0;
 }
 /**
@@ -1983,8 +2372,38 @@ function should_defer_append() {
 * @returns {T extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[T] : Element}
 */
 function create_element(tag, namespace, is) {
+	if (current_renderer) return current_renderer.createElement(tag);
 	if (namespace == null || namespace === "http://www.w3.org/1999/xhtml") return is ? document.createElement(tag, { is }) : document.createElement(tag);
 	return is ? document.createElementNS(namespace, tag, { is }) : document.createElementNS(namespace, tag);
+}
+function create_fragment() {
+	if (current_renderer) return current_renderer.createFragment();
+	return document.createDocumentFragment();
+}
+/**
+* @param {string} data
+* @returns
+*/
+function create_comment(data = "") {
+	if (current_renderer) return current_renderer.createComment(data);
+	return document.createComment(data);
+}
+/**
+* @param {Element} element
+* @param {string} key
+* @param {string} value
+* @returns
+*/
+function set_attribute$1(element, key, value = "") {
+	if (current_renderer) {
+		current_renderer.setAttribute(element, key, value);
+		return;
+	}
+	if (key.startsWith("xlink:")) {
+		element.setAttributeNS("http://www.w3.org/1999/xlink", key, value);
+		return;
+	}
+	return element.setAttribute(key, value);
 }
 /**
 * Browsers split text nodes larger than 65536 bytes when parsing.
@@ -1992,23 +2411,265 @@ function create_element(tag, namespace, is) {
 * @param {Text} text
 */
 function merge_text_nodes(text) {
+	if (current_renderer) return;
 	if (text.nodeValue.length < 65536) return;
 	let next = text.nextSibling;
-	while (next !== null && next.nodeType === 3) {
+	while (next !== null && node_type(next) === 3) {
 		next.remove();
 		/** @type {string} */ text.nodeValue += next.nodeValue;
 		next = text.nextSibling;
 	}
 }
 /**
+* @param {TemplateNode | null} node
+* @returns {node is Comment}
+*/
+function is_comment(node) {
+	if (current_renderer) return !!node && node_type(node) === 8;
+	return node instanceof Comment;
+}
+/**
+* @param {Node | null | undefined} node
+*/
+function node_type(node) {
+	if (node == null) return void 0;
+	if (current_renderer) return CUSTOM_RENDERER_NODE_TYPE_MAP[current_renderer.getNodeType(node)];
+	return node.nodeType;
+}
+/**
+* @param {Node} node
+* @returns {string}
+*/
+function node_name(node) {
+	if (current_renderer) return "";
+	return node.nodeName;
+}
+/**
+* @param {Node} node
+* @returns {TemplateNode | null}
+*/
+function get_last_child(node) {
+	if (current_renderer) return current_renderer.getLastChild(node);
+	return node.lastChild;
+}
+/**
+* @param {Node} node
+* @returns {TemplateNode | null}
+*/
+function get_parent_node(node) {
+	if (current_renderer) return current_renderer.getParent(node);
+	return node.parentNode;
+}
+/**
+* @param {Node} parent
+* @param {Node} child
+* @returns {Node}
+*/
+function append_child(parent, child) {
+	if (current_renderer) {
+		current_renderer.insert(parent, child, null);
+		return child;
+	}
+	return parent.appendChild(child);
+}
+/**
+* Insert `new_node` before `ref_node` (equivalent to `ref_node.before(new_node)`)
+* @param {ChildNode} ref_node
+* @param {Node} new_node
+*/
+function insert_before(ref_node, new_node) {
+	if (current_renderer) {
+		var parent = current_renderer.getParent(ref_node);
+		current_renderer.insert(parent, new_node, ref_node);
+		return;
+	}
+	ref_node.before(new_node);
+}
+/**
+* Insert `new_node` after `ref_node` (equivalent to `ref_node.after(new_node)`)
+* @param {ChildNode} ref_node
+* @param {Node} new_node
+*/
+function insert_after(ref_node, new_node) {
+	if (current_renderer) {
+		var parent = current_renderer.getParent(ref_node);
+		var next = current_renderer.getNextSibling(ref_node);
+		current_renderer.insert(parent, new_node, next);
+		return;
+	}
+	ref_node.after(new_node);
+}
+/**
+* @param {ChildNode} node
+*/
+function remove_node(node) {
+	if (current_renderer) {
+		current_renderer.remove(node);
+		return;
+	}
+	node.remove();
+}
+/**
+* @param {Node} parent
+* @param {ChildNode} child
+* @returns {ChildNode}
+*/
+function remove_child(parent, child) {
+	if (current_renderer) {
+		current_renderer.remove(child);
+		return child;
+	}
+	return parent.removeChild(child);
+}
+/**
+* @param {Node} node
+* @param {string} value
+*/
+function set_text_content(node, value) {
+	if (current_renderer) custom_renderer_unsupported_operation("textContent");
+	node.textContent = value;
+}
+/**
+* @param {Node} node
+* @param {string} value
+*/
+function set_node_value(node, value) {
+	if (current_renderer) {
+		current_renderer.setText(node, value);
+		return;
+	}
+	node.nodeValue = value;
+}
+/**
+* @param {Node} node
+* @returns {string | null}
+*/
+function get_node_value(node) {
+	if (current_renderer) return current_renderer.getText(node);
+	return node.nodeValue;
+}
+/**
+* @param {Element} element
+* @param {string} name
+* @returns {string | null}
+*/
+function get_attribute(element, name) {
+	if (current_renderer) return current_renderer.getAttribute(element, name);
+	return element.getAttribute(name);
+}
+/**
+* @param {Element} element
+* @param {string} name
+*/
+function remove_attribute(element, name) {
+	if (current_renderer) {
+		current_renderer.removeAttribute(element, name);
+		return;
+	}
+	element.removeAttribute(name);
+}
+/**
+* @param {Element} element
+* @param {string} name
+* @returns {boolean}
+*/
+function has_attribute(element, name) {
+	if (current_renderer) return current_renderer.hasAttribute(element, name);
+	return element.hasAttribute(name);
+}
+/**
+* @param {Element} element
+* @param {string} value
+*/
+function set_inner_html(element, value) {
+	if (current_renderer) custom_renderer_unsupported_operation("innerHTML");
+	element.innerHTML = value;
+}
+/**
+* @param {Node} node
+* @param {boolean} deep
+* @returns {Node}
+*/
+function clone_node(node, deep) {
+	if (current_renderer) custom_renderer_unsupported_operation("cloneNode");
+	return node.cloneNode(deep);
+}
+/**
+* @param {Node} node
+* @param {boolean} deep
+* @returns {Node}
+*/
+function import_node(node, deep) {
+	if (current_renderer) custom_renderer_unsupported_operation("importNode");
+	return document.importNode(node, deep);
+}
+/**
+* @param {EventTarget} target
+* @param {string} type
+* @param {EventListenerOrEventListenerObject} handler
+* @param {boolean | AddEventListenerOptions} [options]
+*/
+function add_event_listener(target, type, handler, options) {
+	if (current_renderer) {
+		current_renderer.addEventListener(target, type, handler, options);
+		return;
+	}
+	target.addEventListener(type, handler, options);
+}
+/**
+* @param {EventTarget} target
+* @param {string} type
+* @param {EventListenerOrEventListenerObject} handler
+* @param {boolean | EventListenerOptions} [options]
+*/
+function remove_event_listener(target, type, handler, options) {
+	if (current_renderer) {
+		current_renderer.removeEventListener(target, type, handler, options);
+		return;
+	}
+	target.removeEventListener(type, handler, options);
+}
+/**
+* @param {HTMLElement} element
+* @param {string} property
+* @param {string} value
+* @param {string} [priority]
+*/
+function style_set_property(element, property, value, priority) {
+	element.style.setProperty(property, value, priority);
+}
+/**
+* @param {HTMLElement} element
+* @param {string} property
+*/
+function style_remove_property(element, property) {
+	element.style.removeProperty(property);
+}
+/**
+* @param {HTMLElement} element
+* @param {string} value
+*/
+function set_css_text(element, value) {
+	if (current_renderer) {
+		current_renderer.setAttribute(element, "style", value);
+		return;
+	}
+	element.style.cssText = value;
+}
+/**
+* @param {Element} element
+* @param {string} name
+* @param {boolean} force
+*/
+function class_list_toggle(element, name, force) {
+	element.classList.toggle(name, force);
+}
+/**
 * @param {unknown} error
 */
 function handle_error(error) {
 	var effect = active_effect;
-	if (effect === null) {
-		/** @type {Derived} */ active_reaction.f |= ERROR_VALUE;
-		return error;
-	}
+	if (effect === null) return error;
 	if ((effect.f & 32768) === 0 && (effect.f & 4) === 0) throw error;
 	invoke_error_boundary(error, effect);
 }
@@ -2034,7 +2695,8 @@ function invoke_error_boundary(error, effect) {
 	throw error;
 }
 // node_modules/svelte/src/internal/client/reactivity/effects.js
-/** @import { Blocker, ComponentContext, ComponentContextLegacy, Derived, Effect, TemplateNode, TransitionManager } from '#client' */
+/** @import { ComponentContext, ComponentContextLegacy, Derived, Effect, TemplateNode, TransitionManager } from '#client' */
+/** @import { Blocker } from './async.js' */
 /**
 * @param {'$effect' | '$effect.pre' | '$inspect'} rune
 */
@@ -2070,6 +2732,8 @@ function create_effect(type, fn) {
 	var effect = {
 		ctx: component_context,
 		deps: null,
+		dv: null,
+		edges: null,
 		nodes: null,
 		f: type | DIRTY | 512,
 		first: null,
@@ -2081,14 +2745,14 @@ function create_effect(type, fn) {
 		prev: null,
 		teardown: null,
 		wv: 0,
-		ac: null
+		ac: null,
+		r: current_renderer
 	};
-	current_batch?.register_created_effect(effect);
 	/** @type {Effect | null} */
 	var e = effect;
 	if ((type & 4) !== 0) {
 		if (collected_effects !== null) collected_effects.push(effect);
-		else Batch.ensure().schedule(effect);
+		else Batch.ensure().schedule(effect, DIRTY);
 	} else if (fn !== null) {
 		try {
 			update_effect(effect);
@@ -2096,7 +2760,7 @@ function create_effect(type, fn) {
 			destroy_effect(effect);
 			throw e;
 		}
-		if (e.deps === null && e.teardown === null && e.nodes === null && e.first === e.last && (e.f & 524288) === 0) {
+		if (e.edges === null && e.teardown === null && e.nodes === null && e.first === e.last && (e.f & 524288) === 0) {
 			e = e.first;
 			if ((type & 16) !== 0 && (type & 65536) !== 0 && e !== null) e.f |= EFFECT_TRANSPARENT;
 		}
@@ -2227,6 +2891,8 @@ function execute_effect_teardown(effect) {
 	var teardown = effect.teardown;
 	if (teardown !== null) {
 		const previously_destroying_effect = is_destroying_effect;
+		const previous_teardown_version = teardown_version;
+		const previous_teardown_context = teardown_context;
 		const previous_reaction = active_reaction;
 		set_is_destroying_effect(true);
 		set_active_reaction(null);
@@ -2235,7 +2901,8 @@ function execute_effect_teardown(effect) {
 		} catch (error) {
 			invoke_error_boundary(error, effect.parent);
 		} finally {
-			set_is_destroying_effect(previously_destroying_effect);
+			set_is_destroying_effect(previously_destroying_effect, previous_teardown_version);
+			set_teardown_context(previous_teardown_context);
 			set_active_reaction(previous_reaction);
 		}
 	}
@@ -2249,10 +2916,7 @@ function destroy_effect_children(signal, remove_dom = false) {
 	var effect = signal.first;
 	signal.first = signal.last = null;
 	while (effect !== null) {
-		const controller = effect.ac;
-		if (controller !== null) without_reactive_context(() => {
-			controller.abort(STALE_REACTION);
-		});
+		abort_all(effect);
 		var next = effect.next;
 		if ((effect.f & 64) !== 0) effect.parent = null;
 		else destroy_effect(effect, remove_dom);
@@ -2278,21 +2942,26 @@ function destroy_block_effect_children(signal) {
 */
 function destroy_effect(effect, remove_dom = true) {
 	var removed = false;
-	if ((remove_dom || (effect.f & 262144) !== 0) && effect.nodes !== null && effect.nodes.end !== null) {
-		remove_effect_dom(effect.nodes.start, effect.nodes.end);
-		removed = true;
+	var previous_renderer = custom_renderers_flag ? push_renderer(effect.r) : null;
+	try {
+		if ((remove_dom || (effect.f & 262144) !== 0) && effect.nodes !== null && effect.nodes.end !== null) {
+			remove_effect_dom(effect.nodes.start, effect.nodes.end);
+			removed = true;
+		}
+		effect.f |= DESTROYING;
+		destroy_effect_children(effect, remove_dom && !removed);
+		remove_reactions(effect);
+		var transitions = effect.nodes && effect.nodes.t;
+		if (transitions !== null) for (const transition of transitions) transition.stop();
+		execute_effect_teardown(effect);
+	} finally {
+		if (custom_renderers_flag) pop_renderer(previous_renderer);
 	}
-	effect.f |= DESTROYING;
-	destroy_effect_children(effect, remove_dom && !removed);
-	remove_reactions(effect, 0);
-	var transitions = effect.nodes && effect.nodes.t;
-	if (transitions !== null) for (const transition of transitions) transition.stop();
-	execute_effect_teardown(effect);
 	effect.f ^= DESTROYING;
 	effect.f |= DESTROYED;
 	var parent = effect.parent;
 	if (parent !== null && parent.first !== null) unlink_effect(effect);
-	effect.next = effect.prev = effect.teardown = effect.ctx = effect.deps = effect.fn = effect.nodes = effect.ac = effect.b = null;
+	effect.next = effect.prev = effect.teardown = effect.ctx = effect.deps = effect.dv = effect.edges = effect.fn = effect.nodes = effect.ac = effect.b = effect.r = null;
 }
 /**
 *
@@ -2303,7 +2972,7 @@ function remove_effect_dom(node, end) {
 	while (node !== null) {
 		/** @type {TemplateNode | null} */
 		var next = node === end ? null : /* @__PURE__ */ get_next_sibling(node);
-		node.remove();
+		remove_node(node);
 		node = next;
 	}
 }
@@ -2344,7 +3013,21 @@ function pause_effect(effect, callback, destroy = true) {
 	};
 	var remaining = transitions.length;
 	if (remaining > 0) {
-		var check = () => --remaining || fn();
+		var context = teardown_context;
+		var check = () => {
+			if (!--remaining) {
+				var previous_context = teardown_context;
+				try {
+					if (context) {
+						context.derived_cache.clear();
+						set_teardown_context(context);
+					}
+					fn();
+				} finally {
+					if (context) set_teardown_context(previous_context);
+				}
+			}
+		};
 		for (var transition of transitions) transition.out(check);
 	} else fn();
 }
@@ -2387,10 +3070,7 @@ function resume_children(effect, local) {
 	if ((effect.f & 256) !== 0) return;
 	if ((effect.f & 8192) === 0) return;
 	effect.f ^= INERT;
-	if ((effect.f & 1024) === 0) {
-		set_signal_status(effect, DIRTY);
-		Batch.ensure().schedule(effect);
-	}
+	if ((effect.f & 1024) === 0) Batch.ensure().schedule(effect, MAYBE_DIRTY);
 	var child = effect.first;
 	while (child !== null) {
 		var sibling = child.next;
@@ -2409,14 +3089,19 @@ function resume_children(effect, local) {
 */
 function move_effect(effect, fragment) {
 	if (!effect.nodes) return;
-	/** @type {TemplateNode | null} */
-	var node = effect.nodes.start;
-	var end = effect.nodes.end;
-	while (node !== null) {
+	var previous_renderer = custom_renderers_flag ? push_renderer(effect.r) : null;
+	try {
 		/** @type {TemplateNode | null} */
-		var next = node === end ? null : /* @__PURE__ */ get_next_sibling(node);
-		fragment.append(node);
-		node = next;
+		var node = effect.nodes.start;
+		var end = effect.nodes.end;
+		while (node !== null) {
+			/** @type {TemplateNode | null} */
+			var next = node === end ? null : /* @__PURE__ */ get_next_sibling(node);
+			append_child(fragment, node);
+			node = next;
+		}
+	} finally {
+		if (custom_renderers_flag) pop_renderer(previous_renderer);
 	}
 }
 // node_modules/svelte/src/internal/client/legacy.js
@@ -2425,13 +3110,90 @@ function move_effect(effect, fragment) {
 * @deprecated
 */
 var captured_signals = null;
-// node_modules/svelte/src/internal/client/runtime.js
-/** @import { Derived, Effect, Reaction, Source, Value } from '#client' */
-var is_destroying_effect = false;
-/** @param {boolean} value */
-function set_is_destroying_effect(value) {
-	is_destroying_effect = value;
+// node_modules/svelte/src/internal/client/dom/elements/misc.js
+/**
+* The child of a textarea actually corresponds to the defaultValue property, so we need
+* to remove it upon hydration to avoid a bug when someone resets the form value.
+* @param {HTMLTextAreaElement} dom
+* @returns {void}
+*/
+function remove_textarea_child(dom) {
+	if (hydrating && /* @__PURE__ */ get_first_child(dom) !== null) clear_text_content(dom);
 }
+var listening_to_form_reset = false;
+function add_form_reset_listener() {
+	if (!listening_to_form_reset) {
+		listening_to_form_reset = true;
+		add_event_listener(document, "reset", (evt) => {
+			Promise.resolve().then(() => {
+				if (!evt.defaultPrevented) for (const e of evt.target.elements)
+ /** @type {any} */ e[FORM_RESET_HANDLER]?.();
+			});
+		}, { capture: true });
+	}
+}
+// node_modules/svelte/src/internal/client/dom/elements/bindings/shared.js
+/**
+* @template T
+* @param {() => T} fn
+*/
+function without_reactive_context(fn) {
+	var previous_reaction = active_reaction;
+	var previous_effect = active_effect;
+	set_active_reaction(null);
+	set_active_effect(null);
+	try {
+		return fn();
+	} finally {
+		set_active_reaction(previous_reaction);
+		set_active_effect(previous_effect);
+	}
+}
+/**
+* Listen to the given event, and then instantiate a global form reset listener if not already done,
+* to notify all bindings when the form is reset
+* @param {HTMLElement} element
+* @param {string} event
+* @param {(is_reset?: true) => void} handler
+* @param {(is_reset?: true) => void} [on_reset]
+*/
+function listen_to_event_and_reset_event(element, event, handler, on_reset = handler) {
+	element.addEventListener(event, () => without_reactive_context(handler));
+	const prev = element[FORM_RESET_HANDLER];
+	if (prev)
+ /** @type {any} */ element[FORM_RESET_HANDLER] = () => {
+		prev();
+		on_reset(true);
+	};
+	else
+ /** @type {any} */ element[FORM_RESET_HANDLER] = () => on_reset(true);
+	add_form_reset_listener();
+}
+// node_modules/svelte/src/internal/client/runtime.js
+/** @import { BatchRecord, BatchValue, Derived, DerivedRecord, Effect, Reaction, Source, Value } from '#client' */
+var is_destroying_effect = false;
+/** The write version when the running teardown started — later writes happened in it, and aren't reverted */
+var teardown_version = 0;
+/**
+* @param {boolean} value
+* @param {number} [version]
+*/
+function set_is_destroying_effect(value, version = write_version) {
+	is_destroying_effect = value;
+	teardown_version = version;
+}
+/**
+* The result of the latest run of a derived in a teardown, which only the teardown sees: `update_dependencies` sets
+* it — that's where the run's dependencies, which determine its version, are known — instead of storing the run, and
+* `teardown_view` takes it right after `execute_derived`
+* @type {BatchValue}
+*/
+var teardown_run = {
+	v: void 0,
+	wv: 0,
+	e: false,
+	assigned: false
+};
 /** @type {null | Reaction} */
 var active_reaction = null;
 var untracking = false;
@@ -2474,7 +3236,9 @@ function set_untracked_writes(value) {
 	untracked_writes = value;
 }
 /**
-* @type {number} Used by sources and deriveds for handling updates.
+* @type {number} Used by sources and deriveds for handling updates: every new value — whether it is
+* the real-world (i.e. latest) one, or only exists within a batch — gets a new version. Versions
+* identify values, they are only ever compared for equality (except for `$inspect.trace`).
 * Version starts from 1 so that unowned deriveds differentiate between a created effect and a run one for tracing
 **/
 var write_version = 1;
@@ -2489,24 +3253,110 @@ function increment_write_version() {
 	return ++write_version;
 }
 /**
+* The version `signal` has in the active view of the world, bringing deriveds up to date
+* @param {Value} signal
+*/
+function version_of(signal) {
+	if (batch_values === null) {
+		update_derived(signal);
+		return signal.wv;
+	}
+	if ((signal.f & 2) !== 0) return get_view(signal).wv;
+	return (batch_values.get(signal) ?? signal).wv;
+}
+/**
+* Whether the values with the given versions are (still) what `deps` hold in the active view of the world.
+* Dependencies are checked in order and deriveds are brought up to date along the way, so that we
+* don't evaluate a derived that the reaction would no longer read (e.g. `a ? b : c` where `a` changed)
+* @param {Value[] | null} deps
+* @param {number[]} dv
+*/
+function is_current(deps, dv) {
+	if (deps !== null) {
+		for (var i = 0; i < dv.length; i++) if (version_of(deps[i]) !== dv[i]) return false;
+	}
+	return true;
+}
+/**
+* Whether none of `deps` has been written since the version `wv` in the active view of the world, which is
+* how a value assigned to a derived (whose version is `wv`) holds: until one of the values read by the run
+* that applies in the view (see `get_view`) is written after it. Comparing versions with those the
+* dependencies had at the time of the assignment, like `is_current` does, wouldn't work: a view might undo
+* a write the assignment saw, and a committed fork might apply one it didn't see — but both writes happened
+* before the assignment, so they don't make it outdated.
+*
+* This (and its counterpart in `teardown_view`) is where versions are compared by order across views. That only works for versions of writes
+* (including assignments), which are allocated when the write happens. A derived's version is allocated when it is
+* evaluated, which can be after the assignment even if everything it read was written before it (e.g. because it is
+* evaluated lazily, or again in another view). So a derived only counts as changed if, in addition, one of the
+* values its run in the view read was written after the assignment
+* @param {Value[] | null} deps
+* @param {number} wv
+* @param {Set<Derived | DerivedRecord | BatchValue> | null} [unchanged] runs that this walk found unchanged,
+* to avoid walking a derived that is reachable by more than one path (e.g. a diamond) once per path. Only valid
+* within one top-level call: `wv` and the view are fixed, and the walk itself doesn't write anything
+*/
+function changed_since(deps, wv, unchanged = null) {
+	if (deps !== null) for (var i = 0; i < deps.length; i++) {
+		var dep = deps[i];
+		if ((dep.f & 2) === 0) {
+			if (version_of(dep) > wv) return true;
+			continue;
+		}
+		/** @type {Derived | DerivedRecord | BatchValue} */
+		var run = dep;
+		if (batch_values === null) update_derived(dep);
+		else run = get_view(dep);
+		if (run.wv > wv) {
+			if (run === dep ? (dep.f & 67108864) !== 0 : !("dv" in run)) return true;
+			if (unchanged === null) unchanged = /* @__PURE__ */ new Set();
+			else if (unchanged.has(run)) continue;
+			if (changed_since(
+				/** @type {DerivedRecord} */
+				run.deps,
+				wv,
+				unchanged
+			)) return true;
+			unchanged.add(run);
+		}
+	}
+	return false;
+}
+/**
+* For block/async effects returns the record of the {@link view_batch} (if any), else reaction itself.
+* @param {Reaction} reaction
+* @returns {Reaction | BatchRecord}
+*/
+function run_of(reaction) {
+	return (reaction.f & 4194320) !== 0 && view_batch?.get_record(reaction) || reaction;
+}
+/**
 * Determines whether a derived or effect is dirty.
-* If it is MAYBE_DIRTY, will set the status to CLEAN
+* If it is MAYBE_DIRTY (or an assigned derived) and isn't, will set the status to CLEAN.
+* Deriveds are only checked like this in the real world — within the view of a batch,
+* see {@link get_view}. Effects are checked against the run that applies (see `run_of`).
 * @param {Reaction} reaction
 * @returns {boolean}
 */
 function is_dirty(reaction) {
 	var flags = reaction.f;
-	if ((flags & 2048) !== 0) return true;
-	if ((flags & 4096) !== 0) {
-		var dependencies = reaction.deps;
-		var length = dependencies.length;
-		for (var i = 0; i < length; i++) {
-			var dependency = dependencies[i];
-			if (is_dirty(dependency)) update_derived(dependency);
-			if (dependency.wv > reaction.wv) return true;
+	if ((flags & 6144) === 0) return false;
+	if ((flags & 67108864) !== 0) {
+		if (changed_since(reaction.deps, reaction.wv)) return true;
+	} else if ((flags & 2048) !== 0) return true;
+	else {
+		var run = run_of(reaction);
+		var deps = run.deps;
+		var dv = run.dv;
+		if (dv === null) return true;
+		if (batch_values === null) for (var i = 0, length = dv.length; i < length; i++) {
+			var dependency = deps[i];
+			update_derived(dependency);
+			if (dependency.wv !== dv[i]) return true;
 		}
-		if ((flags & 512) !== 0 && batch_values === null) set_signal_status(reaction, CLEAN);
+		else if (!is_current(deps, dv)) return true;
 	}
+	if ((flags & 512) !== 0) set_signal_status(reaction, CLEAN);
 	return false;
 }
 /**
@@ -2521,15 +3371,114 @@ function schedule_possible_effect_self_invalidation(signal, effect, root = true)
 	for (var i = 0; i < reactions.length; i++) {
 		var reaction = reactions[i];
 		if ((reaction.f & 2) !== 0) schedule_possible_effect_self_invalidation(reaction, effect, false);
-		else if (effect === reaction) {
-			if (root) set_signal_status(reaction, DIRTY);
-			else if ((reaction.f & 1024) !== 0) set_signal_status(reaction, MAYBE_DIRTY);
-			schedule_effect(reaction);
+		else if (effect === reaction)
+ /** @type {Batch} */ current_batch.schedule(reaction, root ? DIRTY : MAYBE_DIRTY);
+	}
+}
+/**
+* The controller of the signal of the run in progress, if it asked for one (see `get_abort_signal`). Once the run is
+* done, it's stored with the run: on the reaction for its global run, or on the record a batch holds of it
+* @type {AbortController | null}
+*/
+var abort_controller = null;
+/** @param {AbortController | null | undefined} controller */
+function abort_signal(controller) {
+	if (controller) without_reactive_context(() => controller.abort(STALE_REACTION));
+}
+/**
+* Abort the signal of a record of `reaction` that a batch replaces or drops — unless another batch holds the
+* record, too (see `keep_global_run`), in which case it aborts once the last one lets go of it
+* @param {Reaction} reaction
+* @param {BatchRecord | undefined} record
+* @param {boolean} [rerun] whether `reaction` is about to run again (see `abort_replaced`). The active batch
+* and the batches that the new run supersedes still hold the record then, but don't count
+*/
+function abort_record(reaction, record, rerun = false) {
+	if (!record?.ac) return;
+	for (var b = first_batch; b !== null; b = b.next) if (b.records?.get(reaction) === record && !(rerun && (b === view_batch || supersedes(current_batch, b)))) return;
+	abort_signal(record.ac);
+	record.ac = null;
+}
+/**
+* Before `reaction` runs again, abort the signals of the runs it replaces: its run in the active batch (which the
+* new run replaces either way, see `update_record`), its global run if the new run is going to replace that one,
+* and the runs of earlier batches that a run in a real batch supersedes (see `supersedes`). (Forks stay
+* independent until they're committed or discarded.) Whether a derived's run in a view replaces the global run
+* is only known once it's done (see `set_global_signal`) — unless the global run is outdated in the real world
+* anyway
+* @param {Reaction} reaction
+* @param {number} flags
+*/
+function abort_replaced(reaction, flags) {
+	var batch = current_batch;
+	var is_derived = (flags & 2) !== 0;
+	if (is_derived && is_destroying_effect) return;
+	var real = batch === null || !batch.is_fork;
+	abort_record(reaction, view_batch?.records?.get(reaction), true);
+	if (is_derived ? batch_values === null || real && is_outdated(reaction) : real) abort_signal(reaction.ac);
+	for (var b = first_batch; b !== null; b = b.next) if (supersedes(batch, b)) abort_record(reaction, b.records?.get(reaction), true);
+}
+/**
+* The run that just ended is the global state of `reaction`: its signal replaces the global run's, which aborts —
+* unless other batches took that run over, along with its signal (see `keep_global_run`)
+* @param {Reaction} reaction
+*/
+function set_global_signal(reaction) {
+	abort_signal(reaction.ac);
+	reaction.ac = abort_controller;
+}
+/**
+* Whether a run is invalid or a dependency's real-world version has changed.
+* This does not evaluate derived dependencies, which may themselves be outdated.
+* @param {Reaction | BatchRecord} run
+*/
+function is_outdated({ deps, dv }) {
+	return dv === null || dv.some((version, i) => deps[i].wv !== version);
+}
+/**
+* Whether a run in `batch` supersedes the runs of batch `other`, so that their signals abort (see `abort_replaced`):
+* a run in a real batch supersedes those of earlier batches whose writes it saw — because it ran in the real world,
+* or in a view that folds them, or undoes none of their writes (e.g. because they committed, see `Batch#activate`).
+* The runs of other earlier batches read their writes, which this run didn't see, so they still apply in their
+* views. Forks stay independent until they're committed or discarded
+* @param {Batch | null} batch
+* @param {Batch} other
+*/
+function supersedes(batch, other) {
+	return batch !== null && !batch.is_fork && !other.is_fork && other.id < batch.id && (batch_values === null || other.previous.size === 0 || batch.folded.includes(other));
+}
+/**
+* Abort all signals of `reaction` (see `getAbortSignal`), e.g. because it's destroyed.
+* Returns whether a run had requested a signal, even if it was already aborted
+* @param {Reaction} reaction
+*/
+function abort_all(reaction) {
+	if ((reaction.f & 134217728) === 0) return false;
+	reaction.f ^= HAS_ABORT_CONTROLLER;
+	abort_signal(reaction.ac);
+	reaction.ac = null;
+	for (var b = first_batch; b !== null; b = b.next) {
+		var record = b.records?.get(reaction);
+		if (record?.ac) {
+			abort_signal(record.ac);
+			record.ac = null;
 		}
 	}
+	return true;
+}
+/**
+* Whether or not we should unconditionally record a reaction run within a batch, as opposed
+* to updating the signal directly. True for async effects, and previously-initialized
+* block effects (as long as they run during traversal, rather than on commit)
+* @param {number} flags
+*/
+function is_recorded_effect(flags) {
+	if ((flags & 4194304) === 0 && (flags & 32784) !== 32784) return false;
+	return view_batch !== null && view_batch === current_batch;
 }
 /** @param {Reaction} reaction */
 function update_reaction(reaction) {
+	const batch = current_batch;
 	var previous_deps = new_deps;
 	var previous_skipped_deps = skipped_deps;
 	var previous_untracked_writes = untracked_writes;
@@ -2547,19 +3496,16 @@ function update_reaction(reaction) {
 	set_component_context(reaction.ctx);
 	untracking = false;
 	update_version = ++read_version;
-	if (reaction.ac !== null) {
-		without_reactive_context(() => {
-			/** @type {AbortController} */ reaction.ac.abort(STALE_REACTION);
-		});
-		reaction.ac = null;
-	}
+	var previous_abort_controller = abort_controller;
+	abort_controller = null;
+	if ((flags & 134217728) !== 0) abort_replaced(reaction, flags);
 	try {
 		reaction.f |= REACTION_IS_UPDATING;
 		var fn = reaction.fn;
 		var result = fn();
 		reaction.f |= REACTION_RAN;
-		var deps = update_dependencies(reaction);
-		if (is_runes() && untracked_writes !== null && !untracking && deps !== null && (reaction.f & 6146) === 0) for (var i = 0; i < untracked_writes.length; i++) schedule_possible_effect_self_invalidation(untracked_writes[i], reaction);
+		update_dependencies(reaction, flags, result, false);
+		if (is_runes() && untracked_writes !== null && !untracking && (new_deps !== null || skipped_deps > 0) && (reaction.f & 6146) === 0) for (var i = 0; i < untracked_writes.length; i++) schedule_possible_effect_self_invalidation(untracked_writes[i], reaction);
 		if (previous_reaction !== null && previous_reaction !== reaction) {
 			read_version++;
 			if (previous_reaction.deps !== null) for (let i = 0; i < previous_skipped_deps; i += 1) previous_reaction.deps[i].rv = read_version;
@@ -2569,12 +3515,23 @@ function update_reaction(reaction) {
 				else previous_untracked_writes.push(...untracked_writes);
 			}
 		}
-		if ((reaction.f & 8388608) !== 0) reaction.f ^= ERROR_VALUE;
 		return result;
 	} catch (error) {
-		update_dependencies(reaction);
-		return handle_error(error);
+		var value = error;
+		try {
+			value = handle_error(error);
+		} finally {
+			update_dependencies(reaction, flags, value, value === error);
+		}
+		return value;
 	} finally {
+		var signal = abort_controller?.signal;
+		if (batch !== null && signal !== void 0) signal.addEventListener("abort", () => {
+			if (current_batch !== null) {
+				const target = merge_target(batch);
+				if (target !== current_batch && target.linked && !target.is_fork) current_batch.merge_requests.add(target);
+			}
+		});
 		reaction.f ^= REACTION_IS_UPDATING;
 		new_deps = previous_deps;
 		skipped_deps = previous_skipped_deps;
@@ -2584,27 +3541,272 @@ function update_reaction(reaction) {
 		set_component_context(previous_component_context);
 		untracking = previous_untracking;
 		update_version = previous_update_version;
+		abort_controller = previous_abort_controller;
 	}
 }
 /**
+* Store the result of the current run of `reaction` where it belongs — the versions of the
+* values it read and, for a derived, its value — and update the edges of the graph.
+*
+* A run belongs to the real world — and becomes the reaction's global state — unless
+* - it is a derived that read values which aren't the latest ones (it is then stored in the batch
+*   whose view of the world it ran in, see {@link get_view})
+* - it is an effect run that belongs to a batch (see {@link update_record})
+* - it is a derived evaluated in a teardown, in which case only the teardown sees it (see `teardown_view`)
+*
+* The edges of the graph (`reaction.edges` and the `reactions` of its dependencies) are a
+* superset of the dependencies of every live record, so that changes to any of them reach
+* the reaction. They are only pruned when a global run happens and no batch holds a record.
+* @param {Reaction} reaction
+* @param {number} flags the flags of the reaction before the run
+* @param {any} value the value of the run (only relevant for deriveds)
+* @param {boolean} error whether the value is an error
+*/
+function update_dependencies(reaction, flags, value, error) {
+	var deps = reaction.deps;
+	var length = skipped_deps + (new_deps === null ? 0 : new_deps.length);
+	var dv = reaction.dv;
+	if ((reaction.f & 16384) !== 0) {
+		abort_signal(abort_controller);
+		return;
+	}
+	if (abort_controller !== null && (reaction.f & 134217728) === 0) {
+		abort_signal(abort_controller);
+		abort_controller = null;
+	}
+	if ((flags & 2) !== 0 && is_destroying_effect) {
+		var wv = 0;
+		for (var j = 0; j < length; j++) {
+			var dep = j < skipped_deps ? deps[j] : /** @type {Value[]} */ new_deps[j - skipped_deps];
+			wv = Math.max(wv, teardown_version_of(dep));
+		}
+		teardown_run = {
+			v: value,
+			wv,
+			e: error,
+			assigned: (flags & ASSIGNED) !== 0
+		};
+		return;
+	}
+	if ((flags & 2) !== 0 && batch_values === null && first_batch !== null && first_batch.next !== null) keep_global_run(reaction, flags);
+	if (new_deps === null && batch_values === null && dv !== null && length === deps?.length && reaction.edges === deps && (flags & 4194320) === 0) {
+		for (var i = 0; i < length; i++) dv[i] = deps[i].wv;
+		if (dv.length !== length) dv.length = length;
+		if ((flags & 2) !== 0) set_derived_value(reaction, value, error);
+		if (reaction.ac || abort_controller) set_global_signal(reaction);
+		return;
+	}
+	update_record(reaction, flags, length, value, error);
+}
+/**
+* Make `value` the (real-world) value of `derived` — it keeps its version if it is the same value
+* @param {Derived} derived
+* @param {any} value
+* @param {boolean} error
+*/
+function set_derived_value(derived, value, error) {
+	var flags = derived.f & ~ASSIGNED;
+	if (error || (flags & 8388608) !== 0 || !derived.equals(value)) {
+		derived.v = value;
+		derived.wv = increment_write_version();
+		flags = error ? flags | ERROR_VALUE : flags & ~ERROR_VALUE;
+	}
+	derived.f = flags;
+	update_derived_status(derived);
+}
+/**
+* The general case of `update_dependencies`, which
+* 1. decides where the run belongs: to the batch whose view of the world is active (as a record, see
+*    `Batch#records`), or to the real world (as the reaction's global state)
+* 2. records the versions of the values the run read (`dv`)
+* 3. updates the edges of the graph
+* 4. stores the run where it belongs
+* @param {Reaction} reaction
+* @param {number} flags the flags of the reaction before the run
+* @param {number} length the number of values the run read
+* @param {any} value the value of the run (only relevant for deriveds)
+* @param {boolean} error whether the value is an error
+*/
+function update_record(reaction, flags, length, value, error) {
+	var should_record = is_recorded_effect(flags);
+	if (batch_values !== null && (flags & 2) !== 0) {
+		var written = batch_values.get(reaction);
+		if (written !== void 0 && written.wv !== reaction.wv) should_record = true;
+	}
+	var deps = reaction.deps;
+	var read = deps;
+	if (new_deps !== null || skipped_deps !== deps?.length) read = skipped_deps === 0 ? new_deps : /** @type {Value[]} */ deps.slice(0, skipped_deps).concat(new_deps ?? []);
+	var dv = !should_record && batch_values === null && reaction.dv !== null ? reaction.dv : [];
+	for (var i = 0; i < length; i++) {
+		var dep = read[i];
+		dv[i] = seen_version(dep);
+		if (batch_values !== null && (flags & 2) !== 0 && (dv[i] !== dep.wv || (dep.f & 1026) === 2)) should_record = true;
+	}
+	if (dv.length !== length) dv.length = length;
+	if (!should_record && batch_values !== null && (flags & 2) !== 0) keep_global_run(reaction, flags);
+	var keep = should_record || has_batch_record(reaction);
+	var tracking = effect_tracking() && (reaction.f & 512) !== 0;
+	var edges = reaction.edges;
+	if (keep && edges !== null) {
+		if (new_deps !== null) {
+			reaction.edges = edges = edges.slice();
+			for (dep of new_deps) if (!includes.call(edges, dep)) {
+				edges.push(dep);
+				if (tracking) (dep.reactions ??= []).push(reaction);
+			}
+		}
+	} else {
+		if (edges === deps) {
+			if (edges !== null) for (i = skipped_deps; i < edges.length; i++) remove_reaction(reaction, edges[i]);
+			if (tracking && new_deps !== null) for (dep of new_deps) (dep.reactions ??= []).push(reaction);
+		} else {
+			var added = new Set(read);
+			for (dep of edges) if (!added.delete(dep)) remove_reaction(reaction, dep);
+			if (tracking) for (dep of added) (dep.reactions ??= []).push(reaction);
+		}
+		reaction.edges = read;
+	}
+	if (should_record) {
+		var batch = view_batch;
+		(batch.records ??= /* @__PURE__ */ new Map()).set(reaction, (flags & 2) !== 0 ? {
+			deps: read,
+			dv,
+			v: value,
+			e: error,
+			wv: derived_version(reaction, batch, value, error),
+			ac: abort_controller
+		} : {
+			deps: read,
+			dv,
+			ac: abort_controller
+		});
+	} else {
+		reaction.deps = read;
+		reaction.dv = dv;
+		if (reaction.ac || abort_controller) set_global_signal(reaction);
+		if ((flags & 2) !== 0) {
+			set_derived_value(reaction, value, error);
+			view_batch?.records?.delete(reaction);
+		}
+	}
+}
+/**
+* A run of `derived` that becomes its global state replaces the current one, which other batches may still see:
+* their views differ from the real world, and can undo the writes that made it outdated. It is kept as a record in
+* each of them that doesn't have one, so that they don't evaluate the derived again — which would give an equal value
+* a new version, and re-run what saw the current one (restarting async work, for example). That's also the case if
+* the new value is equal, and so keeps its version: the derived itself would still run again, with whatever side
+* effects it has (like asking for a new abort signal). (Like any record, it is only used where it `is_current`)
+*
+* If the derived uses an abort signal, the kept run's may have been aborted when the derived ran again. Only the batches
+* that the new run supersedes (see `supersedes`) keep it regardless — it stays aborted for them until something it read
+* changes in their view. The others (forks, later batches) evaluate the derived again.
+*
+* A fork's run supersedes nothing, though, so the run it replaces isn't aborted: a batch may still be waiting for it.
+* Every other batch keeps it then, and the record takes over its signal, which aborts once no batch holds the record
+* anymore (see `abort_record`)
+* @param {Derived} derived
+* @param {number} flags the flags of the derived before the run
+*/
+function keep_global_run(derived, flags) {
+	var dv = derived.dv;
+	if (dv === null || dv.length === 0 || (flags & 67108864) !== 0) return;
+	/** @type {DerivedRecord | undefined} */
+	var record;
+	var ac = derived.ac;
+	var live = ac !== null && current_batch !== null && current_batch.is_fork && !ac.signal.aborted;
+	for (var batch = first_batch; batch !== null; batch = batch.next) if (batch !== view_batch && !batch.records?.has(derived) && (ac === null || live || supersedes(current_batch, batch))) {
+		record ??= {
+			deps: derived.deps,
+			dv: dv.slice(),
+			v: derived.v,
+			wv: derived.wv,
+			e: (flags & ERROR_VALUE) !== 0
+		};
+		(batch.records ??= /* @__PURE__ */ new Map()).set(derived, record);
+	}
+	if (live && record !== void 0) {
+		record.ac = ac;
+		derived.ac = null;
+	}
+}
+/**
+* The version of `signal` that the current run saw. Recording it never evaluates anything: a derived that
+* isn't in the view's cache (anymore) was invalidated by a write during the run, or can't be cached —
+* the run then doesn't count as having seen its current version, just like in the real world, where
+* a derived that changes during the run gets a new version only once it is evaluated again
+* @param {Value} signal
+*/
+function seen_version(signal) {
+	if (batch_values === null) return signal.wv;
+	if ((signal.f & 2) !== 0) return view_cache.get(signal)?.wv ?? -1;
+	return (batch_values.get(signal) ?? signal).wv;
+}
+/**
+* Reuse the version of an equal value in the batch's previous run, then the global value,
+* or allocate a new one. Errors always get a new version
+* @param {Derived} derived
+* @param {Batch} batch
+* @param {any} value
+* @param {boolean} error
+*/
+function derived_version(derived, batch, value, error) {
+	if (!error) {
+		var previous = batch.get_record(derived);
+		if (previous !== void 0 && !previous.e && derived.equals.call(previous, value)) return previous.wv;
+		if ((derived.f & 8388608) === 0 && derived.equals(value)) return derived.wv;
+	}
+	return increment_write_version();
+}
+/**
+* Make the record a batch holds of `reaction` its global state, e.g. because the batch
+* committed, which makes its results the real-world ones (for a derived, that includes its value)
+* @param {Reaction} reaction
+* @param {BatchRecord} record
+*/
+function promote_record(reaction, record) {
+	reaction.deps = record.deps;
+	reaction.dv = (reaction.f & 2) !== 0 ? record.dv.slice() : record.dv;
+	if ((reaction.f & 2) !== 0) {
+		var derived = reaction;
+		derived.v = record.v;
+		derived.wv = record.wv;
+		derived.f = (record.e ? derived.f | ERROR_VALUE : derived.f & ~ERROR_VALUE) & ~ASSIGNED;
+		update_derived_status(derived);
+	}
+	abort_signal(reaction.ac);
+	reaction.ac = record.ac ?? null;
+	record.ac = null;
+}
+/** @param {Reaction} reaction */
+function has_batch_record(reaction) {
+	for (var batch = first_batch; batch !== null; batch = batch.next) if (batch.records?.has(reaction)) return true;
+	return false;
+}
+/**
+* Remove the edges of an effect that only runs no batch holds anymore needed (because the batch committed and
+* its record was promoted, or because it was dropped), once no batch holds a record of it, so that its edges are
+* what its global run read again. `update_record` only prunes edges in a global run that happens while no batch
+* holds a record, which block and async effects hardly ever have: they run in batches.
+* (Not for deriveds: their edges also notify the reactions that read the value of a record that was dropped. They
+* are pruned by their next global run)
+* @param {Reaction} effect
+*/
+function prune_edges(effect) {
+	var edges = effect.edges;
+	var deps = effect.deps;
+	if (edges === deps || has_batch_record(effect)) return;
+	for (var dep of edges) if (deps === null || !includes.call(deps, dep)) remove_reaction(effect, dep);
+	effect.edges = deps;
+}
+/**
+* Connect a reaction outside its normal dependency update, without duplicating subscriptions
+* @param {Value} signal
 * @param {Reaction} reaction
 */
-function update_dependencies(reaction) {
-	var deps = reaction.deps;
-	var is_fork = current_batch?.is_fork;
-	if (new_deps !== null) {
-		var i;
-		if (!is_fork) remove_reactions(reaction, skipped_deps);
-		if (deps !== null && skipped_deps > 0) {
-			deps.length = skipped_deps + new_deps.length;
-			for (i = 0; i < new_deps.length; i++) deps[skipped_deps + i] = new_deps[i];
-		} else reaction.deps = deps = new_deps;
-		if (effect_tracking() && (reaction.f & 512) !== 0) for (i = skipped_deps; i < deps.length; i++) (deps[i].reactions ??= []).push(reaction);
-	} else if (!is_fork && deps !== null && skipped_deps < deps.length) {
-		remove_reactions(reaction, skipped_deps);
-		deps.length = skipped_deps;
-	}
-	return deps;
+function add_reaction(signal, reaction) {
+	var reactions = signal.reactions ??= [];
+	if (!includes.call(reactions, reaction)) reactions.push(reaction);
 }
 /**
 * @template V
@@ -2629,24 +3831,24 @@ function remove_reaction(signal, dependency) {
 		var derived = dependency;
 		if ((derived.f & 512) !== 0) derived.f ^= 512;
 		if (derived.v !== UNINITIALIZED) update_derived_status(derived);
-		if (derived.ac !== null) without_reactive_context(() => {
-			/** @type {AbortController} */ derived.ac.abort(STALE_REACTION);
-			derived.ac = null;
+		if (abort_all(derived)) {
 			set_signal_status(derived, DIRTY);
-		});
+			derived.dv = null;
+			for (var b = first_batch; b !== null; b = b.next) b.records?.delete(derived);
+			view_cache?.delete(derived);
+		}
 		freeze_derived_effects(derived);
-		remove_reactions(derived, 0);
+		remove_reactions(derived);
 	}
 }
 /**
 * @param {Reaction} signal
-* @param {number} start_index
 * @returns {void}
 */
-function remove_reactions(signal, start_index) {
-	var dependencies = signal.deps;
+function remove_reactions(signal) {
+	var dependencies = signal.edges;
 	if (dependencies === null) return;
-	for (var i = start_index; i < dependencies.length; i++) remove_reaction(signal, dependencies[i]);
+	for (var i = 0; i < dependencies.length; i++) remove_reaction(signal, dependencies[i]);
 }
 /**
 * @param {Effect} effect
@@ -2658,6 +3860,7 @@ function update_effect(effect) {
 	set_signal_status(effect, CLEAN);
 	var previous_effect = active_effect;
 	active_effect = effect;
+	var previous_renderer = custom_renderers_flag ? push_renderer(effect.r) : null;
 	try {
 		if ((flags & 16777232) !== 0) destroy_block_effect_children(effect);
 		else destroy_effect_children(effect);
@@ -2667,6 +3870,7 @@ function update_effect(effect) {
 		effect.wv = write_version;
 	} finally {
 		active_effect = previous_effect;
+		if (custom_renderers_flag) pop_renderer(previous_renderer);
 	}
 }
 /**
@@ -2689,6 +3893,8 @@ async function tick() {
 function get(signal) {
 	var is_derived = (signal.f & 2) !== 0;
 	captured_signals?.add(signal);
+	/** The reaction that reads `signal` after an `await`, if any */
+	var late_reader = null;
 	if (active_reaction !== null && !untracking) {
 		if (!(active_effect !== null && (active_effect.f & 16384) !== 0) && (current_sources === null || !current_sources.has(signal))) {
 			var deps = active_reaction.deps;
@@ -2700,37 +3906,60 @@ function get(signal) {
 					else new_deps.push(signal);
 				}
 			} else {
-				active_reaction.deps ??= [];
-				if (!includes.call(active_reaction.deps, signal)) active_reaction.deps.push(signal);
-				var reactions = signal.reactions;
-				if (reactions === null) signal.reactions = [active_reaction];
-				else if (!includes.call(reactions, active_reaction)) reactions.push(active_reaction);
+				late_reader = active_reaction;
+				var edges = active_reaction.edges;
+				if (edges === null || !includes.call(edges, signal)) active_reaction.edges = edges === null ? [signal] : [...edges, signal];
+				add_reaction(signal, active_reaction);
 			}
 		}
 	}
-	if (is_destroying_effect && old_values.has(signal)) return old_values.get(signal);
+	if (is_destroying_effect) {
+		var held = teardown_view(signal);
+		if (held !== void 0) {
+			if (held.e) throw held.v;
+			return held.v;
+		}
+	}
+	/**
+	* The value (and version) as the active view of the world sees it, if it differs from the real
+	* world — for a derived, this is the derived itself if its global state applies (see `get_view`)
+	* @type {{ v: any, wv: number, e?: boolean } | undefined}
+	*/
+	var view;
 	if (is_derived) {
 		var derived = signal;
-		if (is_destroying_effect) {
-			var value = derived.v;
-			if ((derived.f & 1024) === 0 && derived.reactions !== null || depends_on_old_values(derived)) value = execute_derived(derived);
-			old_values.set(derived, value);
-			return value;
-		}
 		var should_connect = (derived.f & 512) === 0 && !untracking && active_reaction !== null && (active_reaction.f & 512) !== 0;
 		var is_new = (derived.f & REACTION_RAN) === 0;
-		if (is_dirty(derived)) {
-			if (should_connect) derived.f |= 512;
-			update_derived(derived);
-		}
+		if (should_connect) derived.f |= 512;
+		if (batch_values !== null) view = get_view(derived);
+		else update_derived(derived);
 		if (should_connect && !is_new) {
 			unfreeze_derived_effects(derived);
 			reconnect(derived);
 		}
+	} else if (batch_values !== null) view = batch_values.get(signal);
+	if (late_reader !== null) record_late_read(late_reader, signal, view === void 0 ? signal.wv : view.wv);
+	if (view !== void 0 && view !== signal) {
+		if (view.e) throw view.v;
+		return view.v;
 	}
-	if (batch_values?.has(signal)) return batch_values.get(signal);
 	if ((signal.f & 8388608) !== 0) throw signal.v;
 	return signal.v;
+}
+/**
+* Record that `reaction` read `signal` (with the given version) after an `await`, i.e. after
+* its run — as part of the record of that run
+* @param {Reaction} reaction
+* @param {Value} signal
+* @param {number} version
+*/
+function record_late_read(reaction, signal, version) {
+	var run = run_of(reaction);
+	var deps = run.deps;
+	if (run.dv !== null && (deps === null || !includes.call(deps, signal))) {
+		run.deps = deps === null ? [signal] : [...deps, signal];
+		run.dv.push(version);
+	}
 }
 /**
 * (Re)connect a disconnected derived, so that it is notified
@@ -2739,26 +3968,63 @@ function get(signal) {
 */
 function reconnect(derived) {
 	derived.f |= 512;
-	if (derived.deps === null) return;
-	for (const dep of derived.deps) {
-		var reactions = dep.reactions;
-		if (reactions === null) dep.reactions = [derived];
-		else if (!includes.call(reactions, derived)) reactions.push(derived);
+	if (derived.edges === null) return;
+	for (const dep of derived.edges) {
+		add_reaction(dep, derived);
 		if ((dep.f & 2) !== 0 && (dep.f & 512) === 0) {
 			unfreeze_derived_effects(dep);
 			reconnect(dep);
 		}
 	}
 }
-/** @param {Derived} derived */
-function depends_on_old_values(derived) {
-	if (derived.v === UNINITIALIZED) return true;
-	if (derived.deps === null) return false;
-	for (const dep of derived.deps) {
-		if (old_values.has(dep)) return true;
-		if ((dep.f & 2) !== 0 && depends_on_old_values(dep)) return true;
+/**
+* The value of `signal` in the view of the world of the running teardown, if it differs from the active one:
+* teardowns revert the writes that caused them, apart from their own (see `TeardownContext`). Deriveds always
+* get one, since their runs in a teardown only belong to it, and it is cached until the view changes:
+* - a value written to the derived, while none of its dependencies is written after it (like in `get_view`)
+* - its global run, if its dependencies still have the versions that run read
+* - otherwise a new run (see `update_dependencies`), which keeps the version of the value it replaces if equal
+* @param {Value} signal
+* @returns {BatchValue | undefined}
+*/
+function teardown_view(signal) {
+	var written = signal.wv > teardown_version ? void 0 : teardown_context?.reverted_values.get(signal);
+	if ((signal.f & 2) === 0) return written;
+	var derived = signal;
+	var cache = (teardown_context ?? push_teardown_context()).derived_cache;
+	var record = cache.get(derived);
+	if (record !== void 0) return record;
+	var held = written ?? batch_values?.get(derived);
+	var assigned = held === void 0 ? (derived.f & ASSIGNED) !== 0 : held.assigned;
+	var dv = held === void 0 && !assigned ? derived.dv : null;
+	var deps = derived.deps ?? [];
+	var holds = assigned || dv !== null;
+	var length = dv?.length ?? deps.length;
+	held ??= {
+		v: derived.v,
+		wv: derived.wv,
+		e: (derived.f & ERROR_VALUE) !== 0,
+		assigned: (derived.f & ASSIGNED) !== 0
+	};
+	for (var i = 0; holds && i < length; i++) {
+		var version = teardown_version_of(deps[i]);
+		holds = dv === null ? version <= held.wv : version === dv[i];
 	}
-	return false;
+	if (holds) record = held;
+	else {
+		execute_derived(derived);
+		record = teardown_run;
+		if (held.wv < record.wv && !held.e && !record.e && derived.equals.call(held, record.v)) record.wv = held.wv;
+	}
+	cache.set(derived, record);
+	return record;
+}
+/**
+* The version of `signal` in the view of the world of the running teardown
+* @param {Value} signal
+*/
+function teardown_version_of(signal) {
+	return (teardown_view(signal) ?? batch_values?.get(signal) ?? signal).wv;
 }
 /**
 * When used inside a [`$derived`](https://svelte.dev/docs/svelte/$derived) or [`$effect`](https://svelte.dev/docs/svelte/$effect),
@@ -2785,12 +4051,30 @@ function untrack(fn) {
 		untracking = previous_untracking;
 	}
 }
+/**
+* Subset of delegated events which should be passive by default.
+* These two are already passive via browser defaults on window, document and body.
+* But since
+* - we're delegating them
+* - they happen often
+* - they apply to mobile which is generally less performant
+* we're marking them as passive by default for other elements, too.
+*/
+var PASSIVE_EVENTS = ["touchstart", "touchmove"];
+/**
+* Returns `true` if `name` is a passive event
+* @param {string} name
+*/
+function is_passive_event(name) {
+	return PASSIVE_EVENTS.includes(name);
+}
 // node_modules/svelte/src/internal/client/dom/elements/events.js
 /**
 * Used on elements, as a map of event type -> event handler,
 * and on events themselves to track which element handled an event
 */
 var event_symbol = Symbol("events");
+var propagation_stopped_at = Symbol("propagation stopped at");
 /** @type {Set<string>} */
 var all_registered_events = /* @__PURE__ */ new Set();
 /** @type {Set<(events: Array<string>) => void>} */
@@ -2802,21 +4086,27 @@ var root_event_handles = /* @__PURE__ */ new Set();
 * @param {AddEventListenerOptions} [options]
 */
 function create_event(event_name, dom, handler, options = {}) {
+	var is_custom_renderer = current_renderer != null;
 	/**
 	* @this {EventTarget}
+	* @param  {...any} args
 	*/
-	function target_handler(event) {
+	function target_handler(...args) {
+		if (is_custom_renderer) return without_reactive_context(() => {
+			return handler?.apply(this, args);
+		});
+		var event = args[0];
 		if (!options.capture) handle_event_propagation.call(dom, event);
-		if (!event.cancelBubble) return without_reactive_context(() => {
+		if (options.capture || event[propagation_stopped_at] !== dom) return without_reactive_context(() => {
 			return handler?.call(this, event);
 		});
 	}
-	if (event_name.startsWith("pointer") || event_name.startsWith("touch") || event_name === "wheel") {
+	if (!is_custom_renderer && (event_name.startsWith("pointer") || event_name.startsWith("touch") || event_name === "wheel")) {
 		target_handler.__removed = false;
 		queue_micro_task(() => {
-			if (!target_handler.__removed) dom.addEventListener(event_name, target_handler, options);
+			if (!target_handler.__removed) add_event_listener(dom, event_name, target_handler, options);
 		});
-	} else dom.addEventListener(event_name, target_handler, options);
+	} else add_event_listener(dom, event_name, target_handler, options);
 	return target_handler;
 }
 /**
@@ -2833,9 +4123,9 @@ function event(event_name, dom, handler, capture, passive) {
 		passive
 	};
 	var target_handler = create_event(event_name, dom, handler, options);
-	if (dom === document.body || dom === window || dom === document || dom instanceof HTMLMediaElement) teardown(() => {
+	if (current_renderer == null && (dom === document.body || dom === window || dom === document || dom instanceof HTMLMediaElement)) teardown(() => {
 		target_handler.__removed = true;
-		dom.removeEventListener(event_name, target_handler, options);
+		remove_event_listener(dom, event_name, target_handler, options);
 	});
 }
 /**
@@ -2855,6 +4145,61 @@ function delegate(events) {
 	for (var i = 0; i < events.length; i++) all_registered_events.add(events[i]);
 	for (var fn of root_event_handles) fn(events);
 }
+/**
+* How many delegation roots are listening to each event type on each node
+* @type {Map<EventTarget, Map<string, number>>}
+*/
+var delegated_listeners = /* @__PURE__ */ new Map();
+/**
+* Makes `target` a root for delegated events: listens on `target` and on `document`
+* for every delegated event type, including types registered later, and dispatches
+* them to the handlers set with `delegated(...)`. Used for `mount`/`hydrate` targets,
+* and for DOM containers that DOM content is rendered into from a custom renderer.
+*
+* This always uses DOM methods directly (rather than renderer-aware operations),
+* since it may be torn down while a custom renderer is active.
+* @param {EventTarget} target
+* @returns {() => void} stops listening
+*/
+function listen_to_delegated_events(target) {
+	/** @type {Set<string>} */
+	var registered_events = /* @__PURE__ */ new Set();
+	/** @param {Array<string>} events */
+	var event_handle = (events) => {
+		for (var i = 0; i < events.length; i++) {
+			var event_name = events[i];
+			if (registered_events.has(event_name)) continue;
+			registered_events.add(event_name);
+			var passive = is_passive_event(event_name);
+			for (const node of [target, document]) {
+				var counts = delegated_listeners.get(node);
+				if (counts === void 0) {
+					counts = /* @__PURE__ */ new Map();
+					delegated_listeners.set(node, counts);
+				}
+				var count = counts.get(event_name);
+				if (count === void 0) {
+					node.addEventListener(event_name, handle_event_propagation, { passive });
+					counts.set(event_name, 1);
+				} else counts.set(event_name, count + 1);
+			}
+		}
+	};
+	event_handle(array_from(all_registered_events));
+	root_event_handles.add(event_handle);
+	return () => {
+		for (var event_name of registered_events) for (const node of [target, document]) {
+			var counts = delegated_listeners.get(node);
+			var count = counts.get(event_name);
+			if (--count == 0) {
+				node.removeEventListener(event_name, handle_event_propagation);
+				counts.delete(event_name);
+				if (counts.size === 0) delegated_listeners.delete(node);
+			} else counts.set(event_name, count);
+		}
+		root_event_handles.delete(event_handle);
+	};
+}
 var last_propagated_event = null;
 var last_propagated_event_clear_scheduled = false;
 /**
@@ -2864,6 +4209,9 @@ var last_propagated_event_clear_scheduled = false;
 */
 function handle_event_propagation(event) {
 	var handler_element = this;
+	var was_stopped = event.cancelBubble;
+	if (was_stopped && event[propagation_stopped_at] === handler_element) return;
+	if (!was_stopped) delete event[propagation_stopped_at];
 	var owner_document = handler_element.ownerDocument;
 	var event_name = event.type;
 	var path = event.composedPath?.() || [];
@@ -2918,7 +4266,10 @@ function handle_event_propagation(event) {
 				if (throw_error) other_errors.push(error);
 				else throw_error = error;
 			}
-			if (event.cancelBubble) break;
+			if (event.cancelBubble) {
+				if (!was_stopped) event[propagation_stopped_at] = handler_element;
+				break;
+			}
 			path_idx++;
 			current_target = path_idx < path.length ? path[path_idx] : null;
 		}
@@ -2950,7 +4301,7 @@ function create_trusted_html(html) {
 */
 function create_fragment_from_html(html) {
 	var elem = create_element("template");
-	elem.innerHTML = create_trusted_html(html.replaceAll("<!>", "<!---->"));
+	set_inner_html(elem, create_trusted_html(html.replaceAll("<!>", "<!---->")));
 	return elem.content;
 }
 // node_modules/svelte/src/internal/client/dom/template.js
@@ -2994,12 +4345,9 @@ function from_html(content, flags) {
 			node = create_fragment_from_html(has_start ? content : "<!>" + content);
 			if (!is_fragment) node = /* @__PURE__ */ get_first_child(node);
 		}
-		var clone = use_import_node || is_firefox ? document.importNode(node, true) : node.cloneNode(true);
-		if (is_fragment) {
-			var start = /* @__PURE__ */ get_first_child(clone);
-			var end = clone.lastChild;
-			assign_nodes(start, end);
-		} else assign_nodes(clone, clone);
+		var clone = use_import_node || is_firefox ? import_node(node, true) : clone_node(node, true);
+		if (is_fragment) assign_nodes(/* @__PURE__ */ get_first_child(clone), get_last_child(clone));
+		else assign_nodes(clone, clone);
 		return clone;
 	};
 }
@@ -3028,16 +4376,13 @@ function from_namespace(content, flags, ns = "svg") {
 		if (!node) {
 			var root = /* @__PURE__ */ get_first_child(create_fragment_from_html(wrapped));
 			if (is_fragment) {
-				node = document.createDocumentFragment();
-				while (/* @__PURE__ */ get_first_child(root)) node.appendChild(/* @__PURE__ */ get_first_child(root));
+				node = create_fragment();
+				while (/* @__PURE__ */ get_first_child(root)) append_child(node, /* @__PURE__ */ get_first_child(root));
 			} else node = /* @__PURE__ */ get_first_child(root);
 		}
-		var clone = node.cloneNode(true);
-		if (is_fragment) {
-			var start = /* @__PURE__ */ get_first_child(clone);
-			var end = clone.lastChild;
-			assign_nodes(start, end);
-		} else assign_nodes(clone, clone);
+		var clone = clone_node(node, true);
+		if (is_fragment) assign_nodes(/* @__PURE__ */ get_first_child(clone), get_last_child(clone));
+		else assign_nodes(clone, clone);
 		return clone;
 	};
 }
@@ -3057,10 +4402,11 @@ function comment() {
 		assign_nodes(hydrate_node, null);
 		return hydrate_node;
 	}
-	var frag = document.createDocumentFragment();
-	var start = document.createComment("");
+	var frag = create_fragment();
+	var start = create_comment("");
 	var anchor = create_text();
-	frag.append(start, anchor);
+	append_child(frag, start);
+	append_child(frag, anchor);
 	assign_nodes(start, anchor);
 	return frag;
 }
@@ -3078,24 +4424,7 @@ function append(anchor, dom) {
 		return;
 	}
 	if (anchor === null) return;
-	anchor.before(dom);
-}
-/**
-* Subset of delegated events which should be passive by default.
-* These two are already passive via browser defaults on window, document and body.
-* But since
-* - we're delegating them
-* - they happen often
-* - they apply to mobile which is generally less performant
-* we're marking them as passive by default for other elements, too.
-*/
-var PASSIVE_EVENTS = ["touchstart", "touchmove"];
-/**
-* Returns `true` if `name` is a passive event
-* @param {string} name
-*/
-function is_passive_event(name) {
-	return PASSIVE_EVENTS.includes(name);
+	insert_before(anchor, dom);
 }
 // node_modules/svelte/src/reactivity/create-subscriber.js
 /**
@@ -3218,10 +4547,18 @@ var Boundary = class {
 	/** @type {DocumentFragment | null} */
 	#offscreen_fragment = null;
 	#local_pending_count = 0;
-	#pending_count = 0;
 	#pending_count_update_queued = false;
-	/** @type {Map<Effect, number>} */
-	#dirty_reactions = /* @__PURE__ */ new Map();
+	/**
+	* User effects created inside this boundary. They will run when the boundary is revealed
+	* @type {Effect[]}
+	*/
+	#effects = [];
+	/**
+	* Async effects that are currently in flight, grouped by the batch that started them.
+	* A speculative fork's work must not hold up the real world's boundary.
+	* @type {Map<Batch, Map<Effect, number>>}
+	*/
+	#pending = /* @__PURE__ */ new Map();
 	/**
 	* A source containing the number of pending async deriveds/expressions.
 	* Only created if `$effect.pending()` is used inside the boundary,
@@ -3335,76 +4672,62 @@ var Boundary = class {
 		this.#pending_effect = branch(() => pending(this.#anchor));
 		queue_micro_task(() => {
 			if (this.#is_destroyed()) return;
-			var fragment = this.#offscreen_fragment = document.createDocumentFragment();
-			var anchor = create_text();
-			var handled = false;
-			fragment.append(anchor);
-			this.#main_effect = this.#run(() => {
-				try {
-					return branch(() => this.#children(anchor));
-				} catch (error) {
+			var previous_renderer = custom_renderers_flag ? push_renderer(this.#effect.r) : null;
+			try {
+				var fragment = this.#offscreen_fragment = create_fragment();
+				var anchor = create_text();
+				append_child(fragment, anchor);
+				this.#main_effect = this.#run(() => {
 					try {
-						this.error(error);
-						handled = true;
+						return branch(() => this.#children(anchor));
 					} catch (error) {
-						invoke_error_boundary(error, this.#effect.parent);
+						try {
+							this.error(error);
+						} catch (error) {
+							invoke_error_boundary(error, this.#effect.parent);
+						}
+						return null;
 					}
-					return null;
-				}
-			});
-			if (this.#main_effect === null) {
-				this.#offscreen_fragment = null;
-				if (handled) this.#resolve(current_batch);
-				return;
-			}
-			if (this.#pending_count === 0) {
-				this.#anchor.before(fragment);
-				this.#offscreen_fragment = null;
-				pause_effect(this.#pending_effect, () => {
-					this.#pending_effect = null;
 				});
-				this.#resolve(current_batch);
+				if (this.#main_effect !== null && this.#pending.size === 0) {
+					this.is_pending = false;
+					insert_before(this.#anchor, fragment);
+					this.#offscreen_fragment = null;
+					pause_effect(this.#pending_effect, () => {
+						this.#pending_effect = null;
+					});
+				}
+			} finally {
+				if (custom_renderers_flag) pop_renderer(previous_renderer);
 			}
 		});
 	}
 	#render() {
 		try {
 			this.is_pending = this.has_pending_snippet();
-			this.#pending_count = 0;
 			this.#local_pending_count = 0;
 			this.#main_effect = branch(() => {
 				this.#children(this.#anchor);
 			});
-			if (this.#pending_count > 0) {
-				var fragment = this.#offscreen_fragment = document.createDocumentFragment();
-				move_effect(this.#main_effect, fragment);
+			if (this.#pending.size === 0) this.is_pending = false;
+			else {
 				const pending = this.#props.pending;
-				this.#pending_effect = branch(() => pending(this.#anchor));
-			} else this.#resolve(current_batch);
+				if (pending) {
+					var fragment = this.#offscreen_fragment = create_fragment();
+					move_effect(this.#main_effect, fragment);
+					this.#pending_effect = branch(() => pending(this.#anchor));
+				}
+			}
 		} catch (error) {
 			this.error(error);
 		}
-	}
-	/**
-	* @param {Batch} batch
-	*/
-	#resolve(batch) {
-		this.is_pending = false;
-		batch.transfer_reactions(this.#dirty_reactions);
 	}
 	/**
 	* Defer an effect inside a pending boundary until the boundary resolves
 	* @param {Effect} effect
 	*/
 	defer_effect(effect) {
-		defer_effect(effect, this.#dirty_reactions);
-	}
-	/**
-	* Returns `false` if the effect exists inside a boundary whose pending snippet is shown
-	* @returns {boolean}
-	*/
-	is_rendered() {
-		return !this.is_pending && (!this.parent || this.parent.is_rendered());
+		this.#effects.push(effect);
 	}
 	has_pending_snippet() {
 		return !!this.#props.pending;
@@ -3420,6 +4743,7 @@ var Boundary = class {
 		set_active_effect(this.#effect);
 		set_active_reaction(this.#effect);
 		set_component_context(this.#effect.ctx);
+		var previous_renderer = custom_renderers_flag ? push_renderer(this.#effect.r) : null;
 		try {
 			Batch.ensure();
 			return fn();
@@ -3427,40 +4751,74 @@ var Boundary = class {
 			set_active_effect(previous_effect);
 			set_active_reaction(previous_reaction);
 			set_component_context(previous_ctx);
+			if (custom_renderers_flag) pop_renderer(previous_renderer);
 		}
 	}
 	/**
-	* Updates the pending count associated with the currently visible pending snippet,
-	* if any, such that we can replace the snippet with content once work is done
-	* @param {1 | -1} d
 	* @param {Batch} batch
 	*/
-	#update_pending_count(d, batch) {
-		if (!this.has_pending_snippet()) {
-			if (this.parent) this.parent.#update_pending_count(d, batch);
-			return;
+	is_ready(batch) {
+		if (batch.is_fork && this.#pending.size > 0) return false;
+		for (const [owner, pending] of this.#pending) {
+			if (owner.is_fork) continue;
+			for (const effect of pending.keys()) if (batch.is_blocked_by(effect, this.#main_effect)) return false;
 		}
-		this.#pending_count += d;
-		if (this.#pending_count === 0) {
-			this.#resolve(batch);
-			if (this.#pending_effect) pause_effect(this.#pending_effect, () => {
-				this.#pending_effect = null;
-			});
-			if (this.#offscreen_fragment) {
-				this.#anchor.before(this.#offscreen_fragment);
+		return true;
+	}
+	/**
+	* @param {Effect[]} effects
+	*/
+	reveal(effects) {
+		this.is_pending = false;
+		for (const effect of this.#effects) {
+			set_signal_status(effect, DIRTY);
+			effects.push(effect);
+		}
+		this.#effects.length = 0;
+		if (this.#pending_effect) pause_effect(this.#pending_effect, () => {
+			this.#pending_effect = null;
+		});
+		if (this.#offscreen_fragment) {
+			var previous_renderer = custom_renderers_flag ? push_renderer(this.#effect.r) : null;
+			try {
+				insert_before(this.#anchor, this.#offscreen_fragment);
 				this.#offscreen_fragment = null;
+			} finally {
+				if (custom_renderers_flag) pop_renderer(previous_renderer);
 			}
 		}
 	}
 	/**
-	* Update the source that powers `$effect.pending()` inside this boundary,
-	* and controls when the current `pending` snippet (if any) is removed.
-	* Do not call from inside the class
-	* @param {1 | -1} d
+	* @param {Effect} effect
 	* @param {Batch} batch
 	*/
-	update_pending_count(d, batch) {
-		this.#update_pending_count(d, batch);
+	increment(effect, batch) {
+		var pending = this.#pending.get(batch);
+		if (pending === void 0) this.#pending.set(batch, pending = /* @__PURE__ */ new Map());
+		var count = pending.get(effect) ?? 0;
+		pending.set(effect, count + 1);
+	}
+	/**
+	* @param {Effect} effect
+	* @param {Batch} batch
+	*/
+	decrement(effect, batch) {
+		var pending = this.#pending.get(batch);
+		var count = pending.get(effect);
+		if (count === 1) {
+			pending.delete(effect);
+			if (pending.size === 0) this.#pending.delete(batch);
+			queue_micro_task(() => {
+				if (this.is_pending && !this.#is_destroyed()) Batch.ensure().schedule(this.#effect, MAYBE_DIRTY);
+			});
+		} else pending.set(effect, count - 1);
+	}
+	/**
+	* Update the source that powers `$effect.pending()` inside this boundary.
+	* Do not call from inside the class
+	* @param {1 | -1} d
+	*/
+	update_effect_pending(d) {
 		this.#local_pending_count += d;
 		if (!this.#effect_pending || this.#pending_count_update_queued) return;
 		this.#pending_count_update_queued = true;
@@ -3554,9 +4912,9 @@ var Boundary = class {
 */
 function set_text(text, value) {
 	var str = value == null ? "" : typeof value === "object" ? `${value}` : value;
-	if (str !== (text[TEXT_CACHE] ??= text.nodeValue)) {
+	if (str !== (text[TEXT_CACHE] ??= get_node_value(text))) {
 		/** @type {any} */ text[TEXT_CACHE] = str;
-		text.nodeValue = `${str}`;
+		set_node_value(text, `${str}`);
 	}
 }
 /**
@@ -3565,27 +4923,42 @@ function set_text(text, value) {
 *
 * @template {Record<string, any>} Props
 * @template {Record<string, any>} Exports
+* @template [Renderer=undefined]
 * @param {ComponentType<SvelteComponent<Props>> | Component<Props, Exports, any>} component
-* @param {MountOptions<Props>} options
+* @param {MountOptions<Props, Renderer>} options
 * @returns {Exports}
 */
 function mount(component, options) {
 	return _mount(component, options);
 }
-/** @type {Map<EventTarget, Map<string, number>>} */
-var listeners = /* @__PURE__ */ new Map();
 /**
 * @template {Record<string, any>} Exports
 * @param {ComponentType<SvelteComponent<any>> | Component<any>} Component
-* @param {MountOptions} options
+* @param {MountOptions<any, any> & { renderer?: Renderer }} options
 * @returns {Exports}
 */
-function _mount(Component, { target, anchor, props = {}, events, context, intro = true, transformError }) {
-	init_operations();
+function _mount(Component, options) {
+	if (custom_renderers_flag && options.renderer) {
+		var previous_renderer = push_renderer(options.renderer);
+		try {
+			return _mount_inner(Component, options);
+		} finally {
+			pop_renderer(previous_renderer);
+		}
+	}
+	return _mount_inner(Component, options);
+}
+/**
+* @template {Record<string, any>} Exports
+* @param {ComponentType<SvelteComponent<any>> | Component<any>} Component
+* @param {MountOptions<any, any> & { renderer?: Renderer }} options
+* @returns {Exports}
+*/
+function _mount_inner(Component, { target, anchor, props = {}, events, context, intro = true, transformError, renderer }) {
 	/** @type {Exports} */
 	var component = void 0;
 	var unmount = component_root(() => {
-		var anchor_node = anchor ?? target.appendChild(create_text());
+		var anchor_node = anchor ?? append_child(target, create_text());
 		boundary(anchor_node, { pending: () => {} }, (anchor_node) => {
 			push({});
 			var ctx = component_context;
@@ -3596,50 +4969,20 @@ function _mount(Component, { target, anchor, props = {}, events, context, intro 
 			component = Component(anchor_node, props) || mark_as_component();
 			if (hydrating) {
 				/** @type {Effect & { nodes: EffectNodes }} */ active_effect.nodes.end = hydrate_node;
-				if (hydrate_node === null || hydrate_node.nodeType !== 8 || hydrate_node.data !== "]") {
+				if (hydrate_node === null || node_type(hydrate_node) !== 8 || get_node_value(hydrate_node) !== "]") {
 					hydration_mismatch();
 					throw HYDRATION_ERROR;
 				}
 			}
 			pop();
 		}, transformError);
-		/** @type {Set<string>} */
-		var registered_events = /* @__PURE__ */ new Set();
-		/** @param {Array<string>} events */
-		var event_handle = (events) => {
-			for (var i = 0; i < events.length; i++) {
-				var event_name = events[i];
-				if (registered_events.has(event_name)) continue;
-				registered_events.add(event_name);
-				var passive = is_passive_event(event_name);
-				for (const node of [target, document]) {
-					var counts = listeners.get(node);
-					if (counts === void 0) {
-						counts = /* @__PURE__ */ new Map();
-						listeners.set(node, counts);
-					}
-					var count = counts.get(event_name);
-					if (count === void 0) {
-						node.addEventListener(event_name, handle_event_propagation, { passive });
-						counts.set(event_name, 1);
-					} else counts.set(event_name, count + 1);
-				}
-			}
-		};
-		event_handle(array_from(all_registered_events));
-		root_event_handles.add(event_handle);
+		var stop_listening = renderer ? null : listen_to_delegated_events(target);
 		return () => {
-			for (var event_name of registered_events) for (const node of [target, document]) {
-				var counts = listeners.get(node);
-				var count = counts.get(event_name);
-				if (--count == 0) {
-					node.removeEventListener(event_name, handle_event_propagation);
-					counts.delete(event_name);
-					if (counts.size === 0) listeners.delete(node);
-				} else counts.set(event_name, count);
+			stop_listening?.();
+			if (anchor_node !== anchor) {
+				var parent = get_parent_node(anchor_node);
+				if (parent) remove_child(parent, anchor_node);
 			}
-			root_event_handles.delete(event_handle);
-			if (anchor_node !== anchor) anchor_node.parentNode?.removeChild(anchor_node);
 		};
 	});
 	mounted_components.set(component, unmount);
@@ -3652,6 +4995,8 @@ function _mount(Component, { target, anchor, props = {}, events, context, intro 
 var mounted_components = /* @__PURE__ */ new WeakMap();
 // node_modules/svelte/src/internal/client/dom/blocks/branches.js
 /** @import { Effect, TemplateNode } from '#client' */
+/** @import { Renderer } from '../../custom-renderer/types.js' */
+/** @import { Batch } from '../../reactivity/batch.js' */
 /**
 * @typedef {{ effect: Effect, fragment: DocumentFragment }} Branch
 */
@@ -3695,69 +5040,75 @@ var BranchManager = class {
 	*/
 	#transition = true;
 	/**
+	* The renderer that was active when this BranchManager was created.
+	* Needed so that #commit can push the correct renderer when doing DOM operations
+	* outside of an effect context (e.g. as a batch commit callback).
+	* @type {Renderer | null}
+	*/
+	#renderer = null;
+	/**
 	* @param {TemplateNode} anchor
 	* @param {boolean} transition
 	*/
 	constructor(anchor, transition = true) {
 		this.anchor = anchor;
 		this.#transition = transition;
+		this.#renderer = current_renderer;
 	}
 	/**
 	* @param {Batch} batch
 	*/
 	#commit = (batch) => {
 		if (!this.#batches.has(batch)) return;
-		var key = this.#batches.get(batch);
-		var onscreen = this.#onscreen.get(key);
-		if (onscreen) {
-			resume_effect(onscreen);
-			this.#outroing.delete(key);
-		} else {
-			var offscreen = this.#offscreen.get(key);
-			if (offscreen) {
-				resume_effect(offscreen.effect);
-				this.#onscreen.set(key, offscreen.effect);
-				this.#offscreen.delete(key);
-				/** @type {TemplateNode} */ offscreen.fragment.lastChild.remove();
-				this.anchor.before(offscreen.fragment);
-				onscreen = offscreen.effect;
+		var previous_renderer = custom_renderers_flag ? push_renderer(this.#renderer) : null;
+		try {
+			var key = this.#batches.get(batch);
+			var onscreen = this.#onscreen.get(key);
+			if (onscreen) {
+				resume_effect(onscreen);
+				this.#outroing.delete(key);
+			} else {
+				var offscreen = this.#offscreen.get(key);
+				if (offscreen) {
+					resume_effect(offscreen.effect);
+					this.#onscreen.set(key, offscreen.effect);
+					this.#offscreen.delete(key);
+					remove_node(get_last_child(offscreen.fragment));
+					insert_before(this.anchor, offscreen.fragment);
+					onscreen = offscreen.effect;
+					onscreen.f &= ~EFFECT_OFFSCREEN;
+				}
 			}
-		}
-		for (const [b, k] of this.#batches) {
-			this.#batches.delete(b);
-			if (b === batch) break;
-			const offscreen = this.#offscreen.get(k);
-			if (offscreen) {
-				destroy_effect(offscreen.effect);
-				this.#offscreen.delete(k);
+			this.#discard(batch);
+			for (const [k, effect] of this.#onscreen) {
+				if (k === key || this.#outroing.has(k)) continue;
+				const on_destroy = () => {
+					if (Array.from(this.#batches.values()).includes(k)) {
+						var fragment = create_fragment();
+						move_effect(effect, fragment);
+						append_child(fragment, create_text());
+						this.#offscreen.set(k, {
+							effect,
+							fragment
+						});
+					} else destroy_effect(effect);
+					this.#outroing.delete(k);
+					this.#onscreen.delete(k);
+				};
+				if (this.#transition || !onscreen) {
+					this.#outroing.add(k);
+					pause_effect(effect, on_destroy, false);
+				} else on_destroy();
 			}
-		}
-		for (const [k, effect] of this.#onscreen) {
-			if (k === key || this.#outroing.has(k)) continue;
-			const on_destroy = () => {
-				if (Array.from(this.#batches.values()).includes(k)) {
-					var fragment = document.createDocumentFragment();
-					move_effect(effect, fragment);
-					fragment.append(create_text());
-					this.#offscreen.set(k, {
-						effect,
-						fragment
-					});
-				} else destroy_effect(effect);
-				this.#outroing.delete(k);
-				this.#onscreen.delete(k);
-			};
-			if (this.#transition || !onscreen) {
-				this.#outroing.add(k);
-				pause_effect(effect, on_destroy, false);
-			} else on_destroy();
+		} finally {
+			if (custom_renderers_flag) pop_renderer(previous_renderer);
 		}
 	};
 	/**
 	* @param {Batch} batch
 	*/
 	#discard = (batch) => {
-		this.#batches.delete(batch);
+		for (const b of this.#batches.keys()) if (b === batch || !b.linked) this.#batches.delete(b);
 		const keys = Array.from(this.#batches.values());
 		for (const [k, branch] of this.#offscreen) if (!keys.includes(k)) {
 			destroy_effect(branch.effect);
@@ -3774,11 +5125,14 @@ var BranchManager = class {
 		var defer = should_defer_append();
 		if (fn && !this.#onscreen.has(key) && !this.#offscreen.has(key)) {
 			if (defer) {
-				var fragment = document.createDocumentFragment();
+				var fragment = create_fragment();
 				var target = create_text();
-				fragment.append(target);
+				append_child(fragment, target);
+				var effect = branch(() => fn(target));
+				effect.f |= EFFECT_OFFSCREEN;
+				batch.unskip_new_effect(effect);
 				this.#offscreen.set(key, {
-					effect: branch(() => fn(target)),
+					effect,
 					fragment
 				});
 			} else this.#onscreen.set(key, branch(() => fn(this.anchor)));
@@ -3798,6 +5152,7 @@ var BranchManager = class {
 	}
 };
 // node_modules/svelte/src/internal/client/dom/blocks/snippet.js
+/** @import { Renderer } from '../../custom-renderer/types.js' */
 /** @import { Snippet } from 'svelte' */
 /** @import { TemplateNode } from '#client' */
 /** @import { Getters } from '#shared' */
@@ -3860,6 +5215,138 @@ function if_block(node, fn, elseif = false) {
 		if (!has_branch) update_branch(-1, null);
 	}, flags);
 }
+// node_modules/clsx/dist/clsx.mjs
+function r(e) {
+	var t, f, n = "";
+	if ("string" == typeof e || "number" == typeof e) n += e;
+	else if ("object" == typeof e) if (Array.isArray(e)) {
+		var o = e.length;
+		for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
+	} else for (f in e) e[f] && (n && (n += " "), n += f);
+	return n;
+}
+function clsx$1() {
+	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
+	return n;
+}
+// node_modules/svelte/src/internal/shared/attributes.js
+/**
+* Small wrapper around clsx to preserve Svelte's (weird) handling of falsy values.
+* TODO Svelte 6 revisit this, and likely turn all falsy values into the empty string (what clsx also does)
+* @param  {any} value
+*/
+function clsx(value) {
+	if (typeof value === "object") return clsx$1(value);
+	else return value ?? "";
+}
+var whitespace = [..." 	\n\r\f\xA0\v﻿"];
+/**
+* @param {any} value
+* @param {string | null} [hash]
+* @param {Record<string, boolean>} [directives]
+* @returns {string | null}
+*/
+function to_class(value, hash, directives) {
+	var classname = value == null ? "" : "" + value;
+	if (hash) classname = classname ? classname + " " + hash : hash;
+	if (directives) {
+		for (var key of Object.keys(directives)) if (directives[key]) classname = classname ? classname + " " + key : key;
+		else if (classname.length) {
+			var len = key.length;
+			var a = 0;
+			while ((a = classname.indexOf(key, a)) >= 0) {
+				var b = a + len;
+				if ((a === 0 || whitespace.includes(classname[a - 1])) && (b === classname.length || whitespace.includes(classname[b]))) classname = (a === 0 ? "" : classname.substring(0, a)) + classname.substring(b + 1);
+				else a = b;
+			}
+		}
+	}
+	return classname === "" ? null : classname;
+}
+/**
+*
+* @param {Record<string,any>} styles
+* @param {boolean} important
+*/
+function append_styles$1(styles, important = false) {
+	var separator = important ? " !important;" : ";";
+	var css = "";
+	for (var key of Object.keys(styles)) {
+		var value = styles[key];
+		if (value != null && value !== "") css += " " + key + ": " + value + separator;
+	}
+	return css;
+}
+/**
+* @param {string} name
+* @returns {string}
+*/
+function to_css_name(name) {
+	if (name[0] !== "-" || name[1] !== "-") return name.toLowerCase();
+	return name;
+}
+/**
+* @param {any} value
+* @param {Record<string, any> | [Record<string, any>, Record<string, any>]} [styles]
+* @returns {string | null}
+*/
+function to_style(value, styles) {
+	if (styles) {
+		var new_style = "";
+		/** @type {Record<string,any> | undefined} */
+		var normal_styles;
+		/** @type {Record<string,any> | undefined} */
+		var important_styles;
+		if (Array.isArray(styles)) {
+			normal_styles = styles[0];
+			important_styles = styles[1];
+		} else normal_styles = styles;
+		if (value) {
+			value = String(value).replaceAll(/\/\*.*?\*\//g, "").trim();
+			/** @type {boolean | '"' | "'"} */
+			var in_str = false;
+			var in_apo = 0;
+			var in_comment = false;
+			var reserved_names = [];
+			if (normal_styles) reserved_names.push(...Object.keys(normal_styles).map(to_css_name));
+			if (important_styles) reserved_names.push(...Object.keys(important_styles).map(to_css_name));
+			var start_index = 0;
+			var name_index = -1;
+			const len = value.length;
+			for (var i = 0; i < len; i++) {
+				var c = value[i];
+				if (in_comment) {
+					if (c === "/" && value[i - 1] === "*") in_comment = false;
+				} else if (in_str) {
+					if (in_str === c) in_str = false;
+				} else if (c === "/" && value[i + 1] === "*") in_comment = true;
+				else if (c === "\"" || c === "'") in_str = c;
+				else if (c === "(") in_apo++;
+				else if (c === ")") in_apo--;
+				if (!in_comment && in_str === false && in_apo === 0) {
+					if (c === ":" && name_index === -1) name_index = i;
+					else if (c === ";" || i === len - 1) {
+						if (name_index !== -1) {
+							var name = to_css_name(value.substring(start_index, name_index).trim());
+							if (!reserved_names.includes(name)) {
+								if (c !== ";") i++;
+								var property = value.substring(start_index, i).trim();
+								new_style += " " + property + ";";
+							}
+						}
+						start_index = i + 1;
+						name_index = -1;
+					}
+				}
+			}
+		}
+		if (normal_styles) new_style += append_styles$1(normal_styles);
+		if (important_styles) new_style += append_styles$1(important_styles, true);
+		new_style = new_style.trim();
+		return new_style === "" ? null : new_style;
+	}
+	return value == null ? null : String(value);
+}
 // node_modules/svelte/src/internal/client/dom/blocks/each.js
 /** @import { EachItem, EachOutroGroup, EachState, Effect, EffectNodes, MaybeSource, TemplateNode, TransitionManager } from '#client' */
 /** @import { Batch } from '../../reactivity/batch.js'; */
@@ -3903,9 +5390,9 @@ function pause_effects(state, to_destroy, controlled_anchor) {
 		var fast_path = transitions.length === 0 && controlled_anchor !== null && state.pending.size === 0;
 		if (fast_path) {
 			var anchor = controlled_anchor;
-			var parent_node = anchor.parentNode;
+			var parent_node = get_parent_node(anchor);
 			clear_text_content(parent_node);
-			parent_node.append(anchor);
+			append_child(parent_node, anchor);
 			state.items.clear();
 		}
 		destroy_effects(state, to_destroy, !fast_path);
@@ -3919,29 +5406,65 @@ function pause_effects(state, to_destroy, controlled_anchor) {
 }
 /**
 * @param {EachState} state
+* @returns {Set<Effect>}
+*/
+function selected_effects(state) {
+	var selected = /* @__PURE__ */ new Set();
+	for (const keys of state.pending.values()) for (const key of keys) selected.add(
+		/** @type {EachItem} */
+		state.items.get(key).e
+	);
+	return selected;
+}
+/**
+* @param {EachState} state
 * @param {Effect[]} to_destroy
 * @param {boolean} remove_dom
 */
 function destroy_effects(state, to_destroy, remove_dom = true) {
-	/** @type {Set<Effect> | undefined} */
-	var preserved_effects;
-	if (state.pending.size > 0) {
-		preserved_effects = /* @__PURE__ */ new Set();
-		for (const keys of state.pending.values()) for (const key of keys) preserved_effects.add(
-			/** @type {EachItem} */
-			state.items.get(key).e
-		);
-	}
+	var preserved_effects = state.pending.size > 0 ? selected_effects(state) : void 0;
 	for (var i = 0; i < to_destroy.length; i++) {
 		var e = to_destroy[i];
 		if (preserved_effects?.has(e)) {
 			e.f |= EFFECT_OFFSCREEN;
-			move_effect(e, document.createDocumentFragment());
+			move_effect(e, create_fragment());
+			if (e !== state.effect.last) {
+				link(state, e.prev, e.next);
+				link(state, state.effect.last, e);
+				link(state, e, null);
+			}
 		} else destroy_effect(to_destroy[i], remove_dom);
 	}
 }
-/** @type {TemplateNode} */
-var offscreen_anchor;
+/**
+* Whether the item is outroing, i.e. `pause_effects` destroys it (or keeps it offscreen) once its outro is done
+* @param {EachState} state
+* @param {Effect} effect
+*/
+function is_outroing(state, effect) {
+	if (state.outrogroups !== null) {
+		for (const group of state.outrogroups) if (group.pending.has(effect) || group.done.has(effect)) return true;
+	}
+	return false;
+}
+/** @type {WeakMap<WeakKey, TemplateNode>} */
+var offscreen_anchors = /* @__PURE__ */ new WeakMap();
+var dom_weak_key = {};
+/**
+* Returns an anchor node suitable for offscreen rendering.
+* When a custom renderer is active, the anchor must have a parent
+* (so that `getParent()` works), so we place the text node inside
+* a fragment. The result is cached just like the non-renderer path.
+* @returns {TemplateNode}
+*/
+function get_offscreen_anchor() {
+	var cached = offscreen_anchors.get(current_renderer ?? dom_weak_key);
+	if (cached) return cached;
+	var offscreen_anchor = create_text();
+	if (current_renderer) append_child(create_fragment(), offscreen_anchor);
+	offscreen_anchors.set(current_renderer ?? dom_weak_key, offscreen_anchor);
+	return offscreen_anchor;
+}
 /**
 * @template V
 * @param {Element | Comment} node The next sibling node, or the parent node if this is a 'controlled' block
@@ -3956,9 +5479,11 @@ function each(node, flags, get_collection, get_key, render_fn, fallback_fn = nul
 	var anchor = node;
 	/** @type {Map<any, EachItem>} */
 	var items = /* @__PURE__ */ new Map();
-	if ((flags & 4) !== 0) {
+	var is_controlled = (flags & 4) !== 0;
+	var renderer = current_renderer;
+	if (is_controlled) {
 		var parent_node = node;
-		anchor = hydrating ? set_hydrate_node(/* @__PURE__ */ get_first_child(parent_node)) : parent_node.appendChild(create_text());
+		anchor = hydrating ? set_hydrate_node(/* @__PURE__ */ get_first_child(parent_node)) : append_child(parent_node, create_text());
 	}
 	if (hydrating) hydrate_next();
 	/** @type {Effect | null} */
@@ -3975,27 +5500,55 @@ function each(node, flags, get_collection, get_key, render_fn, fallback_fn = nul
 	*/
 	function commit(batch) {
 		if ((state.effect.f & 16384) !== 0) return;
-		state.pending.delete(batch);
-		var array = get(each_array);
-		state.fallback = fallback;
-		reconcile(state, array, anchor, flags, get_key);
-		if (fallback !== null) {
-			if (array.length === 0) {
-				if ((fallback.f & 33554432) === 0) resume_effect(fallback);
-				else {
-					fallback.f ^= EFFECT_OFFSCREEN;
-					move(fallback, null, anchor);
-				}
-			} else pause_effect(fallback, () => {
-				fallback = null;
-			});
+		var previous_renderer = custom_renderers_flag ? push_renderer(renderer) : null;
+		try {
+			state.pending.delete(batch);
+			var array = get(each_array);
+			state.fallback = fallback;
+			reconcile(state, array, anchor, flags, get_key);
+			if (fallback !== null) {
+				if (array.length === 0) {
+					if ((fallback.f & 33554432) === 0) resume_effect(fallback);
+					else {
+						fallback.f ^= EFFECT_OFFSCREEN;
+						move(fallback, null, anchor);
+					}
+				} else pause_effect(fallback, () => {
+					fallback = null;
+				});
+			}
+		} finally {
+			if (custom_renderers_flag) pop_renderer(previous_renderer);
 		}
+		destroy_unselected();
 	}
 	/**
 	* @param {Batch} batch
 	*/
 	function discard(batch) {
 		state.pending.delete(batch);
+		if ((state.effect.f & 16384) === 0) destroy_unselected();
+	}
+	/**
+	* Destroys the offscreen items that no pending batch selects anymore. Offscreen items only exist
+	* for the batches that select them: they were created in their view, or kept for them when a
+	* commit removed them (see `destroy_effects`). A batch stops selecting an item when it's discarded,
+	* or when its block runs again without it. `reconcile` doesn't destroy such an item if it was kept,
+	* as kept items are paused, and it leaves paused items alone (taking them to be outroing)
+	*/
+	function destroy_unselected() {
+		/** @type {Set<Effect> | undefined} */
+		var selected;
+		var effect = state.effect.last;
+		while (effect !== null) {
+			var prev = effect.prev;
+			if ((effect.f & 32) !== 0 && effect !== fallback) {
+				if ((effect.f & 33554432) === 0) break;
+				selected ??= selected_effects(state);
+				if (!selected.has(effect) && !is_outroing(state, effect)) destroy_effect(effect);
+			}
+			effect = prev;
+		}
 	}
 	/** @type {EachState} */
 	var state = {
@@ -4016,7 +5569,7 @@ function each(node, flags, get_collection, get_key, render_fn, fallback_fn = nul
 			var batch = current_batch;
 			var defer = should_defer_append();
 			for (var index = 0; index < length; index += 1) {
-				if (hydrating && hydrate_node.nodeType === 8 && hydrate_node.data === "]") {
+				if (hydrating && node_type(hydrate_node) === 8 && get_node_value(hydrate_node) === "]") {
 					anchor = hydrate_node;
 					mismatch = true;
 					set_hydrating(false);
@@ -4029,8 +5582,11 @@ function each(node, flags, get_collection, get_key, render_fn, fallback_fn = nul
 					if (item.i) internal_set(item.i, index);
 					if (defer) batch.unskip_effect(item.e);
 				} else {
-					item = create_item(items, first_run ? anchor : offscreen_anchor ??= create_text(), value, key, index, render_fn, flags, get_collection);
-					if (!first_run) item.e.f |= EFFECT_OFFSCREEN;
+					item = create_item(items, first_run ? anchor : get_offscreen_anchor(), value, key, index, render_fn, flags, get_collection);
+					if (!first_run) {
+						item.e.f |= EFFECT_OFFSCREEN;
+						if (defer) batch.unskip_new_effect(item.e);
+					}
 					items.set(key, item);
 				}
 				keys.add(key);
@@ -4038,9 +5594,14 @@ function each(node, flags, get_collection, get_key, render_fn, fallback_fn = nul
 			if (length === 0 && fallback_fn && !fallback) {
 				if (first_run) fallback = branch(() => fallback_fn(anchor));
 				else {
-					fallback = branch(() => fallback_fn(offscreen_anchor ??= create_text()));
+					fallback = branch(() => fallback_fn(get_offscreen_anchor()));
 					fallback.f |= EFFECT_OFFSCREEN;
+					if (defer) batch.unskip_new_effect(fallback);
 				}
+			}
+			if (defer && fallback !== null) {
+				if (length === 0) batch.unskip_effect(fallback);
+				else batch.skip_effect(fallback);
 			}
 			if (length > keys.size) each_key_duplicate("", "", "");
 			if (hydrating && length > 0) set_hydrate_node(skip_nodes());
@@ -4259,7 +5820,7 @@ function move(effect, next, anchor) {
 	var dest = next && (next.f & 33554432) === 0 ? next.nodes.start : anchor;
 	while (node !== null) {
 		var next_node = /* @__PURE__ */ get_next_sibling(node);
-		dest.before(node);
+		insert_before(dest, node);
 		if (node === end) return;
 		node = next_node;
 	}
@@ -4282,9 +5843,10 @@ function link(state, prev, next) {
 * @param {boolean} [svg]
 * @param {boolean} [mathml]
 * @param {boolean} [skip_warning]
+* @param {[string, number, number]} [location] the filename, line and column of the tag
 * @returns {void}
 */
-function html(node, get_value, is_controlled = false, svg = false, mathml = false, skip_warning = false) {
+function html(node, get_value, is_controlled = false, svg = false, mathml = false, skip_warning = false, location) {
 	var anchor = node;
 	/** @type {string | TrustedHTML} */
 	var value = "";
@@ -4300,8 +5862,8 @@ function html(node, get_value, is_controlled = false, svg = false, mathml = fals
 		}
 		if (is_controlled && !hydrating) {
 			effect.nodes = null;
-			parent_node.innerHTML = value;
-			if (value !== "") assign_nodes(/* @__PURE__ */ get_first_child(parent_node), parent_node.lastChild);
+			set_inner_html(parent_node, value);
+			if (value !== "") assign_nodes(/* @__PURE__ */ get_first_child(parent_node), get_last_child(parent_node));
 			return;
 		}
 		if (effect.nodes !== null) {
@@ -4310,11 +5872,11 @@ function html(node, get_value, is_controlled = false, svg = false, mathml = fals
 		}
 		if (value === "") return;
 		if (hydrating) {
-			hydrate_node.data;
+			get_node_value(hydrate_node);
 			/** @type {TemplateNode | null} */
 			var next = hydrate_next();
 			var last = next;
-			while (next !== null && (next.nodeType !== 8 || next.data !== "")) {
+			while (next !== null && (node_type(next) !== 8 || get_node_value(next) !== "")) {
 				last = next;
 				next = /* @__PURE__ */ get_next_sibling(next);
 			}
@@ -4327,12 +5889,12 @@ function html(node, get_value, is_controlled = false, svg = false, mathml = fals
 			return;
 		}
 		var wrapper = create_element(svg ? "svg" : mathml ? "math" : "template", svg ? NAMESPACE_SVG : mathml ? NAMESPACE_MATHML : void 0);
-		wrapper.innerHTML = value;
+		set_inner_html(wrapper, value);
 		/** @type {DocumentFragment | Element} */
 		var node = svg || mathml ? wrapper : /** @type {HTMLTemplateElement} */ wrapper.content;
-		assign_nodes(/* @__PURE__ */ get_first_child(node), node.lastChild);
-		if (svg || mathml) while (/* @__PURE__ */ get_first_child(node)) anchor.before(/* @__PURE__ */ get_first_child(node));
-		else anchor.before(node);
+		assign_nodes(/* @__PURE__ */ get_first_child(node), get_last_child(node));
+		if (svg || mathml) while (/* @__PURE__ */ get_first_child(node)) insert_before(anchor, /* @__PURE__ */ get_first_child(node));
+		else insert_before(anchor, node);
 	});
 }
 // node_modules/svelte/src/internal/client/dom/css.js
@@ -4340,7 +5902,7 @@ function html(node, get_value, is_controlled = false, svg = false, mathml = fals
 * @param {Node} anchor
 * @param {{ hash: string, code: string }} css
 */
-function append_styles$1(anchor, css) {
+function append_styles(anchor, css) {
 	effect(() => {
 		anchor = active_effect?.parent?.nodes?.start ?? anchor;
 		var root = anchor.getRootNode();
@@ -4348,8 +5910,8 @@ function append_styles$1(anchor, css) {
 		if (!target.querySelector("#" + css.hash)) {
 			const style = create_element("style");
 			style.id = css.hash;
-			style.textContent = css.code;
-			target.appendChild(style);
+			set_text_content(style, css.code);
+			append_child(target, style);
 		}
 	});
 }
@@ -4376,138 +5938,6 @@ function attach(node, get_fn) {
 		}
 	});
 }
-// node_modules/clsx/dist/clsx.mjs
-function r(e) {
-	var t, f, n = "";
-	if ("string" == typeof e || "number" == typeof e) n += e;
-	else if ("object" == typeof e) if (Array.isArray(e)) {
-		var o = e.length;
-		for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
-	} else for (f in e) e[f] && (n && (n += " "), n += f);
-	return n;
-}
-function clsx$1() {
-	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
-	return n;
-}
-// node_modules/svelte/src/internal/shared/attributes.js
-/**
-* Small wrapper around clsx to preserve Svelte's (weird) handling of falsy values.
-* TODO Svelte 6 revisit this, and likely turn all falsy values into the empty string (what clsx also does)
-* @param  {any} value
-*/
-function clsx(value) {
-	if (typeof value === "object") return clsx$1(value);
-	else return value ?? "";
-}
-var whitespace = [..." 	\n\r\f\xA0\v﻿"];
-/**
-* @param {any} value
-* @param {string | null} [hash]
-* @param {Record<string, boolean>} [directives]
-* @returns {string | null}
-*/
-function to_class(value, hash, directives) {
-	var classname = value == null ? "" : "" + value;
-	if (hash) classname = classname ? classname + " " + hash : hash;
-	if (directives) {
-		for (var key of Object.keys(directives)) if (directives[key]) classname = classname ? classname + " " + key : key;
-		else if (classname.length) {
-			var len = key.length;
-			var a = 0;
-			while ((a = classname.indexOf(key, a)) >= 0) {
-				var b = a + len;
-				if ((a === 0 || whitespace.includes(classname[a - 1])) && (b === classname.length || whitespace.includes(classname[b]))) classname = (a === 0 ? "" : classname.substring(0, a)) + classname.substring(b + 1);
-				else a = b;
-			}
-		}
-	}
-	return classname === "" ? null : classname;
-}
-/**
-*
-* @param {Record<string,any>} styles
-* @param {boolean} important
-*/
-function append_styles(styles, important = false) {
-	var separator = important ? " !important;" : ";";
-	var css = "";
-	for (var key of Object.keys(styles)) {
-		var value = styles[key];
-		if (value != null && value !== "") css += " " + key + ": " + value + separator;
-	}
-	return css;
-}
-/**
-* @param {string} name
-* @returns {string}
-*/
-function to_css_name(name) {
-	if (name[0] !== "-" || name[1] !== "-") return name.toLowerCase();
-	return name;
-}
-/**
-* @param {any} value
-* @param {Record<string, any> | [Record<string, any>, Record<string, any>]} [styles]
-* @returns {string | null}
-*/
-function to_style(value, styles) {
-	if (styles) {
-		var new_style = "";
-		/** @type {Record<string,any> | undefined} */
-		var normal_styles;
-		/** @type {Record<string,any> | undefined} */
-		var important_styles;
-		if (Array.isArray(styles)) {
-			normal_styles = styles[0];
-			important_styles = styles[1];
-		} else normal_styles = styles;
-		if (value) {
-			value = String(value).replaceAll(/\/\*.*?\*\//g, "").trim();
-			/** @type {boolean | '"' | "'"} */
-			var in_str = false;
-			var in_apo = 0;
-			var in_comment = false;
-			var reserved_names = [];
-			if (normal_styles) reserved_names.push(...Object.keys(normal_styles).map(to_css_name));
-			if (important_styles) reserved_names.push(...Object.keys(important_styles).map(to_css_name));
-			var start_index = 0;
-			var name_index = -1;
-			const len = value.length;
-			for (var i = 0; i < len; i++) {
-				var c = value[i];
-				if (in_comment) {
-					if (c === "/" && value[i - 1] === "*") in_comment = false;
-				} else if (in_str) {
-					if (in_str === c) in_str = false;
-				} else if (c === "/" && value[i + 1] === "*") in_comment = true;
-				else if (c === "\"" || c === "'") in_str = c;
-				else if (c === "(") in_apo++;
-				else if (c === ")") in_apo--;
-				if (!in_comment && in_str === false && in_apo === 0) {
-					if (c === ":" && name_index === -1) name_index = i;
-					else if (c === ";" || i === len - 1) {
-						if (name_index !== -1) {
-							var name = to_css_name(value.substring(start_index, name_index).trim());
-							if (!reserved_names.includes(name)) {
-								if (c !== ";") i++;
-								var property = value.substring(start_index, i).trim();
-								new_style += " " + property + ";";
-							}
-						}
-						start_index = i + 1;
-						name_index = -1;
-					}
-				}
-			}
-		}
-		if (normal_styles) new_style += append_styles(normal_styles);
-		if (important_styles) new_style += append_styles(important_styles, true);
-		new_style = new_style.trim();
-		return new_style === "" ? null : new_style;
-	}
-	return value == null ? null : String(value);
-}
 // node_modules/svelte/src/internal/client/dom/elements/class.js
 /**
 * @param {Element} dom
@@ -4520,17 +5950,17 @@ function to_style(value, styles) {
 */
 function set_class(dom, is_html, value, hash, prev_classes, next_classes) {
 	var prev = dom[CLASS_CACHE];
-	if (hydrating || prev !== value || prev === void 0) {
+	if (hydrating || prev !== value || prev === void 0 || custom_renderers_flag && current_renderer !== null) {
 		var next_class_name = to_class(value, hash, next_classes);
-		if (!hydrating || next_class_name !== dom.getAttribute("class")) {
-			if (next_class_name == null) dom.removeAttribute("class");
+		if (!hydrating || next_class_name !== get_attribute(dom, "class")) {
+			if (next_class_name == null) remove_attribute(dom, "class");
 			else if (is_html) dom.className = next_class_name;
-			else dom.setAttribute("class", next_class_name);
+			else set_attribute$1(dom, "class", next_class_name);
 		}
 		/** @type {any} */ dom[CLASS_CACHE] = value;
 	} else if (next_classes && prev_classes !== next_classes) for (var key in next_classes) {
 		var is_present = !!next_classes[key];
-		if (prev_classes == null || is_present !== !!prev_classes[key]) dom.classList.toggle(key, is_present);
+		if (prev_classes == null || is_present !== !!prev_classes[key]) class_list_toggle(dom, key, is_present);
 	}
 	return next_classes;
 }
@@ -4545,8 +5975,8 @@ function update_styles(dom, prev = {}, next, priority) {
 	for (var key in next) {
 		var value = next[key];
 		if (prev[key] !== value) {
-			if (next[key] == null) dom.style.removeProperty(key);
-			else dom.style.setProperty(key, value, priority);
+			if (next[key] == null) style_remove_property(dom, key);
+			else style_set_property(dom, key, value, priority);
 		}
 	}
 }
@@ -4558,11 +5988,11 @@ function update_styles(dom, prev = {}, next, priority) {
 */
 function set_style(dom, value, prev_styles, next_styles) {
 	var prev = dom[STYLE_CACHE];
-	if (hydrating || prev !== value) {
+	if (hydrating || prev !== value || custom_renderers_flag && current_renderer !== null) {
 		var next_style_attr = to_style(value, next_styles);
-		if (!hydrating || next_style_attr !== dom.getAttribute("style")) {
-			if (next_style_attr == null) dom.removeAttribute("style");
-			else dom.style.cssText = next_style_attr;
+		if (!hydrating || next_style_attr !== get_attribute(dom, "style")) {
+			if (next_style_attr == null) remove_attribute(dom, "style");
+			else set_css_text(dom, next_style_attr);
 		}
 		/** @type {any} */ dom[STYLE_CACHE] = value;
 	} else if (next_styles) {
@@ -4574,7 +6004,8 @@ function set_style(dom, value, prev_styles, next_styles) {
 	return next_styles;
 }
 // node_modules/svelte/src/internal/client/dom/elements/attributes.js
-/** @import { Blocker, Effect } from '#client' */
+/** @import { Effect } from '#client' */
+/** @import { Blocker } from '../../reactivity/async.js' */
 var IS_CUSTOM_ELEMENT = Symbol("is custom element");
 var IS_HTML = Symbol("is html");
 var LINK_TAG = IS_XHTML ? "link" : "LINK";
@@ -4590,12 +6021,12 @@ function remove_input_defaults(input) {
 	var remove_defaults = () => {
 		if (already_removed) return;
 		already_removed = true;
-		if (input.hasAttribute("value")) {
+		if (has_attribute(input, "value")) {
 			var value = input.value;
 			set_attribute(input, "value", null);
 			input.value = value;
 		}
-		if (input.hasAttribute("checked")) {
+		if (has_attribute(input, "checked")) {
 			var checked = input.checked;
 			set_attribute(input, "checked", null);
 			input.checked = checked;
@@ -4614,8 +6045,8 @@ function remove_input_defaults(input) {
 function set_attribute(element, attribute, value, skip_warning) {
 	var attributes = get_attributes(element);
 	if (hydrating) {
-		attributes[attribute] = element.getAttribute(attribute);
-		if (attribute === "src" || attribute === "srcset" || attribute === "href" && element.nodeName === LINK_TAG) {
+		attributes[attribute] = get_attribute(element, attribute);
+		if (attribute === "src" || attribute === "srcset" || attribute === "href" && node_name(element) === LINK_TAG) {
 			if (!skip_warning);
 			return;
 		}
@@ -4623,9 +6054,9 @@ function set_attribute(element, attribute, value, skip_warning) {
 	var previous = attributes[attribute];
 	if (previous === (attributes[attribute] = value)) return;
 	if (attribute === "loading") element[LOADING_ATTR_SYMBOL] = value;
-	if (value == null) element.removeAttribute(attribute);
+	if (value == null) remove_attribute(element, attribute);
 	else if (typeof value !== "string" && get_setters(element).has(attribute)) element[attribute] = value;
-	else if (!(hydrating && (typeof value === "number" || typeof value === "boolean") && previous === String(value))) element.setAttribute(attribute, value);
+	else if (!(hydrating && (typeof value === "number" || typeof value === "boolean") && previous === String(value))) set_attribute$1(element, attribute, value);
 }
 /**
 *
@@ -4633,15 +6064,17 @@ function set_attribute(element, attribute, value, skip_warning) {
 */
 function get_attributes(element) {
 	return element[ATTRIBUTES_CACHE] ??= {
-		[IS_CUSTOM_ELEMENT]: element.nodeName.includes("-"),
-		[IS_HTML]: element.namespaceURI === NAMESPACE_HTML
+		[IS_CUSTOM_ELEMENT]: node_name(element).includes("-"),
+		[IS_HTML]: current_renderer == null && element.namespaceURI === "http://www.w3.org/1999/xhtml"
 	};
 }
 /** @type {Map<string, Set<string>>} */
 var setters_cache = /* @__PURE__ */ new Map();
+var empty_setters = /* @__PURE__ */ new Set();
 /** @param {Element} element */
 function get_setters(element) {
-	var cache_key = element.getAttribute("is") || element.nodeName;
+	if (current_renderer) return empty_setters;
+	var cache_key = get_attribute(element, "is") || node_name(element);
 	var setters = setters_cache.get(cache_key);
 	if (setters) return setters;
 	setters_cache.set(cache_key, setters = /* @__PURE__ */ new Set());
@@ -4696,8 +6129,7 @@ function bind_value(input, get, set = get) {
 	render_effect(() => {
 		var value = get();
 		if (input === document.activeElement) {
-			var batch = async_mode_flag ? previous_batch : current_batch;
-			if (batches.has(batch)) return;
+			if (batches.has(view_batch)) return;
 		}
 		if (is_numberlike_input(input) && value === to_number(input.value)) return;
 		if (input.type === "date" && !value && !input.value) return;
@@ -4921,8 +6353,10 @@ var Recall = class {
 		return next < 0 ? "" : history[next];
 	}
 };
+// node_modules/svelte/src/internal/init-operations.js
+init_operations();
 // node_modules/svelte/src/internal/disclose-version.js
-if (typeof window !== "undefined") ((window.__svelte ??= {}).v ??= /* @__PURE__ */ new Set()).add("5");
+if (typeof window !== "undefined") ((globalThis.__svelte ??= {}).v ??= /* @__PURE__ */ new Set()).add("5");
 // src/rich.ts
 /** Inline Markdown in one line: `code`, **bold**, __bold__, *italic*, _italic_, ~~strike~~, [link](url). */
 function inline$1(line, base) {
@@ -5075,7 +6509,7 @@ var $$css$5 = {
 };
 function Composer($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css$5);
+	append_styles($$anchor, $$css$5);
 	let draft = prop($$props, "draft", 7), busy = prop($$props, "busy", 3, false), queues = prop($$props, "queues", 3, false), disabled = prop($$props, "disabled", 3, false), history = prop($$props, "history", 19, () => []), historyKey = prop($$props, "historyKey", 3, null), escapeStops = prop($$props, "escapeStops", 3, false), compact = prop($$props, "compact", 3, false), autofocus = prop($$props, "autofocus", 3, false), rich = prop($$props, "rich", 3, false);
 	/** Stops Nook's answer. Without it, a busy composer only waits. */
 	/** Nook is answering: send waits (or becomes stop when `onstop` is given). */
@@ -5454,7 +6888,7 @@ var $$css$4 = {
 };
 function AgentMark($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css$4);
+	append_styles($$anchor, $$css$4);
 	let size = prop($$props, "size", 3, 16), local = prop($$props, "local", 3, false), letter = prop($$props, "letter", 3, false);
 	const id = `nook-mark-${next++}`;
 	const antigravity = /* @__PURE__ */ user_derived(() => $$props.name.toLowerCase().includes("antigravity"));
@@ -5562,7 +6996,7 @@ var $$css$3 = {
 };
 function ModelPicker($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css$3);
+	append_styles($$anchor, $$css$3);
 	let group = prop($$props, "group", 3, ""), disabled = prop($$props, "disabled", 3, false);
 	/** The menu opens: the surface can fetch the newest list. */
 	/** Under the rail and the models, across the panel: the session's options, as `ModelPickerOptions` on the Mac. */
@@ -5971,7 +7405,7 @@ var $$css$2 = {
 };
 function PanelComposer($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css$2);
+	append_styles($$anchor, $$css$2);
 	const t = (key) => globalThis.chrome?.i18n?.getMessage(key) || key;
 	const draft = new Draft();
 	let composer = /* @__PURE__ */ state(void 0);
@@ -6313,7 +7747,7 @@ var $$css$1 = {
 };
 function Transcript($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css$1);
+	append_styles($$anchor, $$css$1);
 	/** Puts a question back in the composer; without it the action is left out. */
 	/** How the surface writes a message's time ("14:05"); without it no time shows. */
 	let copiedKey = /* @__PURE__ */ state(null);
@@ -6677,7 +8111,7 @@ var $$css = {
 };
 function PanelTranscript($$anchor, $$props) {
 	push($$props, true);
-	append_styles$1($$anchor, $$css);
+	append_styles($$anchor, $$css);
 	const t = (key) => globalThis.chrome?.i18n?.getMessage(key) || key;
 	const texts = {
 		thinking: t("thinking"),

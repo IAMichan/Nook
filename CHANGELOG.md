@@ -16,6 +16,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
   as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
 
+- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
+  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
+  same way (browser extension 1.7.2).
+
 ### Fixed
 
 - The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer

@@ -6,7 +6,7 @@
 // Refs ("e7") point at elements through a WeakMap, never through attributes on the page, so the page cannot read or
 // forge them. A ref stays the same for the same element across snapshots.
 //
-// While Nook acts, a cursor in Nook's color moves to what it clicks, types in or scrolls, with a badge under it that says
+// While Nook acts, a cursor in Nook's accent moves to what it clicks, types in or scrolls, with a badge under it that says
 // what it does ("Clicking · Send"), so the user can follow along. It is drawn in a closed shadow root and never takes a
 // click itself.
 (() => {
@@ -64,7 +64,8 @@
 
   // MARK: - The cursor the user sees
 
-  const cursor = { host: null, wrap: null, badge: null, ring: null, x: null, y: null, timer: null, ink: null };
+  // `theme`: Nook's own colors from the look the side panel keeps (`--ink` is its accent), only #RRGGBB values.
+  const cursor = { host: null, wrap: null, badge: null, ring: null, x: null, y: null, timer: null, ink: null, theme: {} };
 
   function ensureCursor() {
     if (cursor.host?.isConnected) return;
@@ -74,21 +75,24 @@
     root.innerHTML = `
       <style>
         :host { all: initial; }
-        /* In the color of the coding agent that drives the page (its logo's first color), Nook's iris otherwise. */
-        .cursor, .ring { --ink: #7c6cf0; }
-        path { fill: var(--ink); }
+        /* Nook's theme, as the presence strip wears it: the cursor in Nook's accent (soft white by default), or in the color
+           of the coding agent that drives the page (its logo's first color); the badge in the color of Nook's menus. */
+        .cursor, .ring { --ink: #f4f3f7; --edge: #171717; --menu: #171717; --paper: #f5f5f5; --line: #262626; }
+        path { fill: var(--ink); stroke: var(--edge); }
         .cursor { position: fixed; left: 0; top: 0; opacity: 0; transition: opacity .2s ease-out; will-change: transform; }
         .cursor.on { opacity: 1; }
-        svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.35)); transform-origin: 2px 2px; transition: transform .12s ease-out; }
+        svg { display: block; filter: drop-shadow(0 2px 6px rgba(0,0,0,.32)); transform-origin: 2px 2px; transition: transform .12s ease-out; }
         .press svg { transform: scale(.82); }
-        .badge { position: absolute; left: 16px; top: 24px; display: flex; align-items: center; gap: 6px; max-width: 260px;
-                 padding: 4px 10px 4px 8px; border-radius: 999px; background: rgba(22,22,28,.92); color: #f3f2f8;
-                 font: 600 12px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap;
-                 box-shadow: 0 4px 14px rgba(0,0,0,.28); }
+        .badge { position: absolute; left: 18px; top: 24px; display: flex; align-items: center; gap: 7px; max-width: 260px;
+                 padding: 5px 10px 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--menu) 94%, transparent);
+                 border: 1px solid var(--line); color: var(--paper); backdrop-filter: blur(12px);
+                 font: 500 12px/1.25 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; white-space: nowrap;
+                 box-shadow: 0 8px 28px rgba(0,0,0,.32); }
         .badge span { overflow: hidden; text-overflow: ellipsis; }
-        .badge i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+        .badge i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
         .ring { position: fixed; left: 0; top: 0; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
-                border: 2px solid var(--ink); background: color-mix(in srgb, var(--ink) 22%, transparent); opacity: 0; }
+                border: 2px solid var(--ink); background: color-mix(in srgb, var(--ink) 22%, transparent);
+                box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 2px 8px rgba(0,0,0,.3); opacity: 0; }
         .ring.go { animation: ripple .55s ease-out; }
         @keyframes ripple { from { opacity: 1; transform: var(--at) scale(.4); } to { opacity: 0; transform: var(--at) scale(1.9); } }
         @media (prefers-reduced-motion: reduce) { .cursor, svg { transition: none; } .ring.go { animation-duration: .01s; } }
@@ -96,7 +100,7 @@
       <div class="ring"></div>
       <div class="cursor">
         <svg width="22" height="24" viewBox="0 0 22 24" aria-hidden="true">
-          <path d="M2 1.5 L2 19.5 L6.8 15 L10.3 22.6 L13.6 21.1 L10.2 13.6 L16.8 13.6 Z" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M2 1.5 L2 19.5 L6.8 15 L10.3 22.6 L13.6 21.1 L10.2 13.6 L16.8 13.6 Z" stroke-width="1.6" stroke-linejoin="round"/>
         </svg>
         <div class="badge" role="status"><i></i><span></span></div>
       </div>`;
@@ -105,6 +109,13 @@
     cursor.ring = root.querySelector('.ring');
     cursor.host = host;
     paintCursor();
+    Promise.resolve(chrome.storage?.local?.get('look')).then(({ look } = {}) => {
+      const colors = look?.dark || {};
+      for (const [name, token] of [['--ink', 'accent'], ['--menu', 'menu'], ['--paper', 'paper'], ['--line', 'line2']]) {
+        if (/^#[0-9a-f]{6}$/i.test(colors[token] || '')) cursor.theme[name] = colors[token];
+      }
+      paintCursor();
+    }).catch(() => {});
     document.documentElement.appendChild(host);
   }
 
@@ -1110,13 +1121,28 @@
     return { ok: true, words: clip(words.join(' · '), 400) };
   }
 
-  /** The cursor, its badge's dot and the click ring in `cursor.ink`, or Nook's iris without one. */
+  /**
+   * The cursor, its badge's dot and the click ring in `cursor.ink`, or Nook's accent without one; the badge in Nook's
+   * menu colors. The cursor's edge is dark on a light ink and white on a deep one, so it shows on any page.
+   */
   function paintCursor() {
+    const ink = cursor.ink || cursor.theme['--ink'] || '#f4f3f7';
+    const edge = luminance(ink) > 0.45 ? (cursor.theme['--menu'] || '#171717') : '#ffffff';
     for (const element of [cursor.wrap, cursor.ring]) {
       if (!element) continue;
-      if (cursor.ink) element.style.setProperty('--ink', cursor.ink);
-      else element.style.removeProperty('--ink');
+      for (const [name, value] of Object.entries(cursor.theme)) element.style.setProperty(name, value);
+      element.style.setProperty('--ink', ink);
+      element.style.setProperty('--edge', edge);
     }
+  }
+
+  /** Relative luminance (WCAG) of a #RRGGBB color, as `NookTheme.relativeLuminance`. */
+  function luminance(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
   async function run(method, params) {
