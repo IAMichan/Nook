@@ -566,11 +566,12 @@ enum BridgeBrowserScript {
         """
     }
 
-    /// A ring where the agent acts, so you see where it clicks or types. Only drawn, never in the way of the page.
+    /// A ring where the agent acts, so you see where it clicks or types: in Nook's soft white accent with a dark edge, so it
+    /// shows on any page (the extension's cursor wears the same). Only drawn, never in the way of the page.
     static let agentMark = """
     (function (t) { var r = t.getBoundingClientRect(), m = document.createElement('div');
       m.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;width:22px;height:22px;border-radius:50%;' +
-        'border:2px solid #7c6cf0;background:rgba(124,108,240,.25);transition:transform .5s ease-out,opacity .5s ease-out;' +
+        'border:2px solid #f4f3f7;background:rgba(244,243,247,.22);box-shadow:0 0 0 1px rgba(23,23,23,.55),0 2px 8px rgba(0,0,0,.3);transition:transform .5s ease-out,opacity .5s ease-out;' +
         'left:' + (r.left + r.width / 2 - 11) + 'px;top:' + (r.top + r.height / 2 - 11) + 'px';
       document.documentElement.appendChild(m);
       requestAnimationFrame(function () { m.style.transform = 'scale(1.8)'; m.style.opacity = '0'; });

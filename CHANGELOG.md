@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
+  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
+  same way.
+
 ## [0.1.5-beta.3] - 2026-12-02
 
 ### Added
