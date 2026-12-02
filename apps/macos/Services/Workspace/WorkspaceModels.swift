@@ -475,6 +475,14 @@ struct SavedQuestion: Codable, Equatable, Sendable {
     var created: Date
 }
 
+/// The agent that started a session: its name, and the session it worked in when Nook runs that one. The title is kept
+/// for when that session is gone, or for an agent outside Nook.
+struct RunStarter: Codable, Equatable, Sendable {
+    var agent: String
+    var parentID: UUID? = nil
+    var title = ""
+}
+
 struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var id: UUID
     var title: String
@@ -577,6 +585,8 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var pendingHandoff: String? = nil
     /// Set for a fork.
     var lineage: RunLineage? = nil
+    /// Another agent started it (`session_start`, a suggestion card): the Agents list and header say which one.
+    var starter: RunStarter? = nil
     /// Reasoning effort for the next turns ("low", "medium", "high"); nil is the agent's own default.
     var effort: String? = nil
     /// The speed tier for the next turns (`SpeedTiers`); nil is the agent's standard speed.
@@ -1176,6 +1186,8 @@ struct NewRunConfig: Equatable, Sendable {
     /// Who started it when it was not you in the composer ("Started by Claude Code in the session …"): the first line of
     /// its timeline. Set by `session_start`, `nook start` and Nook Chat, marking a session an agent created.
     var startedBy: String? = nil
+    /// The agent (and its session) that started it, for the Agents list; nil when you or Nook Chat did.
+    var starter: RunStarter? = nil
     /// Starts without a first message (`session_start` with a title only): the session waits, ready, for yours.
     var startsIdle = false
 

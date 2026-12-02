@@ -21,6 +21,15 @@ final class WorkspaceBridgeSessionsTests: XCTestCase {
         XCTAssertEqual(BridgeSessionArguments.model("", provider: .claude, caller: nil, folderDefault: "claude-sonnet-5-5"), "claude-sonnet-5-5")
     }
 
+    func testAStartedSessionKnowsWhichAgentStartedIt() {
+        let parent = UUID()
+        let fromRun = BridgeCaller(kind: .run(parent), agent: "Antigravity", title: "Model picker", directory: "/Users/x/app")
+        XCTAssertEqual(RunStarter(fromRun), RunStarter(agent: "Antigravity", parentID: parent, title: "Model picker"),
+                       "the Agents list links to the session it came from")
+        let outside = BridgeCaller(kind: .external, agent: "Codex", title: "", directory: "/Users/x/app")
+        XCTAssertEqual(RunStarter(outside), RunStarter(agent: "Codex"), "an agent outside Nook: only its name")
+    }
+
     func testSearchingIsReading() {
         XCTAssertEqual(BridgeTool.sessionSearch.effect, .read)
         XCTAssertEqual(BridgePolicy.verdict(tool: .sessionSearch, caller: run(.plan)), .allow)

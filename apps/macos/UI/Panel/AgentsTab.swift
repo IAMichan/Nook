@@ -1012,12 +1012,33 @@ struct AgentListRow: View, Equatable {
     /// Anything for the line under the name: a branch, changes, or a pull request.
     private var hasMeta: Bool {
         shownBranch != nil || hasChanges || !pullRequests.isEmpty || (grouped && !item.otherProjects.isEmpty)
+            || item.launchedBy != nil
+    }
+
+    /// "↳ via Antigravity": another agent started this session, first on the line under its name so a session you never
+    /// started yourself reads as such at a glance. The tooltip names the session it came from.
+    @ViewBuilder
+    private var launcherMark: some View {
+        if let launcher = item.launchedBy {
+            HStack(spacing: NookTheme.Spacing.xs) {
+                Image(icon: SessionLauncher.symbol).font(NookTheme.font(9.5, .semibold))
+                if !launcher.agent.isEmpty {
+                    Text(tr("launched.via", launcher.agent)).lineLimit(1)
+                }
+            }
+            .foregroundStyle(NookTheme.textSecondary)
+            .fixedSize()
+            .nookTip(launcher.label)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(launcher.label)
+        }
     }
 
     /// "feature/calm-ui  +120 −8  [#12]": the branch, cut in the middle when it is long, then what the session changed
     /// and the pull request last, so its mark keeps one column at the right edge whether or not a row has changes.
     private var metaLine: some View {
         HStack(spacing: NookTheme.Spacing.sm) {
+            launcherMark
             if let branch = shownBranch {
                 AgentRowBranch(branch: branch)
             }
@@ -1093,7 +1114,8 @@ struct AgentListRow: View, Equatable {
         }
     }
 
-    /// Pinned, forked, launched by another session, or the first of a model comparison: a quiet mark before the name.
+    /// Pinned, forked, or the first of a model comparison: a quiet mark before the name. Who launched it is on the line
+    /// under the name (`launcherMark`).
     @ViewBuilder
     private var marks: some View {
         if pinned {
@@ -1105,13 +1127,6 @@ struct AgentListRow: View, Equatable {
                 .foregroundStyle(NookTheme.textTertiary)
                 .nookTip(tr("lineage.forked"))
                 .accessibilityLabel(tr("lineage.forked"))
-        }
-        if let launcher = item.launchedBy {
-            Image(icon: "terminal")
-                .font(NookTheme.font(10))
-                .foregroundStyle(NookTheme.textTertiary)
-                .nookTip(tr("launched.by", launcher.title))
-                .accessibilityLabel(tr("launched.by", launcher.title))
         }
         if item.comparison > 0 {
             Image(icon: "square.stack.3d.up")

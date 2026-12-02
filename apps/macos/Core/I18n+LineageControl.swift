@@ -5,6 +5,7 @@ import Foundation
 let lineageControlTranslations: [AppLanguage: [String: String]] = [
     .nl: [
         "launched.by": "Gestart door een agent in %@",
+        "launched.via": "via %@",
         "lineage.control": "Lineage",
         "lineage.control.running": "Lineage · %ld bezig",
         "lineage.previous": "Eerdere agents",
@@ -26,6 +27,7 @@ let lineageControlTranslations: [AppLanguage: [String: String]] = [
     ],
     .en: [
         "launched.by": "Started by an agent in %@",
+        "launched.via": "via %@",
         "lineage.control": "Lineage",
         "lineage.control.running": "Lineage · %ld running",
         "lineage.previous": "Previous agents",
@@ -47,6 +49,7 @@ let lineageControlTranslations: [AppLanguage: [String: String]] = [
     ],
     .de: [
         "launched.by": "Von einem Agenten gestartet in %@",
+        "launched.via": "über %@",
         "lineage.control": "Herkunft",
         "lineage.control.running": "Herkunft · %ld laufen",
         "lineage.previous": "Frühere Agenten",
@@ -68,6 +71,7 @@ let lineageControlTranslations: [AppLanguage: [String: String]] = [
     ],
     .fr: [
         "launched.by": "Lancée par un agent dans %@",
+        "launched.via": "via %@",
         "lineage.control": "Filiation",
         "lineage.control.running": "Filiation · %ld en cours",
         "lineage.previous": "Agents précédents",
@@ -89,6 +93,7 @@ let lineageControlTranslations: [AppLanguage: [String: String]] = [
     ],
     .es: [
         "launched.by": "Iniciada por un agente en %@",
+        "launched.via": "vía %@",
         "lineage.control": "Linaje",
         "lineage.control.running": "Linaje · %ld en curso",
         "lineage.previous": "Agentes anteriores",

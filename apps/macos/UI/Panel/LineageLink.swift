@@ -29,8 +29,8 @@ struct LineageLink: View {
     }
 }
 
-/// "Started by an agent in Fix the login" in a session's header: the session that launched this one from its shell
-/// (`LaunchedSessions`), as a link that opens it. Without it an agent's test run reads as a chat you never started.
+/// "Started by Antigravity in the session ‘Fix the login’" in a session's header: the session that launched this one from
+/// its shell (`LaunchedSessions`) or through Nook (`session_start`), as a link that opens it. Without it an agent's test run reads as a chat you never started.
 struct LauncherLink: View {
     @EnvironmentObject private var app: AppModel
     let launcher: SessionLauncher
@@ -38,20 +38,22 @@ struct LauncherLink: View {
 
     var body: some View {
         Button {
+            guard let target = launcher.target else { return }
             // An archived launcher comes back into the list, so the link always lands on a row.
-            if launcher.target.hasPrefix("run:"), let id = UUID(uuidString: String(launcher.target.dropFirst(4))),
+            if target.hasPrefix("run:"), let id = UUID(uuidString: String(target.dropFirst(4))),
                app.workspace.run(id)?.archived == true {
                 app.workspace.setArchived(id, false)
             }
-            app.viewModel.selectedAgentID = launcher.target
+            app.viewModel.selectedAgentID = target
         } label: {
-            Label(tr("launched.by", launcher.title), icon: "terminal")
+            Label(launcher.label, icon: SessionLauncher.symbol)
                 .font(NookTheme.TextStyle.label)
-                .foregroundStyle(hovering ? NookTheme.blue : NookTheme.textTertiary)
+                .foregroundStyle(hovering && launcher.target != nil ? NookTheme.blue : NookTheme.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .buttonStyle(.nookPlain)
+        .disabled(launcher.target == nil)
         .onHover { hovering = $0 }
     }
 }

@@ -283,8 +283,20 @@ extension AppModel {
 /// otherwise look like a chat you started yourself.
 struct SessionLauncher: Equatable {
     var title: String
-    /// The list id that opens it: "run:<uuid>" when Nook runs it or took it over, else "past:<id>".
-    var target: String
+    /// The list id that opens it: "run:<uuid>" when Nook runs it or took it over, else "past:<id>"; nil when Nook does
+    /// not know that session (an agent outside Nook, or one that was deleted).
+    var target: String?
+    /// The agent that started it: "Antigravity".
+    var agent = ""
+
+    /// Its mark in the Agents list and the header, the same arrow as the first line of the session's timeline.
+    static let symbol = "arrow.turn.right.down"
+
+    /// "Started by Antigravity in the session ‘Fix the login’": the tooltip of the list's mark and the header's link.
+    var label: String {
+        if agent.isEmpty { return tr("launched.by", title) }
+        return title.isEmpty ? tr("ws.event.startedBy", agent) : tr("ws.event.startedByIn", agent, title)
+    }
 }
 
 extension AppModel {
@@ -295,6 +307,14 @@ extension AppModel {
 
     /// Who launched the conversation a Nook session runs or took over, if another session did.
     func launcher(of run: WorkspaceRun) -> SessionLauncher? {
+        // Started through Nook by another agent (`session_start`, a suggestion card): the session it worked in, by its
+        // current title, else the title it had then.
+        if let starter = run.starter {
+            if let id = starter.parentID, let parent = workspace.run(id) {
+                return SessionLauncher(title: parent.title, target: "run:" + id.uuidString, agent: starter.agent)
+            }
+            return SessionLauncher(title: starter.title, target: nil, agent: starter.agent)
+        }
         let conversations = [run.providerSessionID].compactMap { $0 } + run.earlierConversations
         guard !conversations.isEmpty else { return nil }
         for kind in AgentKind.allCases where RunProvider(kind: kind) == run.provider {
@@ -313,8 +333,8 @@ extension AppModel {
 
     private func sessionLauncher(_ parent: PastSession) -> SessionLauncher {
         if let provider = RunProvider(kind: parent.agent), let run = workspace.takenRun(provider: provider, sessionID: parent.sessionID) {
-            return SessionLauncher(title: run.title, target: "run:" + run.id.uuidString)
+            return SessionLauncher(title: run.title, target: "run:" + run.id.uuidString, agent: parent.agent.name)
         }
-        return SessionLauncher(title: AgentFormat.title(parent.title), target: "past:" + parent.id)
+        return SessionLauncher(title: AgentFormat.title(parent.title), target: "past:" + parent.id, agent: parent.agent.name)
     }
 }

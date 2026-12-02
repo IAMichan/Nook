@@ -152,6 +152,7 @@ extension WorkspaceManager {
         run.mainThread = config.mainThread
         run.mainThreadTold = MainThread.toldAtStart(config)
         run.lineage = config.lineage
+        run.starter = config.starter
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).
         if config.model == AutoModel.id {
             run.autoModel = true
