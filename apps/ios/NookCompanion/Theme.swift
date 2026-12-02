@@ -3,7 +3,8 @@ import UIKit
 
 // The companion's design is Nook's own: `NookTheme` (apps/macos/UI/Theme/NookTheme.swift) is compiled into this app
 // and its Live Activity, and is called `Theme` here. Its colors, radii, spacing and motion are the Mac's exactly; its
-// type scale is the Mac's a step larger and on Dynamic Type (`NookTheme.textFont`). What is only the phone's is here: how
+// type scale is the Mac's a step larger and on Dynamic Type (`NookTheme.textFont`). The Apple Watch app compiles it too.
+// What is only the phone's is here: how
 // a session's state reads in words, and the system bars. Change the design in `NookTheme`, never here.
 typealias Theme = NookTheme
 
@@ -67,6 +68,8 @@ extension NookTheme {
 
     // MARK: Bars
 
+    #if os(iOS)
+
     /// The navigation and tab bars styled as frosted dark glass matching the Mac's notch and expanded panels.
     static func applyBarAppearance() {
         let navigation = UINavigationBarAppearance()
@@ -105,4 +108,5 @@ extension NookTheme {
 
         UISegmentedControl.appearance().selectedSegmentTintColor = UIColor(smoke)
     }
+    #endif
 }

@@ -264,4 +264,57 @@ final class PhoneCoreTests: XCTestCase {
         XCTAssertEqual(files.first?.patches.count, 2)
         XCTAssertEqual(files.last?.name, "README.md")
     }
+
+    // MARK: Apple Watch
+
+    private func watchSession(_ id: String, attention: String, updated: Double, items: Int = 0) -> SessionDigest {
+        SessionDigest(id: id, title: id, agent: "Claude Code", attention: attention, folder: "nook", branch: nil,
+                      updated: updated, excerpt: String(repeating: "x", count: 2_000),
+                      items: (0..<items).map {
+                          SessionDigest.Item(id: "\(id)-\($0)", kind: .approval, title: "Run tests",
+                                             detail: String(repeating: "y", count: 2_000), canAllow: true, options: [],
+                                             optionPreviews: ["preview"])
+                      })
+    }
+
+    func testWatchListsWhatNeedsYouFirstAndLeavesOutSettledAndSnoozed() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        var settled = watchSession("settled", attention: "ready", updated: 999)
+        settled.settled = true
+        var snoozed = watchSession("snoozed", attention: "approval", updated: 999, items: 1)
+        snoozed.snoozedUntil = 2_000
+        let list = [watchSession("idle", attention: "idle", updated: 900), watchSession("working", attention: "working", updated: 800),
+                    watchSession("ask", attention: "approval", updated: 100, items: 1), settled, snoozed,
+                    watchSession("failed", attention: "failed", updated: 200)]
+        XCTAssertEqual(WatchSessions.ordered(list, now: now).map(\.id), ["failed", "ask", "working", "idle"])
+    }
+
+    func testWatchAnswerKeepsTheRecentEndAndFitsAMessage() throws {
+        var response = CompanionResponse(id: "r", ok: true)
+        response.sessions = [watchSession("a", attention: "approval", updated: 1, items: 1)]
+        response.timeline = (0..<200).map {
+            TimelineEntry(id: "e\($0)", kind: .assistant, text: String(repeating: "z", count: 5_000), detail: nil,
+                          date: Double($0), failed: false, output: String(repeating: "o", count: 900))
+        }
+        let trimmed = WatchLink.trim(response)
+        XCTAssertEqual(trimmed.timeline?.count, WatchLink.timelineEntries)
+        XCTAssertEqual(trimmed.timeline?.last?.id, "e199")
+        XCTAssertNil(trimmed.timeline?.first?.output)
+        XCTAssertLessThanOrEqual(trimmed.timeline?.first?.text.count ?? 0, WatchLink.textLimit + 1)
+        XCTAssertLessThanOrEqual(trimmed.sessions?.first?.items.first?.detail.count ?? 0, WatchLink.detailLimit + 1)
+        XCTAssertNil(trimmed.sessions?.first?.items.first?.optionPreviews)
+        let data = try WatchLink.encode(WatchReply(response: trimmed))
+        XCTAssertLessThan(data.count, WatchLink.maxMessage)
+        XCTAssertEqual(try WatchLink.decode(WatchReply.self, from: data).response, trimmed)
+    }
+
+    func testWatchMayOnlyAskForWhatItShows() {
+        XCTAssertTrue(WatchLink.allowedOps.isSuperset(of: WatchLink.writes))
+        for op in [CompanionOp.decide, .answer, .send, .ask, .inboxSend, .stop] {
+            XCTAssertTrue(WatchLink.allowedOps.contains(op), "\(op)")
+        }
+        for op in [CompanionOp.hello, .liveActivity, .start, .manage, .preview] {
+            XCTAssertFalse(WatchLink.allowedOps.contains(op), "\(op)")
+        }
+    }
 }
