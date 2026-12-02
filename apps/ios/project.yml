@@ -288,6 +288,9 @@ targets:
     sources:
       - path: NookWatch
       - path: Core/WatchLink.swift
+      - path: Core/WatchGlance.swift
+      # How the complication draws, so the demo can show it (`-NookDemoShow complications`).
+      - path: NookWatchComplication/ComplicationView.swift
       - path: NookCompanion/Theme.swift
       - path: NookCompanion/Localizable.xcstrings
       - path: ../macos/UI/Theme/NookTheme.swift
@@ -314,6 +317,54 @@ targets:
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "4"
         SKIP_INSTALL: YES
+    dependencies:
+      - target: NookWatchComplication
+    # Shared with its complication: the glance it shows (`WatchGlanceStore`). Needs the App Group
+    # group.nl.imdigital.nook.companion on the app id nl.imdigital.nook.companion.watchkitapp.
+    entitlements:
+      path: NookWatch/NookWatch.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nl.imdigital.nook.companion]
+  # Nook on the watch face: how many sessions wait on you (`WatchGlance`), kept by the watch app in the app group and sent
+  # by the iPhone as complication user info (`WatchBridge`).
+  NookWatchComplication:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - path: NookWatchComplication
+      - path: Core/WatchGlance.swift
+      - path: NookCompanion/Theme.swift
+      - path: NookCompanion/Localizable.xcstrings
+      - path: ../macos/UI/Theme/NookTheme.swift
+        group: Shared from the Mac
+        createIntermediateGroups: false
+      - path: ../macos/UI/Theme/NookPalette.swift
+        group: Shared from the Mac
+        createIntermediateGroups: false
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: NookWatchComplication/Info.plist
+      properties:
+        CFBundleName: Nook Complication
+        CFBundleDisplayName: Nook
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: NookWatchComplication
+        PRODUCT_BUNDLE_IDENTIFIER: nl.imdigital.nook.companion.watchkitapp.complication
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+    entitlements:
+      path: NookWatchComplication/NookWatchComplication.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nl.imdigital.nook.companion]
 schemes:
   NookCompanion:
     build:

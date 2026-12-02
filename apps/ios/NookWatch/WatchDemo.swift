@@ -72,3 +72,36 @@ extension WatchClient {
     }
 }
 #endif
+
+#if DEBUG
+import SwiftUI
+import WidgetKit
+
+/// `-NookDemoShow complications`: the complication in each family, with something waiting and with nothing, to look at
+/// without putting it on a face.
+struct WatchComplicationsDemo: View {
+    private let now = Date()
+
+    var body: some View {
+        let waiting = WatchGlance(waiting: 2, first: "Run swift test", working: 1, connected: true,
+                                  updated: now.timeIntervalSince1970)
+        let calm = WatchGlance(waiting: 0, first: nil, working: 1, connected: true, updated: now.timeIntervalSince1970)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                HStack(spacing: Theme.Spacing.lg) {
+                    ComplicationView(entry: GlanceEntry(date: now, glance: waiting), drawnAs: .accessoryCircular)
+                        .frame(width: 52, height: 52)
+                    ComplicationView(entry: GlanceEntry(date: now, glance: calm), drawnAs: .accessoryCircular)
+                        .frame(width: 52, height: 52)
+                }
+                ComplicationView(entry: GlanceEntry(date: now, glance: waiting), drawnAs: .accessoryRectangular)
+                    .frame(height: 76)
+                ComplicationView(entry: GlanceEntry(date: now, glance: calm), drawnAs: .accessoryRectangular)
+                    .frame(height: 76)
+                ComplicationView(entry: GlanceEntry(date: now, glance: waiting), drawnAs: .accessoryInline)
+            }
+            .padding(.horizontal, Theme.Spacing.sm)
+        }
+    }
+}
+#endif

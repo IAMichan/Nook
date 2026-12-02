@@ -27,6 +27,10 @@ apps/ios/NookNotifications/*.entitlements
 apps/ios/NookActivity/*.entitlements
 apps/ios/NookShare/Info.plist
 apps/ios/NookShare/*.entitlements
+apps/ios/NookWatch/Info.plist
+apps/ios/NookWatch/*.entitlements
+apps/ios/NookWatchComplication/Info.plist
+apps/ios/NookWatchComplication/*.entitlements
 
 # Local code signing identity (written by apps/macos/Config/local-signing.sh)
 apps/macos/Config/Signing.local.xcconfig

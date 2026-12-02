@@ -164,3 +164,13 @@ enum WatchSessions {
         return 2
     }
 }
+
+extension WatchGlance {
+    /// The glance of a list as the watch shows it (`WatchSessions.ordered`).
+    init(sessions: [SessionDigest], connected: Bool, updated: Double, now: Date = Date()) {
+        let listed = WatchSessions.ordered(sessions, now: now)
+        let waiting = listed.filter(WatchSessions.needsYou)
+        self.init(waiting: waiting.count, first: waiting.first.map { $0.items.first?.title ?? $0.title },
+                  working: listed.filter { $0.attention == "working" }.count, connected: connected, updated: updated)
+    }
+}
