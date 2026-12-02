@@ -10,22 +10,7 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
-### Changed
-
-- With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
-  an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
-  as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
-
-- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
-  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
-  same way (browser extension 1.7.2).
-
-### Fixed
-
-- The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer
-  leaves a tall empty card.
-
-## [0.1.5-beta.3] - 2026-12-02
+## [0.1.5] - 2026-12-02
 
 ### Added
 
@@ -78,6 +63,24 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   asking about the page stay in the bar, and a download button shows up by itself while something downloads (with
   its progress) and for a minute after it finished, so you can open the file right away.
 
+- Double Tap writes and edits in the browser through Nook's extension (version 1.7.0): asking it to write puts the text
+  at your cursor in a mail, post or text box without the clipboard, asking it to change a part changes it in place
+  (undone with ⌘Z there), and both read the whole page for context. It no longer needs the accessibility layer in a
+  browser with the extension, and a request that goes to the chat takes the page's full text along. Filling in a form
+  right after the field opened no longer reads the page twice.
+
+- The browser extension is now version 1.6.0, so the Chrome Web Store gets the changes since 1.5.0: the fixed model
+  menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
+  with "Without asking" in the model menu.
+
+- With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
+  an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
+  as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
+
+- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
+  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
+  same way (browser extension 1.7.2).
+
 ### Fixed
 
 - When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
@@ -89,19 +92,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 - A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
   sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
 
-## [0.1.5-beta.1] - 2026-11-30
-
-### Changed
-
-- Double Tap writes and edits in the browser through Nook's extension (version 1.7.0): asking it to write puts the text
-  at your cursor in a mail, post or text box without the clipboard, asking it to change a part changes it in place
-  (undone with ⌘Z there), and both read the whole page for context. It no longer needs the accessibility layer in a
-  browser with the extension, and a request that goes to the chat takes the page's full text along. Filling in a form
-  right after the field opened no longer reads the page twice.
-
-- The browser extension is now version 1.6.0, so the Chrome Web Store gets the changes since 1.5.0: the fixed model
-  menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
-  with "Without asking" in the model menu.
+- The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer
+  leaves a tall empty card.
 
 ## [0.1.4] - 2026-11-30
 
@@ -667,8 +659,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
-[0.1.5-beta.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.3
-[0.1.5-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.1
+[0.1.5]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3
 [0.1.2-beta.2]: https://github.com/IAMichan/Nook/releases/tag/v0.1.2-beta.2
