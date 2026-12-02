@@ -46,6 +46,7 @@ extension AppModel {
         }
         config.mode = .agent
         config.startedBy = tr("ws.event.startedByIn", run.provider.displayName, run.title)
+        config.starter = RunStarter(agent: run.provider.displayName, parentID: run.id, title: run.title)
         switch suggestion.worktree {
         case .some(true): config.isolation = .worktree
         case .some(false): config.isolation = .folder

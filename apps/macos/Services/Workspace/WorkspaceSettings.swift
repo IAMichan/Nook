@@ -38,6 +38,16 @@ final class WorkspaceSettings: ObservableObject {
     @Published var autoAccountsOff: [String] {
         didSet { defaults.set(autoAccountsOff, forKey: "ws.autoAccountsOff") }
     }
+    /// The thinking-power slider above the models in the model picker; off by default, the plain list stays the way to
+    /// pick. Off, Auto may also pick from every band again (`autoTiers`).
+    @Published var thinkingSlider: Bool {
+        didSet { defaults.set(thinkingSlider, forKey: "ws.thinkingSlider") }
+    }
+    /// The lightest and heaviest band "Auto" may pick (`AutoModel.Tier` raw values), set with the two thumbs of the
+    /// slider in the model picker; empty: every band.
+    @Published var autoTierBounds: [Int] {
+        didSet { defaults.set(autoTierBounds, forKey: "ws.autoTiers") }
+    }
     /// Model ids you typed yourself per agent, newest first (see `ModelPreferences`).
     @Published var customModels: [String: [String]] {
         didSet { defaults.set(customModels, forKey: "ws.customModels") }
@@ -297,6 +307,8 @@ final class WorkspaceSettings: ObservableObject {
         autoModels = (defaults.dictionary(forKey: "ws.autoModels") as? [String: [String]]) ?? [:]
         autoAgentsOff = defaults.stringArray(forKey: "ws.autoAgentsOff") ?? []
         autoAccountsOff = defaults.stringArray(forKey: "ws.autoAccountsOff") ?? []
+        autoTierBounds = (defaults.array(forKey: "ws.autoTiers") as? [Int]) ?? []
+        thinkingSlider = defaults.bool(forKey: "ws.thinkingSlider")
         onlineModelList = defaults.object(forKey: "ws.onlineModelList") as? Bool ?? true
         defaultMode = ExecutionMode(rawValue: defaults.string(forKey: "ws.defaultMode") ?? "") ?? .agent
         defaultIsolation = IsolationMode(rawValue: defaults.string(forKey: "ws.defaultIsolation") ?? "") ?? .worktree
@@ -418,6 +430,12 @@ final class WorkspaceSettings: ObservableObject {
     }
 
     func resetAutoModels(for provider: RunProvider) { autoModels[provider.rawValue] = nil }
+
+    /// The bands "Auto" may pick from (see `autoTierBounds`): every band while the slider is off.
+    var autoTiers: ClosedRange<AutoModel.Tier> {
+        get { AutoModel.tiers(stored: thinkingSlider ? autoTierBounds : []) }
+        set { autoTierBounds = AutoModel.stored(newValue) }
+    }
 
     /// Whether "Auto" may use this agent's account: neither the agent nor the account is switched off.
     func autoAllows(_ provider: RunProvider, profileID: String) -> Bool {

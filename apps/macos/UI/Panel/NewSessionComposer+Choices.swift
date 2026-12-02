@@ -30,7 +30,8 @@ extension NewSessionComposer {
             } else {
                 AgentModelPicker(providers: providers, provider: config.provider, profileID: config.profileID,
                                  model: config.model,
-                                 footer: AnyView(options), trailing: reasoning.map { AnyView(ModelPickerReasoning(effort: $0)) }) { provider, account, model in
+                                 footer: AnyView(options), trailing: reasoning.map { AnyView(ModelPickerReasoning(effort: $0)) },
+                                 effort: config.effort, pickEffort: { config.effort = $0; remember() }) { provider, account, model in
                     if provider != config.provider || (account != nil && account != config.profileID) {
                         choose(provider, account: account ?? rememberedProfile(for: provider) ?? config.profileID)
                     }

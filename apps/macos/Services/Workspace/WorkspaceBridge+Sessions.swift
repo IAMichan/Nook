@@ -127,6 +127,7 @@ extension WorkspaceBridge {
         config.permission = choice.permission
         config.mode = session.plan && provider.capabilities.planMode ? .plan : .agent
         config.startedBy = Self.startedBy(caller)
+        config.starter = RunStarter(caller)
         var projectPath = folder
         switch place {
         case .yours, .folder(_, worktree: false):

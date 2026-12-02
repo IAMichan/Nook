@@ -85,9 +85,18 @@ const escaped = (words) => words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/
 const POINT_OF_NO_RETURN = new RegExp(
   `(?:^|[^\\p{L}])(?:(?:${escaped(NO_RETURN_WORDS)})(?![\\p{L}])|(?:${escaped(NO_RETURN_STEMS)}))`, 'iu');
 
+/**
+ * A button that says nothing but "Cancel" closes a dialog and backs out of it: it undoes nothing. "Cancel order" or
+ * "Abonnement annuleren" still names what it cancels and stays final. A step's words come in parts (`stepWords`: the
+ * agent's text, then ` · ` and what the page shows, like `button “Annuleren”`), so each part is checked on its own.
+ */
+const DISMISS = /^(?:(?:button|link|menuitem)\s+)?["“'‘]?(?:cancel|annuleren|annuleer|annuler|cancelar|abbrechen)["”'’]?$/iu;
+
 /** True when a step's words say it cannot be undone (`POINT_OF_NO_RETURN`). */
 export function pointOfNoReturn(words) {
-  return typeof words === 'string' && POINT_OF_NO_RETURN.test(words);
+  if (typeof words !== 'string') return false;
+  const rest = words.split(' · ').map((part) => part.trim()).filter((part) => part && !DISMISS.test(part));
+  return POINT_OF_NO_RETURN.test(rest.join(' · '));
 }
 
 /**

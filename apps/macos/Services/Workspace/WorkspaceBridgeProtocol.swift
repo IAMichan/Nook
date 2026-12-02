@@ -525,6 +525,16 @@ struct BridgeCaller: Equatable, Sendable {
     }
 }
 
+extension RunStarter {
+    /// The agent that called `session_start`, for the new session's mark in the Agents list.
+    init(_ caller: BridgeCaller) {
+        switch caller.kind {
+        case .run(let id): self.init(agent: caller.agent, parentID: id, title: caller.title)
+        case .external: self.init(agent: caller.agent, title: caller.title)
+        }
+    }
+}
+
 /// What Nook does with a call.
 enum BridgeVerdict: Equatable, Sendable {
     enum Reason: String, Sendable {
@@ -644,6 +654,15 @@ enum BridgePolicy {
             // Reads: allowed above. Listed so a new tool must be placed here, never allowed by default.
             return .allow
         }
+    }
+}
+
+extension BridgePolicy {
+    /// A coding agent's step in the user's browser that the extension sent back for approval runs without Nook's card
+    /// when the user chose "More by itself": that level lets Nook do whole tasks with mouse and keyboard. A final step
+    /// (it pays, sends, deletes, books…) still asks, as it does in a task Nook takes over.
+    static func browserStepRunsAlone(_ approval: BrowserExtensionApproval, access: NookAccess) -> Bool {
+        access == .more && !approval.final
     }
 }
 

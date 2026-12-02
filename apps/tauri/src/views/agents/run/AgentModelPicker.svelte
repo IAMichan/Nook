@@ -1,8 +1,8 @@
 <script lang="ts">
   // The agent pill of a session composer and the picker behind it (the Mac's `ComposerPill` with `AgentModelPicker` in
   // `ModelPickerDropdown`): the pill shows the agent's logo and its model; the panel uses the shared
-  // `ModelPickerDropdown` (rail of agents/accounts, search and models) plus the thinking-effort column
-  // (`ModelPickerReasoning`) and the options footer (`ModelPickerOptions`). Both the new-session composer and a
+  // `ModelPickerDropdown` (rail of agents/accounts, the thinking-power slider, search and models) plus the thinking-effort
+  // column (`ModelPickerReasoning`) and the options footer (`ModelPickerOptions`). Both the new-session composer and a
   // running session's composer use this one view.
   import { api } from "../../../lib/api";
   import type { AgentProfile } from "../../../lib/agents";
@@ -14,9 +14,12 @@
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { catalog, compactModelName } from "../../../lib/workspace/models.svelte";
   import type { ModelPickerItem, ModelPickerList, ModelPickerPlace } from "../../../lib/model-picker";
+  import { buildSteps, stepIndex, type ThinkingModel, type ThinkingStep } from "../../../lib/thinking-power";
   import DropdownRow from "../../../components/ui/DropdownRow.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
+  import IconButton from "../../../components/ui/IconButton.svelte";
   import ModelPickerDropdown from "../../../components/ui/ModelPickerDropdown.svelte";
+  import ThinkingPowerSlider from "../../../components/ui/ThinkingPowerSlider.svelte";
   import AgentMark from "../../companion/ui/AgentMark.svelte";
 
   let {
@@ -46,6 +49,17 @@
   interface PlaceEntry { id: string; provider: ProviderInfo; profile: AgentProfile | null }
 
   let open = $state(false);
+  /// The thinking-power slider above the models: an extra way to pick, off by default (the Mac's
+  /// `WorkspaceSettings.thinkingSlider`). The list works either way.
+  const sliderKey = "modelPicker.thinkingSlider";
+  let thinkingSlider = $state(readSlider());
+  function readSlider(): boolean {
+    try { return localStorage.getItem(sliderKey) === "1"; } catch { return false; }
+  }
+  function toggleSlider() {
+    thinkingSlider = !thinkingSlider;
+    try { localStorage.setItem(sliderKey, thinkingSlider ? "1" : "0"); } catch { /* stays for this window only */ }
+  }
   let hovered = $state<PermissionPolicy | null>(null);
 
   const visibleProfiles = $derived(pickableProfiles(profiles, profileId));
@@ -155,6 +169,30 @@
     return { models: modelRows, actions };
   }
 
+  /// The models of a place on the thinking-power slider: the agent's current catalog models (a legacy one only while it
+  /// is chosen, as in the list) and the account's own models, each with the agent's effort levels. The "Default" row and
+  /// models only typed once stay in the list: the slider cannot rank what it does not know.
+  function thinkingModels(entry: PlaceEntry): ThinkingModel[] {
+    const p = entry.provider.provider;
+    const efforts = effortLevels(p);
+    const listed = (catalog.byAgent[p] ?? []).filter((m) => m.current || (p === provider && catalog.find(p, model)?.id === m.id));
+    const custom = accountCustomModels(entry.profile).filter((m) => !catalog.find(p, m));
+    return [...listed.map((m) => ({ id: m.id, name: m.name, efforts })), ...custom.map((m) => ({ id: m, name: m, efforts }))];
+  }
+
+  /// The step the chosen model and effort stand on, when the shown place is the chosen one. With no model chosen the
+  /// agent runs its catalog default, so that one is marked.
+  function chosenStep(place: ModelPickerPlace, steps: ThinkingStep[]): number {
+    if (place.id !== chosenId) return -1;
+    const resolved = model ? (catalog.find(provider, model)?.id ?? model) : (catalog.byAgent[provider] ?? []).find((m) => m.default)?.id ?? "";
+    return resolved ? stepIndex(steps, resolved, effort) : -1;
+  }
+
+  function pickStep(entry: PlaceEntry, step: ThinkingStep) {
+    pick(entry, step.model);
+    oneffort(step.effort);
+  }
+
   function openSettings() {
     try { localStorage.setItem("settings.section", "agents"); } catch { /* opens on the last page instead */ }
     api.showMain("settings");
@@ -208,6 +246,23 @@
       <AgentMark agent={agentName} size={15} />
       <span class="text">{pillText}{#if account?.label}<span class="detail"> · {account.label}</span>{/if}</span>{#if effortWord}<span class="effort">{effortWord}</span>{/if}
     </button>
+  {/snippet}
+  {#snippet headerExtra(place)}
+    {@const entry = placeEntries.find((e) => e.id === place.id)}
+    {#if entry && buildSteps(thinkingModels(entry)).length >= 2}
+      <IconButton size={22} title={thinkingSlider ? tr("Denkkracht-schuif verbergen", "Hide thinking-power slider") : tr("Denkkracht-schuif tonen", "Show thinking-power slider")}
+        class={thinkingSlider ? "slider-on" : ""} onclick={toggleSlider}><Ico name="sliders-horizontal" size={13} /></IconButton>
+    {/if}
+  {/snippet}
+  {#snippet above(place)}
+    {@const entry = placeEntries.find((e) => e.id === place.id)}
+    {#if entry && thinkingSlider}
+      {@const steps = buildSteps(thinkingModels(entry))}
+      {#if steps.length >= 2}
+        <ThinkingPowerSlider {steps} value={chosenStep(place, steps)} effortLabel={(l) => effortLabels[l] ?? l}
+          live={place.id === chosenId} onchange={(i) => pickStep(entry, steps[i])} />
+      {/if}
+    {/if}
   {/snippet}
   {#snippet trailing()}
     <div class="side-head"><span>{tr("Denkniveau", "Thinking effort")}</span><span class="side-model">{model || agentName}</span></div>
@@ -289,4 +344,5 @@
   .access-head { font: var(--text-label); color: var(--text3); }
   .access-title { font: var(--text-body); color: var(--paper); }
   .access-help { font: var(--text-detail); color: var(--text3); }
+  :global(.icon-button.slider-on) { background: var(--row-hover); color: var(--paper); }
 </style>
