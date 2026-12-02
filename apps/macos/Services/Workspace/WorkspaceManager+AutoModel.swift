@@ -7,15 +7,18 @@ import Foundation
 /// picked and why when that changes.
 extension WorkspaceManager {
     /// The models "Auto" may pick: every allowed model of every connected agent that can run here, under each of its
-    /// accounts with that account's usage windows. `preferring` goes first, so it wins a tie; `only` keeps to one account.
-    func autoCandidates(preferring: AutoModel.Account? = nil, only: AutoModel.Account? = nil) -> [AutoModel.Candidate] {
+    /// accounts with that account's usage windows, within the bands you allow (`WorkspaceSettings.autoTiers`). `preferring` goes first, so it wins a tie; `only` keeps to one account; `bounded: false` ignores the bands.
+    func autoCandidates(preferring: AutoModel.Account? = nil, only: AutoModel.Account? = nil,
+                        bounded: Bool = true) -> [AutoModel.Candidate] {
         var accounts = only.map { [$0] } ?? autoAccounts()
         if let preferring, let index = accounts.firstIndex(of: preferring) { accounts.insert(accounts.remove(at: index), at: 0) }
-        return accounts.filter { executable($0.provider) != nil }.flatMap { account -> [AutoModel.Candidate] in
+        let all = accounts.filter { executable($0.provider) != nil }.flatMap { account -> [AutoModel.Candidate] in
             let menu = modelMenu(for: account.provider, profileID: account.profileID)
             return AutoModel.candidates(menu.choices, allowed: settings.autoModels(for: account.provider), same: menu.same,
                                         account: account, windows: usageWindows(account.profileID))
         }
+        // The bands you allow with the two thumbs in the model picker (all of them for the slider itself).
+        return bounded ? AutoModel.within(all, tiers: settings.autoTiers) : all
     }
 
     /// How many models and agents "Auto" picks from now, for the model menu.

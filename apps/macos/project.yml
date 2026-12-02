@@ -223,6 +223,7 @@ targets:
       - path: Core/I18n+Workspace.swift
       - path: Core/I18n+Energy.swift
       - path: Core/I18n+AutoModel.swift
+      - path: Core/I18n+ThinkingPower.swift
       - path: Core/I18n+AgentAsks.swift
       - path: Core/I18n+WebSources.swift
       - path: Core/I18n+WhatsAppAccounts.swift
@@ -729,6 +730,7 @@ targets:
       - path: Services/AccountVariable.swift
       - path: Services/Workspace/AgentModelMenu.swift
       - path: Services/Workspace/AutoModel.swift
+      - path: Services/Workspace/ThinkingPower.swift
       - path: Services/Workspace/ModelManifest.swift
       - path: Services/Workspace/TextGeneration.swift
       - path: Services/Workspace/TextGenerators.swift

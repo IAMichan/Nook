@@ -558,7 +558,8 @@ extension AgentRunPanel {
         } content: {
             AgentModelPicker(providers: providers, provider: run.provider, profileID: run.profileID, model: chosenModel,
                              footer: AnyView(pickerFooter(run)),
-                             trailing: reasoning(run).map { AnyView(ModelPickerReasoning(effort: $0)) }) { provider, accountID, option in
+                             trailing: reasoning(run).map { AnyView(ModelPickerReasoning(effort: $0)) },
+                             effort: run.effort, pickEffort: { workspace.setEffort(runID, $0) }) { provider, accountID, option in
                 let profileID = accountID ?? (provider == run.provider ? run.profileID : app.connectedProfiles(for: provider).first?.id ?? run.profileID)
                 let chosen = option ?? (provider == run.provider ? chosenModel : workspace.settings.model(for: provider))
                 workspace.applySelection(runID, provider: provider, profileID: profileID, model: chosen, resumeIfLimited: true,

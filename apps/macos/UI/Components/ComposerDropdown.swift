@@ -530,6 +530,10 @@ struct AgentModelPicker: View {
     var footer: AnyView? = nil
     /// The reasoning column beside the models (`ModelPickerReasoning`).
     var trailing: AnyView? = nil
+    /// The reasoning effort in use and what picking one does: the thinking-power slider above the models sets model and
+    /// effort in one move. Without `pickEffort` the slider has one step per model.
+    var effort: String? = nil
+    var pickEffort: ((String?) -> Void)? = nil
     let choose: (RunProvider, String?, String?) -> Void
 
     /// One logo in the rail: an agent, or one of its accounts when it has several to pick from.
@@ -564,7 +568,8 @@ struct AgentModelPicker: View {
             ?? pickerPlace(chosenPlace)
         ModelPicker(places: (local.map { [$0.place] } ?? []) + (auto.map { [$0] } ?? []) + agentPlaces, chosen: chosen,
                     addHelp: tr("agents.picker.add"),
-                    openSettings: { app.openSettings(section: .agents) }, footer: footer, trailing: trailing, list: { picked, query in
+                    openSettings: { app.openSettings(section: .agents) },
+                    above: { picked in thinkingPower(picked) }, footer: footer, trailing: trailing, list: { picked, query in
             if let local, picked.id == local.place.id { return local.list(query) }
             if picked == Self.autoPlace { return ModelPickerList(models: [autoRow()]) }
             return shown.first { $0.id == picked.id }.map { models(of: $0, query: query) } ?? ModelPickerList(models: [])
@@ -622,6 +627,75 @@ struct AgentModelPicker: View {
             })
         }
         return ModelPickerList(models: options.map { modelRow($0, of: current) }, actions: actions)
+    }
+
+    // MARK: Thinking power
+
+    /// The slider over model and effort above the shown place's models (`ModelPickerThinkingSlider`): one thumb for an
+    /// agent or account, two on Auto. Shown from two steps on.
+    @ViewBuilder
+    private func thinkingPower(_ picked: ModelPickerPlace) -> some View {
+        if picked == Self.autoPlace {
+            autoThinkingPower
+        } else if let place = places.first(where: { $0.id == picked.id }) {
+            let steps = thinkingSteps(place)
+            if steps.count > 1 {
+                let profile = profileOf(place)
+                let index = isChosen(place)
+                    ? ThinkingPower.stepIndex(steps, model: model, effort: pickEffort == nil ? nil : effort,
+                                              same: { app.workspace.sameModel($0, $1, for: place.provider) })
+                    : nil
+                ModelPickerThinkingSlider(steps: steps, value: .single(index) { pick(steps[$0], of: place) },
+                                          levelTitle: { app.workspace.effortTitle($0, for: place.provider, profileID: profile) },
+                                          live: isChosen(place))
+            }
+        }
+    }
+
+    /// The steps of a place: the models its list shows without a search (older ones only when in use or a favorite),
+    /// leaving out the ones that wait for an agent update, each with its levels.
+    private func thinkingSteps(_ place: Place) -> [ThinkingPower.Step] {
+        let profile = profileOf(place)
+        let menu = app.workspace.modelMenu(for: place.provider, profileID: profile)
+        let models = filtered(place, query: "").filter { app.modelUpdateVersion($0, for: place.provider) == nil }.map { id in
+            let family = menu.family(of: id)
+            return ThinkingPower.Model(id: id, name: family?.name ?? app.modelName(id, for: place.provider, profileID: profile),
+                                       efforts: family == nil && pickEffort != nil ? menu.effortLevels(model: id) : [],
+                                       variants: family?.members ?? [])
+        }
+        return ThinkingPower.steps(models)
+    }
+
+    /// A step picked on the slider: its model (in this place's account), then its effort. The panel stays open.
+    private func pick(_ step: ThinkingPower.Step, of place: Place) {
+        let here = isChosen(place)
+        if !here || !app.workspace.sameModel(step.model, model, for: place.provider) {
+            choose(place.provider, pickedProfile(place), step.model)
+        }
+        // A family's member carries its level in the model itself.
+        if let pickEffort, step.level == nil, !here || step.effort != effort { pickEffort(step.effort) }
+    }
+
+    /// Auto's two thumbs: the lightest and the heaviest band it may pick from, over every model it could pick.
+    @ViewBuilder
+    private var autoThinkingPower: some View {
+        let steps = autoThinkingSteps
+        if steps.count > 1 {
+            let range = ThinkingPower.range(of: ws.autoTiers, in: steps) ?? 0...(steps.count - 1)
+            ModelPickerThinkingSlider(steps: steps, value: .range(range) { picked in
+                if let tiers = ThinkingPower.tiers(of: picked, in: steps) { ws.autoTiers = tiers }
+            }, levelTitle: { $0 })
+        }
+    }
+
+    /// Every model Auto could pick, whatever its bands: one step each.
+    private var autoThinkingSteps: [ThinkingPower.Step] {
+        var seen = Set<String>()
+        let models = app.workspace.autoCandidates(bounded: false).compactMap { candidate -> ThinkingPower.Model? in
+            guard seen.insert(candidate.provider.rawValue + "/" + candidate.id).inserted else { return nil }
+            return ThinkingPower.Model(id: candidate.provider.rawValue + "/" + candidate.id, name: candidate.name)
+        }
+        return ThinkingPower.steps(models)
     }
 
     // MARK: Auto

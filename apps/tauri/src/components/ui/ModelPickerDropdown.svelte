@@ -119,6 +119,8 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // A slider above the list (thinking power) takes its own arrow keys.
+    if ((e.target as HTMLElement | null)?.closest?.('[role="slider"]')) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       const next = stepHighlight(current, 1, enabled);
