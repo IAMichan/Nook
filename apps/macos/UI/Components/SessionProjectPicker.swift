@@ -166,21 +166,6 @@ enum SessionProjectPicker {
             .filter { !ScratchProjects.isScratch($0) }
         )
     }
-
-    @MainActor
-    static func summaryLabel(for extraProjects: [String], settings: WorkspaceSettings) -> String {
-        guard let first = extraProjects.first else { return tr("ws.projects.add") }
-        let name = settings.projectDisplayName(first)
-        let extra = extraProjects.count - 1
-        return extra > 0 ? "+ \(name) +\(extra)" : "+ \(name)"
-    }
-
-    @MainActor
-    static func tooltip(primary: String, extraProjects: [String], settings: WorkspaceSettings) -> String {
-        guard !extraProjects.isEmpty else { return tr("ws.projects.addTooltip") }
-        let names = ([primary] + extraProjects).filter { !$0.isEmpty }.map { settings.projectDisplayName($0) }
-        return tr("ws.projects.tooltip", names.joined(separator: ", "))
-    }
 }
 
 /// Centered wrapping row for extra project chips in the new-session heading.

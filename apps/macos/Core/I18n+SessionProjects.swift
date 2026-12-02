@@ -13,8 +13,6 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Up to %d extra projects per session",
         "ws.projects.added": "Added project %@",
         "ws.projects.removed": "Removed project %@",
-        "ws.projects.tooltip": "Projects in this session: %@",
-        "ws.projects.addTooltip": "Add another project to this session",
     ],
     .nl: [
         "ws.projects.add": "Project toevoegen",
@@ -27,8 +25,6 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Maximaal %d extra projecten per sessie",
         "ws.projects.added": "Project %@ toegevoegd",
         "ws.projects.removed": "Project %@ verwijderd",
-        "ws.projects.tooltip": "Projecten in deze sessie: %@",
-        "ws.projects.addTooltip": "Nog een project aan deze sessie toevoegen",
     ],
     .de: [
         "ws.projects.add": "Projekt hinzufügen",
@@ -41,8 +37,6 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Bis zu %d zusätzliche Projekte pro Sitzung",
         "ws.projects.added": "Projekt %@ hinzugefügt",
         "ws.projects.removed": "Projekt %@ entfernt",
-        "ws.projects.tooltip": "Projekte in dieser Sitzung: %@",
-        "ws.projects.addTooltip": "Weiteres Projekt zu dieser Sitzung hinzufügen",
     ],
     .fr: [
         "ws.projects.add": "Ajouter un projet",
@@ -55,8 +49,6 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Jusqu'à %d projets supplémentaires par session",
         "ws.projects.added": "Projet %@ ajouté",
         "ws.projects.removed": "Projet %@ retiré",
-        "ws.projects.tooltip": "Projets dans cette session : %@",
-        "ws.projects.addTooltip": "Ajouter un autre projet à cette session",
     ],
     .es: [
         "ws.projects.add": "Añadir proyecto",
@@ -69,7 +61,5 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Hasta %d proyectos adicionales por sesión",
         "ws.projects.added": "Proyecto %@ añadido",
         "ws.projects.removed": "Proyecto %@ quitado",
-        "ws.projects.tooltip": "Proyectos en esta sesión: %@",
-        "ws.projects.addTooltip": "Añadir otro proyecto a esta sesión",
     ],
 ]
