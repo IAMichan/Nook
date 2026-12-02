@@ -126,6 +126,9 @@
       <div class="row">
         <button class="small" disabled={!push.relayActive || !info.devices.some((d) => d.push) || testing} onclick={test}>{tr("Stuur testmelding", "Send a test notification")}</button>
       </div>
+      <p class="faint note">
+        {tr("Live Activities hebben nog je eigen APNs-sleutel nodig.", "Live Activities still need your own APNs key.")}
+      </p>
       {#if testResult ?? push.lastResult}<p class="faint note">{testResult ?? push.lastResult}</p>{/if}
     {:else}
       <p class="faint note">

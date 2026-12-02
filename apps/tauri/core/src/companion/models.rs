@@ -182,6 +182,8 @@ pub enum CompanionOp {
     /// Het APNs-token van de telefoon (`text`, hex) en de omgeving (`item`: "production" of "development").
     Register,
     Unregister,
+    /// Live Activity tokens (`live`: push-to-start, per-activity update token, ended, or turned off).
+    LiveActivity,
     /// What a new session can start with (`launch` in the answer); `start` starts one (`launch` in the request).
     Options,
     Start,
@@ -332,6 +334,8 @@ pub mod feature {
     pub const USAGE: &str = "usage";
     pub const MUSIC: &str = "music";
     pub const INBOX: &str = "inbox";
+    /// The computer takes `liveActivity` requests and sends Live Activity pushes.
+    pub const LIVE_ACTIVITY: &str = "liveActivity";
     pub const MANAGE: &str = "manage";
     pub const STEER: &str = "steer";
     pub const STREAM: &str = "stream";
@@ -429,6 +433,9 @@ pub struct CompanionRequest {
     /// The message of a chat that `inboxSend` answers.
     #[serde(default, rename = "replyTo", skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    /// What `liveActivity` registers (`LiveActivityRegistration`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<super::live_activity::LiveActivityRegistration>,
     /// This side's protocol and app version, with `hello` and `list`.
     #[serde(default, rename = "protocolVersion", skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<i64>,
@@ -734,6 +741,7 @@ impl CompanionRequest {
             conversation: None,
             launch: None,
             reply_to: None,
+            live: None,
             protocol_version: None,
             app_version: None,
             steer: None,
@@ -1248,6 +1256,16 @@ pub struct PairedDevice {
     /// through the relay (`relay_push`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_service: Option<String>,
+    /// Live Activities (`LiveActivityRegistration`): false once the phone turned them off; `None` until it said anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_activities: Option<bool>,
+    /// The push-to-start token, and the update token of each activity on the phone by session id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_start_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_tokens: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_production: Option<bool>,
     /// What it may do (`CompanionScope` names, `granted_scopes`); `None` for a phone paired before scopes: everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Vec<String>>,
@@ -1269,6 +1287,49 @@ pub struct PairedDevice {
 impl PairedDevice {
     pub fn is_machine(&self) -> bool {
         self.machine == Some(true)
+    }
+
+    /// Most activity tokens a device keeps; iOS shows only a few activities per app anyway.
+    pub const MAX_LIVE_TOKENS: usize = 20;
+
+    /// Takes in what the phone registered (already checked with `is_valid`).
+    pub fn apply_live(&mut self, registration: &super::live_activity::LiveActivityRegistration) {
+        use super::live_activity::LiveActivityRegistrationKind;
+        match registration.kind {
+            LiveActivityRegistrationKind::PushToStart => {
+                self.live_activities = Some(true);
+                self.live_start_token = registration.token.as_ref().map(|t| t.to_lowercase());
+                self.live_production = Some(registration.production);
+            }
+            LiveActivityRegistrationKind::Activity => {
+                let (Some(session), Some(token)) = (&registration.session, &registration.token) else { return };
+                self.live_activities = Some(true);
+                self.live_production = Some(registration.production);
+                let tokens = self.live_tokens.get_or_insert_with(Default::default);
+                if !tokens.contains_key(session) && tokens.len() >= Self::MAX_LIVE_TOKENS {
+                    if let Some(dropped) = tokens.keys().next().cloned() {
+                        tokens.remove(&dropped);
+                    }
+                }
+                tokens.insert(session.clone(), token.to_lowercase());
+            }
+            LiveActivityRegistrationKind::Ended => {
+                let Some(session) = &registration.session else { return };
+                if let Some(tokens) = self.live_tokens.as_mut() {
+                    tokens.remove(session);
+                }
+            }
+            LiveActivityRegistrationKind::Off => {
+                self.live_activities = Some(false);
+                self.live_start_token = None;
+                self.live_tokens = None;
+            }
+        }
+    }
+
+    /// Whether the computer has anything to send Live Activity pushes to.
+    pub fn wants_live_activities(&self) -> bool {
+        self.live_activities != Some(false) && (self.live_start_token.is_some() || self.live_tokens.as_ref().is_some_and(|t| !t.is_empty()))
     }
 
     pub fn identifier(key: &[u8]) -> String {
