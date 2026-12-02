@@ -101,6 +101,7 @@ extension AgentRunPanel {
     private func composerConfig(_ run: WorkspaceRun) -> ComposerConfig {
         var config = ComposerConfig()
         config.fileRoot = run.workingDirectory
+        config.extraFileRoots = run.isRemote ? [] : run.attachedProjects
         config.repository = repository
         config.sessions = { [workspace, runID] in
             workspace.runs.filter { $0.id != runID && !$0.archived }.map { ($0.id.uuidString.lowercased(), $0.title) }
@@ -385,6 +386,10 @@ extension AgentRunPanel {
                     actionsMenu(run)
                     modelMenu(run)
                     ComposerDivider()
+                    if !run.isRemote {
+                        projectsMenu(run)
+                        ComposerDivider()
+                    }
                     if run.mode == .plan {
                         modeMenu(run)
                         ComposerDivider()
@@ -564,6 +569,36 @@ extension AgentRunPanel {
                 workspace.applySelection(runID, provider: provider, profileID: profileID, model: chosen, resumeIfLimited: true,
                                          stopIfBusy: true)
             }
+        }
+    }
+
+    /// Extra project folders attached to this session: added or removed mid-session without restarting the conversation.
+    private func projectsMenu(_ run: WorkspaceRun) -> some View {
+        let attached = run.attachedProjects
+        let primary = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
+        let list = SessionProjectPicker.menu(settings: workspace.settings, history: workspace.runs.map(\.projectPath))
+        let label = SessionProjectPicker.summaryLabel(for: attached, settings: workspace.settings)
+        return ComposerDropdown(width: 320, scrolls: true) {
+            ComposerPill(
+                symbol: attached.isEmpty ? "folder.badge.plus" : "folder",
+                text: label,
+                short: attached.isEmpty ? nil : "+\(attached.count)",
+                tint: attached.isEmpty ? nil : NookTheme.paper,
+                showsChevron: false
+            )
+            .nookTip(SessionProjectPicker.tooltip(primary: primary, extraProjects: attached, settings: workspace.settings))
+        } content: {
+            SessionProjectPickerContent(
+                primaryPath: primary,
+                selected: attached,
+                favorites: list.favorites,
+                recent: list.recent,
+                showPrimaryRow: true,
+                onToggle: { workspace.toggleExtraProject(runID, path: $0) },
+                onAddMultiple: { paths in
+                    for path in paths { workspace.addExtraProject(runID, path: path) }
+                }
+            )
         }
     }
 

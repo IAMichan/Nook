@@ -208,6 +208,8 @@ final class WorkspaceManager: ObservableObject {
     var acpRequests: [String: (rpcID: RPCID, options: [AcpPermissionOption], call: AcpToolCall)] = [:]
     var acpFallback = FallbackMarks()
     var acpIdleClose: [UUID: Task<Void, Never>] = [:]
+    /// ACP sessions whose launch-time directory flags changed mid-turn and must reconnect once the turn ends.
+    var acpRestartAfterTurn: Set<UUID> = []
     /// OpenCode over its own server (`WorkspaceManager+OpenCodeServer`): the servers by account, each session's place on
     /// one, its idle close, the permission requests waiting for you, servers stopping for lack of sessions, and OpenCode
     /// executables that run over ACP (no server Nook speaks, or it did not start).
@@ -871,6 +873,13 @@ final class WorkspaceManager: ObservableObject {
             message = prompt
             displayPrompt[id] = visible
         }
+        if !clean.hasPrefix("/") {
+            let noted = withExtraProjectsNote(id, message)
+            if noted != message {
+                message = noted
+                displayPrompt[id] = visible
+            }
+        }
         turnPrompts[id] = clean
         launchTurn(id, prompt: appContext + ContextHandoff.compose(handoff: run.pendingHandoff, message: message), executable: executable,
                    showPrompt: !shown)
@@ -1448,8 +1457,10 @@ final class WorkspaceManager: ObservableObject {
         update(id) { run in
             run.lastChangeAt = Date()
             // A file in another project than the session's own: the list names both (`SessionProjects`).
-            if !run.isRemote, let projects = SessionProjects.adding(file: path, own: run.workingDirectory, to: run.otherProjects ?? []) {
-                run.otherProjects = projects
+            if !run.isRemote,
+               let projects = SessionProjects.adding(file: path, own: run.workingDirectory, to: run.allOtherProjects),
+               let added = projects.last {
+                run.otherProjects = (run.otherProjects ?? []) + [added]
             }
         }
         scheduleGitRefresh(id, delay: 1.5)
@@ -1560,6 +1571,7 @@ final class WorkspaceManager: ObservableObject {
         closeCodexServer(id)
         closeClaudeProcess(id)
         closeAcpClient(id)
+        acpRestartAfterTurn.remove(id)
         closeOpenCodeSession(id)
         limitResumes.removeValue(forKey: id)?.cancel()
         warmPrompts[id] = nil

@@ -69,6 +69,7 @@ extension WorkspaceManager {
         update(id) {
             $0.providerSessionID = nil
             $0.pendingHandoff = nil
+            $0.extraProjectsTold = nil
             $0.usage.contextTokens = nil
         }
         let key = recovery == .full ? "ws.fresh.recoveredFull" : "ws.fresh.recoveredGone"

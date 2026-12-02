@@ -590,6 +590,13 @@ final class WorkspaceBridge: ObservableObject {
         if let mode = caller.mode, let permission = caller.permission {
             lines.append("Session: mode \(mode.rawValue), rights \(permission.rawValue)")
         }
+        if case .run(let id) = caller.kind, let extras = app?.workspace.run(id)?.attachedProjects, !extras.isEmpty {
+            lines.append("")
+            lines.append("## Additional projects")
+            for path in extras {
+                lines.append("- \(WorkspaceManager.projectLabel(for: path)): \(path)")
+            }
+        }
 
         lines.append("")
         lines.append("## Terminals in this folder")

@@ -43,7 +43,8 @@ extension NewSessionComposer {
         remoteMachine == nil && ScratchProjects.isScratch(config.projectPath)
     }
 
-    /// "or start without a project" under a project; "No project", with the projects to go back to, without one.
+    /// Additional projects picker + chips and "or start without a project" under a project; "No project", with the
+    /// projects to go back to, without one.
     @ViewBuilder
     private var subheading: some View {
         if startsWithoutProject {
@@ -53,10 +54,73 @@ extension NewSessionComposer {
                 projectMenuContent
             }
         } else if remoteMachine == nil {
-            Button(action: chooseNoProject) {
-                HoverUnderlinedLabel(title: tr("compose.startWithoutProject"), color: NookTheme.textSecondary)
+            VStack(spacing: NookTheme.Spacing.sm) {
+                if !config.extraProjects.isEmpty {
+                    WrappingProjectLayout {
+                        ForEach(config.extraProjects, id: \.self) { path in
+                            SessionProjectChip(path: path) { removeExtraProject(path) }
+                        }
+                        addProjectDropdown
+                    }
+                    .frame(maxWidth: 600)
+                }
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    if config.extraProjects.isEmpty && !config.projectPath.isEmpty {
+                        addProjectDropdown
+                        Text("·")
+                            .font(NookTheme.TextStyle.detail)
+                            .foregroundStyle(NookTheme.textTertiary)
+                    }
+                    Button(action: chooseNoProject) {
+                        HoverUnderlinedLabel(title: tr("compose.startWithoutProject"), color: NookTheme.textSecondary)
+                    }
+                    .buttonStyle(.nookPlain)
+                }
             }
-            .buttonStyle(.nookPlain)
+        }
+    }
+
+    private var addProjectDropdown: some View {
+        let menu = projectMenu
+        return ComposerDropdown(width: 320, scrolls: true) {
+            HStack(spacing: NookTheme.Spacing.xs) {
+                Image(icon: "plus")
+                    .font(NookTheme.font(10, .semibold))
+                    .foregroundStyle(NookTheme.textSecondary)
+                HoverUnderlinedLabel(title: tr("ws.projects.add"), color: NookTheme.textSecondary)
+            }
+        } content: {
+            SessionProjectPickerContent(
+                primaryPath: config.projectPath,
+                selected: config.extraProjects,
+                favorites: menu.favorites,
+                recent: menu.recent,
+                onToggle: toggleExtraProject,
+                onAddMultiple: addExtraProjects
+            )
+        }
+    }
+
+    private func toggleExtraProject(_ path: String) {
+        if config.extraProjects.contains(where: { SessionProjects.isSameProject($0, as: path) }) {
+            removeExtraProject(path)
+        } else {
+            addExtraProjects([path])
+        }
+    }
+
+    private func addExtraProjects(_ paths: [String]) {
+        for path in paths {
+            if let next = SessionProjects.adding(project: path, own: config.projectPath, to: config.extraProjects) {
+                config.extraProjects = next
+                if let added = next.last { settings.rememberProject(added) }
+            }
+        }
+    }
+
+    private func removeExtraProject(_ path: String) {
+        if let next = SessionProjects.removing(project: path, from: config.extraProjects) {
+            config.extraProjects = next
         }
     }
 

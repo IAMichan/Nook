@@ -45,7 +45,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         reportsPromptCacheLifetime: true, denyReason: .inResponse, speedTiers: true,
                                         ultracode: true, stopsOneSubagent: true, effort: .launchFlag("--effort"),
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
-                                        promptSuggestions: .agentStream, reportsContextBreakdown: true)
+                                        promptSuggestions: .agentStream, reportsContextBreakdown: true,
+                                        additionalDirectories: .launchFlag("--add-dir"))
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -55,14 +56,16 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         speedTiers: true, echoesSteers: true,
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
-                                        promptSuggestions: .threadSample)
+                                        promptSuggestions: .threadSample,
+                                        additionalDirectories: .codexWritableRoots)
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: false, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
-                                        effort: .sessionOption, idleConnection: .acpSession)
+                                        effort: .sessionOption, idleConnection: .acpSession,
+                                        additionalDirectories: .launchListFlag("--include-directories"))
         case .antigravity:
             // ACP, with its conversations on disk in ~/.gemini/antigravity. It restarts its agent session to switch models,
             // which ends a running prompt, so its settings wait for the next message. Its connection is not opened ahead
@@ -94,7 +97,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], pastSessions: .agent, liveSettings: true,
                                         denyReason: .inResponse, effort: .sessionOption, idleConnection: .acpSession,
-                                        serverTransport: .openCodeServe)
+                                        serverTransport: .openCodeServe,
+                                        additionalDirectories: .openCodeRules)
         case .grok, .acp:
             // No "auto" for any ACP agent (Gemini CLI, Antigravity and Cursor above too): none offers a reviewer that approves
             // routine actions itself. Gemini CLI's modes are default/auto_edit/yolo/plan, Antigravity's the same, Cursor's
@@ -202,6 +206,23 @@ struct ProviderCapabilities: Equatable, Sendable {
     /// The agent says what fills its context window, part by part (Claude Code's `get_context_usage`, its `/context`).
     /// Codex, Pi and the ACP agents report only how large the conversation is (`ContextUsage.estimate`).
     var reportsContextBreakdown = false
+    /// How extra project folders attached to a session (`WorkspaceRun.extraProjects`) reach the agent's own sandbox or
+    /// workspace list, in addition to the `<nook_context>` note and `workspace_info` every agent receives.
+    var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
+}
+
+/// See `ProviderCapabilities.additionalDirectories`.
+enum AdditionalDirectoryDelivery: Equatable, Sendable {
+    /// Repeated launch flag per folder (`--add-dir <path>`): Claude Code.
+    case launchFlag(String)
+    /// Comma-separated launch flag (`--include-directories <a,b>`): Gemini CLI (both ACP and headless).
+    case launchListFlag(String)
+    /// Codex app-server `sandboxPolicy.writableRoots` per turn (plus `--add-dir` in `codex exec`).
+    case codexWritableRoots
+    /// Live `external_directory` allow rules on OpenCode's `opencode serve` session.
+    case openCodeRules
+    /// Delivered via `<nook_context>` and `workspace_info` (Cursor, Grok, Antigravity, Pi, custom ACP).
+    case contextOnly
 }
 
 /// See `ProviderCapabilities.promptSuggestions`. The agent's own prediction reads the whole conversation from its prompt
@@ -603,6 +624,22 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var extraPRWatches: [PullRequestWatch]? = nil
     /// The other projects it changed files in, by their main checkout's folder (`SessionProjects`): "Nook + monorepo".
     var otherProjects: [String]? = nil
+    /// Additional project folders explicitly selected for this session before starting or mid-session.
+    var extraProjects: [String]? = nil
+    /// The `extraProjects` list last communicated to the agent in `<nook_context>`. Reset on fresh conversations.
+    var extraProjectsTold: [String]? = nil
+    /// Every additional project folder explicitly attached to this session.
+    var attachedProjects: [String] { extraProjects ?? [] }
+    /// Explicitly attached projects followed by any other projects auto-detected from file edits, without duplicates.
+    var allOtherProjects: [String] {
+        var combined: [String] = []
+        for path in (extraProjects ?? []) + (otherProjects ?? []) {
+            if !combined.contains(where: { SessionProjects.isSameProject($0, as: path) }) {
+                combined.append(path)
+            }
+        }
+        return combined
+    }
     /// Every pull request this session watches.
     var prWatches: [PullRequestWatch] { (prWatch.map { [$0] } ?? []) + (extraPRWatches ?? []) }
     /// Runs on another machine over SSH; `workingDirectory` is then a path on that machine.
@@ -1163,6 +1200,8 @@ struct NewRunConfig: Equatable, Sendable {
     var mainThread: Bool? = nil
     var isolation: IsolationMode = .folder
     var projectPath = ""
+    /// Additional local project folders to attach alongside `projectPath` when starting the session.
+    var extraProjects: [String] = []
     var baseBranch = ""
     var branchName = ""
     var worktreeRoot = ""

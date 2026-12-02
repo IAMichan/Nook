@@ -224,12 +224,23 @@ enum CodexRPC {
     }
 
     /// The approval policy, reviewer and sandbox for a turn.
-    static func policy(mode: ExecutionMode, permission: PermissionPolicy) -> (approval: String, sandbox: [String: Any]) {
+    static func policy(mode: ExecutionMode, permission: PermissionPolicy, cwd: String? = nil,
+                       additionalDirectories: [String] = []) -> (approval: String, sandbox: [String: Any]) {
         if mode == .plan { return ("untrusted", ["type": "readOnly"]) }
         switch permission {
         case .ask: return ("untrusted", ["type": "readOnly"])
         // "Auto": the same sandbox as "Allow edits"; what it would ask goes to Codex's reviewer first (`reviewer`).
-        case .acceptEdits, .auto: return ("on-request", ["type": "workspaceWrite"])
+        case .acceptEdits, .auto:
+            var sandbox: [String: Any] = ["type": "workspaceWrite"]
+            let extras = additionalDirectories.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !extras.isEmpty {
+                var seen: Set<String> = []
+                let roots = (([cwd].compactMap { $0 }.filter { !$0.isEmpty }) + extras)
+                    .map { URL(fileURLWithPath: $0, isDirectory: true).resolvingSymlinksInPath().path }
+                    .filter { seen.insert($0).inserted }
+                if !roots.isEmpty { sandbox["writableRoots"] = roots }
+            }
+            return ("on-request", sandbox)
         case .bypass: return ("never", ["type": "dangerFullAccess"])
         }
     }
@@ -241,8 +252,9 @@ enum CodexRPC {
     }
 
     static func turnStartParams(threadID: String, text: String, cwd: String, model: String, mode: ExecutionMode,
-                                permission: PermissionPolicy, planModel: String?, effort: String? = nil) -> [String: Any] {
-        let policy = policy(mode: mode, permission: permission)
+                                permission: PermissionPolicy, planModel: String?, effort: String? = nil,
+                                additionalDirectories: [String] = []) -> [String: Any] {
+        let policy = policy(mode: mode, permission: permission, cwd: cwd, additionalDirectories: additionalDirectories)
         var params: [String: Any] = [
             "threadId": threadID,
             "input": [["type": "text", "text": text]],
