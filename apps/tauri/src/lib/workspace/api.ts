@@ -561,7 +561,53 @@ export const workspaceApi = {
   customAcpAddRegistry: (entry: RegistryEntry) => invoke<CustomAgent>("workspace_custom_acp_add_registry", { entry }),
   customAcpAddManual: (name: string, command: string) => invoke<CustomAgent>("workspace_custom_acp_add_manual", { name, command }),
   customAcpRemove: (profileId: string) => invoke<void>("workspace_custom_acp_remove", { profileId }),
+  /** MCP Apps (`McpAppViews` / `WorkspaceManager+McpApps` on the Mac, BR-42). */
+  mcpAppHtml: (id: string, file: string) => invoke<string>("workspace_mcp_app_html", { run: run(id), file }),
+  mcpAppToolInfo: (id: string, server: string, name: string) =>
+    invoke<McpAppToolInfo>("workspace_mcp_app_tool_info", { run: run(id), server, name }),
+  mcpAppCallTool: (id: string, server: string, name: string, args: Record<string, unknown>) =>
+    invoke<Record<string, unknown>>("workspace_mcp_app_call_tool", { run: run(id), server, name, arguments: args }),
+  mcpAppReadResource: (id: string, server: string, uri: string) =>
+    invoke<Record<string, unknown>>("workspace_mcp_app_read_resource", { run: run(id), server, uri }),
+  mcpAppSetContext: (id: string, key: string, text: string | null) =>
+    invoke<void>("workspace_mcp_app_set_context", { run: run(id), key, text }),
+  mcpAppSendMessage: (id: string, text: string) =>
+    invoke<void>("workspace_mcp_app_send_message", { run: run(id), text }),
+  mcpAppSaveFile: (name: string, dataBase64: string) =>
+    invoke<boolean>("workspace_mcp_app_save_file", { name, dataBase64 }),
 };
+
+export interface McpAppCsp {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+}
+
+export interface McpAppReference {
+  file?: string | null;
+  server?: string | null;
+  tool: string;
+  resourceUri: string;
+  csp?: McpAppCsp | null;
+  permissions?: string[] | null;
+  prefersBorder?: boolean | null;
+  arguments?: string | null;
+  result?: string | null;
+}
+
+export interface McpUiResource {
+  uri: string;
+  html?: string | null;
+  link?: string | null;
+  app?: McpAppReference | null;
+}
+
+export interface McpAppToolInfo {
+  callable: boolean;
+  readOnly: boolean;
+  title?: string | null;
+}
 
 export interface CustomAgent {
   profileId: string;

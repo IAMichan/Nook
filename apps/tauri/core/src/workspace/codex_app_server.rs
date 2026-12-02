@@ -55,6 +55,7 @@ enum Call {
     Turn,
     McpStatus(Option<String>),
     McpOAuth(String),
+    McpApp(String),
     Other,
 }
 
@@ -86,6 +87,7 @@ pub struct CodexDriver {
     resume: Option<String>,
     pending_rollback: Option<super::rollback::PendingRollback>,
     mcp_servers: Option<Value>,
+    mcp_app_contexts: Vec<(String, String)>,
     thread: Option<String>,
     turn: Option<String>,
     turn_counted: bool,
@@ -117,6 +119,7 @@ impl CodexDriver {
             resume: input.resume_session_id.clone().filter(|s| !s.is_empty()),
             pending_rollback: input.pending_rollback.clone().filter(|p| p.is_codex() && p.num_turns > 0),
             mcp_servers,
+            mcp_app_contexts: input.mcp_app_contexts.clone(),
             thread: None,
             turn: None,
             turn_counted: false,
@@ -188,6 +191,9 @@ impl CodexDriver {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
+        }
+        if let Some(additional) = super::mcp_apps::codex_additional_context(&self.mcp_app_contexts) {
+            params["additionalContext"] = additional;
         }
         self.request(Call::Turn, "turn/start", params)
     }
@@ -338,7 +344,7 @@ impl CodexDriver {
                     step.events.push(DriverEvent::ControlReply { request_id, response: None, error: Some(e) });
                 }
             }
-            (Call::McpOAuth(request_id), error) => {
+            (Call::McpOAuth(request_id) | Call::McpApp(request_id), error) => {
                 let response = error.is_none().then_some(result);
                 step.events.push(DriverEvent::ControlReply { request_id, response, error });
             }
@@ -518,7 +524,25 @@ impl CodexDriver {
                         .and_then(Value::as_str)
                         .map(str::to_string)
                         .unwrap_or_else(|| super::parsers::result_text(item.pointer("/result/content")));
-                    step.event(ClaudeEvent::ToolResult { id, output, is_error: failed });
+                    step.event(ClaudeEvent::ToolResult { id: id.clone(), output, is_error: failed });
+                    // A finished MCP tool call with an app (`ui://` page): Nook fetches and saves its HTML.
+                    if kind == "mcpToolCall" && status == "completed" && item.get("error").is_none_or(Value::is_null) {
+                        if let (Some(result), Some(uri), Some(server), Some(tool_name)) = (
+                            item.get("result").filter(|v| !v.is_null()),
+                            super::mcp_apps::resource_uri_from_codex_item(item),
+                            item.get("server").and_then(Value::as_str),
+                            item.get("tool").and_then(Value::as_str),
+                        ) {
+                            step.events.push(DriverEvent::McpApp {
+                                call_id: id,
+                                server: server.to_string(),
+                                tool: tool_name.to_string(),
+                                arguments: item.get("arguments").filter(|v| !v.is_null()).and_then(|v| serde_json::to_string(v).ok()),
+                                result: serde_json::to_string(result).ok(),
+                                resource_uri: uri,
+                            });
+                        }
+                    }
                 }
             }
             "webSearch" => {
@@ -742,6 +766,17 @@ impl Driver for CodexDriver {
         }
         Some(vec![self.request(Call::Other, "config/mcpServer/reload", json!({}))])
     }
+
+    fn mcp_app_request(&mut self, request_id: &str, method: &str, mut params: Value) -> Option<Vec<String>> {
+        let thread = self.thread.clone()?;
+        if self.finished {
+            return None;
+        }
+        if let Some(obj) = params.as_object_mut() {
+            obj.entry("threadId".to_string()).or_insert_with(|| json!(thread));
+        }
+        Some(vec![self.request(Call::McpApp(request_id.into()), method, params)])
+    }
 }
 
 #[cfg(test)]
@@ -773,6 +808,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 
@@ -919,5 +955,37 @@ mod tests {
 
         let reload = d.reconnect_connectors(&["Linear".into()]).unwrap();
         assert_eq!(sent(&reload[0])["method"], "config/mcpServer/reload");
+    }
+
+    #[test]
+    fn mcp_app_events_context_and_requests() {
+        let mut inp = input(None);
+        inp.mcp_app_contexts = vec![("mcp_app_abcd1234".into(), "Selected row 2".into())];
+        let (_, mut d) = launch(&inp);
+        d.receive(r#"{"id":1,"result":{}}"#);
+        let s = d.receive(r#"{"id":2,"result":{"thread":{"id":"th-7"}}}"#);
+        let turn = sent(&s.replies[0]);
+        assert_eq!(turn["params"]["additionalContext"]["mcp_app_abcd1234"]["kind"], "untrusted");
+        assert_eq!(turn["params"]["additionalContext"]["mcp_app_abcd1234"]["value"], "Selected row 2");
+
+        let s = d.receive(
+            r#"{"method":"item/completed","params":{"item":{"id":"m1","type":"mcpToolCall","status":"completed","server":"charts","tool":"plot","arguments":{"x":1},"result":{"content":[{"type":"text","text":"Plotted"}]},"mcpAppUi":{"resourceUri":"ui://chart/1"}}}}"#,
+        );
+        assert!(s.events.iter().any(|e| matches!(
+            e,
+            DriverEvent::McpApp { call_id, server, tool, resource_uri, .. }
+            if call_id == "m1" && server == "charts" && tool == "plot" && resource_uri == "ui://chart/1"
+        )));
+
+        let req = d.mcp_app_request("app-1", "mcpServer/resource/read", json!({"server": "charts", "uri": "ui://chart/1"})).unwrap();
+        let parsed = sent(&req[0]);
+        assert_eq!(parsed["method"], "mcpServer/resource/read");
+        assert_eq!(parsed["params"]["threadId"], "th-7");
+        let id = parsed["id"].as_i64().unwrap();
+        let reply = d.receive(&format!(r#"{{"id":{id},"result":{{"contents":[]}}}}"#));
+        assert_eq!(
+            reply.events,
+            vec![DriverEvent::ControlReply { request_id: "app-1".into(), response: Some(json!({"contents": []})), error: None }]
+        );
     }
 }
