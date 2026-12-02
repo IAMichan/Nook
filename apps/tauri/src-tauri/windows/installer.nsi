@@ -2,7 +2,7 @@
 ; tauri-cli-v2.12.4, the @tauri-apps/cli in package-lock.json). Bumping the CLI means copying its new template and
 ; carrying the changes marked "Nook:" over; src/lib/windows-installer.test.ts fails until the version below matches.
 ;
-; Nook: template-version 2.12.4
+; Nook: template-version 2.12.6
 ;
 ; Nook: a setup downloaded by hand over an installed copy of the same or an older version updates it in place
 ; ($InPlace): no "uninstall before installing" page and no folder page; your settings and shortcuts stay. Everything
