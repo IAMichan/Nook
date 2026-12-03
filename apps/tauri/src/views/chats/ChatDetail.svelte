@@ -40,6 +40,8 @@
   import { canCallChat } from "../../lib/chats-call";
   import { activeCall } from "../../lib/chats-call.svelte";
   import { chatOptions } from "../../lib/chat-options.svelte";
+  import { chatFocus } from "../../lib/chat-focus.svelte";
+  import { shouldPageOlderForReveal } from "../../lib/search-reveal";
   import { autocomplete } from "../../lib/autocomplete";
   import { acceptChatGhost, advanceChatGhost, shouldRequestChatCompletion } from "../../lib/chat-ghost";
   import { nook as appState } from "../../lib/state.svelte";
@@ -233,6 +235,8 @@
   // that come in above keep what you read where it was (`TranscriptReadingAnchor`).
   let lastShown = "";
   let anchor: { height: number; top: number } | null = null;
+  let revealPages = 0;
+  let revealTargetKey = "";
   $effect(() => {
     const key = `${entry.key}#${bubbles[bubbles.length - 1]?.id ?? ""}`;
     const count = bubbles.length;
@@ -246,6 +250,8 @@
     }
     lastShown = key;
     void count;
+    // Do not snap back to the bottom while revealing a search hit (`ChatTranscript.reveal`).
+    if (chatFocus.chatTarget?.key === entry.key || chatFocus.markedChat?.key === entry.key) return;
     tick().then(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
   });
 
@@ -268,6 +274,43 @@
       loadingOlder = false;
     }
   }
+
+  // Search hit opened on a message in this chat (`ChatTranscript.reveal`, CH-09): scroll to it and light it, paging
+  // older history a few times if the matched message sits above the loaded window.
+  $effect(() => {
+    const target = chatFocus.chatTarget;
+    if (!target || target.key !== entry.key) return;
+    const marker = `${target.key}#${target.messageId}`;
+    if (revealTargetKey !== marker) {
+      revealTargetKey = marker;
+      revealPages = 0;
+    }
+    const targetId = target.messageId;
+    const found = bubbles.some((b) => b.id === targetId);
+    if (found) {
+      tick().then(() => {
+        const el = scroller?.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
+        if (!el) return;
+        anchor = null;
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        chatFocus.clearChat(entry.key);
+        chatFocus.markChat(entry.key, targetId);
+      });
+      return;
+    }
+    if (
+      shouldPageOlderForReveal({
+        hasTarget: true,
+        foundInList: false,
+        hasOlder,
+        loadingOlder,
+        pagesLoaded: revealPages,
+      })
+    ) {
+      revealPages += 1;
+      void older();
+    }
+  });
   function scrolled() {
     if (scroller && scroller.scrollTop < 40 && hasOlder) older();
   }
@@ -973,7 +1016,7 @@
       {#if line.kind === "day"}
         <div class="day"><span>{line.label}</span></div>
       {:else if line.kind === "notice"}
-        <div class="notice-line" data-message-id={line.m.id}><span title={time(line.m.date)}>{line.text}</span></div>
+        <div class="notice-line" class:found={chatFocus.markedChat?.key === entry.key && chatFocus.markedChat?.messageId === line.m.id} data-message-id={line.m.id}><span title={time(line.m.date)}>{line.text}</span></div>
       {:else}
         {@const m = line.m}
         {@const file = m.deleted ? null : fileLabel(m.media)}
@@ -990,7 +1033,7 @@
           <div class="new-divider"><span>{tr("Nieuwe berichten", "New messages")}</span></div>
         {/if}
         <!-- The message's id and its chat's key, so a selection in the chat can carry where it came from (BR-62). -->
-        <div class="line" class:mine={m.fromMe} class:first={line.first} class:reacted={m.reactions.length > 0 || showReceiptFoot} data-chat-key={entry.key} data-message-id={m.id} data-sender={m.fromMe ? "" : m.sender || entry.name}>
+        <div class="line" class:mine={m.fromMe} class:first={line.first} class:reacted={m.reactions.length > 0 || showReceiptFoot} class:found={chatFocus.markedChat?.key === entry.key && chatFocus.markedChat?.messageId === m.id} data-chat-key={entry.key} data-message-id={m.id} data-sender={m.fromMe ? "" : m.sender || entry.name}>
           {#if isGroup && !m.fromMe && m.sender}
             <!-- In a group, who wrote it shows beside the first message of their run (`ChatSenderFace`); the rest keeps the room. -->
             <span class="sender-face">{#if line.first}<ChatFace id={m.sender} app={entry.app} name={m.sender} size={28} badge={false} />{/if}</span>
@@ -1396,11 +1439,13 @@
   .new-divider::before, .new-divider::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--amber) 35%, transparent); }
   .sender-face { width: 28px; flex: none; margin-right: var(--space-8); align-self: flex-start; }
   .day { display: flex; justify-content: center; padding: var(--space-16) 0 var(--space-8); }
-  .notice-line { display: flex; justify-content: center; padding: var(--space-4) var(--space-16); user-select: text; }
+  .notice-line { display: flex; justify-content: center; padding: var(--space-4) var(--space-16); user-select: text; border-radius: var(--radius-card); transition: background var(--motion-reveal); }
+  .notice-line.found { background: color-mix(in srgb, var(--iris) 10%, transparent); }
   .notice-line span { padding: var(--space-4) var(--space-12); border-radius: var(--radius-control); background: var(--chat-theirs); font: var(--text-caption); color: var(--text-muted); text-align: center; }
   .day span { padding: var(--space-4) var(--space-12); border-radius: var(--radius-control); background: var(--chat-theirs); font: var(--text-caption); font-weight: 600; color: var(--text-strong); }
 
-  .line { display: flex; padding-top: var(--space-2); padding-right: 70px; }
+  .line { display: flex; padding-top: var(--space-2); padding-right: 70px; border-radius: var(--radius-card); transition: background var(--motion-reveal); }
+  .line.found { background: color-mix(in srgb, var(--iris) 10%, transparent); }
   .line.first { padding-top: var(--space-6); }
   .line.mine { justify-content: flex-end; padding-right: 0; padding-left: 70px; }
   /* A chat app's bubble (`ChatBubbleShape`): round, with a small tail at its top corner on the first message of a run

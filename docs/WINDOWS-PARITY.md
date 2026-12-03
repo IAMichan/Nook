@@ -674,7 +674,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **CH-07** Chat history in Search everything (`ChatHistorySearch`, `NookSearch`, `SearchCenter`) · M
 
-- [ ] **CH-09** A search hit opens on the message it matched: the Nook conversation, chat or agent session scrolls to it and lights it, and a chat only its app's history still has comes into the inbox first (`AppModel.openSearchHit`, `ChatTranscript.reveal`, `ChatCaptureService.bringIn`) · S
+- [x] **CH-09** A search hit opens on the message it matched: the Nook conversation, chat or agent session scrolls to it and lights it, and a chat only its app's history still has comes into the inbox first (`AppModel.openSearchHit`, `ChatTranscript.reveal`, `ChatCaptureService.bringIn`) · S
+  - Done: `ChatInbox::bring_in` (`core/src/chats/inbox.rs`) and `chat_inbox_bring_in` (`src-tauri/src/chats/inbox.rs`, `chatsApi.bringIn`) bring unlisted, removed, or history-only chats into the inbox before opening; `CommandPalette.svelte` routes every matched anchor to `chatFocus` (`lib/chat-focus.svelte.ts`, `lib/search-reveal.ts`) for Nook conversations (`Chat.svelte`), chats (`ChatDetail.svelte` with bounded older-history paging and `.found` highlight), and agent sessions (`Timeline.svelte` expanding folded groups and `Conversation.svelte` for live/past transcripts, scrolling to the exact anchor and lighting it).
 
 - [x] **CH-08** People and names across apps, no guessing between equal matches (`ChatIdentity`, `ChatHandle`, `ChatNames`, `ChatRecipients.pick`) · M
 
