@@ -107,7 +107,8 @@ struct RootView: View {
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
-        // `-NookDemoShow agents|chats|session|files|preview|chat|scheduled` with `-NookDemo`: opens that screen of the demo.
+        // `-NookDemoShow agents|chats|session|files|preview|chat|scheduled|pulls|pull` with `-NookDemo`: opens that screen of
+        // the demo (`pull`: the first pull request, on the tab `-NookDemoPullTab` names).
         .task {
             // After the launch screen, so the tab's stack is in place to push onto.
             try? await Task.sleep(for: .seconds(1.5))
@@ -118,7 +119,7 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(1))
                 client.openSession = UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s2"
             case "scheduled": router.tab = .nook; chatPath = [.scheduled]
-            case "pulls": router.open(.pulls, compact: sizeClass != .regular)
+            case "pulls", "pull": router.open(.pulls, compact: sizeClass != .regular)
             case "settings":
                 router.tab = .agents
                 router.open(.settings, compact: sizeClass != .regular)
@@ -643,11 +644,18 @@ struct SessionListView: View {
             && (!client.olderEnded || !client.olderSessions.isEmpty)
     }
 
-    /// The list as the Mac's sidebar draws it (`MacListLanes`): Pinned and Active without a header (Active under its
-    /// projects when the Mac groups by project), then the Working, Snoozed and Settled shelves, in the Mac's order, with
-    /// sub-threads under the session they came from.
+    /// The list as the Mac's sidebar draws it (`MacListLanes`), with the Working shelf on top so what runs now is the
+    /// first thing you see: then Pinned and Active without a header (Active under its projects when the Mac groups by
+    /// project), then the Snoozed and Settled shelves, with sub-threads under the session they came from.
     @ViewBuilder
     private func macList(_ mac: MacListLanes) -> some View {
+        group(String(localized: "Working"), mac.working, open: $workingOpen)
+        // Pinned and Active have no header, so a hairline keeps them from reading as part of the Working shelf.
+        if !mac.working.isEmpty, !mac.pinned.isEmpty || !mac.active.isEmpty {
+            NookDivider(tint: Theme.hairline)
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.vertical, Theme.Spacing.sm)
+        }
         ForEach(mac.pinned) { session in sessionRow(session) }
         if !mac.pinned.isEmpty, !mac.active.isEmpty {
             NookDivider(tint: Theme.hairline)
@@ -659,7 +667,6 @@ struct SessionListView: View {
         } else {
             ForEach(mac.active) { session in sessionRow(session) }
         }
-        group(String(localized: "Working"), mac.working, open: $workingOpen)
         group(String(localized: "Snoozed"), mac.snoozed, open: $snoozedOpen)
         group(String(localized: "Settled"), mac.settled, open: $settledOpen)
     }

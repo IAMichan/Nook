@@ -130,7 +130,14 @@ extension CompanionClient {
             author: first.author, state: first.state, baseBranch: "main", headBranch: "fix/relay", headSHA: "abc1234",
             additions: 48, deletions: 12, changedFiles: 2, updated: first.updated,
             checks: [.init(name: "build", outcome: "passing", detail: "success"), .init(name: "tests", outcome: "failing", detail: "failure")],
-            files: [], verdicts: [.init(author: "anna", approved: true)], methods: ["squash", "merge"], blocker: nil,
+            files: [
+                .init(path: "Services/Relay.swift", status: "modified", additions: 40, deletions: 10,
+                      patch: "@@ -38,6 +38,9 @@ final class Relay {\n     func wake() {\n-        retry.wait()\n+        retry.reset()\n+        connect()\n     }\n", truncated: false,
+                      viewed: "viewed"),
+                .init(path: "Tests/RelayTests.swift", status: "modified", additions: 8, deletions: 2,
+                      patch: "@@ -10,4 +10,10 @@\n+    func testWakeResetsBackoff() {\n+        relay.wake()\n+        XCTAssertEqual(relay.retry.delay, 1)\n+    }\n", truncated: false,
+                      viewed: "unviewed"),
+            ], verdicts: [.init(author: "anna", approved: true)], methods: ["squash", "merge"], blocker: nil,
             verdictsAllowed: true, lineComments: true, fetched: now)
         detail.reviewers = ["jan"]
         detail.assignees = ["you"]

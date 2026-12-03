@@ -39,9 +39,11 @@ struct SettingsView: View {
                         }
                     }
                     SettingsButtonRow(symbol: "stethoscope", title: String(localized: "Check the connection")) { diagnosing = true }
-                    if client.can(CompanionFeature.requestUpdate) {
-                        SettingsButtonRow(symbol: "arrow.down.circle", title: String(localized: "Show the update on your Mac")) {
-                            Task { await client.requestMacUpdate() }
+                    if client.offersMacUpdate {
+                        SettingsButtonRow(symbol: "arrow.down.circle",
+                                          title: client.installsMacUpdate ? String(localized: "Update Nook on your Mac")
+                                                                          : String(localized: "Show the update on your Mac")) {
+                            Task { await client.updateMac() }
                         }
                     }
                 }

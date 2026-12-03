@@ -200,14 +200,19 @@ async fn tick(companion: &Companion, slept: bool) {
         store.enabled() && server.sessions().await.iter().any(|s| policy::is_busy(&s.digest.attention, !s.digest.items.is_empty()));
     let phone = store.devices().iter().any(|d| d.last_seen.is_some_and(|seen| (now - seen).num_seconds() < policy::PHONE_RECENT_SECONDS));
     let (on_power, battery) = keep_awake::power();
-    let mut keep = companion.keep.lock().unwrap_or_else(|e| e.into_inner());
-    if busy_now {
-        keep.last_busy = Some(now.timestamp());
+    {
+        let mut keep = companion.keep.lock().unwrap_or_else(|e| e.into_inner());
+        if busy_now {
+            keep.last_busy = Some(now.timestamp());
+        }
+        let busy = keep.last_busy.is_some_and(|t| now.timestamp() - t < policy::GRACE_SECONDS);
+        let decision = if store.enabled() { policy::decide(store.keep_awake(), busy, phone, on_power, battery) } else { Decision::NONE };
+        keep.holder.set(decision.hold);
+        keep.decision = Some(decision);
     }
-    let busy = keep.last_busy.is_some_and(|t| now.timestamp() - t < policy::GRACE_SECONDS);
-    let decision = if store.enabled() { policy::decide(store.keep_awake(), busy, phone, on_power, battery) } else { Decision::NONE };
-    keep.holder.set(decision.hold);
-    keep.decision = Some(decision);
+
+    // Heartbeats (which move the stale date on) and phase changes held back by the rate limit (15s, as on the Mac).
+    server.refresh_live_activities().await;
 }
 
 pub fn setup(app: &AppHandle) {
@@ -252,6 +257,17 @@ pub fn setup(app: &AppHandle) {
     });
     #[cfg(desktop)]
     {
+        // A session that starts, waits or finishes nudges the server; streaming text changes it many times a second, so
+        // look at most once every three seconds (`CompanionNotifier.syncLiveMonitoring` on the Mac).
+        let live_server = server.clone();
+        tauri::async_runtime::spawn(async move {
+            let nudged = live_server.live_nudged();
+            loop {
+                nudged.notified().await;
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                live_server.refresh_live_activities().await;
+            }
+        });
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let companion = app.state::<Companion>();

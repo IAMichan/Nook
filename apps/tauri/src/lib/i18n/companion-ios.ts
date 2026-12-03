@@ -142,6 +142,7 @@ export const table: Table = {
   "Show more older sessions": { de: "Weitere ältere Sitzungen zeigen", fr: "Afficher d’autres sessions plus anciennes", es: "Mostrar más sesiones anteriores" },
   "Show older sessions": { de: "Ältere Sitzungen zeigen", fr: "Afficher les sessions plus anciennes", es: "Mostrar sesiones anteriores" },
   "Show the update on your Mac": { de: "Update auf deinem Mac zeigen", fr: "Afficher la mise à jour sur votre Mac", es: "Mostrar la actualización en tu Mac" },
+  "Update Nook on your computer": { de: "Nook auf deinem Computer aktualisieren", fr: "Mettre Nook à jour sur votre ordinateur", es: "Actualizar Nook en tu ordenador" },
   "Squash and merge": { de: "Squash und zusammenführen", fr: "Squash et fusionner", es: "Squash y fusionar" },
   "Start a session on your Mac once: its folder then shows up here.": { de: "Starte einmal eine Sitzung auf deinem Mac: Ihr Ordner erscheint dann hier.", fr: "Lancez une fois une session sur votre Mac : son dossier apparaîtra ensuite ici.", es: "Inicia una sesión en tu Mac una vez: su carpeta aparecerá aquí." },
   "Starting sessions is turned off for this phone in Nook on your Mac.": { de: "Sitzungen starten ist für dieses iPhone in Nook auf deinem Mac ausgeschaltet.", fr: "Le démarrage des sessions est désactivé pour cet iPhone dans Nook sur votre Mac.", es: "Iniciar sesiones está desactivado para este iPhone en Nook en tu Mac." },

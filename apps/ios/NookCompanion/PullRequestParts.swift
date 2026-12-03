@@ -59,22 +59,191 @@ struct PullReviewWord: View {
     }
 }
 
-/// The Summary's side info on the Mac, as one card under the header: reviewers asked, assignees, labels, milestone, the
-/// issues it closes, auto-merge, and a branch behind its base (with Update branch when the Mac offers it).
-struct PullSideInfo: View {
+/// Where an open pull request stands (`PullList.standing`), as a mark and a short phrase in its color: coral for what
+/// blocks it, amber for what waits on you, mint when it can merge, grey for what it waits on.
+struct PullStandingWord: View {
+    let standing: PullList.Standing
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            Image(icon: symbol).font(Theme.font(11, .semibold))
+            Text(word).lineLimit(1)
+        }
+        .font(Theme.TextStyle.label)
+        .foregroundStyle(tint)
+        .accessibilityElement(children: .combine)
+    }
+
+    var word: String {
+        switch standing {
+        case .draft: return String(localized: "Draft")
+        case .conflict: return String(localized: "Conflicts")
+        case .failing: return String(localized: "Checks fail")
+        case .changesRequested: return String(localized: "Changes requested")
+        case .yourReview: return String(localized: "Your review")
+        case .running: return String(localized: "Checks running")
+        case .ready: return String(localized: "Ready to merge")
+        case .awaitingReview: return String(localized: "Waiting for review")
+        }
+    }
+
+    private var symbol: String {
+        switch standing {
+        case .draft: return PullRequestMark.draft.symbol
+        case .conflict: return "exclamationmark.triangle.fill"
+        case .failing: return "xmark.circle.fill"
+        case .changesRequested: return "exclamationmark.bubble.fill"
+        case .yourReview: return "eye.fill"
+        case .running: return "smallcircle.filled.circle"
+        case .ready: return "checkmark.circle.fill"
+        case .awaitingReview: return "eye"
+        }
+    }
+
+    private var tint: Color {
+        switch standing {
+        case .conflict, .failing: return Theme.coral
+        case .changesRequested, .yourReview: return Theme.amber
+        case .ready: return Theme.mint
+        case .draft, .running, .awaitingReview: return Theme.textSecondary
+        }
+    }
+}
+
+/// The top of a pull request's Summary, as the forge's merge box: one line each for the reviews, the checks, the branch
+/// and the merge, each with its mark, what it means, and the one thing to do about it (open the checks, update the
+/// branch), so you see at once what stands between it and a merge.
+struct PullStatusCard: View {
     let detail: PullDetailDigest
     let canUpdate: Bool
     let update: () -> Void
+    let openChecks: () -> Void
 
-    private var isEmpty: Bool {
-        (detail.reviewers ?? []).isEmpty && (detail.assignees ?? []).isEmpty && (detail.labels ?? []).isEmpty
-            && detail.milestone == nil && (detail.issues ?? []).isEmpty && detail.autoMerge == nil && detail.behind != true
+    private struct Line: Identifiable {
+        let id: String
+        let symbol: String
+        let tint: Color
+        let text: String
+        var detail: String? = nil
+        var action: (title: String, run: () -> Void)? = nil
+    }
+
+    private var isOpen: Bool { detail.state == "open" || detail.state == "draft" }
+
+    private var lines: [Line] {
+        var lines: [Line] = []
+        // Reviews: who decided what, then who has not answered yet.
+        let approved = detail.verdicts.filter(\.approved).map(\.author)
+        let changes = detail.verdicts.filter { !$0.approved }.map(\.author)
+        if !changes.isEmpty {
+            lines.append(Line(id: "changes", symbol: "exclamationmark.bubble.fill", tint: Theme.amber,
+                              text: String(localized: "Changes requested"), detail: changes.joined(separator: ", ")))
+        }
+        if !approved.isEmpty {
+            lines.append(Line(id: "approved", symbol: "checkmark.seal.fill", tint: Theme.mint,
+                              text: String(localized: "Approved"), detail: approved.joined(separator: ", ")))
+        }
+        if let waiting = detail.reviewers, !waiting.isEmpty, isOpen {
+            lines.append(Line(id: "waiting", symbol: "eye", tint: Theme.textSecondary,
+                              text: String(localized: "Waiting for review"), detail: waiting.joined(separator: ", ")))
+        } else if detail.verdicts.isEmpty, isOpen {
+            lines.append(Line(id: "noreview", symbol: "eye", tint: Theme.textTertiary, text: String(localized: "No reviews yet")))
+        }
+        // Checks: the worst first, with a way to them.
+        let failing = detail.checks.count(where: { $0.outcome == "failing" })
+        let running = detail.checks.count(where: { $0.outcome == "pending" })
+        let total = detail.checks.count
+        if total > 0 {
+            let open = (title: String(localized: "Show checks"), run: openChecks)
+            if failing > 0 {
+                lines.append(Line(id: "checks", symbol: "xmark.circle.fill", tint: Theme.coral,
+                                  text: String(localized: "\(failing) of \(total) checks fail"), action: open))
+            } else if running > 0 {
+                lines.append(Line(id: "checks", symbol: "smallcircle.filled.circle", tint: Theme.textSecondary,
+                                  text: String(localized: "\(running) of \(total) checks running"), action: open))
+            } else {
+                lines.append(Line(id: "checks", symbol: "checkmark.circle.fill", tint: Theme.mint,
+                                  text: String(localized: "All checks pass"), action: open))
+            }
+        }
+        // The branch and the merge.
+        if detail.behind == true, isOpen {
+            lines.append(Line(id: "behind", symbol: PullRequestMark.behind, tint: Theme.amber,
+                              text: String(localized: "Behind \(detail.baseBranch)"),
+                              action: canUpdate ? (String(localized: "Update"), update) : nil))
+        }
+        if let auto = detail.autoMerge {
+            lines.append(Line(id: "auto", symbol: "bolt.fill", tint: Theme.mint, text: String(localized: "Auto-merge is on"),
+                              detail: auto.by.isEmpty ? nil : auto.by))
+        }
+        if isOpen {
+            if let blocker = detail.blocker {
+                lines.append(Line(id: "merge", symbol: "exclamationmark.circle", tint: Theme.amber, text: Self.blockerText(blocker)))
+            } else if !detail.methods.isEmpty {
+                // Mergeable, but "ready" only when nothing above holds it back: the forge may allow a merge with a
+                // failing check or a request for changes that is not required.
+                let clean = failing == 0 && running == 0 && changes.isEmpty
+                lines.append(Line(id: "merge", symbol: PullRequestMark.merged.symbol, tint: clean ? Theme.mint : Theme.textSecondary,
+                                  text: clean ? String(localized: "Ready to merge") : String(localized: "Can be merged")))
+            }
+        }
+        return lines
     }
 
     var body: some View {
-        if !isEmpty {
+        let lines = lines
+        if !lines.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    if index > 0 { NookDivider(inset: Theme.Spacing.lg + 22, tint: Theme.hairline) }
+                    HStack(spacing: Theme.Spacing.md) {
+                        Image(icon: line.symbol).font(Theme.font(14, .semibold)).foregroundStyle(line.tint).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(line.text).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper)
+                            if let more = line.detail {
+                                Text(verbatim: more).font(Theme.TextStyle.detail).foregroundStyle(Theme.textTertiary).lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: Theme.Spacing.sm)
+                        if let action = line.action {
+                            NookGhostButton(title: action.title, compact: true, height: 32, action: action.run)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Spacing.lg)
+                    .frame(minHeight: 48)
+                }
+            }
+            .padding(.vertical, Theme.Spacing.xs)
+            .panelCard()
+        }
+    }
+
+    static func blockerText(_ blocker: String) -> String {
+        switch PullMergeBlocker(rawValue: blocker) {
+        case .merged?: return String(localized: "Already merged.")
+        case .closed?: return String(localized: "Closed without merging.")
+        case .draft?: return String(localized: "A draft: mark it ready on your Mac or the forge first.")
+        case .access?: return String(localized: "Your account cannot merge into this repository.")
+        case .conflict?: return String(localized: "Conflicts with its base branch.")
+        case .checks?: return String(localized: "Checks fail: merge it on your Mac if you are sure.")
+        case nil: return String(localized: "Cannot be merged from your iPhone now.")
+        }
+    }
+}
+
+/// The Summary's side info on the Mac, as one card under the description: reviewers asked, assignees, labels,
+/// milestone and the issues it closes (the reviews, checks, branch and auto-merge are in `PullStatusCard`).
+struct PullSideInfo: View {
+    let detail: PullDetailDigest
+
+    /// It has something to show.
+    static func shows(_ detail: PullDetailDigest) -> Bool {
+        !(detail.assignees ?? []).isEmpty || !(detail.labels ?? []).isEmpty || detail.milestone != nil || !(detail.issues ?? []).isEmpty
+    }
+
+    var body: some View {
+        if Self.shows(detail) {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                if let people = detail.reviewers, !people.isEmpty { row(String(localized: "Reviewers"), people.joined(separator: ", ")) }
                 if let people = detail.assignees, !people.isEmpty { row(String(localized: "Assignees"), people.joined(separator: ", ")) }
                 if let labels = detail.labels, !labels.isEmpty {
                     VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
@@ -99,23 +268,6 @@ struct PullSideInfo: View {
                             }
                             .buttonStyle(PressFade())
                             .disabled(issue.url == nil)
-                        }
-                    }
-                }
-                if let auto = detail.autoMerge {
-                    Label(auto.by.isEmpty ? String(localized: "Auto-merge is on") : String(localized: "Auto-merge is on, by \(auto.by)"),
-                          systemImage: "bolt.fill")
-                        .font(Theme.TextStyle.detail).foregroundStyle(Theme.mint)
-                }
-                if detail.behind == true {
-                    HStack(spacing: Theme.Spacing.md) {
-                        Label(String(localized: "Behind \(detail.baseBranch)"), icon: PullRequestMark.behind)
-                            .font(Theme.TextStyle.detail).foregroundStyle(Theme.amber)
-                        Spacer(minLength: 0)
-                        if canUpdate {
-                            Button("Update branch", action: update)
-                                .font(Theme.TextStyle.label).foregroundStyle(Theme.paper)
-                                .frame(minHeight: 44)
                         }
                     }
                 }

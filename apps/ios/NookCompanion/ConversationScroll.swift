@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The one scroll view every conversation on the phone reads in: a session, a chat with Nook, and a chat in your apps.
 //
@@ -93,6 +94,7 @@ struct ConversationScroll<Content: View, Floating: View, Dock: View>: View {
             .scrollDismissesKeyboard(.interactively)
             .modifier(EndAnchor(atEnd: atEnd))
             .modifier(EndTracker(atEnd: $atEnd, landing: $landing))
+            .modifier(KeepsEndAboveKeyboard(control: control))
             .onAppear { proxy.scrollTo(ConversationScrollEnd.id, anchor: .bottom) }
             // New at the end: followed only while you are there, without an animation that would wobble while text
             // streams in. Scrolled up, nothing moves.
@@ -141,7 +143,7 @@ struct ScrollToEndButton: View {
             Image(icon: "arrow.down")
                 .font(Theme.font(14, .semibold))
                 .foregroundStyle(Theme.paper)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .floatingGlass(Circle())
         }
         .buttonStyle(PressFade())
@@ -162,6 +164,20 @@ private struct EndAnchor: ViewModifier {
                 .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
         } else {
             content
+        }
+    }
+}
+
+/// When the keyboard comes up to write, the conversation goes to its newest message and follows from there, as a chat
+/// app does: what you answer stays in sight right above the box instead of disappearing behind the keyboard. Once when
+/// the keyboard starts to come, and again when it is up, since the room it takes is only there after its animation.
+private struct KeepsEndAboveKeyboard: ViewModifier {
+    let control: ConversationScrollControl
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            control.scrollToEnd(animated: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { control.scrollToEnd() }
         }
     }
 }

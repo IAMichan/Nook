@@ -71,6 +71,7 @@ impl ApnsClient {
         Some(token)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn send(
         &self,
         pem: &str,
@@ -81,25 +82,67 @@ impl ApnsClient {
         production: bool,
         collapse_id: &str,
     ) -> ApnsResult {
+        self.send_inner(pem, key_id, team_id, payload, device_token, production, Some(collapse_id), 10, false).await
+    }
+
+    /// A Live Activity push (start, update or end): goes to its own topic with `apns-push-type: liveactivity`, priority
+    /// 10 (phase change) or 5 (title/model/heartbeat), and no collapse id.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_live_activity(
+        &self,
+        pem: &str,
+        key_id: &str,
+        team_id: &str,
+        payload: &Value,
+        device_token: &str,
+        production: bool,
+        urgent: bool,
+    ) -> ApnsResult {
+        self.send_inner(pem, key_id, team_id, payload, device_token, production, None, if urgent { 10 } else { 5 }, true).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_inner(
+        &self,
+        pem: &str,
+        key_id: &str,
+        team_id: &str,
+        payload: &Value,
+        device_token: &str,
+        production: bool,
+        collapse_id: Option<&str>,
+        priority: u8,
+        live_activity: bool,
+    ) -> ApnsResult {
         let not_configured = ApnsResult { outcome: Outcome::Configuration, status: 0, reason: Some("niet ingesteld".into()) };
+        let valid = if live_activity {
+            super::live_activity::LiveActivityRegistration::valid_token(device_token)
+        } else {
+            push::valid_token(device_token)
+        };
+        if !valid {
+            return not_configured;
+        }
         let Some(url) = push::endpoint(production, device_token) else { return not_configured };
         let Some(jwt) = self.token(pem, key_id, team_id, Utc::now()) else { return not_configured };
         let body = payload.to_string();
         if body.len() > 4_096 {
             return ApnsResult { outcome: Outcome::Configuration, status: 0, reason: Some("melding te groot".into()) };
         }
-        let response = self
+        let topic = if live_activity { super::live_activity::topic(TOPIC) } else { TOPIC.to_string() };
+        let push_type = if live_activity { super::live_activity::PUSH_TYPE } else { "alert" };
+        let mut request = self
             .http
             .post(url)
             .header("authorization", format!("bearer {jwt}"))
-            .header("apns-topic", TOPIC)
-            .header("apns-push-type", "alert")
-            .header("apns-priority", "10")
-            .header("apns-collapse-id", collapse_id)
-            .header("content-type", "application/json")
-            .body(body)
-            .send()
-            .await;
+            .header("apns-topic", topic)
+            .header("apns-push-type", push_type)
+            .header("apns-priority", priority.to_string())
+            .header("content-type", "application/json");
+        if let Some(collapse_id) = collapse_id {
+            request = request.header("apns-collapse-id", collapse_id);
+        }
+        let response = request.body(body).send().await;
         match response {
             Ok(r) => {
                 let status = r.status().as_u16();

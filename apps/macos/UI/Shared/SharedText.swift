@@ -29,6 +29,8 @@ enum SharedMetrics {
     static let rowVertical: CGFloat = isPhone ? NookTheme.Spacing.lg : NookTheme.Spacing.md
     /// A text button (`NookPrimaryButton`, `NookGhostButton`, `NookSplitButton`): 38 pt for a pointer, 44 for a finger.
     static let buttonHeight: CGFloat = isPhone ? 44 : 38
-    /// A round symbol button (`NookIconButton`, the "…" menu).
-    static let iconButton: CGFloat = isPhone ? 40 : 34
+    /// A round symbol button (`NookIconButton`, the "…" menu): 44 pt on the phone, Apple's smallest finger target.
+    static let iconButton: CGFloat = isPhone ? 44 : 34
+    /// A chip or pill you tap (`NookFilterChip`, the home's pills and starters): a finger needs more than a pointer.
+    static let chipHeight: CGFloat = isPhone ? 40 : 28
 }

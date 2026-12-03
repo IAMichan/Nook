@@ -148,7 +148,7 @@ pub fn result_text(content: Option<&Value>) -> String {
                 } else if s(b, "type") == Some("image") {
                     Some("[afbeelding]".into())
                 } else {
-                    None
+                    super::mcp_apps::encode_block(b)
                 }
             })
             .collect::<Vec<_>>()

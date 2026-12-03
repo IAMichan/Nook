@@ -36,6 +36,14 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Changed
 
+- With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
+  an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
+  as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
+
+- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
+  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
+  same way (browser extension 1.7.2).
+
 - In the companion app a session's composer now looks and works like the one on your Mac: the pull requests the
   session works on sit in the tray above the box (tap one to open it), and the model pill shows the agent, model and
   effort and opens one picker with the model, effort, mode, access and main thread. iPhone, Android, Windows and Linux.
@@ -73,15 +81,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   menu, the glow in the driving agent's colors, reusing the tab that already shows an address, and reading every site
   with "Without asking" in the model menu.
 
-- With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
-  an approval card. A step that pays, sends, deletes or books still asks. A button that only says "Cancel" now counts
-  as closing a dialog, not as a step that cannot be undone (browser extension 1.7.1).
-
-- The cursor Nook moves over a page in the browser extension, its badge and the click ring wear Nook's theme now (its
-  accent and the dark menu look of the *Working* strip) instead of the old violet; Nook's own browser marks clicks the
-  same way (browser extension 1.7.2).
-
 ### Fixed
+
+- The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer
+  leaves a tall empty card.
 
 - When a coding agent asks to send a message or do something else in your apps through Nook, the request now shows it
   the way Nook Chat shows a plan step: the app and who it goes to, a "sends" tag, and the message itself as plain,
@@ -91,9 +94,6 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 - A watched pull request that turns out to have merge conflicts right after it was opened now tells the agent, which
   sets to work on them. Before, the conflict only showed as a badge and the agent was never told.
-
-- The card where an agent asks Nook to do something is only as tall as the step it shows; a one-line click no longer
-  leaves a tall empty card.
 
 ## [0.1.4] - 2026-11-30
 

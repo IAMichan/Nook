@@ -576,6 +576,26 @@ enum PullList {
         pull.state == "open" && !pull.conflict && pull.ci == "passing" && pull.review == "approved"
     }
 
+    /// Where an open pull request stands, in one phrase for its row: what blocks it first (a draft, a conflict, failing
+    /// checks, changes asked for), then what waits on you (your review), then what it waits on (checks that run, a
+    /// review), or ready to merge. Nil for a merged or closed one, and for an open one with nothing to say.
+    enum Standing: String, CaseIterable, Sendable {
+        case draft, conflict, failing, changesRequested, yourReview, running, ready, awaitingReview
+    }
+
+    static func standing(_ pull: PullDigest) -> Standing? {
+        guard pull.isOpen else { return nil }
+        if pull.state == "draft" { return .draft }
+        if pull.conflict { return .conflict }
+        if pull.ci == "failing" { return .failing }
+        if pull.review == "changesRequested" { return .changesRequested }
+        if pull.group == PullDigest.Group.review.rawValue, pull.review != "approved" { return .yourReview }
+        if pull.ci == "pending" { return .running }
+        if isReadyToMerge(pull) { return .ready }
+        if pull.review == "required" { return .awaitingReview }
+        return nil
+    }
+
     static func size(_ pull: PullDigest) -> Int { (pull.additions ?? 0) + (pull.deletions ?? 0) }
 
     /// The Mac's role ranks (`PullRequestRepoGroup.Row`): how much it needs you, how near its merge, what blocks it on you.

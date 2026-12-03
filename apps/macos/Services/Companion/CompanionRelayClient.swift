@@ -400,8 +400,13 @@ final class RelayRoom {
             }
             onChange()
             if Task.isCancelled { return }
-            failures = Date().timeIntervalSince(since) >= RetryBackoff.stableAfter ? 1 : failures + 1
-            try? await Task.sleep(nanoseconds: UInt64(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)) * 1_000_000_000))
+            // A socket that stayed up was closed by the relay's host, not refused: back at once, so the phones that
+            // reach this Mac through it hardly notice. Failing again and again backs off as before.
+            let stable = Date().timeIntervalSince(since) >= RetryBackoff.stableAfter
+            failures = stable ? 0 : failures + 1
+            let wait = stable ? RetryBackoff.afterStable(random: Double.random(in: 0...1))
+                : RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1))
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
     }
 

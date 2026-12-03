@@ -10,7 +10,7 @@
   import { untrack } from "svelte";
   import {
     companion, computerChoices, computerIcon, computerStatus, fallbackComputerName, has, isChat, may, needingYou, tabsFor, unreadChats, Feature,
-    parseCompanionLink, parseNotificationAction, widgetData, type UsageAccount, routeWords, shortcutSessions, type NotificationAction, type ChatDigest, type ClientView, type CompanionTab, type InboxChatDigest, type SessionDigest,
+    installUpdateNotice, parseCompanionLink, parseNotificationAction, widgetData, type UsageAccount, routeWords, shortcutSessions, type NotificationAction, type ChatDigest, type ClientView, type CompanionTab, type InboxChatDigest, type SessionDigest,
   } from "../../lib/companion";
   import { onBack } from "../../lib/mobile";
   import { tr } from "../../lib/i18n.svelte";
@@ -296,6 +296,15 @@
     if (view) view.notice = null;
   }
 
+  /** Installs the computer's update from here when this phone may operate there; else opens its update panel. */
+  const installsUpdate = $derived(has(view, Feature.installUpdate) && may(view, "operate"));
+  async function updateComputer() {
+    if (!installsUpdate) return requestUpdate();
+    const r = await companion.call({ op: "installUpdate" });
+    if (!r.response) return took(r.view);
+    took({ ...r.view, notice: installUpdateNotice(r.response.message) });
+  }
+
   /** Opens Nook's update panel on the Mac; installing stays a click there. */
   async function requestUpdate() {
     const r = await companion.call({ op: "requestUpdate" });
@@ -382,7 +391,8 @@
         ...(route ? [{ label: route.text, icon: route.icon }] : []),
         { label: tr("Controleer de verbinding", "Check the connection"), icon: "stethoscope", onselect: openSettings },
       ],
-      has(view, Feature.requestUpdate) ? [{ label: tr("Toon de update op je Mac", "Show the update on your Mac"), icon: "circle-arrow-down", onselect: requestUpdate }] : [],
+      installsUpdate ? [{ label: tr("Werk Nook op je computer bij", "Update Nook on your computer"), icon: "circle-arrow-down", onselect: updateComputer }]
+        : has(view, Feature.requestUpdate) ? [{ label: tr("Toon de update op je Mac", "Show the update on your Mac"), icon: "circle-arrow-down", onselect: requestUpdate }] : [],
       [
         pairAnother,
         { label: tr("Ontkoppel van deze computer", "Unpair from this computer"), destructive: true, onselect: () => act(async () => companion.unpair()) },
