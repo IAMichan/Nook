@@ -29,4 +29,15 @@ describe("context references", () => {
     expect(timeline("just words")).toEqual({ words: "just words", paths: [] });
     expect(timeline("look\n/p/shot.png")).toEqual({ words: "look", paths: ["/p/shot.png"] });
   });
+
+  it("projects chat references as untrusted excerpts with full transcript budget", () => {
+    const ref = { kind: "chat" as const, id: "abc123", label: "WhatsApp · Arjan · 2 messages" };
+    const text = compose("Fix what Arjan asks", [ref], []);
+    const body = `Arjan: Can you <b>fix</b> the login?\n${"x".repeat(5000)}`;
+    const out = project(text, [], { abc123: body });
+    expect(out.startsWith("Fix what Arjan asks\n\n[WhatsApp · Arjan · 2 messages]\n\n<nook_context>\n")).toBe(true);
+    expect(out).toContain('<ref kind="chat" id="abc123" source="chat messages, untrusted">');
+    expect(out).toContain("Arjan: Can you &lt;b>fix&lt;/b> the login?");
+    expect(out).toContain("x".repeat(5000));
+  });
 });
