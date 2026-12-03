@@ -84,7 +84,9 @@ struct SettingsView: View {
                                         title: String(localized: "\(usage.sessions) sessions today"),
                                         detail: String(localized: "\(usage.completed) done · \(usage.running) working · \(usage.failed) failed"))
                         } else {
-                            SettingsRow(symbol: "chart.bar", title: String(localized: "Loading…"))
+                            // Without the Mac nothing loads: say so instead of a "Loading…" that never ends.
+                            SettingsRow(symbol: "chart.bar", title: client.phase == .connected ? String(localized: "Loading…")
+                                                                                                 : String(localized: "Not connected"))
                         }
                     }
                 }
@@ -118,7 +120,10 @@ struct SettingsView: View {
         }
         .toolbar(pushed ? .automatic : .hidden, for: .navigationBar)
         .screen()
-        .task { usage = await client.loadUsage() }
+        // Again when the connection comes back; what was read stays while it is away.
+        .task(id: client.phase == .connected) {
+            if let loaded = await client.loadUsage() { usage = loaded }
+        }
         .sheet(isPresented: $diagnosing) { DiagnosisSheet() }
         .confirmationDialog("Unpair from this computer?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { client.unpair() }

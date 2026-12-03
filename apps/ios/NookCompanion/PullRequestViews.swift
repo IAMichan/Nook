@@ -81,6 +81,8 @@ struct PullRequestListView: View {
             .padding(.horizontal, Theme.Spacing.xl)
             .padding(.vertical, Theme.Spacing.lg)
         }
+        // The search field sits at the top of the list: scrolling the results puts the keyboard away.
+        .scrollDismissesKeyboard(.immediately)
         .refreshable { await load() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -228,9 +230,9 @@ struct PullRequestListView: View {
                 if index > 0 { NookDivider(inset: Theme.Spacing.lg + 22 + Theme.Spacing.md, tint: Theme.hairline) }
                 Group {
                     if let openInDetail {
-                        Button { openInDetail(route) } label: { PullRow(pull: pull).detailSelected(route, radius: 0) }
+                        Button { openInDetail(route) } label: { PullRow(pull: pull).equatable().detailSelected(route, radius: 0) }
                     } else {
-                        Button { opened = route } label: { PullRow(pull: pull) }
+                        Button { opened = route } label: { PullRow(pull: pull).equatable() }
                     }
                 }
                 .buttonStyle(RowPress(radius: 0))
@@ -322,8 +324,9 @@ struct PullRoute: Hashable {
 
 /// One pull request in a list, the Mac's `PullRequestRow` for a phone, read top-down: its title; where it is, who opened
 /// it and when; then one line with where it stands (`PullStandingWord`) and the quiet facts after it (checks passed,
-/// comments, lines), and its labels.
-private struct PullRow: View {
+/// comments, lines), and its labels. Equatable, so typing in the search or a refresh that changed one pull request
+/// does not draw every row again.
+private struct PullRow: View, Equatable {
     let pull: PullDigest
 
     var body: some View {
@@ -489,6 +492,8 @@ struct PullRequestDetailView: View {
             .padding(.horizontal, Theme.Spacing.xl)
             .padding(.vertical, Theme.Spacing.lg)
         }
+        // The Conversation tab ends in a comment field: scrolling back up through the thread puts the keyboard away.
+        .scrollDismissesKeyboard(.interactively)
         .refreshable { await client.loadPull(url) }
         .safeAreaInset(edge: .bottom) { if let detail { actions(detail) } }
         .navigationBarTitleDisplayMode(.inline)
@@ -709,6 +714,7 @@ struct PullRequestDetailView: View {
             } add: { note in
                 drafts.append(note)
             }
+            .equatable()
         }
     }
 
@@ -842,7 +848,9 @@ struct PullRequestDetailView: View {
 }
 
 /// One changed file of a pull request: its name and lines, Viewed, and open, its patch with lines to comment on.
-private struct PullFileCard: View {
+/// Equatable on what it shows, so opening one file or marking another viewed does not draw every patch again (the
+/// closures only reach the page's state and its actions, which stay the same).
+private struct PullFileCard: View, Equatable {
     let file: PullDetailDigest.File
     let open: Bool
     let canComment: Bool
@@ -851,6 +859,11 @@ private struct PullFileCard: View {
     let toggle: () -> Void
     let mark: (Bool) -> Void
     let add: (CompanionPullAction.LineComment) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.file == rhs.file && lhs.open == rhs.open && lhs.canComment == rhs.canComment && lhs.canMark == rhs.canMark
+            && lhs.drafts == rhs.drafts
+    }
 
     private var viewed: Bool { file.viewed == "viewed" }
 
@@ -905,16 +918,27 @@ private struct PullFileCard: View {
 /// review (sent with it, as a draft until then).
 private struct PullPatchView: View {
     let path: String
-    let patch: String
     let canComment: Bool
     let drafts: [CompanionPullAction.LineComment]
     let add: (CompanionPullAction.LineComment) -> Void
+    /// The patch split once, not on every tap that picks a line.
+    private let lines: [String]
+    private let positions: [PatchPositions.Position?]
     @State private var first: Int?
     @State private var last: Int?
     @State private var writing = false
     @State private var note = ""
 
-    private var lines: [String] { patch.components(separatedBy: "\n") }
+    init(path: String, patch: String, canComment: Bool, drafts: [CompanionPullAction.LineComment],
+         add: @escaping (CompanionPullAction.LineComment) -> Void) {
+        self.path = path
+        self.canComment = canComment
+        self.drafts = drafts
+        self.add = add
+        let lines = patch.components(separatedBy: "\n")
+        self.lines = lines
+        self.positions = PatchPositions.positions(lines)
+    }
 
     private var picked: ClosedRange<Int>? {
         guard let first else { return nil }
@@ -923,8 +947,7 @@ private struct PullPatchView: View {
     }
 
     var body: some View {
-        let lines = lines
-        let positions = PatchPositions.positions(lines)
+        let picked = picked
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -932,6 +955,7 @@ private struct PullPatchView: View {
                         let position = positions[index]
                         let commented = position.map { at in drafts.contains { $0.line == at.line && $0.side == at.side } } ?? false
                         PullPatchLine(line: line, number: position?.line, picked: picked?.contains(index) == true, commented: commented)
+                            .equatable()
                             .onTapGesture { pick(index, position: position) }
                     }
                 }
@@ -983,7 +1007,8 @@ private struct PullPatchView: View {
     }
 }
 
-private struct PullPatchLine: View {
+/// One line of a pull request's patch. Equatable, so picking a line draws only the lines whose highlight changed.
+private struct PullPatchLine: View, Equatable {
     let line: String
     let number: Int?
     let picked: Bool
@@ -1068,6 +1093,7 @@ private struct PullReviewSheet: View {
                 }
                 .padding(Theme.Spacing.xl)
             }
+            .scrollDismissesKeyboard(.interactively)
             .screen()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

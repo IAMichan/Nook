@@ -67,7 +67,10 @@ struct FilePreviewPanel: View {
             if !Task.isCancelled { failed = true }
             return
         }
-        image = UIImage(contentsOfFile: fetched.path)
+        // Decoded off the main thread (up to `FileChunk.maxFileBytes` of picture), so the first draw does not stall
+        // the scroll; a picture that cannot be prepared shows as it is.
+        let picture = UIImage(contentsOfFile: fetched.path)
+        image = await picture?.byPreparingForDisplay() ?? picture
         url = fetched
         // Anything but a picture has nothing to show here: it opens in Quick Look at once.
         if image == nil { previewing = fetched }

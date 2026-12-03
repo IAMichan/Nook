@@ -85,11 +85,11 @@ struct SessionPreviewView: View {
 
     /// Safari's bar: back and forward, the address to read or type in, and reload or stop.
     private var addressBar: some View {
-        HStack(spacing: Theme.Spacing.md) {
-            Button { browser.webView.goBack() } label: { Image(icon: "chevron.backward") }
+        HStack(spacing: Theme.Spacing.xs) {
+            Button { browser.webView.goBack() } label: { barIcon("chevron.backward") }
                 .disabled(!browser.canGoBack)
                 .accessibilityLabel("Back")
-            Button { browser.webView.goForward() } label: { Image(icon: "chevron.forward") }
+            Button { browser.webView.goForward() } label: { barIcon("chevron.forward") }
                 .disabled(!browser.canGoForward)
                 .accessibilityLabel("Forward")
             TextField("Address", text: $address)
@@ -107,17 +107,22 @@ struct SessionPreviewView: View {
             Button {
                 if browser.loading { browser.webView.stopLoading() } else { browser.webView.reload() }
             } label: {
-                Image(icon: browser.loading ? "xmark" : "arrow.clockwise")
+                barIcon(browser.loading ? "xmark" : "arrow.clockwise")
             }
             .accessibilityLabel(browser.loading ? Text("Stop") : Text("Reload"))
         }
         .font(Theme.TextStyle.body)
         .foregroundStyle(Theme.paper)
         .buttonStyle(.plain)
-        .padding(.horizontal, Theme.Spacing.xl)
-        .padding(.vertical, Theme.Spacing.md)
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.xs)
         .background(Theme.canvas)
         .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
+    }
+
+    /// A bar button's symbol on a 44-point square, so back, forward and reload are easy to hit with a thumb.
+    private func barIcon(_ symbol: String) -> some View {
+        Image(icon: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     private func open(_ port: Int) {

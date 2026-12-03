@@ -253,9 +253,16 @@ struct SessionFilesView: View {
             }
         }
         .screen()
+        // Runs again when the screen comes back (from a subfolder or a file): a refresh that fails keeps what it
+        // showed instead of turning the page into "Not available".
         .task {
-            digest = await client.loadFiles(sessionID, path: path)
-            failed = digest == nil
+            let loaded = await client.loadFiles(sessionID, path: path)
+            if let loaded {
+                if loaded != digest { digest = loaded }
+                failed = false
+            } else if digest == nil {
+                failed = true
+            }
         }
     }
 
@@ -290,6 +297,7 @@ struct SessionTerminalsView: View {
                         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                             Label(terminal.title, systemImage: terminal.running ? "play.circle" : "stop.circle")
                                 .font(Theme.TextStyle.label).foregroundStyle(Theme.paper)
+                                .lineLimit(1).truncationMode(.middle)
                             Text(terminal.output).font(Theme.mono(11)).foregroundStyle(Theme.textTertiary).textSelection(.enabled)
                         }
                     }

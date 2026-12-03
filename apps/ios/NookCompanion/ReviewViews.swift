@@ -32,6 +32,7 @@ struct SessionChangesView: View {
                                 if open.contains(file.path) { open.remove(file.path) } else { open.insert(file.path) }
                             }
                         }
+                        .equatable()
                     }
                 }
             }
@@ -83,11 +84,15 @@ struct LineCounts: View {
 }
 
 /// One changed file: its name and folder, its lines, and open, its patch with lines you can pick to comment on.
-private struct DiffFileCard: View {
+/// Equatable on what it shows, so opening one file or a refresh that changed another does not draw every patch again
+/// (the closures only reach the screen's state and the composer, which stay the same).
+private struct DiffFileCard: View, Equatable {
     let file: DiffFileDigest
     let open: Bool
     let comment: (String) -> Void
     let toggle: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.file == rhs.file && lhs.open == rhs.open }
 
     private var name: String { (file.path as NSString).lastPathComponent }
     private var folder: String { (file.path as NSString).deletingLastPathComponent }
@@ -143,14 +148,22 @@ private struct DiffFileCard: View {
 /// Comment writes what the agent should change there.
 private struct PatchView: View {
     let path: String
-    let patch: String
     let comment: (String) -> Void
+    /// The patch split once, not on every tap that picks a line.
+    private let lines: [String]
+    private let numbers: [Int?]
     @State private var first: Int?
     @State private var last: Int?
     @State private var writing = false
     @State private var note = ""
 
-    private var lines: [String] { patch.components(separatedBy: "\n").filter { !$0.hasPrefix("diff --git") && !$0.hasPrefix("index ") } }
+    init(path: String, patch: String, comment: @escaping (String) -> Void) {
+        self.path = path
+        self.comment = comment
+        let lines = patch.components(separatedBy: "\n").filter { !$0.hasPrefix("diff --git") && !$0.hasPrefix("index ") }
+        self.lines = lines
+        self.numbers = PatchLines.newLineNumbers(lines)
+    }
 
     private var picked: ClosedRange<Int>? {
         guard let first else { return nil }
@@ -159,13 +172,13 @@ private struct PatchView: View {
     }
 
     var body: some View {
-        let lines = lines
-        let numbers = PatchLines.newLineNumbers(lines)
+        let picked = picked
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         PatchLine(line: line, number: numbers[index], picked: picked?.contains(index) == true)
+                            .equatable()
                             .onTapGesture { pick(index, line: line) }
                     }
                 }
@@ -223,8 +236,9 @@ private struct PatchView: View {
     }
 }
 
-/// One line of a patch: its number on the new side, and the line in the colors of what happened to it.
-private struct PatchLine: View {
+/// One line of a patch: its number on the new side, and the line in the colors of what happened to it. Equatable, so
+/// picking a line draws only the lines whose highlight changed.
+private struct PatchLine: View, Equatable {
     let line: String
     let number: Int?
     let picked: Bool

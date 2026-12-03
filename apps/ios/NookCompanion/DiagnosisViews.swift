@@ -56,6 +56,11 @@ struct DiagnosisSheet: View {
                         UIPasteboard.general.string = client.diagnosticsBundle()
                         copied = true
                         Haptics.success()
+                        // Back to "Copy diagnostics" after a moment, so a second copy reads as one too.
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
                     }
                     Text("Diagnostics stay on this iPhone until you paste them somewhere; addresses, names and keys are left out.")
                         .font(Theme.TextStyle.detail).foregroundStyle(Theme.textTertiary)

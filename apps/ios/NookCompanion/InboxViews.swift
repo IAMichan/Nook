@@ -65,13 +65,15 @@ struct InboxListView: View {
     }
 
     var body: some View {
+        // Filtered once per update: the list, its empty note and the animation key all read the same chats.
+        let shown = self.shown
         // A list, not a stack, so a chat swipes to read, pin or archive it, as in Messages and Mail.
         List {
             Group {
                 PanelHeader()
                 VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
                     ConnectionLine()
-                    top
+                    top(shown)
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
                 .padding(.bottom, Theme.Spacing.md)
@@ -92,8 +94,9 @@ struct InboxListView: View {
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollsToTopOnReselect(.chats)
-        // A chat that gets a message moves up instead of jumping there.
-        .animation(Theme.reveal, value: shown)
+        // A chat that gets a message moves up instead of jumping there. Keyed on the order (and pinning) only, so a new
+        // preview or someone typing in a chat redraws that row without animating the whole list.
+        .animation(Theme.reveal, value: shown.map { $0.pinned == true ? $0.id + "|pinned" : $0.id })
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await client.loadInbox() }
         .toolbar(.hidden, for: .navigationBar)
@@ -125,7 +128,7 @@ struct InboxListView: View {
     }
 
     @ViewBuilder
-    private var top: some View {
+    private func top(_ shown: [InboxChatDigest]) -> some View {
         if !client.can(CompanionFeature.inbox) {
             WSEmptyState(symbol: "arrow.down.circle", title: String(localized: "Update Nook on your Mac"),
                          message: String(localized: "Update Nook on your Mac to read and answer your chats from your phone."))
@@ -170,7 +173,9 @@ struct InboxListView: View {
     /// The Mac's sidebar as chips: the views by read state, then each app; with an app chosen, its Chats, Status and
     /// Channels.
     private var filters: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        // Counted once per update: the menu chip and its choices read the same apps.
+        let apps = self.apps
+        return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.sm) {
                     ForEach(InboxView.allCases, id: \.self) { option in
@@ -202,7 +207,7 @@ struct InboxListView: View {
             // The apps in one menu chip at the start of the row instead of a second row of chips, so the top of the
             // list stays one calm line. The chip names the app it shows, lit while it narrows the list.
             .safeAreaInset(edge: .leading, spacing: Theme.Spacing.sm) {
-                if apps.count > 1 { appMenu }
+                if apps.count > 1 { appMenu(apps) }
             }
             if !kinds.isEmpty {
                 Picker("List", selection: $kind) {
@@ -213,7 +218,7 @@ struct InboxListView: View {
         }
     }
 
-    private var appMenu: some View {
+    private func appMenu(_ apps: [(id: String, name: String, unread: Int)]) -> some View {
         let chosen = apps.first { $0.id == app }
         return Menu {
             Picker("App", selection: Binding(get: { app }, set: { value in withAnimation(Theme.reveal) { app = value } })) {
@@ -283,7 +288,7 @@ struct InboxListView: View {
         ForEach(Array(chats.enumerated()), id: \.element.id) { index, chat in
             VStack(spacing: 0) {
                 if index > 0 { NookRowSeparator() }
-                Button { path.append(chat.id) } label: { InboxRow(chat: chat).detailSelected(chat.id) }
+                Button { path.append(chat.id) } label: { InboxRow(chat: chat).equatable().detailSelected(chat.id) }
                     .buttonStyle(RowPress())
                     .contextMenu {
                         if full { InboxChatActions(chat: chat, confirm: { confirm = $0 }) } else { markButton(chat) }
@@ -442,9 +447,15 @@ enum InboxGroup: Int, CaseIterable, Comparable {
 
 /// A chat in the list: the shared row (`ChatListRowContent`, the same as the Mac's Chats tab) with the chat's initials
 /// and its app's mark, and the count of what is unread.
-struct InboxRow: View {
+struct InboxRow: View, Equatable {
     let chat: InboxChatDigest
     @ObservedObject private var pictures = ChatPictures.shared
+    /// The day it was drawn on: past midnight "14:03" becomes "Yesterday" even when the chat itself did not change.
+    let today = Calendar.current.startOfDay(for: Date())
+
+    /// Redrawn only when its chat (or the day) changed, not each time another chat in the list did; a new picture
+    /// still redraws it through `pictures`.
+    static func == (a: InboxRow, b: InboxRow) -> Bool { a.chat == b.chat && a.today == b.today }
 
     private var when: String {
         let date = Date(timeIntervalSince1970: chat.last)
@@ -587,6 +598,8 @@ struct InboxChatView: View {
     @State private var confirm: InboxConfirm?
     /// Older messages are being read back from the chat's app.
     @State private var loadingOlder = false
+    /// The composer's field: "Reply" puts the keyboard up to answer at once.
+    @FocusState private var composing: Bool
 
     @ObservedObject private var pictures = ChatPictures.shared
     @ObservedObject private var media = ChatMediaStore.shared
@@ -604,6 +617,12 @@ struct InboxChatView: View {
 
     var body: some View {
         ConversationScroll(followKey: followKey) { scroll in
+            // Looked up once per update, not again for every message: the chat is found in the inbox, its abilities
+            // parsed, and whether any chat takes a forward asked of the whole inbox.
+            let lines = self.lines
+            let chat = self.chat
+            let can = chat?.can ?? []
+            let forwards = full && client.inbox.contains(where: \.canSend)
             VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                 if lines.isEmpty {
                     if client.isOffline {
@@ -627,7 +646,8 @@ struct InboxChatView: View {
                             .padding(.vertical, Theme.Spacing.sm)
                             .id(Self.newMessagesID)
                     }
-                    bubble(line, first: !ChatRuns.sameRun(previous, line), last: !ChatRuns.sameRun(line, next))
+                    bubble(line, first: !ChatRuns.sameRun(previous, line), last: !ChatRuns.sameRun(line, next),
+                           chat: chat, can: can, forwards: forwards)
                         .id(line.id)
                 }
                 if let typing {
@@ -786,7 +806,8 @@ struct InboxChatView: View {
     }
 
     @ViewBuilder
-    private func bubble(_ line: InboxLine, first: Bool, last: Bool) -> some View {
+    private func bubble(_ line: InboxLine, first: Bool, last: Bool, chat: InboxChatDigest?, can: Set<InboxAbility>,
+                        forwards: Bool) -> some View {
         let actionable = full && line.local != true && line.notice != true
         let image = media.image(chat: chatID, line: line)
         ChatBubbleView(line: line, first: first, last: last,
@@ -798,14 +819,15 @@ struct InboxChatView: View {
             .equatable()
             .onAppear { if line.thumb != nil, full { media.want(chat: chatID, line: line, client: client) } }
             .contextMenu {
-                if line.notice != true { messageMenu(line, actionable: actionable) }
+                if line.notice != true { messageMenu(line, actionable: actionable, chat: chat, can: can, forwards: forwards) }
             }
     }
 
     /// A message's menu, as the Mac's (`MessageMenuItems`): emoji, reply, copy, edit, forward, its info, delete. Each
     /// where the chat's app takes it.
     @ViewBuilder
-    private func messageMenu(_ line: InboxLine, actionable: Bool) -> some View {
+    private func messageMenu(_ line: InboxLine, actionable: Bool, chat: InboxChatDigest?, can: Set<InboxAbility>,
+                             forwards: Bool) -> some View {
         let alive = line.deleted != true
         if actionable, alive, can.contains(.react) {
             Menu {
@@ -820,7 +842,14 @@ struct InboxChatView: View {
             }
         }
         if chat?.canSend == true, line.local != true, alive, !full || can.contains(.reply) {
-            Button { withAnimation { replyingTo = line } } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            Button {
+                withAnimation { replyingTo = line }
+                // Once the menu has gone: focus asked while it closes is lost.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    composing = true
+                }
+            } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
         }
         if !line.text.isEmpty || line.attachment != nil {
             Button { UIPasteboard.general.string = line.text.isEmpty ? (line.attachment ?? "") : line.text } label: {
@@ -833,7 +862,7 @@ struct InboxChatView: View {
         if actionable, alive, line.fromMe, can.contains(.edit), !line.text.isEmpty, line.poll == nil {
             Button { editing = line } label: { Label("Edit", systemImage: "pencil") }
         }
-        if actionable, alive, line.poll == nil, client.inbox.contains(where: \.canSend) {
+        if actionable, alive, line.poll == nil, forwards {
             Button { forwarding = line } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
         }
         if line.readers?.isEmpty == false {
@@ -962,7 +991,7 @@ struct InboxChatView: View {
         // placeholder says who it goes to.
         let name = chat?.name ?? ""
         SessionComposer(text: $text, prompt: name.isEmpty ? "Message" : "Message \(name)", sending: sending,
-                        allowsEmpty: !attachments.isEmpty,
+                        allowsEmpty: !attachments.isEmpty, focus: $composing,
                         attach: photos || files ? ComposerAttach(attachments: $attachments, photos: photos, files: files) : nil,
                         onSend: submit)
     }

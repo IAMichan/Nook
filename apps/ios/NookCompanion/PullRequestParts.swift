@@ -328,7 +328,7 @@ struct PullConversationView: View {
             Text("No comments yet.").font(Theme.TextStyle.body).foregroundStyle(Theme.textTertiary)
         }
         ForEach(notes) { note in
-            NoteCard(note: note).card(padding: Theme.Spacing.lg)
+            NoteCard(note: note).equatable().card(padding: Theme.Spacing.lg)
         }
         if !threads.isEmpty {
             SectionHeader(title: String(localized: "Threads"), count: threads.count - resolvedCount)
@@ -364,7 +364,7 @@ struct PullConversationView: View {
                 if thread.outdated { Text("Outdated").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary) }
                 Spacer(minLength: 0)
             }
-            ForEach(thread.comments) { note in NoteCard(note: note) }
+            ForEach(thread.comments) { note in NoteCard(note: note).equatable() }
             if mayAct {
                 HStack(spacing: Theme.Spacing.lg) {
                     if thread.canReply, client.pullAllows(detail, .reply) {
@@ -391,8 +391,9 @@ struct PullConversationView: View {
     }
 }
 
-/// One comment or review: who, when, the verdict, the words.
-private struct NoteCard: View {
+/// One comment or review: who, when, the verdict, the words. Equatable, so typing in the comment field below does not
+/// lay out every comment's text again.
+private struct NoteCard: View, Equatable {
     let note: PullDetailDigest.Note
 
     var body: some View {

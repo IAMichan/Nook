@@ -290,11 +290,14 @@ struct InboxReactionPicker: View {
                             onPick(emoji)
                             dismiss()
                         } label: {
+                            // As wide as its column (eight fit a 375-point phone without overlapping), a finger high.
                             Text(verbatim: emoji).font(Theme.font(28))
-                                .frame(width: 40, height: 40)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(current.contains(emoji) ? Theme.smoke : .clear, in: Circle())
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(current.contains(emoji) ? .isSelected : [])
                     }
                 }
                 .padding(Theme.Spacing.xl)
@@ -303,6 +306,7 @@ struct InboxReactionPicker: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -328,6 +332,8 @@ struct InboxForwardSheet: View {
     }
 
     var body: some View {
+        // Filtered once per update: the rows and the empty note read the same chats.
+        let targets = self.targets
         NavigationStack {
             List {
                 Section {
@@ -355,10 +361,17 @@ struct InboxForwardSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen.contains(chat.id) ? .isSelected : [])
+                    }
+                    if targets.isEmpty {
+                        Text("No chat matches.")
+                            .font(Theme.TextStyle.body).foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }
             .searchable(text: $query, prompt: Text("Search chats"))
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle(Text("Forward to"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -402,6 +415,7 @@ struct InboxEditSheet: View {
                     .lineLimit(2...12)
                     .focused($focused)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(Text("Edit message"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -527,8 +541,11 @@ struct InboxInfoSheet: View {
                 Text(verbatim: title).font(Theme.TextStyle.caption).lineLimit(1)
             }
             .foregroundStyle(Theme.paper)
-            .frame(width: 96, height: 58)
+            // At least this size, wider for a long app name or large text instead of cutting it off.
+            .padding(.horizontal, Theme.Spacing.md)
+            .frame(minWidth: 96, minHeight: 58)
             .background(Theme.surface, in: Theme.shape(Theme.Radius.card))
+            .contentShape(Theme.shape(Theme.Radius.card))
         }
         .buttonStyle(.plain)
     }
@@ -568,7 +585,12 @@ struct InboxPhotoViewer: View {
     let image: UIImage
     let title: String
     @Environment(\.dismiss) private var dismiss
+    /// The zoom and the shift while a finger moves it, and where each came to rest: a pinch stays zoomed so you can
+    /// look around, a drag moves a zoomed photo, a double tap zooms in or back.
     @State private var scale: CGFloat = 1
+    @State private var restingScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var restingOffset: CGSize = .zero
 
     var body: some View {
         NavigationStack {
@@ -576,9 +598,30 @@ struct InboxPhotoViewer: View {
                 .resizable()
                 .scaledToFit()
                 .scaleEffect(scale)
-                .gesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }
-                    .onEnded { _ in withAnimation(Theme.reveal) { scale = 1 } })
+                .offset(offset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(MagnifyGesture()
+                    .onChanged { scale = max(1, min(4, restingScale * $0.magnification)) }
+                    .onEnded { _ in
+                        restingScale = scale
+                        if scale <= 1 { reset() }
+                    })
+                .simultaneousGesture(DragGesture()
+                    .onChanged { value in
+                        guard restingScale > 1 else { return }
+                        offset = CGSize(width: restingOffset.width + value.translation.width,
+                                        height: restingOffset.height + value.translation.height)
+                    }
+                    .onEnded { _ in restingOffset = offset })
+                .onTapGesture(count: 2) {
+                    if restingScale > 1 {
+                        reset()
+                    } else {
+                        withAnimation(Theme.reveal) { scale = 2 }
+                        restingScale = 2
+                    }
+                }
                 .background(Color.black.ignoresSafeArea())
                 .navigationTitle(Text(verbatim: title))
                 .navigationBarTitleDisplayMode(.inline)
@@ -589,6 +632,16 @@ struct InboxPhotoViewer: View {
                     }
                 }
         }
+    }
+
+    /// Back to the whole photo, centered.
+    private func reset() {
+        withAnimation(Theme.reveal) {
+            scale = 1
+            offset = .zero
+        }
+        restingScale = 1
+        restingOffset = .zero
     }
 }
 
@@ -719,8 +772,9 @@ struct InboxAttachmentTray: View {
                         Button {
                             withAnimation(Theme.reveal) { _ = attachments.files.remove(at: index) }
                         } label: {
+                            // A finger's size, as the reply tray's own "x".
                             Image(icon: "xmark").font(Theme.font(10, .bold)).foregroundStyle(Theme.textTertiary)
-                                .frame(width: 28, height: 28).contentShape(Rectangle())
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Remove file")
                     }
