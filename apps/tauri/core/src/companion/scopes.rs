@@ -62,7 +62,7 @@ pub fn requirement(op: CompanionOp) -> Option<CompanionScope> {
     use CompanionOp::*;
     use CompanionScope::*;
     match op {
-        Hello | List | Subscribe | Ping | Register | Unregister | RequestUpdate | BindKey => None,
+        Hello | List | Subscribe | Ping | Register | Unregister | LiveActivity | RequestUpdate | BindKey => None,
         // Only a computer paired as a machine gets an answer (`PairedDevice::machine`, checked where they are handled).
         Machine | Tunnel => None,
         Timeline | Home | Usage | Watch | Diff | Pulls | Pull | History | Entry => Some(Read),
@@ -108,7 +108,7 @@ pub fn feature_scope(name: &str) -> Option<CompanionScope> {
         | feature::FULL_TRANSCRIPT
         | feature::PULL_ACTIONS
         | feature::NOTIFY_SETTINGS
-        | "liveActivity" => Read,
+        | feature::LIVE_ACTIVITY => Read,
         feature::CHAT | feature::LIVE_CONVERSATION | feature::NOOK_CHATS => NookChat,
         feature::MUSIC => Music,
         feature::INBOX | feature::LIVE_CHATS | feature::AVATARS | feature::APP_ICONS | feature::CHAT_ACTIONS => Chats,

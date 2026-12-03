@@ -36,6 +36,7 @@
   import StorageNotices from "../components/shell/StorageNotices.svelte";
   import NoticeBell from "../components/shell/NoticeBell.svelte";
   import { showChat } from "../lib/chat-arrived.svelte";
+  import { composerInbox, type PendingChatHandoff } from "../lib/workspace/composer-inbox.svelte";
   import { tip } from "../components/ui/tip";
   import { keys as keyRules } from "../lib/keybindings.svelte";
   import { onCommands, runCommand } from "../lib/commands";
@@ -501,6 +502,12 @@
       route = "chat";
       chatSplit.openBrowser();
     });
+    const unChatHandoff = listen<PendingChatHandoff>("chat-agent-handoff", (e) => {
+      if (!e.payload) return;
+      composerInbox.handChat(e.payload);
+      agents.select("new");
+      applyRoute("agents");
+    });
     // Quit from the tray while sessions work: Nook's own question with the "Don't ask again" box (`request_quit`).
     const unQuit = listen<number>("quit-ask", async (e) => {
       const n = e.payload;
@@ -518,6 +525,7 @@
       unNav.then((f) => f());
       unTerm.then((f) => f());
       unBrowser.then((f) => f());
+      unChatHandoff.then((f) => f());
       unQuit.then((f) => f());
     };
   });

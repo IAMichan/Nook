@@ -1,5 +1,6 @@
 // Items waiting for a session's composer (`ComposerInbox` on the Mac): the side panel's Explain, Ask, Fix, browser
 // picks, and PDF spots put text blocks, snippet tiles, and pictures here, and the session's composer takes them in.
+import { emit } from "@tauri-apps/api/event";
 import type { ContextRef } from "./context-refs";
 import {
   PDF_POINT_ID_PREFIX,
@@ -8,6 +9,9 @@ import {
   pdfPointSnippet,
   type PickedPdfPoint,
 } from "./pdf-point";
+import { buildChatAgentDraft, type AgentHandoffLine } from "../chat-agent-handoff";
+import { agents } from "../agents.svelte";
+import { api } from "../api";
 import { toast } from "../toast.svelte";
 import { tr } from "../i18n.svelte";
 
@@ -22,6 +26,16 @@ export interface ComposerDelivery {
   pictures: string[];
 }
 
+/** A chat handed to the new-session composer ("@agent …" in a chat, CH-105). */
+export interface PendingChatHandoff {
+  id: string;
+  task: string;
+  ref: ContextRef;
+  excerpts: Record<string, string>;
+}
+
+const PENDING_CHAT_STORAGE_KEY = "nook.pendingChatAgent";
+
 const empty = (): ComposerDelivery => ({ texts: [], snippets: [], pictures: [] });
 
 function makeId(prefix: string): string {
@@ -31,8 +45,22 @@ function makeId(prefix: string): string {
   return `${prefix}${rand}`;
 }
 
+function readStoredChat(): PendingChatHandoff | null {
+  try {
+    const raw = localStorage.getItem(PENDING_CHAT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingChatHandoff;
+    if (parsed && typeof parsed.id === "string" && parsed.ref && parsed.excerpts) return parsed;
+  } catch {
+    /* ignore malformed or unavailable storage */
+  }
+  return null;
+}
+
 class ComposerInbox {
   waiting = $state<Record<string, ComposerDelivery>>({});
+  pendingChat = $state<PendingChatHandoff | null>(null);
+  private lastConsumedChatId = "";
 
   private key(session: string): string {
     return session.replace(/^run:/, "");
@@ -61,6 +89,26 @@ class ComposerInbox {
     toast.success(tr("{name} toegevoegd aan je bericht", "Added {name} to your message", { name: pdfPointName(point) }));
   }
 
+  /** Queues a chat handoff for the new-session composer (`@agent …`), deduplicating cross-window deliveries by id. */
+  handChat(handoff: PendingChatHandoff) {
+    if (handoff.id === this.lastConsumedChatId || this.pendingChat?.id === handoff.id) return;
+    this.pendingChat = handoff;
+  }
+
+  /** Takes the pending chat handoff once (from memory or cross-window storage). */
+  takePendingChat(): PendingChatHandoff | null {
+    const cur = this.pendingChat ?? readStoredChat();
+    this.pendingChat = null;
+    try {
+      localStorage.removeItem(PENDING_CHAT_STORAGE_KEY);
+    } catch {
+      /* ignore unavailable storage */
+    }
+    if (!cur || cur.id === this.lastConsumedChatId) return null;
+    this.lastConsumedChatId = cur.id;
+    return cur;
+  }
+
   /** Whether anything is waiting for a session. */
   has(session: string): boolean {
     const cur = this.waiting[this.key(session)];
@@ -83,3 +131,44 @@ class ComposerInbox {
 }
 
 export const composerInbox = new ComposerInbox();
+
+/**
+ * Hands a chat conversation to the new-session composer (`AppModel.handChatToAgent`, CH-105): attaches the selected
+ * messages as untrusted chat context and opens the Agents composer without sending anything to the chat.
+ */
+export function handChatToAgent(options: {
+  app: string;
+  chat: string;
+  instruction: string;
+  lines: AgentHandoffLine[];
+  showMainWindow?: boolean;
+}) {
+  const draft = buildChatAgentDraft({
+    instruction: options.instruction,
+    app: options.app,
+    chat: options.chat,
+    lines: options.lines,
+    you: tr("Jij", "You"),
+  });
+  const handoff: PendingChatHandoff = {
+    id: makeId("chat-"),
+    task: draft.task,
+    ref: draft.ref,
+    excerpts: draft.excerpts,
+  };
+  try {
+    localStorage.setItem(PENDING_CHAT_STORAGE_KEY, JSON.stringify(handoff));
+  } catch {
+    /* same-window memory + event still deliver it */
+  }
+  composerInbox.handChat(handoff);
+  agents.select("new");
+  emit("chat-agent-handoff", handoff).catch(() => {});
+  if (options.showMainWindow) {
+    api.showMain("agents").catch(() => {
+      emit("navigate", "agents").catch(() => {});
+    });
+  } else {
+    emit("navigate", "agents").catch(() => {});
+  }
+}

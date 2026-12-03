@@ -10,6 +10,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+## [0.1.5-beta.4] - 2026-12-02
+
 ### Changed
 
 - With **More by itself** chosen, a coding agent's step in your browser (a click, typing, opening a page) runs without
@@ -667,6 +669,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
+[0.1.5-beta.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.4
 [0.1.5-beta.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.3
 [0.1.5-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5-beta.1
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
