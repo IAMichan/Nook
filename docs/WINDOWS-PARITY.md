@@ -333,8 +333,8 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 
 - [x] **BR-41** Markdown like the Mac: syntax colours, file name on a fence, wrap and run buttons, `<details>`, images on their own line, table copy as Markdown or CSV, link address on hover, HTML/SVG preview in a sandboxed frame (`MarkdownView`, `MarkdownExtras`, `CodeRender`) · M
 
-- [ ] **BR-42** MCP apps (`ui://` resources) in a sandboxed frame (`McpAppViews`) · M
-  - Open: MCP apps show in an agent session's timeline (`RunTimelineRows` → `McpAppBlock` on the Mac), which on Windows is `views/agents/run` (the agents helper's), and need the Codex app-server parser to keep `_meta.ui.resourceUri` and fetch the page (`mcpServer/resource/read`) in `core/src/workspace/codex_app_server.rs`; the Nook chat itself has no MCP app results.
+- [x] **BR-42** MCP apps (`ui://` resources) in a sandboxed frame (`McpAppViews`) · M
+  - Done 2026-12-02: Rust core (`workspace::mcp_apps`) implements `ui://` fence encoding/stripping (`nook-mcp-app` / `nook-mcp-ui`), strict CSP + cookie shim + theme bootstrap HTML preparation, Codex `mcpToolCall` capture (`mcpServer/resource/read` saved under `mcp_apps/<run>`), `mcpServer/tool/call` & `mcpServer/resource/read` proxying (live or idle Codex control), untrusted model context routing (`additionalContext` on Codex, preamble on other agents), and Tauri IPC (`workspace_mcp_app_*` including native save dialog up to 25 MB). Frontend (`mcp-apps.ts`, `McpAppBlock.svelte`, `EventRow.svelte`) hosts the sandboxed `<iframe sandbox="allow-scripts allow-forms">` with full JSON-RPC 2.0 `McpAppHost`, navigation-escape stop, live state-preserving fullscreen overlay (exiting on Esc or pending approval), and `ask()` confirmations for non-read-only tools, links, messages, and downloads.
 
 - [x] **BR-43** Brain chip showing the model, opening the picker (`BrainChip`) · S
 

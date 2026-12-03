@@ -669,7 +669,12 @@ impl RunEvent {
 
     /// Lange uitvoer wordt ingekort; de volledige staat in het eigen transcript van de agent.
     pub fn clip(text: &str) -> String {
-        clip_to(text, Self::OUTPUT_LIMIT)
+        let limit = if text.contains(super::mcp_apps::FENCE) || text.contains(super::mcp_apps::APP_FENCE) {
+            super::mcp_apps::APP_OUTPUT_LIMIT
+        } else {
+            Self::OUTPUT_LIMIT
+        };
+        clip_to(text, limit)
     }
 }
 

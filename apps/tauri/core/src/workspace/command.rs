@@ -76,6 +76,8 @@ pub struct CommandInput {
     pub omit_agent_credits: bool,
     /// Custom ACP agent command and environment when `provider == RunProvider::Acp` (AG-21).
     pub custom_agent: Option<super::custom_agents::CustomAgent>,
+    /// Untrusted context blocks supplied by MCP apps for this turn (`additionalContext` on Codex).
+    pub mcp_app_contexts: Vec<(String, String)>,
 }
 
 /// Builds Claude Code's `--settings` JSON (`AgentCredits.claudeSettings` on macOS): thinking summaries, optional
@@ -487,6 +489,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 
