@@ -49,6 +49,8 @@ struct ScheduledTasksView: View {
 
     var body: some View {
         let (active, resting) = ScheduledTaskOrder.sorted(client.scheduledTasks ?? [])
+        // The shown order and what each task is doing, nil before the first look: what the list animates on.
+        let order: [String]? = client.scheduledTasks.map { _ in (active + resting).map { "\($0.id)|\($0.active)|\($0.running)" } }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                 if client.scheduledTasks == nil {
@@ -71,7 +73,8 @@ struct ScheduledTasksView: View {
             .padding(.horizontal, Theme.Spacing.md)
             .padding(.vertical, Theme.Spacing.lg)
             .readingColumn()
-            .animation(Theme.reveal, value: client.scheduledTasks)
+            // Tasks that come, go, or move slide into place; a new time to run or a new status line is not animated.
+            .animation(Theme.reveal, value: order)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .principal) { SheetTitle(title: String(localized: "Scheduled"), subtitle: "Nook") } }
@@ -112,9 +115,9 @@ struct ScheduledTasksView: View {
         ForEach(tasks) { task in
             Group {
                 if let conversation = task.conversation {
-                    OpenLink(value: ChatRoute.open(conversation)) { ScheduledTaskRow(task: task) }
+                    OpenLink(value: ChatRoute.open(conversation)) { ScheduledTaskRow(task: task).equatable() }
                 } else {
-                    Button { openRun(task) } label: { ScheduledTaskRow(task: task) }
+                    Button { openRun(task) } label: { ScheduledTaskRow(task: task).equatable() }
                 }
             }
             .buttonStyle(RowPress())
@@ -153,7 +156,8 @@ struct ScheduledTasksView: View {
 }
 
 /// One task: its name, when it runs and what is next, with the clock in Nook's color while it will run.
-private struct ScheduledTaskRow: View {
+/// `Equatable`: a look every half minute redraws only the rows whose task changed.
+private struct ScheduledTaskRow: View, Equatable {
     let task: ScheduledTaskDigest
 
     private var tint: Color {

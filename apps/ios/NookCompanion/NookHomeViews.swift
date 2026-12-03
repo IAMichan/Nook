@@ -33,6 +33,9 @@ struct HomeGlanceRow: View {
     }
 
     var body: some View {
+        // Worked out once per redraw: each filters the home's lists, and the card reads them several times.
+        let events = self.events
+        let limits = self.limits
         VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
             if let offer { HomeUpdateCard(offer: offer) }
             if !events.isEmpty || !limits.isEmpty || home.track != nil {
@@ -40,7 +43,7 @@ struct HomeGlanceRow: View {
                     if let event = events.first { agenda(event, more: events.count - 1) }
                     if !limits.isEmpty {
                         if !events.isEmpty { NookRowSeparator() }
-                        limitsLine
+                        limitsLine(limits)
                     }
                     if let track = home.track {
                         if !events.isEmpty || !limits.isEmpty { NookRowSeparator() }
@@ -78,27 +81,38 @@ struct HomeGlanceRow: View {
     }
 
     /// Each account's fullest window on one line ("Claude 42%  Codex 71%"), amber from 80%.
-    private var limitsLine: some View {
-        let several = Dictionary(grouping: home.accounts, by: \.agent).filter { $0.value.count > 1 }.keys
+    private func limitsLine(_ limits: [(UsageDigest.Account, UsageDigest.Limit)]) -> some View {
+        let several = Set(Dictionary(grouping: home.accounts, by: \.agent).filter { $0.value.count > 1 }.keys)
         return Button {
             Haptics.tap()
             router.open(.settings, compact: sizeClass != .regular)
         } label: {
             GlanceLine(symbol: "gauge.with.dots.needle.50percent") {
-                ForEach(limits.prefix(3), id: \.0.id) { account, limit in
-                    HStack(spacing: Theme.Spacing.xs) {
-                        Text(verbatim: several.contains(account.agent) ? "\(account.agent) · \(account.account)" : account.agent)
-                            .font(Theme.TextStyle.detail).foregroundStyle(Theme.textStrong).lineLimit(1)
-                        Text(verbatim: "\(Int(limit.percent.rounded()))%")
-                            .font(Theme.TextStyle.detail).monospacedDigit()
-                            .foregroundStyle(limit.percent >= 80 ? Theme.amber : Theme.textTertiary)
-                    }
+                // Up to three accounts; on a narrow phone as many as fit whole, so no name is cut short.
+                ViewThatFits(in: .horizontal) {
+                    limitEntries(limits.prefix(3), several: several)
+                    limitEntries(limits.prefix(2), several: several)
+                    limitEntries(limits.prefix(1), several: several)
                 }
                 Spacer(minLength: 0)
             }
         }
         .buttonStyle(PressFade())
         .accessibilityHint("Opens Settings with your usage")
+    }
+
+    private func limitEntries(_ limits: ArraySlice<(UsageDigest.Account, UsageDigest.Limit)>, several: Set<String>) -> some View {
+        HStack(spacing: Theme.Spacing.md) {
+            ForEach(limits, id: \.0.id) { account, limit in
+                HStack(spacing: Theme.Spacing.xs) {
+                    Text(verbatim: several.contains(account.agent) ? "\(account.agent) · \(account.account)" : account.agent)
+                        .font(Theme.TextStyle.detail).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text(verbatim: "\(Int(limit.percent.rounded()))%")
+                        .font(Theme.TextStyle.detail).monospacedDigit()
+                        .foregroundStyle(limit.percent >= 80 ? Theme.amber : Theme.textTertiary)
+                }
+            }
+        }
     }
 }
 
@@ -146,6 +160,9 @@ private struct HomeMusicLine: View {
                         .foregroundStyle(Theme.paper)
                         .frame(width: 36, height: 32)
                         .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
+                        // The same small key, with a full 44-point target around it.
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressFade())
                 .accessibilityLabel(track.playing ? Text("Pause") : Text("Play"))

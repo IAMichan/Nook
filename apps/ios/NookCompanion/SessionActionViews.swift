@@ -8,6 +8,33 @@ import UniformTypeIdentifiers
 
 // MARK: Menus
 
+/// A session's conversation for the share sheet: the Markdown is written only when it is shared (`SessionMarkdown`).
+private struct ConversationMarkdown: Transferable {
+    let title: String
+    let agent: String
+    let folder: String
+    let branch: String?
+    let entries: [TimelineEntry]
+    let you: String
+
+    init(session: SessionDigest, entries: [TimelineEntry], you: String) {
+        title = session.title
+        agent = session.agent
+        folder = session.folder
+        branch = session.branch
+        self.entries = entries
+        self.you = you
+    }
+
+    var text: String {
+        SessionMarkdown.markdown(title: title, agent: agent, folder: folder, branch: branch, entries: entries, you: you)
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (export: ConversationMarkdown) in export.text })
+    }
+}
+
 /// A session action that asks first, shown by `RootView` (`SessionPromptHost`).
 struct SessionPrompt: Identifiable {
     enum Kind { case rename, delete, end }
@@ -89,7 +116,9 @@ struct SessionActionsMenu: View {
             if place == .header, !conversation.isEmpty {
                 Button("Conversation") { copy(markdown) }
                 // The Mac's "Save as Markdown", the phone's way: to Files, Notes or a message through the share sheet.
-                ShareLink(item: markdown, preview: SharePreview(session.title)) {
+                // Written when it is shared, not each time the menu is drawn while the agent streams.
+                ShareLink(item: ConversationMarkdown(session: session, entries: conversation, you: String(localized: "You")),
+                          preview: SharePreview(session.title)) {
                     Label("Share as Markdown", systemImage: "square.and.arrow.up")
                 }
             }
@@ -103,8 +132,7 @@ struct SessionActionsMenu: View {
 
     /// What the phone has of the conversation as Markdown, as the Mac's "Copy conversation" writes it.
     private var markdown: String {
-        SessionMarkdown.markdown(title: session.title, agent: session.agent, folder: session.folder, branch: session.branch,
-                                 entries: conversation, you: String(localized: "You"))
+        ConversationMarkdown(session: session, entries: conversation, you: String(localized: "You")).text
     }
 
     @ViewBuilder
@@ -424,8 +452,9 @@ struct NextPromptLine: View {
             .accessibilityValue(text)
             .accessibilityHint("Puts it in the message field")
             Button(action: dismiss) {
+                // A finger's width to hit; the line stays as short as its text.
                 Image(icon: "xmark").font(Theme.font(10, .bold)).foregroundStyle(Theme.textTertiary)
-                    .frame(width: 32, height: 28).contentShape(Rectangle())
+                    .frame(width: 44, height: 32).contentShape(Rectangle())
             }
             .buttonStyle(PressFade())
             .accessibilityLabel("Hide the suggestion")
@@ -720,22 +749,10 @@ struct SessionEndCard: View {
                 }
                 let buttons = buttons(ending)
                 if !buttons.isEmpty {
-                    HStack(spacing: Theme.Spacing.md) {
-                        ForEach(buttons, id: \.action) { button in
-                            Button {
-                                Haptics.tap()
-                                Task { await client.manage(session, button.action) }
-                            } label: {
-                                Label(button.title, systemImage: button.symbol)
-                                    .font(Theme.TextStyle.label)
-                                    .foregroundStyle(button.primary ? Theme.onIris : Theme.paper)
-                                    .padding(.horizontal, Theme.Spacing.lg)
-                                    .frame(minHeight: 44)
-                                    .background(Capsule().fill(button.primary ? Theme.iris : Theme.smoke))
-                            }
-                            .buttonStyle(PressFade())
-                            .disabled(client.isOffline)
-                        }
+                    // Side by side where they fit; one under the other on a narrow iPhone or with large text.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Theme.Spacing.md) { endButtons(buttons) }
+                        VStack(alignment: .leading, spacing: Theme.Spacing.sm) { endButtons(buttons) }
                     }
                 }
             }
@@ -750,6 +767,25 @@ struct SessionEndCard: View {
         let title: String
         let symbol: String
         var primary = false
+    }
+
+    private func endButtons(_ buttons: [EndButton]) -> some View {
+        ForEach(buttons, id: \.action) { button in
+            Button {
+                Haptics.tap()
+                Task { await client.manage(session, button.action) }
+            } label: {
+                Label(button.title, systemImage: button.symbol)
+                    .font(Theme.TextStyle.label)
+                    .foregroundStyle(button.primary ? Theme.onIris : Theme.paper)
+                    .padding(.horizontal, Theme.Spacing.lg)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(button.primary ? Theme.iris : Theme.smoke))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressFade())
+            .disabled(client.isOffline)
+        }
     }
 
     private func buttons(_ ending: Ending) -> [EndButton] {

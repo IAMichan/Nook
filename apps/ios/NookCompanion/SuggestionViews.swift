@@ -18,10 +18,13 @@ struct SuggestionCard: View {
                 Spacer(minLength: Theme.Spacing.sm)
                 if suggestion.state != .running {
                     Button { act(.dismiss) } label: {
+                        // A full 44-point target, reaching past the header's own height so the card keeps its size.
                         Image(icon: "xmark").font(Theme.font(10, .bold)).foregroundStyle(Theme.textTertiary)
-                            .frame(width: 32, height: 28).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressFade())
+                    .padding(.vertical, -Theme.Spacing.md)
+                    .padding(.trailing, -Theme.Spacing.md)
                     .accessibilityLabel("Dismiss")
                 }
             }
@@ -43,6 +46,9 @@ struct SuggestionCard: View {
                         .font(Theme.TextStyle.label).foregroundStyle(Theme.onIris)
                         .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 36)
                         .background(Capsule().fill(Theme.iris))
+                        // The same pill, with a full 44-point target.
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressFade())
                 .disabled(sent || !client.allows(.operate) || client.isOffline)

@@ -23,16 +23,33 @@ struct AttentionOverview: View {
     @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
 
-    private var waiting: Int { client.sessions.filter(SessionListView.needsYou).count }
-    private var working: Int {
-        client.sessions.count(where: { !SessionListView.needsYou($0) && $0.attention == "working" })
+    /// How many wait on you, work, and are unread: counted once per redraw (each is a pass over a list), then read by
+    /// the greeting, both pill lines `ViewThatFits` measures, and the animation.
+    private struct Counts: Equatable {
+        var waiting = 0
+        var working = 0
+        var unread = 0
+        var calm: Bool { waiting == 0 && working == 0 && unread == 0 }
     }
-    private var unread: Int { client.allows(.chats) ? client.inbox.count(where: { $0.unread > 0 }) : 0 }
-    private var calm: Bool { waiting == 0 && working == 0 && unread == 0 }
+
+    private var counts: Counts {
+        var counts = Counts()
+        for session in client.sessions {
+            if SessionListView.needsYou(session) {
+                counts.waiting += 1
+            } else if session.attention == "working" {
+                counts.working += 1
+            }
+        }
+        if client.allows(.chats) { counts.unread = client.inbox.count(where: { $0.unread > 0 }) }
+        return counts
+    }
     /// The Mac's own "For you" rows (`HomeDigest.lines`), which the greeting counts as the Mac's does.
     private var macLines: Int? { client.home.map { min($0.lines.count, ForYouCard.limit) } }
 
     var body: some View {
+        let counts = self.counts
+        let calm = counts.calm
         VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
             // The Mac's home: the date, quiet, over the greeting.
             VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
@@ -56,8 +73,8 @@ struct AttentionOverview: View {
                     // One quiet line instead of three tiles: how many work, wait and are unread, each a tap to its tab.
                     // Where the three do not fit on one line, the grey ones keep only their mark and number.
                     ViewThatFits(in: .horizontal) {
-                        pills(short: false)
-                        pills(short: true)
+                        pills(counts, short: false)
+                        pills(counts, short: true)
                     }
                     .transition(.opacity)
                 }
@@ -66,12 +83,13 @@ struct AttentionOverview: View {
             }
         }
         .padding(.top, Theme.Spacing.xs)
-        .animation(Theme.reveal, value: [waiting, working, unread])
+        .animation(Theme.reveal, value: counts)
     }
 
     /// In the Agents list's order: what happens, then what is left for you.
-    private func pills(short: Bool) -> some View {
-        HStack(spacing: Theme.Spacing.md) {
+    private func pills(_ counts: Counts, short: Bool) -> some View {
+        let (waiting, working, unread) = (counts.waiting, counts.working, counts.unread)
+        return HStack(spacing: Theme.Spacing.md) {
             if working > 0 {
                 OverviewPill(count: working, title: String(localized: "Working"), symbol: "circle.dotted", tint: Theme.blue,
                              short: short) { open(.agents) }
@@ -199,6 +217,8 @@ struct ForYouCard: View {
     }
 
     var body: some View {
+        // Built once per redraw: the rows filter and sort the sessions and chats.
+        let rows = self.rows
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 Text("For you")

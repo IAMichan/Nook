@@ -206,6 +206,8 @@ struct SessionDetailView: View {
     /// Changes when something new comes in at the end: an entry, text streaming into the last one, what waits on you,
     /// a message waiting in the outbox.
     private func followKey(_ session: SessionDigest) -> [String] {
+        // Read once: the conversation is put together from its pages on each read.
+        let entries = self.entries
         let last = entries.last
         return [last?.id ?? "", String(last.map { client.fullTexts[$0.id] ?? $0.text }?.count ?? 0), String(entries.count),
                 String(session.items.count), String(client.outbox.waiting(for: session.id).count), session.attention]
@@ -224,16 +226,19 @@ struct SessionDetailView: View {
     /// function, so the compiler type-checks `body` in reasonable time.
     @ViewBuilder
     private func conversation(_ session: SessionDigest, _ scroll: ConversationScrollControl) -> some View {
+        // Read once per draw: the conversation is put together from its pages, and find searches all of it.
+        let entries = self.entries
+        let found = finding ? currentMatch : nil
         VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
             if client.can(CompanionFeature.timeline), !entries.isEmpty {
                 if client.canReadFullTranscript, !client.reachedStart.contains(sessionID) {
                     EarlierMessagesButton(loading: loadingEarlier) { loadEarlier(scroll) }
                 }
                 TranscriptConversation(sessionID: sessionID, entries: entries, working: session.attention == "working",
-                                       found: finding ? currentMatch : nil)
+                                       found: found)
                     .equatable()
                     // The match shown: in sight, in the middle of the screen.
-                    .onChange(of: finding ? currentMatch : nil) { _, match in
+                    .onChange(of: found) { _, match in
                         guard let match else { return }
                         let rows = TranscriptRow.rows(entries, working: session.attention == "working")
                         if let row = rows.first(where: { $0.holds(match) }) {
@@ -333,7 +338,8 @@ struct SessionDetailView: View {
                 // branch's right above the box), then what waits in line for after this turn, each with a way out
                 // (`CompanionFeature.agentsTab`), or else the Mac's suggested next message.
                 // One surface instead of a card, a gap and a tray keeps the stack under the conversation short.
-                let lineage = !LineageStrip.live(session).isEmpty
+                let live = LineageStrip.live(session)
+                let lineage = !live.isEmpty
                 let pulls = client.can(CompanionFeature.pullRequests)
                     ? SessionPullTray.ordered(client.linkedPulls[session.id] ?? [], branch: session.branch) : []
                 let queued = !(session.queued ?? []).isEmpty
@@ -344,7 +350,7 @@ struct SessionDetailView: View {
                 VStack(spacing: 0) {
                     if folded {
                         ComposerTray(edge: .top) {
-                            FoldedTrayLine(lineage: LineageStrip.live(session).count, pulls: pulls.count,
+                            FoldedTrayLine(lineage: live.count, pulls: pulls.count,
                                            queued: session.queued?.count ?? 0) {
                                 withAnimation(Theme.reveal) { trayWhileTyping = true }
                             }
@@ -658,7 +664,8 @@ private struct EarlierMessagesButton: View {
             .padding(.horizontal, Theme.Spacing.lg)
             .frame(height: 32)
             .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
-            .frame(maxWidth: .infinity)
+            // A finger's height to tap around the smaller pill.
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFade())
@@ -686,13 +693,21 @@ private struct RejectedMessageCard: View {
             if !message.text.isEmpty {
                 Text(verbatim: message.text).font(Theme.TextStyle.body).foregroundStyle(Theme.paper).lineLimit(3)
             }
-            HStack(spacing: Theme.Spacing.md) {
-                NookPrimaryButton(title: String(localized: "Edit and send again"), action: edit)
-                NookGhostButton(title: String(localized: "Discard"), action: discard)
+            // Side by side where they fit; one under the other on a narrow iPhone or with large text (the buttons keep
+            // their own width, so a row that does not fit would cut them).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.Spacing.md) { buttons }
+                VStack(alignment: .leading, spacing: Theme.Spacing.sm) { buttons }
             }
         }
         .card(tint: Theme.coral)
         .padding(.horizontal, Theme.Spacing.xl)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        NookPrimaryButton(title: String(localized: "Edit and send again"), action: edit)
+        NookGhostButton(title: String(localized: "Discard"), action: discard)
     }
 }
 
@@ -711,6 +726,8 @@ private struct PendingItemDock: View {
                 ItemView(session: session, item: item)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Typing a reason or an answer: a drag down the card puts the keyboard away.
+            .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: 360)
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Theme.Spacing.md) {
@@ -991,6 +1008,9 @@ struct NewSessionView: View {
                     }
                     if client.can(CompanionFeature.agentsTab) {
                         TextField("Name (optional)", text: $title)
+                            // Return goes on to the task, the field this sheet is for.
+                            .submitLabel(.next)
+                            .onSubmit { focused = true }
                             .font(Theme.TextStyle.body).foregroundStyle(Theme.paper)
                             .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 44)
                             .roundedBackground(Theme.field, radius: Theme.Radius.control)

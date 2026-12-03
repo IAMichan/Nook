@@ -111,7 +111,7 @@ struct ChatListView: View {
                             .padding(.bottom, Theme.Spacing.xs)
                         VStack(spacing: Theme.Spacing.xxs) {
                             ForEach(client.conversations) { conversation in
-                                OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation) }
+                                OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation).equatable() }
                                     .buttonStyle(RowPress())
                             }
                         }
@@ -265,7 +265,7 @@ private struct NookConversationList: View {
     private func rows(_ chats: [ChatDigest]) -> some View {
         VStack(spacing: Theme.Spacing.xxs) {
             ForEach(chats) { conversation in
-                OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation) }
+                OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation).equatable() }
                     .buttonStyle(RowPress())
                     .contextMenu { NookChatMenuItems(chat: conversation, menu: $menu) }
             }
@@ -297,12 +297,15 @@ struct NookArchiveView: View {
                 NookSearchField(prompt: "Search the archive", text: $query)
                     .padding(.horizontal, Theme.Spacing.lg)
                     .padding(.bottom, Theme.Spacing.md)
-                if client.nookFound != nil, found.isEmpty {
+                if client.nookFound == nil, client.phase == .connected, client.can(CompanionFeature.nookChats) {
+                    // The first look at the archive is under way: say so instead of a blank page.
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, Theme.Spacing.xl)
+                } else if client.nookFound != nil, found.isEmpty {
                     ListEmptyNote(query.isEmpty ? String(localized: "The archive is empty") : String(localized: "No matches"))
                         .padding(.horizontal, Theme.Spacing.xl)
                 }
                 ForEach(found) { conversation in
-                    OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation) }
+                    OpenLink(value: ChatRoute.open(conversation.id)) { ChatRow(conversation: conversation).equatable() }
                         .buttonStyle(RowPress())
                         .contextMenu { NookChatMenuItems(chat: conversation, menu: $menu) }
                 }
@@ -331,7 +334,8 @@ struct NookArchiveView: View {
 
 /// A conversation with Nook, as a row of the Mac's list: its title with when on the right, and how it ended under it;
 /// a dot while an answer waits unread, a pin when it is pinned, and the questions that wait in line.
-struct ChatRow: View {
+/// `Equatable`: while one conversation's answer streams in, only its own row is drawn again, not the whole list.
+struct ChatRow: View, Equatable {
     let conversation: ChatDigest
 
     var body: some View {

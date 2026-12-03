@@ -83,16 +83,28 @@ struct GitStepCard: View {
     }
 
     private func buttons(_ digest: GitQuickDigest) -> some View {
-        HStack(spacing: Theme.Spacing.sm) {
-            if let first = digest.steps.first {
-                NookPrimaryButton(title: first.label, symbol: Self.symbol(first.id)) { tap(first, in: digest) }
+        // Side by side where they fit; one under the other on a narrow iPhone or with large text, so no label is cut
+        // (the buttons keep their own width).
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.Spacing.sm) {
+                stepButtons(digest)
+                Spacer(minLength: 0)
             }
-            ForEach(digest.steps.dropFirst()) { step in
-                NookGhostButton(title: step.label, symbol: Self.symbol(step.id)) { tap(step, in: digest) }
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                stepButtons(digest)
             }
-            Spacer(minLength: 0)
         }
         .disabled(client.isOffline)
+    }
+
+    @ViewBuilder
+    private func stepButtons(_ digest: GitQuickDigest) -> some View {
+        if let first = digest.steps.first {
+            NookPrimaryButton(title: first.label, symbol: Self.symbol(first.id)) { tap(first, in: digest) }
+        }
+        ForEach(digest.steps.dropFirst()) { step in
+            NookGhostButton(title: step.label, symbol: Self.symbol(step.id)) { tap(step, in: digest) }
+        }
     }
 
     private func outcomeLine(_ outcome: GitQuickDigest.Outcome) -> some View {
@@ -103,12 +115,17 @@ struct GitStepCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let link = outcome.link {
-                Button("View PR") {
+                Button {
                     Haptics.tap()
                     openPullRequest(link)
+                } label: {
+                    // A finger's height to tap, however short the line beside it.
+                    Text("View PR")
+                        .font(Theme.TextStyle.label)
+                        .foregroundStyle(Theme.paper)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(Theme.TextStyle.label)
-                .foregroundStyle(Theme.paper)
                 .buttonStyle(PressFade())
             }
         }
