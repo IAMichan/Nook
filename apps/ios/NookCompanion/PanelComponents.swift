@@ -522,6 +522,8 @@ struct NookSearchField: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($isFocused)
+                // The list filters as you type: Search only puts the keyboard away, so the results are in full view.
+                .onSubmit { isFocused = false }
             if !text.isEmpty {
                 Button {
                     Haptics.tap()
@@ -540,6 +542,9 @@ struct NookSearchField: View {
         .padding(.trailing, Theme.Spacing.xxs)
         .frame(minHeight: 44)
         .roundedBackground(Theme.field, radius: Theme.Radius.control)
+        // The whole field takes a tap, the glass and the space around the text too, not only the text's own line.
+        .contentShape(Theme.shape(Theme.Radius.control))
+        .onTapGesture { isFocused = true }
         // Also when the field only appeared because of the request: it gets the keys once it is on screen.
         .onChange(of: searchRequest, initial: true) { _, request in
             if request.isFresh { isFocused = true }
