@@ -947,6 +947,12 @@ Section Uninstall
   ; We do this when not updating (to preserve the registry value on updates)
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ; Nook: the task that keeps Nook running (Settings › Companion, `companion/background.rs`, named `Nook-<user>`)
+    ; would otherwise try to start the removed nook.exe every minute. Only the task that starts this copy goes; the
+    ; path travels in the environment, so a quote in the folder name cannot break the command.
+    System::Call 'kernel32::SetEnvironmentVariable(t "NOOK_UNINSTALL_EXE", t "$INSTDIR\${MAINBINARYNAME}.exe")'
+    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$n = 'Nook-' + ($$env:USERNAME -replace '[^\p{L}\p{N}-]', ''); Get-ScheduledTask -TaskName $$n -ErrorAction SilentlyContinue | Where-Object { $$_.Actions.Execute -eq $$env:NOOK_UNINSTALL_EXE } | Unregister-ScheduledTask -Confirm:$$false -ErrorAction SilentlyContinue"`
+    Pop $0
   ${EndIf}
 
   ; Delete app data if the checkbox is selected

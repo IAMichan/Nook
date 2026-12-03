@@ -883,6 +883,15 @@ mod tests {
         assert!(tunnel_reads(&mut second, rest, b"SSH-2.0-Fake").await);
         conn.send(b"still here").await.unwrap();
         assert!(tunnel_reads(&mut conn, Vec::new(), b"still here").await);
+        // Open tunnels count as work here (keep-awake), and stop counting once they close.
+        assert_eq!(pc.open_tunnels(), 2, "two sessions run here");
+        drop(second);
+        drop(conn);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while pc.open_tunnels() > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(pc.open_tunnels(), 0, "closed tunnels no longer keep this computer awake");
 
         // A client that speaks SSH right behind its request, in the same bytes: nothing of it is lost.
         let route = routes[0].clone();

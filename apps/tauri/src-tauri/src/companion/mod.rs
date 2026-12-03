@@ -196,8 +196,11 @@ async fn tick(companion: &Companion, slept: bool) {
 
     let store = server.store();
     let now = chrono::Utc::now();
-    let busy_now =
-        store.enabled() && server.sessions().await.iter().any(|s| policy::is_busy(&s.digest.attention, !s.digest.items.is_empty()));
+    // A computer that runs sessions here through a tunnel (this PC as its machine) counts as work too: without it a
+    // laptop would sleep under a Mac's running session and drop the connection.
+    let busy_now = store.enabled()
+        && (server.open_tunnels() > 0
+            || server.sessions().await.iter().any(|s| policy::is_busy(&s.digest.attention, !s.digest.items.is_empty())));
     let phone = store.devices().iter().any(|d| d.last_seen.is_some_and(|seen| (now - seen).num_seconds() < policy::PHONE_RECENT_SECONDS));
     let (on_power, battery) = keep_awake::power();
     {

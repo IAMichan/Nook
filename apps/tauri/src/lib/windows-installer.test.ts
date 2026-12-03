@@ -25,6 +25,16 @@ describe("Windows setup template", () => {
     expect(template.match(/StrCpy \$UpdateMode 1/g)?.length).toBe(2);
   });
 
+  it("removes the task that keeps Nook running on uninstall, not on update", () => {
+    const section = template.slice(template.indexOf("Section Uninstall"));
+    const removal = section.indexOf("Unregister-ScheduledTask");
+    expect(removal, "the uninstaller removes Nook's scheduled task").toBeGreaterThan(0);
+    // Inside the `$UpdateMode <> 1` block that also drops the Run key, so an update keeps the task.
+    const guard = section.lastIndexOf("${If} $UpdateMode <> 1", removal);
+    expect(section.slice(guard, removal)).toContain('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run"');
+    expect(section.slice(guard, removal)).not.toContain("${EndIf}");
+  });
+
   it("marks the full version and reads installs from before it", () => {
     expect(template).toContain('WriteRegStr SHCTX "${UNINSTKEY}" "NookFullVersion" "${VERSION}"');
     expect(template).toMatch(/ReadRegStr \$R8 SHCTX "\$\{UNINSTKEY\}" "NookFullVersion"/);

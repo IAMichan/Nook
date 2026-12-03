@@ -85,6 +85,25 @@ pub struct CompanionServer {
     machine_host: RwLock<Option<Arc<dyn MachineHost>>>,
     /// Tunnels opened by a `tunnel` request, by connection, until that connection takes them over.
     tunnels: Mutex<HashMap<u64, Box<dyn TunnelIo>>>,
+    /// Tunnels carrying an SSH connection now: another computer runs a session here, so this one is busy
+    /// (`open_tunnels`, the keep-awake check).
+    live_tunnels: Arc<AtomicUsize>,
+}
+
+/// Counts one live tunnel for as long as it is held.
+struct LiveTunnel(Arc<AtomicUsize>);
+
+impl LiveTunnel {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count.clone())
+    }
+}
+
+impl Drop for LiveTunnel {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What `MachineHost` returns, for implementations outside this crate.
@@ -146,6 +165,7 @@ impl CompanionServer {
             app_version: Mutex::new(None),
             machine_host: RwLock::new(None),
             tunnels: Mutex::new(HashMap::new()),
+            live_tunnels: Arc::new(AtomicUsize::new(0)),
             platform: if cfg!(target_os = "windows") {
                 "windows"
             } else if cfg!(target_os = "macos") {
@@ -424,6 +444,12 @@ impl CompanionServer {
         }
     }
 
+    /// How many tunnels carry an SSH connection now: another computer runs sessions here, so this computer should stay
+    /// awake and reachable as when its own agents work.
+    pub fn open_tunnels(&self) -> usize {
+        self.live_tunnels.load(Ordering::SeqCst)
+    }
+
     /// Answers one connection: a phone on this network, or one that came through the relay (`relay::RelayHost`). A
     /// connection that subscribed stays open while the phone is heard from (`live::STREAM_IDLE`), and gets what changes
     /// by itself; any other closes after `live::REQUEST_IDLE` without a request.
@@ -435,6 +461,7 @@ impl CompanionServer {
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).remove(&connection);
         let taken = self.tunnels.lock().unwrap_or_else(|e| e.into_inner()).remove(&connection);
         let (Ok(Some((reader_half, writer_half, rest))), Some(mut tunnel)) = (handoff, taken) else { return };
+        let _live = LiveTunnel::new(&self.live_tunnels);
         let mut stream = reader_half.unsplit(writer_half);
         if !rest.is_empty() && tunnel.write_all(&rest).await.is_err() {
             return;
