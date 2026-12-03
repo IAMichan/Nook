@@ -100,6 +100,11 @@ struct PullRequestListView: View {
         .task {
             await load()
             loaded = true
+            #if DEBUG
+            if CompanionClient.isDemo, UserDefaults.standard.string(forKey: "NookDemoShow") == "pull", let first = list.first {
+                opened = PullRoute(url: first.url)
+            }
+            #endif
         }
     }
 
@@ -215,19 +220,24 @@ struct PullRequestListView: View {
         }
     }
 
+    /// A section's pull requests on one quiet card, split by hairlines, as the Mac's list: a calm column to scan down.
     private func rows(_ pulls: [PullDigest]) -> some View {
-        ForEach(pulls) { pull in
-            let route = PullRoute(url: pull.url)
-            Group {
-                if let openInDetail {
-                    Button { openInDetail(route) } label: { PullRow(pull: pull).detailSelected(route) }
-                } else {
-                    Button { opened = route } label: { PullRow(pull: pull) }
+        VStack(spacing: 0) {
+            ForEach(Array(pulls.enumerated()), id: \.element.id) { index, pull in
+                let route = PullRoute(url: pull.url)
+                if index > 0 { NookDivider(inset: Theme.Spacing.lg + 22 + Theme.Spacing.md, tint: Theme.hairline) }
+                Group {
+                    if let openInDetail {
+                        Button { openInDetail(route) } label: { PullRow(pull: pull).detailSelected(route, radius: 0) }
+                    } else {
+                        Button { opened = route } label: { PullRow(pull: pull) }
+                    }
                 }
-            }
-            .buttonStyle(RowPress())
+                .buttonStyle(RowPress(radius: 0))
                 .contextMenu { rowMenu(pull) }
+            }
         }
+        .panelCard()
     }
 
     /// What a held row offers: its link, and the Mac's quick actions (close and merge an open one, mark a draft ready,
@@ -310,18 +320,21 @@ struct PullRoute: Hashable {
     let url: String
 }
 
-/// One pull request in a list, the Mac's `PullRequestRow` for a phone: its state, title and labels, where it is, who
-/// opened it when, the review decision, and how its checks, comments and lines stand.
+/// One pull request in a list, the Mac's `PullRequestRow` for a phone, read top-down: its title; where it is, who opened
+/// it and when; then one line with where it stands (`PullStandingWord`) and the quiet facts after it (checks passed,
+/// comments, lines), and its labels.
 private struct PullRow: View {
     let pull: PullDigest
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.md) {
             PullStateMark(state: pull.state, conflict: pull.conflict)
-            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                 Text(pull.title.isEmpty ? "#\(pull.number)" : pull.title)
                     .font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(2)
-                HStack(spacing: Theme.Spacing.sm) {
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: Theme.Spacing.xs) {
                     // The repository by its own name and the number first, whole; who and when give way on a narrow
                     // phone (the full "owner/name" is in the pull request itself).
                     Text(verbatim: "\(pull.repo.split(separator: "/").last.map(String.init) ?? pull.repo)#\(pull.number)")
@@ -332,31 +345,50 @@ private struct PullRow: View {
                     }
                 }
                 .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
-                if let review = PullReviewWord(review: pull.review), pull.isOpen {
-                    review.font(Theme.TextStyle.caption)
+                HStack(spacing: Theme.Spacing.md) {
+                    if let standing = PullList.standing(pull) {
+                        PullStandingWord(standing: standing).layoutPriority(2)
+                    } else {
+                        Text(PullStateMark(state: pull.state, conflict: pull.conflict).word)
+                            .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    facts
                 }
                 if let labels = pull.labels, !labels.isEmpty {
                     PullLabels(labels: labels, colors: pull.labelColors ?? [:], limit: 3)
                 }
             }
-            Spacer(minLength: Theme.Spacing.sm)
-            VStack(alignment: .trailing, spacing: Theme.Spacing.xxs) {
-                HStack(spacing: Theme.Spacing.xxs) {
-                    ChecksMark(ci: pull.ci)
-                    if let passed = pull.checksPassed, let total = pull.checksTotal, total > 0 {
-                        Text(verbatim: "\(passed)/\(total)").font(Theme.TextStyle.caption).monospacedDigit()
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                }
-                if let comments = pull.comments, comments > 0 {
-                    Label("\(comments)", systemImage: "bubble.left").labelStyle(.titleAndIcon)
-                        .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
-                        .accessibilityLabel(Text("\(comments) comments"))
-                }
-                if let added = pull.additions, let removed = pull.deletions { LineCounts(added: added, removed: removed) }
-            }
         }
-        .card(padding: Theme.Spacing.lg)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.vertical, Theme.Spacing.md + Theme.Spacing.xxs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// The quiet numbers at the end of the standing line: checks passed of all, comments, and the lines changed.
+    private var facts: some View {
+        HStack(spacing: Theme.Spacing.md) {
+            if let passed = pull.checksPassed, let total = pull.checksTotal, total > 0, pull.isOpen {
+                HStack(spacing: Theme.Spacing.xxs) {
+                    ChecksMark(ci: pull.ci).font(Theme.font(10, .semibold))
+                    Text(verbatim: "\(passed)/\(total)").monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if let comments = pull.comments, comments > 0 {
+                HStack(spacing: Theme.Spacing.xxs) {
+                    Image(icon: "bubble.left").font(Theme.font(10, .semibold))
+                    Text(verbatim: "\(comments)").monospacedDigit()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(comments) comments"))
+            }
+            if let added = pull.additions, let removed = pull.deletions { LineCounts(added: added, removed: removed) }
+        }
+        .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
@@ -412,7 +444,7 @@ struct PullRequestDetailView: View {
         var id: String { rawValue }
     }
 
-    @State private var tab: Tab = .summary
+    @State private var tab: Tab = Self.firstTab
     @State private var drafts: [CompanionPullAction.LineComment] = []
     @State private var open: Set<String> = []
     @State private var reviewing = false
@@ -420,6 +452,13 @@ struct PullRequestDetailView: View {
     @State private var confirm: CompanionPullAction.Kind?
     @State private var working = false
     @State private var busy = false
+
+    private static var firstTab: Tab {
+        #if DEBUG
+        if CompanionClient.isDemo, let raw = UserDefaults.standard.string(forKey: "NookDemoPullTab"), let tab = Tab(rawValue: raw) { return tab }
+        #endif
+        return .summary
+    }
 
     private var detail: PullDetailDigest? { client.pullDetails[url] }
     private var connected: Bool { client.phase == .connected }
@@ -429,15 +468,19 @@ struct PullRequestDetailView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.Spacing.md) {
+            // The header, then the tabs, which stay at the top while a long description, list of checks or diff scrolls.
+            LazyVStack(alignment: .leading, spacing: Theme.Spacing.md, pinnedViews: [.sectionHeaders]) {
                 if let detail {
                     header(detail)
-                    tabs(detail)
-                    switch tab {
-                    case .summary: summary(detail)
-                    case .conversation: PullConversationView(detail: detail, mayAct: mayAct && full, busy: busy) { action in await act(action) }
-                    case .checks: checks(detail)
-                    case .files: files(detail)
+                    Section {
+                        switch tab {
+                        case .summary: summary(detail)
+                        case .conversation: PullConversationView(detail: detail, mayAct: mayAct && full, busy: busy) { action in await act(action) }
+                        case .checks: checks(detail)
+                        case .files: files(detail)
+                        }
+                    } header: {
+                        tabs(detail)
                     }
                 } else {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, Theme.Spacing.xxxl)
@@ -494,30 +537,44 @@ struct PullRequestDetailView: View {
 
     // MARK: Parts
 
+    /// What it is, before anything about it (the bar names its repository and number): its state, the title, the branch it merges, and who opened it.
     private func header(_ detail: PullDetailDigest) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            HStack(spacing: Theme.Spacing.sm) {
-                PullStateMark(state: detail.state)
-                Text(PullStateMark(state: detail.state).word).font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
-                Spacer(minLength: 0)
+        let mark = PullStateMark(state: detail.state)
+        return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.xs) {
+                mark
+                Text(mark.word).font(Theme.TextStyle.label).foregroundStyle(PullRequestMark(state: detail.state, conflict: false).tint)
+                Spacer(minLength: Theme.Spacing.sm)
                 LineCounts(added: detail.additions, removed: detail.deletions)
             }
-            Text(detail.title).font(Theme.TextStyle.title).foregroundStyle(Theme.paper)
-            Text(verbatim: "\(detail.author) · \(detail.headBranch) → \(detail.baseBranch)")
-                .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary).lineLimit(2)
-            if let created = detail.created {
-                Text("opened \(AgentRow.age(Date().timeIntervalSince1970 - created)) ago")
-                    .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+            Text(detail.title).font(Theme.TextStyle.heading).foregroundStyle(Theme.paper)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Spacing.xs) {
+                Image(icon: "arrow.triangle.branch").font(Theme.font(10, .semibold))
+                Text(verbatim: detail.headBranch).lineLimit(1).truncationMode(.middle)
+                Image(icon: "arrow.right").font(Theme.font(9, .semibold)).foregroundStyle(Theme.textTertiary)
+                Text(verbatim: detail.baseBranch).lineLimit(1).fixedSize()
             }
+            .font(Theme.TextStyle.code).foregroundStyle(Theme.textSecondary)
+            Group {
+                if let created = detail.created {
+                    Text("\(detail.author) · opened \(AgentRow.age(Date().timeIntervalSince1970 - created)) ago")
+                } else {
+                    Text(verbatim: detail.author)
+                }
+            }
+            .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
             if !connected, let at = client.pullReadAt(url) {
                 Label("As of \(at.formatted(date: .omitted, time: .shortened)) · not connected", systemImage: "wifi.slash")
                     .font(Theme.TextStyle.detail).foregroundStyle(Theme.textTertiary)
             }
         }
-        .card(padding: Theme.Spacing.lg)
+        .padding(.horizontal, Theme.Spacing.xs)
+        .padding(.bottom, Theme.Spacing.xs)
     }
 
     /// The Mac's tabs as chips that fit a phone's width: Summary, Conversation (with a Mac that sends it), Checks, Files.
+    /// Pinned under the bar while the page scrolls, on the canvas so what passes under it does not show through.
     private func tabs(_ detail: PullDetailDigest) -> some View {
         let talk = (detail.conversation?.count ?? 0) + (detail.threads?.count ?? 0)
         let failing = detail.checks.count(where: { $0.outcome == "failing" })
@@ -535,6 +592,9 @@ struct PullRequestDetailView: View {
                 NookFilterChip(title: String(localized: "Files"), count: detail.files.count, selected: tab == .files) { pick(.files) }
             }
         }
+        .padding(.vertical, Theme.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.canvas)
     }
 
     private func pick(_ next: Tab) {
@@ -542,67 +602,103 @@ struct PullRequestDetailView: View {
         withAnimation(Theme.reveal) { tab = next }
     }
 
+    /// What stands between it and a merge first (`PullStatusCard`), then what it says, then the rest of its facts.
     @ViewBuilder
     private func summary(_ detail: PullDetailDigest) -> some View {
-        if let blocker = detail.blocker, detail.state == "open" || detail.state == "draft" {
-            Label(blockerText(blocker), systemImage: "exclamationmark.circle")
-                .font(Theme.TextStyle.detail).foregroundStyle(Theme.amber)
-        }
-        if full {
-            PullSideInfo(detail: detail, canUpdate: mayAct && client.pullAllows(detail, .updateBranch)) {
-                Task { await act(CompanionPullAction(kind: .updateBranch, head: detail.headSHA)) }
+        PullStatusCard(detail: detail, canUpdate: mayAct && full && client.pullAllows(detail, .updateBranch),
+                       update: { Task { await act(CompanionPullAction(kind: .updateBranch, head: detail.headSHA)) } },
+                       openChecks: { pick(.checks) })
+        SectionHeader(title: String(localized: "Description"))
+        Group {
+            if detail.body.isEmpty {
+                Text("No description.").font(Theme.TextStyle.body).foregroundStyle(Theme.textTertiary)
+            } else {
+                RichMessageText(text: detail.body)
             }
         }
-        if !detail.verdicts.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                ForEach(detail.verdicts, id: \.author) { verdict in
-                    Label(verdict.approved ? String(localized: "\(verdict.author) approved") : String(localized: "\(verdict.author) asked for changes"),
-                          systemImage: verdict.approved ? "checkmark.seal" : "exclamationmark.bubble")
-                        .foregroundStyle(verdict.approved ? Theme.mint : Theme.amber)
-                }
-            }
-            .font(Theme.TextStyle.detail)
-        }
-        if detail.body.isEmpty {
-            Text("No description.").font(Theme.TextStyle.body).foregroundStyle(Theme.textTertiary)
-        } else {
-            RichMessageText(text: detail.body)
+        .card(padding: Theme.Spacing.lg)
+        if full, PullSideInfo.shows(detail) {
+            SectionHeader(title: String(localized: "Details"))
+            PullSideInfo(detail: detail)
         }
     }
 
+    /// The checks, the ones that fail first, with what they add up to and Rerun above them.
     @ViewBuilder
     private func checks(_ detail: PullDetailDigest) -> some View {
         if detail.checks.isEmpty {
             Text("No checks on this head.").font(Theme.TextStyle.body).foregroundStyle(Theme.textTertiary)
-        }
-        if mayAct, client.pullAllows(detail, .rerunFailed) {
-            Button { Task { await act(CompanionPullAction(kind: .rerunFailed)) } } label: {
-                Label("Rerun failed checks", systemImage: "arrow.clockwise")
-                    .font(Theme.TextStyle.label).foregroundStyle(Theme.paper)
-                    .frame(minHeight: 44)
-            }
-            .disabled(busy)
-        }
-        ForEach(detail.checks) { check in
+                .padding(.horizontal, Theme.Spacing.xs)
+        } else {
+            let order = ["failing": 0, "pending": 1, "passing": 2]
+            let sorted = detail.checks.enumerated().sorted { a, b in
+                let left = order[a.element.outcome] ?? 3, right = order[b.element.outcome] ?? 3
+                return left != right ? left < right : a.offset < b.offset
+            }.map(\.element)
             HStack(spacing: Theme.Spacing.md) {
-                ChecksMark(ci: check.outcome == "skipped" ? "" : check.outcome)
-                    .frame(width: 18)
-                VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
-                    Text(check.name).font(Theme.TextStyle.body).foregroundStyle(Theme.paper).lineLimit(2)
-                    if !check.detail.isEmpty {
-                        Text(check.detail).font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary).lineLimit(2)
-                    }
-                }
+                Text(Self.checkTally(detail.checks)).font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 0)
+                if mayAct, client.pullAllows(detail, .rerunFailed) {
+                    NookGhostButton(title: String(localized: "Rerun"), symbol: "arrow.clockwise", compact: true, height: 32) {
+                        Task { await act(CompanionPullAction(kind: .rerunFailed)) }
+                    }
+                    .disabled(busy)
+                }
             }
-            .card(padding: Theme.Spacing.md)
+            .padding(.horizontal, Theme.Spacing.xs)
+            VStack(spacing: 0) {
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { index, check in
+                    if index > 0 { NookDivider(inset: Theme.Spacing.lg + 18 + Theme.Spacing.md, tint: Theme.hairline) }
+                    HStack(spacing: Theme.Spacing.md) {
+                        ChecksMark(ci: check.outcome == "skipped" ? "" : check.outcome)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(check.name).font(Theme.TextStyle.body).foregroundStyle(Theme.paper).lineLimit(2)
+                            if !check.detail.isEmpty {
+                                Text(check.detail).font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary).lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Theme.Spacing.lg)
+                    .frame(minHeight: 48)
+                }
+            }
+            .padding(.vertical, Theme.Spacing.xs)
+            .panelCard()
         }
     }
 
+    /// "1 failing · 2 running · 9 passing": the checks counted by outcome, the ones with none left out.
+    static func checkTally(_ checks: [PullDetailDigest.Check]) -> String {
+        let failing = checks.count(where: { $0.outcome == "failing" })
+        let running = checks.count(where: { $0.outcome == "pending" })
+        let passing = checks.count(where: { $0.outcome == "passing" })
+        var parts: [String] = []
+        if failing > 0 { parts.append(String(localized: "\(failing) failing")) }
+        if running > 0 { parts.append(String(localized: "\(running) running")) }
+        if passing > 0 { parts.append(String(localized: "\(passing) passing")) }
+        return parts.isEmpty ? String(localized: "\(checks.count) checks") : parts.joined(separator: " · ")
+    }
+
+    /// The files, with how far you are through them on top.
     @ViewBuilder
     private func files(_ detail: PullDetailDigest) -> some View {
         let viewed = detail.files.count(where: { $0.viewed == "viewed" })
-        Text("\(viewed) of \(detail.files.count) viewed").font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.md) {
+                Text("\(viewed) of \(detail.files.count) viewed").font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 0)
+                if !drafts.isEmpty {
+                    Text("\(drafts.count) comments").font(Theme.TextStyle.label).foregroundStyle(Theme.iris)
+                }
+            }
+            if !detail.files.isEmpty {
+                ProgressView(value: Double(viewed), total: Double(detail.files.count)).tint(Theme.mint)
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.xs)
         ForEach(detail.files) { file in
             PullFileCard(file: file, open: open.contains(file.path), canComment: detail.lineComments && mayAct,
                          canMark: mayAct, drafts: drafts.filter { $0.path == file.path }) {
@@ -616,34 +712,44 @@ struct PullRequestDetailView: View {
         }
     }
 
+    /// The bar under the page: the review (with the comments on lines waiting in it) and an agent on the left, the merge
+    /// as the one filled button on the right.
     private func actions(_ detail: PullDetailDigest) -> some View {
-        VStack(spacing: Theme.Spacing.sm) {
+        let settled = detail.state == "merged" || detail.state == "closed"
+        return VStack(spacing: Theme.Spacing.sm) {
             if !mayAct {
                 Text(connected ? String(localized: "Reviewing and merging are turned off for this iPhone in Nook on your Mac.")
                                : String(localized: "Connect to your Mac to review or merge."))
                     .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: Theme.Spacing.md) {
-                Button { reviewing = true } label: {
-                    Label(drafts.isEmpty ? String(localized: "Review") : String(localized: "Review (\(drafts.count))"), systemImage: "text.bubble")
+            HStack(spacing: Theme.Spacing.sm) {
+                if !settled {
+                    NookGhostButton(title: drafts.isEmpty ? String(localized: "Review") : String(localized: "Review (\(drafts.count))"),
+                                    symbol: "text.bubble") { reviewing = true }
+                        .background(Theme.shape(Theme.Radius.control).fill(Theme.field))
+                        .disabled(!mayAct)
                 }
-                .disabled(!mayAct || detail.state == "merged" || detail.state == "closed")
-                Button { working = true } label: { Label("Work on this", systemImage: "hammer") }
-                    .disabled(!mayAct || !client.can(CompanionFeature.start))
+                // An agent on it is a symbol, so the bar keeps one line in every language.
+                NookIconButton(systemName: "hammer", label: String(localized: "Work on this"), size: SharedMetrics.buttonHeight) {
+                    working = true
+                }
+                .background(Theme.shape(Theme.Radius.control).fill(Theme.field))
+                .disabled(!mayAct || !client.can(CompanionFeature.start))
+                .opacity(!mayAct || !client.can(CompanionFeature.start) ? 0.45 : 1)
                 Spacer(minLength: 0)
                 if detail.autoMerge != nil {
-                    Label("Auto-merge on", systemImage: "bolt.fill").foregroundStyle(Theme.mint)
+                    Label(String(localized: "Auto-merge on"), icon: "bolt.fill").font(Theme.TextStyle.label).foregroundStyle(Theme.mint)
                 } else if (detail.blocker == nil && !detail.methods.isEmpty) || (mayAct && client.pullAllows(detail, .autoMergeOn)) {
                     NookPrimaryButton(title: String(localized: "Merge"), symbol: PullRequestMark.merged.symbol) { confirmMerge = true }
                         .disabled(!mayAct || busy)
                 }
             }
-            .font(Theme.TextStyle.label)
-            .foregroundStyle(Theme.paper)
         }
         .padding(.horizontal, Theme.Spacing.xl)
         .padding(.vertical, Theme.Spacing.md)
         .background(Theme.canvas.opacity(0.96))
+        .overlay(alignment: .top) { NookDivider(tint: Theme.hairline) }
     }
 
     /// The Mac's action menu (`PullRequestActionPanel`): the link, then what the Mac offers for this pull request now.
@@ -731,18 +837,6 @@ struct PullRequestDetailView: View {
         case "squash": return String(localized: "Squash and merge")
         case "rebase": return String(localized: "Rebase and merge")
         default: return String(localized: "Merge commit")
-        }
-    }
-
-    private func blockerText(_ blocker: String) -> String {
-        switch PullMergeBlocker(rawValue: blocker) {
-        case .merged?: return String(localized: "Already merged.")
-        case .closed?: return String(localized: "Closed without merging.")
-        case .draft?: return String(localized: "A draft: mark it ready on your Mac or the forge first.")
-        case .access?: return String(localized: "Your account cannot merge into this repository.")
-        case .conflict?: return String(localized: "Conflicts with its base branch.")
-        case .checks?: return String(localized: "Checks fail: merge it on your Mac if you are sure.")
-        case nil: return String(localized: "Cannot be merged from your iPhone now.")
         }
     }
 }
