@@ -198,6 +198,13 @@ enum RetryBackoff {
         let ceiling = min(cap, base * Double(1 << min(max(failures, 1), 10)))
         return ceiling / 2 + ceiling / 2 * min(max(random, 0), 1)
     }
+
+    /// The wait before connecting again after a connection that stayed up (`stableAfter`): a moment, not a second or
+    /// two. The relay's host closes a long-lived socket now and then (a Cloudflare edge that moves it), and the other
+    /// side is back within a second; waiting longer only makes the gap that a phone notices.
+    static func afterStable(random: Double) -> TimeInterval {
+        0.1 + 0.3 * min(max(random, 0), 1)
+    }
 }
 
 /// The timing of a live connection to the Mac.
@@ -220,6 +227,39 @@ enum CompanionTiming {
     static let routeCooldown: TimeInterval = 300
     /// The Mac closes a live connection that sent nothing for this long.
     static let streamIdle: TimeInterval = 45
+    /// A live connection that breaks is usually back within seconds (the relay moved it, the phone switched networks,
+    /// the app came back from the background): only once reconnecting has failed this long does the phone say the Mac
+    /// cannot be reached. Until then it shows what it has and keeps trying, …
+    static let offlineGrace: TimeInterval = 15
+    /// … this quickly at most between attempts.
+    static let graceRetry: TimeInterval = 1
+}
+
+/// When the phone says the Mac cannot be reached. A live connection that breaks starts a grace
+/// (`CompanionTiming.offlineGrace`): while it lasts the phone keeps showing what it has, tries again quickly, and says
+/// nothing; only a reconnect that keeps failing past it shows the Mac as offline. Without a connection that was live
+/// (first launch, a Mac that was already offline) a failure shows at once.
+struct ConnectionGrace: Equatable, Sendable {
+    /// When the live connection broke; nil outside a grace.
+    private(set) var lostAt: Date?
+
+    /// A connection that was live broke (or did not come back): the grace starts, once.
+    mutating func lost(at now: Date) {
+        if lostAt == nil { lostAt = now }
+    }
+
+    /// Connected again, or offline shown: the grace is over.
+    mutating func end() { lostAt = nil }
+
+    /// How long before offline shows: nil outside a grace, 0 once it ran out.
+    func remaining(at now: Date) -> TimeInterval? {
+        lostAt.map { max(0, CompanionTiming.offlineGrace - now.timeIntervalSince($0)) }
+    }
+
+    /// The wait before the next attempt: short while the grace lasts, `backoff` otherwise.
+    func retryWait(_ backoff: TimeInterval, at now: Date) -> TimeInterval {
+        (remaining(at: now) ?? 0) > 0 ? min(backoff, CompanionTiming.graceRetry) : backoff
+    }
 }
 
 /// What to do when the app comes back to the front. iOS can kill a suspended socket without telling it, so after a real

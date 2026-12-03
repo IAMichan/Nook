@@ -16600,6 +16600,34 @@
         }
       }
     },
+    "Show sub-threads, pull requests and queued messages" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sub-Threads, Pull-Requests und wartende Nachrichten zeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar subhilos, pull requests y mensajes en cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les sous-fils, les pull requests et les messages en attente"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon sub-threads, pull requests en wachtende berichten"
+          }
+        }
+      }
+    },
     "Show the update on your Mac" : {
       "localizations" : {
         "de" : {

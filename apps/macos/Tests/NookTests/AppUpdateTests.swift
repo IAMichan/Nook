@@ -5,6 +5,15 @@ import XCTest
 final class AppUpdateTests: XCTestCase {
     private let commit = String(repeating: "ab12", count: 10)
 
+    func testThePhoneStartsAnUpdateUnlessTheCheckoutIsBlocked() {
+        XCTAssertTrue(UpdatePreflight.ready.startsFromPhone)
+        XCTAssertTrue(UpdatePreflight.hasChanges(files: 3, overlapping: []).startsFromPhone)
+        XCTAssertTrue(UpdatePreflight.hasChanges(files: 2, overlapping: ["a.swift"]).startsFromPhone)
+        XCTAssertFalse(UpdatePreflight.blocked(.otherBranch("feature")).startsFromPhone)
+        XCTAssertFalse(UpdatePreflight.blocked(.detached).startsFromPhone)
+        XCTAssertFalse(UpdatePreflight.blocked(.diverged(2)).startsFromPhone)
+    }
+
     func testBuildSourceNeedsACommitAndAFolder() {
         let source = BuildSource(info: ["NookSourceCommit": commit.uppercased(), "NookSourceRoot": "/Users/me/nook/apps/macos",
                                         "NookSourceBranch": "main", "NookBuildConfiguration": "Release",
