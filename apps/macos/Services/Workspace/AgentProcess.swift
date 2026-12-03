@@ -82,6 +82,8 @@ enum AgentCommand {
         var omitAgentCredits = AgentCredits.omitsFromCommits
         /// Additional local project directories attached to this session (`WorkspaceRun.attachedProjects`).
         var additionalDirectories: [String] = []
+        /// The session is the main thread: the agent's own subagent tools are off (`ProviderCapabilities.ownSubagentsOff`).
+        var ownSubagentsOff = false
     }
 
     static func spec(_ input: Input) -> LaunchSpec {
@@ -112,6 +114,7 @@ enum AgentCommand {
             if !input.model.isEmpty { arguments += ["--model", input.model] }
             arguments += effortArguments(input.provider, effort: input.effort)
             arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
+            arguments += ownSubagentsArguments(input)
             if let resume = input.resumeSessionID, !resume.isEmpty {
                 arguments += ["--resume", resume]
                 if input.forkSession { arguments.append("--fork-session") }
@@ -135,6 +138,7 @@ enum AgentCommand {
             arguments += effortArguments(input.provider, effort: input.effort)
             arguments += SpeedTiers.codexExecArguments(tier: input.speedTier)
             arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
+            arguments += ownSubagentsArguments(input)
             if let bridge = input.bridge { arguments += bridge.codexArguments(runID: input.runID) }
             var prompt = input.prompt
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: input.bridge?.note,
@@ -216,6 +220,17 @@ enum AgentCommand {
             return clean.flatMap { ["--add-dir", $0] }
         case .openCodeRules, .contextOnly:
             return []
+        }
+    }
+
+    /// The launch arguments that switch the agent's own subagent tools off for a main thread (`OwnSubagentsOff`); empty
+    /// when the session is not one, or the agent takes no such argument.
+    static func ownSubagentsArguments(_ input: Input) -> [String] {
+        guard input.ownSubagentsOff else { return [] }
+        switch input.provider.capabilities.ownSubagentsOff {
+        case .launchArguments(let arguments): return arguments
+        case .codexFeature: return ["-c", "\(CodexRPC.multiAgentFeature)=false"]
+        case .instructionOnly: return []
         }
     }
 
