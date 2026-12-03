@@ -8,6 +8,7 @@
   import ComposerContext from "./ComposerContext.svelte";
   import PromptTools from "./PromptTools.svelte";
   import RunsOnPicker from "./RunsOnPicker.svelte";
+  import SessionProjectPicker from "./SessionProjectPicker.svelte";
   import MachinePasswordField from "../../settings/MachinePasswordField.svelte";
   import { machinesApi, folderFor, isValidRemoteFolder, machineFolderLabel, rememberFolder, rememberedFolder, sharedMachines, type RemoteMachine } from "../../../lib/workspace/machines";
   import { prompts } from "../../../lib/workspace/prompts.svelte";
@@ -26,6 +27,7 @@
   import {
     effortLevels, isActive, isScratch, projectName, workspaceApi, type ProjectOverride, type NewRunConfig, type PermissionPolicy, type ProjectInfo, type RunProvider,
   } from "../../../lib/workspace/api";
+  import { addExtraProjectLocal, removeExtraProjectLocal, sameProjectPath } from "../../../lib/workspace/project-sources";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { catalog } from "../../../lib/workspace/models.svelte";
   import { continued as continuedList } from "../../../lib/workspace/composer-lists";
@@ -38,6 +40,7 @@
   let config = $state<NewRunConfig>({
     title: "", task: "", provider: "claude", profileId: "claude", model: "", mode: "agent", permission: "acceptEdits",
     isolation: "worktree", projectPath: "", baseBranch: "", branchName: "", worktreeRoot: "", instructions: "", effort: null,
+    extraProjects: [],
   });
   let profiles = $state<AgentProfile[]>([]);
   let project = $state<ProjectInfo | null>(null);
@@ -104,7 +107,10 @@
     const shared = m && !machine && !noProject ? folderFor(m, config.projectPath) : null;
     machine = m;
     error = null;
-    if (m) remoteFolder = shared || rememberedFolder(m.id) || remoteFolder || "~";
+    if (m) {
+      remoteFolder = shared || rememberedFolder(m.id) || remoteFolder || "~";
+      config.extraProjects = [];
+    }
     requestAnimationFrame(() => textarea?.focus());
   }
 
@@ -343,6 +349,15 @@
     config.projectPath = "";
     config.isolation = "folder";
     config.baseBranch = "";
+    config.extraProjects = [];
+  }
+
+  function addExtraProject(path: string) {
+    config.extraProjects = addExtraProjectLocal(path, project?.path ?? config.projectPath, config.extraProjects ?? []);
+  }
+
+  function removeExtraProject(path: string) {
+    config.extraProjects = removeExtraProjectLocal(path, config.extraProjects ?? []);
   }
 
   async function select(path: string): Promise<"ok" | "failed" | "stale"> {
@@ -350,6 +365,7 @@
     const request = ++selectionRequest;
     menu = "";
     config.projectPath = path;
+    config.extraProjects = (config.extraProjects ?? []).filter((p) => !sameProjectPath(p, path));
     inspecting = true;
     error = null;
     try {
@@ -357,6 +373,9 @@
       if (request !== selectionRequest) return "stale";
       project = info;
       config.projectPath = info.path;
+      config.extraProjects = (config.extraProjects ?? []).filter(
+        (p) => !sameProjectPath(p, info.path) && (!info.repoRoot || !sameProjectPath(p, info.repoRoot)),
+      );
       const folder = cleanProjectPath(info.path);
       if (folder !== folderApplied) {
         folderApplied = folder;
@@ -449,6 +468,7 @@
       attached = [];
       pictures = [];
       mentions = [];
+      config.extraProjects = [];
       excerpts = {};
       handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
@@ -462,7 +482,7 @@
 
   /// Whether "Automatic" decides where this session starts: a project on this computer, not "No project" and not while
   /// comparing models, which needs worktrees here.
-  const startsAutomatically = $derived(automatic && !machine && !noProject && !!config.projectPath && !comparing && !isScratch(config.projectPath));
+  const startsAutomatically = $derived(automatic && !machine && !noProject && !!config.projectPath && !comparing && !isScratch(config.projectPath) && !(config.extraProjects?.length));
   const autoShared = $derived(startsAutomatically ? sharedMachines(machines, config.projectPath) : []);
 
   async function start(background = false) {
@@ -475,11 +495,12 @@
         const place = await machinesApi.pick(config.projectPath, config.provider, !!provider?.executable);
         if (place) {
           const task = project_(compose(config.task, attached, mentions), pictures, excerpts);
-          const id = await workspaceApi.start({ ...config, task, projectPath: place.folder, baseBranch: "", branchName: "", machineId: place.machineId }, false);
+          const id = await workspaceApi.start({ ...config, task, projectPath: place.folder, baseBranch: "", branchName: "", extraProjects: [], machineId: place.machineId }, false);
           toast.success(tr("Gestart op {machine}", "Started on {machine}", { machine: place.name }));
           attached = [];
           pictures = [];
           mentions = [];
+          config.extraProjects = [];
           excerpts = {};
           handoffNotice = null;
           try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
@@ -507,8 +528,8 @@
     try {
       const task = project_(compose(config.task, attached, mentions), pictures, excerpts);
       const id = machine
-        ? await workspaceApi.start({ ...config, task, projectPath: remoteFolder.trim(), baseBranch: config.isolation === "worktree" ? remoteBase.trim() : "", branchName: "", machineId: machine.id }, false)
-        : await workspaceApi.start({ ...config, task, projectPath: noProject ? "" : config.projectPath, branchName: "", machineId: "" }, allowShared);
+        ? await workspaceApi.start({ ...config, task, projectPath: remoteFolder.trim(), baseBranch: config.isolation === "worktree" ? remoteBase.trim() : "", branchName: "", extraProjects: [], machineId: machine.id }, false)
+        : await workspaceApi.start({ ...config, task, projectPath: noProject ? "" : config.projectPath, branchName: "", extraProjects: noProject ? [] : (config.extraProjects ?? []), machineId: "" }, allowShared);
       if (machine) {
         rememberFolder(machine.id, remoteFolder);
         // The project on this computer is now shared with the machine: "Automatic" may start it there.
@@ -517,6 +538,7 @@
       attached = [];
       pictures = [];
       mentions = [];
+      config.extraProjects = [];
       excerpts = {};
       handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, machine)); } catch { /* nothing kept */ }
@@ -701,7 +723,40 @@
         </span><span class="qmark">?</span>
         {#if inspecting}<span class="faint small">{tr("Map bekijken…", "Checking folder…")}</span>{/if}
       </h2>
-      <button class="sub" title={tr("Een lege map van zichzelf in ~/.nook/scratch", "An empty folder of its own in ~/.nook/scratch")} onclick={startWithoutProject}>{tr("of begin zonder project", "or start without a project")}</button>
+      <div class="sub-row">
+        {#each config.extraProjects ?? [] as path (path)}
+          <span class="extra-chip" title={path}>
+            <Ico name="folder" size={12} />
+            <span>{displayName(path)}</span>
+            <button
+              type="button"
+              class="extra-x"
+              title={tr("{name} uit sessie verwijderen", "Remove {name} from session", { name: displayName(path) })}
+              aria-label={tr("{name} uit sessie verwijderen", "Remove {name} from session", { name: displayName(path) })}
+              onclick={() => removeExtraProject(path)}
+            ><Ico name="x" size={10} stroke={2.4} /></button>
+          </span>
+        {/each}
+        {#if config.projectPath}
+          <Dropdown width={280} below label={tr("Project toevoegen", "Add project")}>
+            {#snippet trigger({ toggle, open })}
+              <button type="button" class="extra-add" class:lit={open} onclick={toggle} aria-expanded={open}>
+                <Ico name="plus" size={11} stroke={2.4} /><span>{tr("Project toevoegen", "Add project")}</span>
+              </button>
+            {/snippet}
+            {#snippet children({ close })}
+              <SessionProjectPicker
+                primary={project?.path ?? config.projectPath}
+                extraProjects={config.extraProjects ?? []}
+                onadd={(path) => addExtraProject(path)}
+                onremove={(path) => removeExtraProject(path)}
+                onclose={close}
+              />
+            {/snippet}
+          </Dropdown>
+        {/if}
+        <button class="sub" title={tr("Een lege map van zichzelf in ~/.nook/scratch", "An empty folder of its own in ~/.nook/scratch")} onclick={startWithoutProject}>{tr("of begin zonder project", "or start without a project")}</button>
+      </div>
     {/if}
   </div>
 
@@ -717,7 +772,7 @@
        effort live in the picker's footer, as `ModelPickerOptions`), the microphone and the round send button. -->
   <PromptTools bind:this={promptTools} bind:draft={config.task} {textarea} />
   <div class="box">
-    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject || machine ? null : (project?.path ?? null)} provider={config.provider} bind:attached bind:pictures bind:mentions />
+    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject || machine ? null : (project?.path ?? null)} extraRoots={noProject || machine ? [] : (config.extraProjects ?? [])} provider={config.provider} bind:attached bind:pictures bind:mentions />
     <textarea bind:this={textarea} bind:value={config.task} rows="2" placeholder={tr("Beschrijf wat de agent moet doen. Enter start de sessie.", "Describe what the agent should do. Return starts the session.")} onkeydown={keydown} oninput={listInput}></textarea>
     <div class="bar">
       <Dropdown width={260} label={tr("Meer opties", "More options")}>
@@ -871,6 +926,12 @@
   .spacer-v { flex: 1; }
   /* The question over the composer (`NewSessionComposer`): the project is the one word you can change, dotted under. */
   .heading-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-6); }
+  .sub-row { display: flex; align-items: center; justify-content: center; gap: var(--space-6); flex-wrap: wrap; }
+  .extra-chip { display: inline-flex; align-items: center; gap: var(--space-4); height: 24px; padding: 0 var(--space-6) 0 var(--space-8); border: 1px solid var(--line2); border-radius: var(--radius-chip); background: var(--smoke); color: var(--paper); font: var(--text-detail); }
+  .extra-x { display: grid; place-items: center; width: 16px; height: 16px; margin: 0; padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--text3); }
+  .extra-x:hover { background: var(--graphite); color: var(--paper); }
+  .extra-add { display: inline-flex; align-items: center; gap: var(--space-4); height: 24px; padding: 0 var(--space-8); margin: 0; border: 1px dashed var(--line2); border-radius: var(--radius-chip); background: transparent; color: var(--text2); font: var(--text-detail); }
+  .extra-add:hover, .extra-add.lit { background: var(--smoke); color: var(--paper); }
   .sub { display: inline-flex; align-items: center; gap: var(--space-4); margin: 0; padding: 0; border: 0; background: none; font: var(--text-body); color: var(--text2); }
   .sub:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
   .sub.on { color: var(--paper); }

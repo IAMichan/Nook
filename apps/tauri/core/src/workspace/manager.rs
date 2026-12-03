@@ -970,6 +970,17 @@ impl Manager {
         }
         let now = Utc::now();
         let title = config.title.trim();
+        let primary_project = repo_root.clone().unwrap_or_else(|| project.clone());
+        let extra_projects = super::session_projects::SessionProjects::sanitized(&config.extra_projects, &working, &primary_project);
+        let (first_prompt, extra_projects_told) = if !config.task.trim().is_empty() {
+            if let Some(note) = super::session_projects::SessionProjects::pending_note(&extra_projects, None, &working) {
+                (super::session_projects::SessionProjects::attach_note(&note, &config.task), Some(extra_projects.clone()))
+            } else {
+                (config.task.clone(), None)
+            }
+        } else {
+            (config.task.clone(), None)
+        };
         let mut run = WorkspaceRun {
             id,
             title: if title.is_empty() { title_from(&config.task, 60) } else { title.into() },
@@ -981,7 +992,7 @@ impl Manager {
             mode: config.mode,
             permission: config.permission,
             isolation: config.isolation,
-            project_path: repo_root.clone().unwrap_or_else(|| project.clone()),
+            project_path: primary_project,
             working_directory: working,
             repo_root: repo_root.clone(),
             branch: branch.clone(),
@@ -1014,6 +1025,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects,
+            extra_projects_told,
             other_projects: vec![],
             remote: None,
         };
@@ -1049,9 +1062,9 @@ impl Manager {
         }
         self.emit(out);
         if let (Some(path), Some(root)) = (worktree, repo_root) {
-            self.prepare_worktree_and_launch(id, root, path, branch.unwrap_or_default(), config.base_branch, config.task, executable);
+            self.prepare_worktree_and_launch(id, root, path, branch.unwrap_or_default(), config.base_branch, first_prompt, executable);
         } else {
-            self.launch_turn(id, config.task.clone(), executable, true);
+            self.launch_turn(id, first_prompt, executable, true);
         }
         Ok(id)
     }
@@ -1412,6 +1425,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects: vec![],
+            extra_projects_told: None,
             other_projects: vec![],
             remote: None,
         };
@@ -1544,9 +1559,10 @@ impl Manager {
             self.emit(out);
             return Err(message);
         }
+        let noted = if clean.starts_with('/') { clean.clone() } else { self.with_extra_projects_note(id, &clean) };
         let prompt = match &run.pending_handoff {
-            Some(handoff) => format!("{handoff}\n\n{clean}"),
-            None => clean.clone(),
+            Some(handoff) => format!("{handoff}\n\n{noted}"),
+            None => noted,
         };
         let compacting = super::context_usage::is_compact_command(&clean);
         self.launch_turn(id, prompt, executable, true);
@@ -1556,6 +1572,127 @@ impl Manager {
             self.emit(out);
         }
         Ok(())
+    }
+
+    /// Attaches an additional project folder to a local session (`addExtraProject` on macOS, AG-144).
+    /// Returns `true` when the list changed.
+    pub fn add_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let mut out = Out::default();
+        let sync_opencode = {
+            let mut s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            if run.remote.is_some() {
+                return false;
+            }
+            let Some(next) = super::session_projects::SessionProjects::adding_project(
+                path,
+                &run.working_directory,
+                &run.project_path,
+                &run.extra_projects,
+            ) else {
+                return false;
+            };
+            let clean = next.last().cloned().unwrap_or_else(|| path.to_string());
+            let label = super::session_projects::SessionProjects::project_label(&clean);
+            Self::update(&mut s, id, |r| {
+                r.extra_projects = next;
+            });
+            Self::load_timeline(&self.store, &mut s, id);
+            Self::append(
+                &mut s,
+                id,
+                RunEvent::new(EventKind::System, trf("Project {name} toegevoegd", "Added project {name}", &[("name", &label)]))
+                    .with_tool("projects")
+                    .with_detail(clean),
+                &mut out,
+            );
+            out.push(ManagerEvent::Changed);
+            s.opencode_links.get(&id).and_then(|l| l.session_id.as_ref()).is_some()
+        };
+        self.emit(out);
+        if sync_opencode {
+            let manager = Arc::clone(self);
+            self.runtime.spawn(async move {
+                manager.apply_opencode_settings(id).await;
+            });
+        }
+        true
+    }
+
+    /// Detaches an additional project folder from a local session (`removeExtraProject` on macOS, AG-144).
+    /// Returns `true` when the list changed.
+    pub fn remove_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let mut out = Out::default();
+        let sync_opencode = {
+            let mut s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            if run.remote.is_some() {
+                return false;
+            }
+            let Some(next) = super::session_projects::SessionProjects::removing_project(path, &run.extra_projects) else {
+                return false;
+            };
+            let clean = super::session_projects::SessionProjects::normalized(path);
+            let detail = if clean.is_empty() { path.to_string() } else { clean };
+            let label = super::session_projects::SessionProjects::project_label(&detail);
+            Self::update(&mut s, id, |r| {
+                r.extra_projects = next;
+                if let Some(trimmed) = super::session_projects::SessionProjects::removing_project(path, &r.other_projects) {
+                    r.other_projects = trimmed;
+                }
+            });
+            Self::load_timeline(&self.store, &mut s, id);
+            Self::append(
+                &mut s,
+                id,
+                RunEvent::new(EventKind::System, trf("Project {name} verwijderd", "Removed project {name}", &[("name", &label)]))
+                    .with_tool("projects")
+                    .with_detail(detail),
+                &mut out,
+            );
+            out.push(ManagerEvent::Changed);
+            s.opencode_links.get(&id).and_then(|l| l.session_id.as_ref()).is_some()
+        };
+        self.emit(out);
+        if sync_opencode {
+            let manager = Arc::clone(self);
+            self.runtime.spawn(async move {
+                manager.apply_opencode_settings(id).await;
+            });
+        }
+        true
+    }
+
+    /// Toggles an additional project folder on a local session. Returns `true` if now attached, `false` if detached.
+    pub fn toggle_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let already = self
+            .run(id)
+            .is_some_and(|r| r.extra_projects.iter().any(|p| super::session_projects::SessionProjects::is_same_project(p, path)));
+        if already {
+            self.remove_extra_project(id, path);
+            false
+        } else {
+            self.add_extra_project(id, path)
+        }
+    }
+
+    fn with_extra_projects_note(&self, id: Uuid, text: &str) -> String {
+        let mut s = self.lock();
+        let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return text.to_string() };
+        if run.remote.is_some() {
+            return text.to_string();
+        }
+        let Some(note) = super::session_projects::SessionProjects::pending_note(
+            &run.extra_projects,
+            run.extra_projects_told.as_deref(),
+            &run.working_directory,
+        ) else {
+            return text.to_string();
+        };
+        Self::update(&mut s, id, |r| {
+            r.extra_projects_told = Some(run.extra_projects.clone());
+        });
+        super::session_projects::SessionProjects::attach_note(&note, text)
     }
 
     /// Bewaart een bericht voor als de huidige beurt klaar is: je typt door terwijl de agent werkt.
@@ -1638,15 +1775,29 @@ impl Manager {
         let mut out = Out::default();
         let ok = {
             let mut s = self.lock();
-            let provider = s.runs.iter().find(|r| r.id == id).map(|r| r.provider);
-            if !provider.is_some_and(|p| p.capabilities().steering) {
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            let provider = Some(run.provider);
+            if !run.provider.capabilities().steering {
                 return false;
             }
             let Some(input) = s.processes.get(&id).and_then(|p| p.input.clone()) else { return false };
+            let pending_projects = if run.remote.is_none() && !text.trim().starts_with('/') {
+                super::session_projects::SessionProjects::pending_note(
+                    &run.extra_projects,
+                    run.extra_projects_told.as_deref(),
+                    &run.working_directory,
+                )
+            } else {
+                None
+            };
+            let wire = match &pending_projects {
+                Some(note) => super::session_projects::SessionProjects::attach_note(note, text),
+                None => text.to_string(),
+            };
             // Over a driver (Codex's `turn/steer`) or Claude Code's stream; `None`: not now (`codex exec`, no turn yet).
             let lines = match s.processes.get_mut(&id).map(|p| p.driver.as_mut()) {
-                Some(Some(d)) => d.steer(text),
-                _ if provider == Some(RunProvider::Claude) => Some(vec![parsers::claude_user_message(text, true)]),
+                Some(Some(d)) => d.steer(&wire),
+                _ if provider == Some(RunProvider::Claude) => Some(vec![parsers::claude_user_message(&wire, true)]),
                 _ => None,
             };
             let Some(lines) = lines else { return false };
@@ -1654,6 +1805,11 @@ impl Manager {
                 if input.send(Input::Line(line)).is_err() {
                     return false;
                 }
+            }
+            if pending_projects.is_some() {
+                Self::update(&mut s, id, |r| {
+                    r.extra_projects_told = Some(run.extra_projects.clone());
+                });
             }
             if provider == Some(RunProvider::Claude) {
                 if let Some(t) = s.turns.get_mut(&id) {
@@ -1807,6 +1963,11 @@ impl Manager {
                 permission: run.permission,
                 instructions: run.instructions.clone(),
                 working_directory: run.working_directory.clone(),
+                additional_directories: if run.remote.is_some() {
+                    vec![]
+                } else {
+                    super::session_projects::SessionProjects::existing(&run.extra_projects)
+                },
                 resume_session_id,
                 fork_session,
                 resume_at,
@@ -2331,8 +2492,11 @@ impl Manager {
         Self::append(s, id, e, out);
         Self::update(s, id, |r| {
             r.last_change_at = Some(Utc::now());
-            if let Some(next) = super::session_projects::SessionProjects::adding(path, &base, &r.other_projects) {
-                r.other_projects = next;
+            let known = r.all_other_projects();
+            if let Some(next) = super::session_projects::SessionProjects::adding(path, &base, &known) {
+                if let Some(added) = next.last() {
+                    r.other_projects.push(added.clone());
+                }
             }
         });
     }
@@ -3126,6 +3290,7 @@ impl Manager {
             s.fork_next.remove(&id);
             Self::update(&mut s, id, |r| {
                 r.provider_session_id = None;
+                r.extra_projects_told = None;
                 r.pending_handoff = None;
                 r.usage.context_tokens = None;
             });
@@ -4057,6 +4222,7 @@ impl Manager {
     pub fn clear_conversation(&self, id: Uuid) -> bool {
         let cleared = self.update_between_turns(id, |r| {
             r.provider_session_id = None;
+            r.extra_projects_told = None;
             r.pending_handoff = None;
             r.conversation = None;
             r.pending_rollback = None;
@@ -4317,6 +4483,11 @@ impl Manager {
             permission: run.permission,
             instructions: run.instructions.clone(),
             working_directory: run.working_directory.clone(),
+            additional_directories: if run.remote.is_some() {
+                vec![]
+            } else {
+                super::session_projects::SessionProjects::existing(&run.extra_projects)
+            },
             resume_session_id: run.provider_session_id.clone(),
             fork_session: false,
             resume_at: None,
@@ -5197,6 +5368,7 @@ impl Manager {
                     }
                     Plan::Fresh => {
                         r.provider_session_id = None;
+                        r.extra_projects_told = None;
                         r.pending_rollback = None;
                         if let (Some(log), Some(mark)) = (r.conversation.as_mut(), checkpoint.conversation.as_ref()) {
                             log.rewind(mark);
@@ -5794,6 +5966,7 @@ impl Manager {
             if !native {
                 copy.goal = None;
                 copy.provider_session_id = None;
+                copy.extra_projects_told = None;
                 copy.pending_handoff =
                     super::handoff::render(&events, 0, source.provider.display_name(), super::handoff::TOKEN_BUDGET).map(|h| h.text);
             }
@@ -6323,6 +6496,8 @@ read rest
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects: vec![],
+            extra_projects_told: None,
             other_projects: vec![],
             remote: None,
         };

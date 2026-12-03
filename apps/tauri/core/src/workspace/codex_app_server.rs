@@ -36,12 +36,40 @@ pub fn launch(input: &CommandInput) -> (LaunchSpec, CodexDriver) {
 
 /// The approval policy and sandbox for a turn.
 pub fn policy(mode: ExecutionMode, permission: PermissionPolicy) -> (&'static str, Value) {
+    policy_with_roots(mode, permission, None, &[])
+}
+
+/// The approval policy and sandbox for a turn, including `writableRoots` when additional project directories are attached.
+pub fn policy_with_roots(
+    mode: ExecutionMode,
+    permission: PermissionPolicy,
+    cwd: Option<&str>,
+    additional_directories: &[String],
+) -> (&'static str, Value) {
     if mode == ExecutionMode::Plan {
         return ("untrusted", json!({"type": "readOnly"}));
     }
     match permission {
         PermissionPolicy::Ask => ("untrusted", json!({"type": "readOnly"})),
-        PermissionPolicy::AcceptEdits => ("on-request", json!({"type": "workspaceWrite"})),
+        PermissionPolicy::AcceptEdits => {
+            let extras: Vec<&str> = additional_directories.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            if extras.is_empty() {
+                return ("on-request", json!({"type": "workspaceWrite"}));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut roots = Vec::new();
+            for raw in cwd.into_iter().filter(|s| !s.trim().is_empty()).chain(extras) {
+                let resolved = std::fs::canonicalize(raw).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| raw.to_string());
+                if seen.insert(resolved.clone()) {
+                    roots.push(resolved);
+                }
+            }
+            if roots.is_empty() {
+                ("on-request", json!({"type": "workspaceWrite"}))
+            } else {
+                ("on-request", json!({"type": "workspaceWrite", "writableRoots": roots}))
+            }
+        }
         PermissionPolicy::Bypass => ("never", json!({"type": "dangerFullAccess"})),
     }
 }
@@ -78,6 +106,7 @@ pub struct CodexDriver {
     next: i64,
     calls: HashMap<i64, Call>,
     cwd: String,
+    additional_directories: Vec<String>,
     model: String,
     mode: ExecutionMode,
     permission: PermissionPolicy,
@@ -110,6 +139,7 @@ impl CodexDriver {
             next: 1,
             calls: HashMap::new(),
             cwd: input.working_directory.clone(),
+            additional_directories: input.additional_directories.clone(),
             model: input.model.trim().into(),
             mode: input.mode,
             permission: input.permission,
@@ -175,7 +205,7 @@ impl CodexDriver {
     }
 
     fn start_turn(&mut self) -> String {
-        let (approval, sandbox) = policy(self.mode, self.permission);
+        let (approval, sandbox) = policy_with_roots(self.mode, self.permission, Some(&self.cwd), &self.additional_directories);
         let text = if self.mode == ExecutionMode::Plan { format!("{}\n\n{}", driver::PLAN_ONLY, self.prompt) } else { self.prompt.clone() };
         let mut params = json!({
             "threadId": self.thread.clone().unwrap_or_default(),
@@ -795,6 +825,7 @@ mod tests {
             permission: PermissionPolicy::AcceptEdits,
             instructions: "Use tabs".into(),
             working_directory: "/w".into(),
+            additional_directories: vec![],
             resume_session_id: resume.map(str::to_string),
             fork_session: false,
             resume_at: None,
@@ -955,6 +986,27 @@ mod tests {
 
         let reload = d.reconnect_connectors(&["Linear".into()]).unwrap();
         assert_eq!(sent(&reload[0])["method"], "config/mcpServer/reload");
+    }
+
+    #[test]
+    fn accept_edits_sandbox_policy_includes_additional_writable_roots() {
+        let base = std::env::temp_dir().join(format!("nook-codex-roots-{}", uuid::Uuid::new_v4()));
+        let primary = base.join("app");
+        let extra = base.join("api");
+        std::fs::create_dir_all(&primary).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let p_str = primary.to_string_lossy().into_owned();
+        let e_str = extra.to_string_lossy().into_owned();
+
+        let p = policy_with_roots(ExecutionMode::Agent, PermissionPolicy::AcceptEdits, Some(&p_str), &[e_str]);
+        assert_eq!(p.1["type"], "workspaceWrite");
+        let roots = p.1["writableRoots"].as_array().expect("writableRoots present");
+        assert_eq!(roots.len(), 2);
+
+        let ask = policy_with_roots(ExecutionMode::Agent, PermissionPolicy::Ask, Some(&p_str), &["/work/api".into()]);
+        assert_eq!(ask.1["type"], "readOnly");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

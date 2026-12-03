@@ -590,7 +590,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-140** Markdown lists keep going in the composers: `- `, `- [ ] `, `8. ` on the next line, an empty item ends the list (`ComposerLists`) · S Done (2026-11-27): `lib/workspace/composer-lists.ts` on Shift+Enter in `RunComposer.svelte` and `NewSession.svelte`; it follows the caret, so it also works in the middle of a draft.
 
-- [ ] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
+- [x] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
 
 ### 4.6 Side panel per session
 

@@ -27,12 +27,14 @@
   import ResourceWaitStrip from "./ResourceWaitStrip.svelte";
   import TaskChecklist from "../../../components/TaskChecklist.svelte";
   import RunComposer from "./RunComposer.svelte";
+  import SessionProjectPicker from "./SessionProjectPicker.svelte";
   import SessionSidePanel from "./SessionSidePanel.svelte";
   import SideChatStrip, { type SideChatItem } from "./SideChatStrip.svelte";
   import { sidePanel } from "./side-panel.svelte";
   import { guestShares } from "../../../lib/workspace/guest-shares.svelte";
   import { onCommands } from "../../../lib/commands";
   import { collectOutputs, hasNewOutput, opensByItself, outputSignature } from "../../../lib/workspace/session-outputs";
+  import { allOtherProjects, multiProjectLabel, projectTooltip } from "../../../lib/workspace/project-sources";
   import { homeDir } from "@tauri-apps/api/path";
   import { OPEN_FILE_EVENT, parseFileLink, resolveFileTarget } from "../../../lib/workspace/file-links";
   import Timeline from "./Timeline.svelte";
@@ -476,7 +478,8 @@
       {#if scratch}
         <span class="crumb" title={run.workingDirectory}>{tr("Geen project", "No project")}</span>
       {:else}
-        <button class="crumb" title={run.workingDirectory} onclick={() => openNewSessionIn(run.projectPath)}>{projectName(run.projectPath)}</button>
+        {@const allExtras = allOtherProjects(run.extraProjects, run.otherProjects)}
+        <button class="crumb" title={projectTooltip(run.workingDirectory, allExtras)} onclick={() => openNewSessionIn(run.projectPath)}>{multiProjectLabel(projectName(run.projectPath), allExtras)}</button>
       {/if}
       <span class="slash">/</span>
       {#if renaming}
@@ -485,7 +488,7 @@
           onkeydown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") renaming = false; }} onblur={rename} />
       {:else}
         <span class="title" role="button" tabindex="-1" title={tr("Dubbelklik om de naam te wijzigen", "Double-click to rename")} ondblclick={() => { titleDraft = run.title; renaming = true; }}>{run.title}</span>
-        <Dropdown width={248} below label={tr("Meer", "More")}>
+        <Dropdown width={264} below label={tr("Meer", "More")}>
           {#snippet trigger({ toggle, open })}
             <button class="head-chev" class:lit={open} onclick={toggle} aria-expanded={open} title={tr("Meer", "More")} aria-label={tr("Meer", "More")}><Ico name="chevron-down" size={11} stroke={2.6} /></button>
           {/snippet}
@@ -522,6 +525,17 @@
             <DropdownRow symbol="link" title={tr("Kopieer sessielink", "Copy session link")} onclick={() => { close(); copySessionLink(); }} />
             <DropdownRow symbol="copy" title={tr("Kopieer als Markdown", "Copy as Markdown")} onclick={() => { close(); copyMarkdown(); }} />
             <DropdownRow symbol="download" title={tr("Exporteer…", "Export…")} onclick={() => { close(); exportMarkdown(); }} />
+            {#if !run.remote}
+              <div class="dd-header">{tr("Projecten", "Projects")}</div>
+              <SessionProjectPicker
+                primary={run.projectPath}
+                extraProjects={run.extraProjects ?? []}
+                showPrimary={false}
+                onadd={(path) => workspace.act(() => workspaceApi.addExtraProject(run.id, path))}
+                onremove={(path) => workspace.act(() => workspaceApi.removeExtraProject(run.id, path))}
+                onclose={close}
+              />
+            {/if}
             {#if connectorSignIns.length > 0}
               <ConnectorSignInGroup runId={run.id} connectors={connectorSignIns} onselect={close} />
             {/if}

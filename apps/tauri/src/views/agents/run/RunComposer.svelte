@@ -3,8 +3,9 @@
   // `QueuedMessagesStrip`): je vervolgbericht, of terwijl de agent werkt bijsturen of in de wachtrij; daaronder de
   // keuzes voor de volgende beurt (model, modus, rechten, denkniveau) en ⋯ voor de rest.
   import {
-    effortLevels, isActive, modeHelp, workspaceApi, type PermissionPolicy, type RunProvider, type WorkspaceRun,
+    effortLevels, isActive, modeHelp, projectName, workspaceApi, type PermissionPolicy, type RunProvider, type WorkspaceRun,
   } from "../../../lib/workspace/api";
+  import { projectSummaryLabel, projectTooltip } from "../../../lib/workspace/project-sources";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { agentApi, type AgentProfile } from "../../../lib/agents";
   import { agents } from "../../../lib/agents.svelte";
@@ -18,6 +19,7 @@
   import ContextBreakdown from "./ContextBreakdown.svelte";
   import PromptTools from "./PromptTools.svelte";
   import RunBranchTray from "./RunBranchTray.svelte";
+  import SessionProjectPicker from "./SessionProjectPicker.svelte";
   import { composerInbox } from "../../../lib/workspace/composer-inbox.svelte";
   import { merging } from "../../../lib/workspace/session-prompts";
   import { prompts } from "../../../lib/workspace/prompts.svelte";
@@ -553,7 +555,7 @@
         {/each}
       </div>
     {/if}
-    <ComposerContext bind:this={context} {textarea} bind:draft root={run.workingDirectory || null} bind:attached bind:pictures bind:mentions exclude={run.id} bind:open={listOpen} />
+    <ComposerContext bind:this={context} {textarea} bind:draft root={run.workingDirectory || null} extraRoots={run.remote ? [] : (run.extraProjects ?? [])} bind:attached bind:pictures bind:mentions exclude={run.id} bind:open={listOpen} />
     <div class="input-wrap">
       <textarea bind:this={textarea} bind:value={draft} placeholder={ghostSuggestion ? "" : editing ? tr("Bewerk het bericht in de wachtrij (Enter bewaart, Esc annuleert)", "Edit the queued message (Enter saves, Esc cancels)") : prompt} rows="1" onkeydown={keydown} onpaste={paste} oninput={listInput}></textarea>
       {#if ghostSuggestion}
@@ -593,6 +595,33 @@
         onmode={(m) => workspace.act(() => workspaceApi.configure(run.id, { mode: m }))}
         onpermission={setPermission}
         oneffort={setEffort} />
+      {#if !run.remote}
+        {@const extraSummary = projectSummaryLabel(run.extraProjects, projectName)}
+        <Dropdown width={280} label={tr("Sessieprojecten", "Session projects")}>
+          {#snippet trigger({ toggle, open })}
+            <button
+              type="button"
+              class="pill"
+              class:lit={open || !!extraSummary}
+              onclick={toggle}
+              aria-expanded={open}
+              title={extraSummary ? projectTooltip(run.workingDirectory, run.extraProjects) : tr("Project toevoegen", "Add project")}
+            >
+              <Ico name={extraSummary ? "folder" : "folder-plus"} size={14} />
+              {#if extraSummary}<span>{extraSummary}</span>{/if}
+            </button>
+          {/snippet}
+          {#snippet children({ close })}
+            <SessionProjectPicker
+              primary={run.projectPath}
+              extraProjects={run.extraProjects ?? []}
+              onadd={(path) => workspace.act(() => workspaceApi.addExtraProject(run.id, path))}
+              onremove={(path) => workspace.act(() => workspaceApi.removeExtraProject(run.id, path))}
+              onclose={close}
+            />
+          {/snippet}
+        </Dropdown>
+      {/if}
       {#if run.mode === "plan"}
         <!-- Plan mode stays in sight as its own pill (`ModeToggle`), a click back to Agent. -->
         <span class="divider"></span>

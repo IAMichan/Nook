@@ -152,6 +152,222 @@ impl SessionProjects {
         out
     }
 
+    /// Standardizes a project folder path so duplicates (trailing slashes, `~`, `..`) compare equal.
+    pub fn normalized(path: &str) -> String {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let expanded = if trimmed == "~" {
+            dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()
+        } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+            dirs::home_dir().map(|h| h.join(rest).to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            trimmed.to_string()
+        };
+        if expanded.is_empty() {
+            return String::new();
+        }
+        let p = Path::new(&expanded);
+        if !p.is_absolute() {
+            return String::new();
+        }
+        let mut clean = PathBuf::new();
+        for comp in p.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    clean.pop();
+                }
+                other => clean.push(other.as_os_str()),
+            }
+        }
+        let s = clean.to_string_lossy().into_owned();
+        if s.len() > 1 && !Self::is_root_path(&s) {
+            s.trim_end_matches(['/', '\\']).to_string()
+        } else {
+            s
+        }
+    }
+
+    fn is_root_path(path: &str) -> bool {
+        if path == "/" || path == "\\" {
+            return true;
+        }
+        let bytes = path.as_bytes();
+        bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
+    }
+
+    /// Whether two folders refer to the same project: equal path, or two checkouts/worktrees of the same Git repo.
+    pub fn is_same_project(a: &str, b: &str) -> bool {
+        let lhs = Self::normalized(a);
+        let rhs = Self::normalized(b);
+        if lhs.is_empty() || rhs.is_empty() {
+            return false;
+        }
+        if super::paths::normalize(&lhs) == super::paths::normalize(&rhs) {
+            return true;
+        }
+        if let (Some(root_a), Some(root_b)) = (Self::root_of(Path::new(&lhs)), Self::root_of(Path::new(&rhs))) {
+            return super::paths::normalize(&root_a) == super::paths::normalize(&root_b);
+        }
+        false
+    }
+
+    /// `projects` with an explicitly chosen folder added, or `None` when nothing changes (empty, invalid, root/home,
+    /// same project as the session's primary folder or worktree, already listed, or past `LIMIT`).
+    pub fn adding_project(folder: &str, own: &str, primary: &str, projects: &[String]) -> Option<Vec<String>> {
+        if projects.len() >= Self::LIMIT {
+            return None;
+        }
+        let clean = Self::normalized(folder);
+        if clean.is_empty() || Self::is_root_path(&clean) {
+            return None;
+        }
+        if let Some(home) = dirs::home_dir() {
+            let home_norm = Self::normalized(&home.to_string_lossy());
+            if !home_norm.is_empty() && super::paths::normalize(&clean) == super::paths::normalize(&home_norm) {
+                return None;
+            }
+        }
+        if !own.is_empty() && Self::is_same_project(&clean, own) {
+            return None;
+        }
+        if !primary.is_empty() && Self::is_same_project(&clean, primary) {
+            return None;
+        }
+        if projects.iter().any(|p| Self::is_same_project(p, &clean)) {
+            return None;
+        }
+        let mut next = projects.to_vec();
+        next.push(clean);
+        Some(next)
+    }
+
+    /// `projects` with `folder` (or another checkout of the same project) removed, or `None` when it was not listed.
+    pub fn removing_project(folder: &str, projects: &[String]) -> Option<Vec<String>> {
+        let clean = Self::normalized(folder);
+        if clean.is_empty() {
+            return None;
+        }
+        let kept: Vec<String> = projects.iter().filter(|p| !Self::is_same_project(p, &clean)).cloned().collect();
+        if kept.len() == projects.len() {
+            None
+        } else {
+            Some(kept)
+        }
+    }
+
+    /// Deduplicates and validates an initial list of extra projects against the session's primary folder.
+    pub fn sanitized(projects: &[String], own: &str, primary: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        for path in projects {
+            if let Some(next) = Self::adding_project(path, own, primary, &result) {
+                result = next;
+            }
+        }
+        result
+    }
+
+    /// Only directories that currently exist on disk, so a moved or deleted folder never breaks agent CLI flags.
+    pub fn existing(projects: &[String]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for raw in projects {
+            let path = Self::normalized(raw);
+            if path.is_empty() {
+                continue;
+            }
+            let key = super::paths::normalize(&path);
+            if !seen.insert(key) {
+                continue;
+            }
+            if Path::new(&path).is_dir() {
+                out.push(path);
+            }
+        }
+        out
+    }
+
+    /// Symlink-resolved existing directories (needed by macOS Seatbelt / Codex `writableRoots`, e.g. `/var` -> `/private/var`).
+    pub fn resolved_paths(projects: &[String]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for path in Self::existing(projects) {
+            let resolved = std::fs::canonicalize(&path).map(|p| p.to_string_lossy().into_owned()).unwrap_or(path);
+            let key = super::paths::normalize(&resolved);
+            if seen.insert(key) {
+                out.push(resolved);
+            }
+        }
+        out
+    }
+
+    /// Short display label for a project folder (its last path component, or the path itself if empty).
+    pub fn project_label(path: &str) -> String {
+        let trimmed = path.trim_end_matches(['/', '\\']);
+        let leaf = Path::new(trimmed).file_name().and_then(|n| n.to_str()).unwrap_or("").trim();
+        if leaf.is_empty() {
+            path.to_string()
+        } else {
+            leaf.to_string()
+        }
+    }
+
+    /// A note telling the agent which extra projects are attached when they changed since the agent was last told;
+    /// `None` when nothing changed (including when a session starts or stays with no extra projects).
+    pub fn pending_note(current: &[String], told: Option<&[String]>, primary: &str) -> Option<String> {
+        let previous = told.unwrap_or(&[]);
+        if current == previous {
+            return None;
+        }
+        let added: Vec<&String> = current.iter().filter(|path| !previous.iter().any(|p| Self::is_same_project(p, path))).collect();
+        let removed: Vec<&String> = previous.iter().filter(|path| !current.iter().any(|p| Self::is_same_project(p, path))).collect();
+        let mut lines = Vec::new();
+        if previous.is_empty() {
+            lines.push(format!("This session works across multiple projects. Your working directory is the primary project ({primary})."));
+        } else {
+            if !added.is_empty() {
+                let list = added.iter().map(|p| format!("{} ({p})", Self::project_label(p))).collect::<Vec<_>>().join(", ");
+                lines.push(format!("Additional project(s) attached to this session: {list}."));
+            }
+            if !removed.is_empty() {
+                let list = removed.iter().map(|p| format!("{} ({p})", Self::project_label(p))).collect::<Vec<_>>().join(", ");
+                lines.push(format!("Additional project(s) removed from this session: {list}."));
+            }
+        }
+        if current.is_empty() {
+            lines.push(format!("No additional projects are currently attached; focus on the primary project ({primary})."));
+        } else {
+            lines.push("Currently attached additional projects (you may read and work across them as needed):".to_string());
+            for path in current {
+                lines.push(format!("- {}: {path}", Self::project_label(path)));
+            }
+        }
+        Some(lines.join("\n"))
+    }
+
+    /// Attaches a projects update note to `text` inside `<nook_context>` without mutating the system prompt.
+    pub fn attach_note(note: &str, text: &str) -> String {
+        let escaped = note.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        let record = format!("<mode id=\"projects\">\n{escaped}\n</mode>");
+        let open = "\n\n<nook_context>\n";
+        let close = "\n</nook_context>";
+        if let Some(start) = text.find(open) {
+            let after_open = start + open.len();
+            if let Some(rel_end) = text[after_open..].find(close) {
+                let end = after_open + rel_end;
+                let mut result = String::with_capacity(text.len() + record.len() + 1);
+                result.push_str(&text[..end]);
+                result.push('\n');
+                result.push_str(&record);
+                result.push_str(&text[end..]);
+                return result;
+            }
+        }
+        format!("{text}{open}{record}{close}")
+    }
+
     /// Formats `"Nook + monorepo"` or `"Nook + monorepo +2"` when more other projects were edited.
     pub fn label(own: &str, others: &[String], shown: usize) -> String {
         if others.is_empty() || shown == 0 {
@@ -312,5 +528,87 @@ mod tests {
         assert!(AddProjectSource::create_project(None, &parent, "my/app").is_err());
 
         let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn adding_and_removing_explicit_extra_projects_enforces_dedupe_primary_root_and_limit() {
+        let base = std::env::temp_dir().join(format!("nook-extra-proj-{}", Uuid::new_v4()));
+        let primary = base.join("app");
+        let worktree = base.join("app-wt");
+        let api = base.join("api");
+        let web = base.join("web");
+        std::fs::create_dir_all(primary.join(".git/worktrees/wt1")).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        let wt_gitdir = primary.join(".git/worktrees/wt1").to_string_lossy().into_owned();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {wt_gitdir}\n")).unwrap();
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+
+        let p_str = primary.to_string_lossy().into_owned();
+        let wt_str = worktree.to_string_lossy().into_owned();
+        let api_str = api.to_string_lossy().into_owned();
+        let web_str = web.to_string_lossy().into_owned();
+
+        // Rejects empty, root, primary, and worktree of primary
+        assert!(SessionProjects::adding_project("", &wt_str, &p_str, &[]).is_none());
+        assert!(SessionProjects::adding_project("/", &wt_str, &p_str, &[]).is_none());
+        assert!(SessionProjects::adding_project(&p_str, &wt_str, &p_str, &[]).is_none());
+        assert!(SessionProjects::adding_project(&wt_str, &wt_str, &p_str, &[]).is_none());
+
+        // Adds api (normalizing trailing slash), rejects duplicate
+        let added = SessionProjects::adding_project(&format!("{api_str}/"), &wt_str, &p_str, &[]).unwrap();
+        assert_eq!(added, vec![SessionProjects::normalized(&api_str)]);
+        assert!(SessionProjects::adding_project(&api_str, &wt_str, &p_str, &added).is_none());
+
+        // Sanitized dedupes and skips primary
+        let sanitized = SessionProjects::sanitized(&[p_str.clone(), api_str.clone(), api_str.clone(), web_str.clone()], &wt_str, &p_str);
+        assert_eq!(sanitized.len(), 2);
+
+        // Removing works and returns None when missing
+        let removed = SessionProjects::removing_project(&api_str, &sanitized).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert!(SessionProjects::removing_project(&api_str, &removed).is_none());
+
+        // Enforces LIMIT
+        let full: Vec<String> = (0..SessionProjects::LIMIT).map(|i| format!("/tmp/nook-lim-{i}")).collect();
+        assert!(SessionProjects::adding_project("/tmp/nook-lim-extra", &wt_str, &p_str, &full).is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pending_note_and_attach_note_track_changes_and_merge_envelope() {
+        // Empty -> empty produces no note
+        assert!(SessionProjects::pending_note(&[], None, "/work/app").is_none());
+
+        // First attach lists projects
+        let initial = vec!["/work/api".to_string()];
+        let note = SessionProjects::pending_note(&initial, None, "/work/app").unwrap();
+        assert!(note.contains("/work/app"));
+        assert!(note.contains("- api: /work/api"));
+
+        // Unchanged produces no note
+        assert!(SessionProjects::pending_note(&initial, Some(&initial), "/work/app").is_none());
+
+        // Mid-session add + remove describes delta
+        let updated = vec!["/work/web".to_string()];
+        let delta = SessionProjects::pending_note(&updated, Some(&initial), "/work/app").unwrap();
+        assert!(delta.contains("attached"));
+        assert!(delta.contains("web (/work/web)"));
+        assert!(delta.contains("removed"));
+        assert!(delta.contains("api (/work/api)"));
+
+        // Removing all tells agent to focus on primary
+        let cleared = SessionProjects::pending_note(&[], Some(&updated), "/work/app").unwrap();
+        assert!(cleared.contains("No additional projects"));
+
+        // attach_note appends new envelope or merges into existing one with XML escaping
+        let fresh = SessionProjects::attach_note("a < b & \"c\"", "hello");
+        assert!(fresh.contains("<nook_context>\n<mode id=\"projects\">\na &lt; b &amp; &quot;c&quot;\n</mode>\n</nook_context>"));
+
+        let existing = "hello\n\n<nook_context>\n<ref kind=\"file\" id=\"a.rs\"/>\n</nook_context>";
+        let merged = SessionProjects::attach_note("note", existing);
+        assert_eq!(merged.matches("<nook_context>").count(), 1);
+        assert!(merged.contains("<ref kind=\"file\" id=\"a.rs\"/>\n<mode id=\"projects\">\nnote\n</mode>\n</nook_context>"));
     }
 }

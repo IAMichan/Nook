@@ -246,4 +246,6 @@ pub const ROWS: &[Row] = &[
         "{agent} tourne encore dans un terminal. Choisis Reprendre dans Nook (cela ferme le terminal), ou attends qu’il ait fini.",
         "{agent} sigue en marcha en una terminal. Elige Tomar el control en Nook (eso cierra la terminal) o espera a que termine.",
     ),
+    ("Added project {name}", "Projekt {name} hinzugefügt", "Projet {name} ajouté", "Proyecto {name} añadido"),
+    ("Removed project {name}", "Projekt {name} entfernt", "Projet {name} retiré", "Proyecto {name} quitado"),
 ];
