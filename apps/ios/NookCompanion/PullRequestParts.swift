@@ -292,7 +292,7 @@ struct PullSideInfo: View {
 /// The Conversation tab, the Mac's `PullRequestConversationView` for a phone: the comments and reviews, then each thread
 /// on a line with its replies, Reply and Resolve; a comment of your own at the end.
 struct PullConversationView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let detail: PullDetailDigest
     let mayAct: Bool
     let busy: Bool

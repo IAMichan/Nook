@@ -10,6 +10,13 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- The iPhone companion is much lighter while agents work: an answer that streams in redraws only the conversation it
+  belongs to, not every tab, list and badge, and typing in a session or a chat no longer redraws every message above
+  the box. Lists stay still under your finger while sessions and chats update, the search keyboard goes away when you
+  scroll the Agents list, and a conversation lands on its newest message the moment the keyboard is up.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added

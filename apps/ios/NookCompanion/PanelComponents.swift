@@ -202,7 +202,7 @@ extension PanelHeader where Trailing == EmptyView {
 /// drop). With one computer paired a tap on it while away explains why; with several it is the quick switcher: a tap
 /// lists every paired computer with its state and what waits there (`ComputerChoices`).
 struct ConnectionTitle: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var diagnosing = false
 
     private var mac: String { client.macName.isEmpty ? client.fallbackComputerName : client.macName }
@@ -268,7 +268,7 @@ struct ConnectionTitle: View {
 /// seconds). Choosing one moves the live connection there. Used by the quick switcher under the tab title and by the
 /// orb's menu, so both read the same.
 struct ComputerChoices: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
 
     var body: some View {
         Picker(selection: Binding(get: { client.activeMacID ?? "" }, set: { client.switchMac(to: $0) })) {
@@ -324,7 +324,7 @@ extension CompanionClient {
 /// reached, Live Activities, checking the connection, and unpairing. A small amber dot on the orb while the computer
 /// cannot be reached.
 struct MacMenu: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @ObservedObject private var live = LiveActivities.shared
     @State private var diagnosing = false
 
@@ -774,7 +774,7 @@ struct ComposerTray<Content: View>: View {
 
 /// Where a conversation's composer sits: at the bottom over the canvas, fading the messages out behind it.
 struct ComposerDock<Content: View>: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     /// The color the messages fade into: the canvas, or a chat's own wallpaper.
     var fill: Color = Theme.canvas
     /// What the strip says while the Mac cannot be reached: whether you write here or only read.

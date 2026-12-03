@@ -25,7 +25,7 @@ enum InboxQuickReactions {
 /// (`ChatAppActions`): read state, pinning in Nook and in its app, muting, archiving, removing and deleting it.
 /// Destructive ones ask first through `confirm`.
 struct InboxChatActions: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let chat: InboxChatDigest
     /// Asks before removing or deleting the chat (`InboxConfirm`).
     let confirm: (InboxConfirm) -> Void
@@ -310,7 +310,7 @@ struct InboxReactionPicker: View {
 
 /// The Mac's forward picker on the phone: every chat Nook can write in, searchable, more than one at a time.
 struct InboxForwardSheet: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     let line: InboxLine
@@ -387,7 +387,7 @@ struct InboxForwardSheet: View {
 
 /// Your own message's new words, as the Mac's "Edit": a sheet with its text to change.
 struct InboxEditSheet: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     let line: InboxLine
@@ -434,7 +434,7 @@ struct InboxEditSheet: View {
 /// A chat's info, as the Mac's (`ChatsInfoSheet`): its face and name, calling and opening it in its app on this phone,
 /// what its app says about it, its people and admins, and the chat's own actions.
 struct InboxInfoSheet: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let chat: InboxChatDigest
     let confirm: (InboxConfirm) -> Void

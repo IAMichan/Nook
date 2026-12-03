@@ -4,12 +4,12 @@ import UserNotifications
 @main
 struct NookCompanionApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var client = CompanionClient.shared
+    @State private var client = CompanionClient.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(client)
+                .environment(client)
                 // A tap on a Live Activity opens its session; the Mac's QR code, scanned with the Camera app, opens the
                 // app with the pairing link; a prompt link (nook://prompt?text=…) opens a new session with its text
                 // filled in, never sent.

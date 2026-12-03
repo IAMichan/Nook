@@ -170,15 +170,19 @@ private struct EndAnchor: ViewModifier {
 
 /// When the keyboard comes up to write, the conversation goes to its newest message and follows from there, as a chat
 /// app does: what you answer stays in sight right above the box instead of disappearing behind the keyboard. Once when
-/// the keyboard starts to come, and again when it is up, since the room it takes is only there after its animation.
+/// the keyboard starts to come, and again the moment it is up (its own notification, not a guessed delay: the room it
+/// takes is only there after its animation, which lasts longer with a hardware keyboard's bar or a slow phone).
 private struct KeepsEndAboveKeyboard: ViewModifier {
     let control: ConversationScrollControl
 
     func body(content: Content) -> some View {
-        content.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            control.scrollToEnd(animated: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { control.scrollToEnd() }
-        }
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                control.scrollToEnd(animated: false)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                control.scrollToEnd()
+            }
     }
 }
 

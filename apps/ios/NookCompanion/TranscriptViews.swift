@@ -122,13 +122,20 @@ extension TimelineEntry {
 }
 
 /// The whole conversation: the rows, the folds and groups you opened, and the end in sight while the agent works.
-struct TranscriptConversation: View {
-    @EnvironmentObject private var client: CompanionClient
+struct TranscriptConversation: View, Equatable {
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     let entries: [TimelineEntry]
     let working: Bool
     /// The message find shows now (`FindBar`): lit, so you see which one it is.
     var found: String? = nil
+
+    /// Laid out again only when the conversation changed (`.equatable()` on the session's screen): a keystroke in the
+    /// composer redraws the screen around it, not every message. What it reads from the client (full texts) still
+    /// redraws it when that changes.
+    static func == (lhs: TranscriptConversation, rhs: TranscriptConversation) -> Bool {
+        lhs.sessionID == rhs.sessionID && lhs.working == rhs.working && lhs.found == rhs.found && lhs.entries == rhs.entries
+    }
     @State private var open: Set<String> = []
     /// Clipped entries whose full text is on its way from the Mac.
     @State private var fetching: Set<String> = []

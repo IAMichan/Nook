@@ -8,7 +8,7 @@ import SwiftUI
 /// limits and what plays. A line with nothing to say leaves out, and a meeting "For you" already names is not said twice.
 /// A Nook update that waits for a decision stays a card of its own above it.
 struct HomeGlanceRow: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
     @Environment(\.horizontalSizeClass) private var sizeClass
     let home: HomeDigest
@@ -124,7 +124,7 @@ private struct GlanceLine<Content: View>: View {
 /// What plays on the Mac on one line, with play or pause where this phone may use it (`CompanionScope.music`); the
 /// previous and next track are a touch and hold away.
 private struct HomeMusicLine: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let track: HomeDigest.Track
 
     var body: some View {
@@ -163,7 +163,7 @@ private struct HomeMusicLine: View {
 
 /// A new Nook for the Mac: its version and how much it brings, with Install (or Restart now when it waits for agents).
 private struct HomeUpdateCard: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let offer: UpdateOffer
 
     private var status: String {

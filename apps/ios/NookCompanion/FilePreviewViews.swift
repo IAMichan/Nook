@@ -6,7 +6,7 @@ import UIKit
 /// (`CompanionOp.fileData`, at most `FileChunk.maxFileBytes`) and opened with Quick Look, which also shares it. A picture
 /// shows right away; anything else opens in Quick Look once it is in.
 struct FilePreviewPanel: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     let path: String
     /// The size the folder listed, when known: a file over the limit is not fetched at all.

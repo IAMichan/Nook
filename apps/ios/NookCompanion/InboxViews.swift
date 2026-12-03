@@ -9,7 +9,7 @@ import UIKit
 /// on top and the rest by day, and every chat's own actions in its menu and under a swipe. An older Mac gets the list
 /// with All and Unread, as before.
 struct InboxListView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Binding var path: [String]
     @State private var query = ""
     @State private var view = InboxView.all
@@ -567,7 +567,7 @@ struct InboxAvatar: View {
 // MARK: One chat
 
 struct InboxChatView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     @State private var text = ""
@@ -795,6 +795,7 @@ struct InboxChatView: View {
                        onPhoto: image.map { image in { photo = InboxPhoto(id: line.id, image: image, title: chat?.name ?? "") } },
                        onVote: actionable && can.contains(.vote) && line.poll != nil ? { option in vote(option, on: line) } : nil,
                        onReaction: actionable && can.contains(.react) && line.deleted != true ? { react($0, to: line) } : nil)
+            .equatable()
             .onAppear { if line.thumb != nil, full { media.want(chat: chatID, line: line, client: client) } }
             .contextMenu {
                 if line.notice != true { messageMenu(line, actionable: actionable) }

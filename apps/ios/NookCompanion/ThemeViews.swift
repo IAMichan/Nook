@@ -269,7 +269,7 @@ struct OfflineStrip: View {
         case answers
     }
 
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     var kind: Kind = .sends
 
     var body: some View {

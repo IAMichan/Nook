@@ -10,7 +10,7 @@ import SwiftUI
 /// `author:`, `branch:`…), the state, the order and the grouping in one menu, and rows that hold to show what you can do.
 /// A pull request opens on the same stack (beside the list in the iPad's sidebar).
 struct PullRequestListView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.openInDetail) private var openInDetail
     var session: String? = nil
     /// Pushed on a tab of the phone (`PanelPages`): the bar's title and Back instead of the panel's header.
@@ -437,7 +437,7 @@ struct ChecksMark: View {
 // MARK: One pull request
 
 struct PullRequestDetailView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let url: String
     enum Tab: String, CaseIterable, Identifiable {
         case summary, conversation, checks, files
@@ -1081,7 +1081,7 @@ private struct PullReviewSheet: View {
 /// "Work on this": a new session on the Mac, in a worktree of its own on the pull request's branch.
 private struct WorkOnPullSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let detail: PullDetailDigest
     @State private var task = ""
     @State private var agent = ""

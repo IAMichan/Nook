@@ -1,5 +1,5 @@
-import Combine
 import Foundation
+import Observation
 import UIKit
 import WatchConnectivity
 
@@ -11,26 +11,43 @@ import WatchConnectivity
 final class WatchBridge: NSObject {
     static let shared = WatchBridge()
 
-    private var observers = Set<AnyCancellable>()
     private var lastSent: WatchSnapshot?
     private var lastGlance: WatchGlance?
+    /// The snapshot last seen in the client, and the send that waits for the list to settle.
+    private var lastSeen: WatchSnapshot?
+    private var pendingSend: Task<Void, Never>?
 
     func start() {
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
-        let client = CompanionClient.shared
-        // The list, the computer's name and whether it is connected: sent when one of them changed, at most every two
-        // seconds, so a list that streams in does not flood the watch.
-        Publishers.CombineLatest3(client.$sessions, client.$macName, client.$phase)
-            .map { sessions, name, phase in
-                WatchSnapshot(paired: phase != .unpaired, macName: name, connected: phase == .connected,
-                              sessions: sessions.map(WatchLink.trim), updated: 0)
-            }
-            .removeDuplicates()
-            .debounce(for: .seconds(2), scheduler: RunLoop.main)
-            .sink { [weak self] snapshot in self?.publish(snapshot) }
-            .store(in: &observers)
+        observe()
+    }
+
+    /// The list, the computer's name and whether it is connected, read while Observation tracks them: a change to one
+    /// of them reads them again (and tracks again) on the next turn of the main loop.
+    private func observe() {
+        let snapshot = withObservationTracking {
+            let client = CompanionClient.shared
+            return WatchSnapshot(paired: client.phase != .unpaired, macName: client.macName,
+                                 connected: client.phase == .connected,
+                                 sessions: client.sessions.map(WatchLink.trim), updated: 0)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observe() }
+        }
+        schedule(snapshot)
+    }
+
+    /// Sent when it changed, once it held still for two seconds, so a list that streams in does not flood the watch.
+    private func schedule(_ snapshot: WatchSnapshot) {
+        guard snapshot != lastSeen else { return }
+        lastSeen = snapshot
+        pendingSend?.cancel()
+        pendingSend = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.publish(snapshot)
+        }
     }
 
     private func publish(_ snapshot: WatchSnapshot) {

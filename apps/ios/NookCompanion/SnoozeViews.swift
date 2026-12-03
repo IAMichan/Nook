@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The extra snooze choices in a session's snooze menu.
 struct SnoozeCustomItems: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     let actions: [SessionAction]
     let run: (SessionAction) -> Void
@@ -29,7 +29,7 @@ struct SnoozeCustomItems: View {
 /// Picks the moment a session wakes: at least a minute ahead, at most a month.
 struct SnoozeSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     @State private var date = Date().addingTimeInterval(3600)
 

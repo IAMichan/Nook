@@ -53,7 +53,7 @@ enum ChatSuggestions {
 /// something at the bottom, and his conversations (the same as in the notch) under it, as the Mac's list orders them:
 /// what asks for you on top, the pinned ones, then by age, with a search and the archive. Asking starts a new chat.
 struct ChatListView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Binding var path: [ChatRoute]
     @State private var text = ""
     @State private var query = ""
@@ -120,7 +120,10 @@ struct ChatListView: View {
                 }
             }
             .padding(.bottom, Theme.Spacing.xxl)
-            .animation(Theme.reveal, value: client.conversations)
+            // Chats that come, go or move slide into place; Nook's answer streaming into a preview is not animated.
+            .animation(Theme.reveal, value: client.conversations.map {
+                "\($0.id)|\($0.busy)|\($0.waiting)|\($0.pinned ?? false)|\($0.archived ?? false)"
+            })
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollsToTopOnReselect(.nook)
@@ -197,7 +200,7 @@ struct ChatListView: View {
 /// of its own, the pinned ones, then Today, Yesterday, Previous 7 days and Older, and the archive at the foot. A long
 /// press on a row offers what its menu on the Mac does.
 private struct NookConversationList: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Binding var query: String
     @Binding var menu: NookChatMenuState
 
@@ -282,7 +285,7 @@ private struct NookConversationList: View {
 
 /// The archived conversations, as the Mac's archive shelf: searchable, each with its menu (Unarchive, Delete…).
 struct NookArchiveView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var query = ""
     @State private var menu = NookChatMenuState()
 
@@ -386,7 +389,7 @@ struct NookChatMenuState {
 /// The Mac's conversation menu (`NookTab.conversationMenu`, the list's right-click), for a long press on a row and the
 /// "…" in a conversation's header: rename, pin, mark unread, copy, archive and delete; retry in the conversation.
 struct NookChatMenuItems: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let chat: ChatDigest
     @Binding var menu: NookChatMenuState
     /// In the conversation itself: Nook answers the last question again.
@@ -445,7 +448,7 @@ extension View {
 }
 
 private struct NookChatMenuDialogs: ViewModifier {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Binding var menu: NookChatMenuState
 
     func body(content: Content) -> some View {
@@ -502,7 +505,7 @@ private struct AskNook: View {
 // MARK: One chat
 
 struct ChatView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var id: String?
     @State private var text = ""
     @State private var sending = false
@@ -553,7 +556,7 @@ struct ChatView: View {
                         AskNook { send($0) }
                     }
                 }
-                ForEach(lines) { ChatLineView(line: $0) }
+                ForEach(lines) { ChatLineView(line: $0).equatable() }
                 if sending, lines.last?.fromNook != true { ThinkingLine(status: "") }
                 // What waits for the Mac, dimmed, until it takes it.
                 ForEach(waiting) { entry in
@@ -685,7 +688,8 @@ struct ChatView: View {
 
 /// A message in a Nook chat, on the same `TranscriptUserMessage` and `TranscriptReply` as an agent's conversation, so
 /// both read alike, as on the Mac.
-struct ChatLineView: View {
+/// `Equatable`: while Nook's answer streams in, only the line that changed is drawn again.
+struct ChatLineView: View, Equatable {
     let line: ChatLine
 
     var body: some View {
@@ -750,7 +754,7 @@ struct QueuedQuestionsStrip: View {
 /// itself, and the sources it reads, each a quiet pill opening its list. Changes go to the Mac at your tap; without
 /// *operate* the pills show but do not open. Nook's widest access is shown and chosen at the Mac only.
 struct NookComposerChoices: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let conversation: String?
 
     var body: some View {

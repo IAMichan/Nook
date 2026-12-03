@@ -92,6 +92,7 @@ struct TranscriptReply<Extras: View>: View {
             if !text.isEmpty {
                 // Headings, lists, code and tables as blocks, with diagrams and math drawn as on the Mac.
                 MarkdownBlocksView(text: text, color: failed ? Theme.coral : Theme.textStrong)
+                    .equatable()
                     .contextMenu {
                         MessageCopyButton(text: text)
                         // As "Reply" under an answer on the Mac: a quote of it at the top of the session's composer.
@@ -247,7 +248,7 @@ enum ChatRuns {
 /// the left with who wrote it (in their own color) on the first of a run; the message it answers quoted at its top, the
 /// time and your ticks at its bottom right, and the emoji people put on it under it. A message of only emoji stands
 /// without a bubble, large.
-struct ChatBubbleView: View {
+struct ChatBubbleView: View, Equatable {
     let line: InboxLine
     /// The first of a run by one person: their name above it (in a group) and the bubble's tail.
     var first = true
@@ -267,6 +268,16 @@ struct ChatBubbleView: View {
 
     /// The widest a bubble gets: a long message wraps into lines that are easy to read.
     static let inset: CGFloat = 48
+
+    /// Drawn again only when what it shows changed (`.equatable()` in a chat): typing in the composer, or a message
+    /// that comes in, leaves the bubbles above it alone. The actions only count by whether they are there: each one
+    /// acts on this same message.
+    static func == (lhs: ChatBubbleView, rhs: ChatBubbleView) -> Bool {
+        lhs.line == rhs.line && lhs.first == rhs.first && lhs.last == rhs.last && lhs.pending == rhs.pending
+            && lhs.photo === rhs.photo
+            && (lhs.onInfo == nil) == (rhs.onInfo == nil) && (lhs.onPhoto == nil) == (rhs.onPhoto == nil)
+            && (lhs.onVote == nil) == (rhs.onVote == nil) && (lhs.onReaction == nil) == (rhs.onReaction == nil)
+    }
 
     /// A file that shows as a picture: a photo, a video's first frame, a GIF, a sticker.
     private var pictured: Bool { ["photo", "video", "gif", "sticker"].contains(line.media ?? "") && line.deleted != true }

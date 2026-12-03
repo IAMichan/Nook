@@ -6,7 +6,7 @@ import SwiftUI
 // for Nook's own configuration); these are the phone's own choices and views.
 
 struct SettingsView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     /// Pushed on a tab of the phone (`PanelPages`): the bar's title and Back instead of the panel's header.
     var pushed = false
     @ObservedObject private var live = LiveActivities.shared

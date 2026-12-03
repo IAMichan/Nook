@@ -5,8 +5,9 @@ import UIKit
 // and tables in a card of their own that scrolls sideways instead of wrapping, so a long answer reads as on the Mac. The
 // blocks come from the Mac's own parser (`MarkdownBlock`, apps/macos/Brain/MarkdownBlock.swift, compiled into this app).
 
-/// The blocks of one message, parsed once per text.
-struct MarkdownBlocksView: View {
+/// The blocks of one message, parsed once per text. `Equatable`: while an answer streams in, the messages above it keep
+/// their text and are not laid out again (`.equatable()` where a conversation lists them).
+struct MarkdownBlocksView: View, Equatable {
     let text: String
     var color: Color = Theme.textStrong
 

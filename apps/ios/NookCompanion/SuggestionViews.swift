@@ -6,7 +6,7 @@ import SwiftUI
 /// Nook and a chat of your apps, as the Mac's suggestion bar: the steps, why, *Do it* and the cross. *Do it* runs them on
 /// the Mac after your tap (anything risky still asks there); while they run it says so, then what came of it.
 struct SuggestionCard: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let suggestion: ActionSuggestionDigest
     @State private var sent = false
 

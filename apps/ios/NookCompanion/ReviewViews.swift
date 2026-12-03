@@ -4,7 +4,7 @@ import SwiftUI
 /// its lines added and removed, the patch a tap away, and lines to comment on. A comment goes into the session's composer
 /// as a `<review_comment>`, the same block the Mac's review sends, so a review becomes the agent's next instruction.
 struct SessionChangesView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     /// Puts a review comment in the session's composer.
     let comment: (String) -> Void

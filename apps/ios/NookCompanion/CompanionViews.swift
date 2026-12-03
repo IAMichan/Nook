@@ -2,7 +2,7 @@ import SwiftUI
 import VisionKit
 
 struct RootView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.scenePhase) private var scenePhase
     /// Regular on an iPad with room (`CompanionSplitView`); compact on the phone and in a narrow iPad window.
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -183,7 +183,7 @@ struct RootView: View {
             default: break
             }
         }
-        .sheet(item: $client.snoozing) { session in SnoozeSheet(session: session) }
+        .sheet(item: Bindable(client).snoozing) { session in SnoozeSheet(session: session) }
         .modifier(SessionPromptHost())
         .alert("", isPresented: Binding(get: { client.notice != nil }, set: { if !$0 { client.notice = nil } })) {
             Button("OK", role: .cancel) {}
@@ -395,7 +395,7 @@ struct LaunchView: View {
 }
 
 struct PairingView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var text = ""
     @State private var scanning = false
     @State private var pasting = false
@@ -555,7 +555,7 @@ struct QRScanner: UIViewControllerRepresentable {
 /// Everything on the Mac at a glance, as the Mac's Agents tab: the panel's title row, what waits for you as notices
 /// you answer right there, then the sessions that work and the recent ones as quiet rows.
 struct SessionListView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Binding var path: [String]
@@ -615,7 +615,7 @@ struct SessionListView: View {
     /// The phone's shelves (`SessionShelf.onPhone`): what is at work, what needs you, then the Mac's Pinned, the rest,
     /// Snoozed and Settled. A Mac without `CompanionFeature.agentsTab` pins, snoozes and settles nothing, so its sessions
     /// stay where they always were.
-    private var lanes: Lanes {
+    private func lanes(_ ordered: [SessionDigest]) -> Lanes {
         var lanes = Lanes(all: ordered)
         let now = Date().timeIntervalSince1970
         for session in lanes.all {
@@ -729,8 +729,10 @@ struct SessionListView: View {
     }
 
     var body: some View {
+        // Filtered and sorted once per redraw, for both layouts.
+        let ordered = self.ordered
         let mac = MacListLanes.place(ordered, needsYou: Self.needsYou)
-        let lanes = self.lanes
+        let lanes = self.lanes(ordered)
         let needsYou = lanes.needsYou
         let working = lanes.working
         let rest = lanes.rest
@@ -791,8 +793,12 @@ struct SessionListView: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
+        // A finger that scrolls puts the keyboard of the search away, as in the Chats tab.
+        .scrollDismissesKeyboard(.immediately)
         .scrollsToTopOnReselect(.agents)
-        .animation(Theme.reveal, value: client.sessions)
+        // Rows that come, go, or change shelf slide into place; text that changes in a row while an agent works (its
+        // excerpt, its time) is not animated, so the list stays still under your finger while it scrolls.
+        .animation(Theme.reveal, value: client.sessions.map { "\($0.id)|\($0.attention)|\($0.items.count)" })
         .refreshable { await client.refresh() }
         // What a new session can start with, asked once per connection: the New session sheet opens on it at once, and a
         // project's "+" knows its folder.
@@ -1192,7 +1198,7 @@ private struct DelayedAppearance: ViewModifier {
 /// End to the left. Only what the Mac lists for the session; long press has the rest. The Android companion has the
 /// same (`sessionSwipes` in `companion-sessions.ts`).
 private struct SessionSwipes: ViewModifier {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
 
     private var actions: [SessionAction] {
@@ -1250,7 +1256,7 @@ private struct SessionSwipes: ViewModifier {
 /// A row's actions under a long press, the phone's form of the buttons the Mac shows on a row under the pointer: snooze
 /// or wake it, archive it, or end an agent outside Nook. Rename and stop live on the session's own screen.
 struct SessionQuickActions: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
 
     private var actions: [SessionAction] {
@@ -1284,7 +1290,7 @@ struct SessionQuickActions: View {
 
 /// Only while the Mac does not answer: why, in one quiet line (the Mac's name is in the title row).
 struct ConnectionLine: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var diagnosing = false
 
     var body: some View {
@@ -1484,7 +1490,7 @@ struct AgentRow: View, Equatable {
 /// A session that waits for you, the Mac's `PanelNoticeBar`: whose it is, what it asks, and its answer right there
 /// (Allow with Deny beside it in one pill, or Answer); a tap on its top opens the session.
 struct SessionNotice: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     /// Opens the session; nil uses a navigation link (a list row needs a plain button, or the whole row becomes one link).
     var open: (() -> Void)? = nil
@@ -1599,7 +1605,7 @@ enum RouteText {
 #if DEBUG
 /// A session's transcript alone, from its top, for a look at how it reads (`-NookDemoShow transcript`).
 private struct DemoTranscriptPage: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     let offset: CGFloat
 

@@ -17,7 +17,7 @@ extension View {
 }
 
 private struct ComposerDrop: ViewModifier {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Binding var text: String
     let images: Binding<[CompanionImage]>?
     let files: Binding<[CompanionFile]>?

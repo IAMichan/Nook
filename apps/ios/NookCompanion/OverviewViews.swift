@@ -20,7 +20,7 @@ struct NookAura: View {
 /// A greeting for the time of day, and under it what waits on you, what works, and what is unread as one line of pills
 /// that open their tab. When nothing asks for you it says so in one quiet line instead.
 struct AttentionOverview: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
 
     private var waiting: Int { client.sessions.filter(SessionListView.needsYou).count }
@@ -165,7 +165,7 @@ private struct OverviewPill: View {
 /// "For you", as on the Mac's home: the sessions that wait on you and the chats with something unread, by name, in one
 /// card, so you go straight to the one thing instead of to a list first. At most six; the tiles above count the rest.
 struct ForYouCard: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
     /// Set in the iPad's split view, where a row opens beside its own section's list; nil on the phone.
     @Environment(\.openInDetail) private var openInDetail

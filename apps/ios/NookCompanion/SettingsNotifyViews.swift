@@ -7,7 +7,7 @@ import SwiftUI
 /// The Mac's notification settings as a group of rows. A change goes to the Mac at once; it holds for every phone paired
 /// with it, as on the Mac. Without the `operate` scope the rows show but cannot change.
 struct NotifySettingsGroup: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
 
     private var settings: CompanionNotifySettings? { client.notify }
     private var canChange: Bool { client.allows(.operate) && client.phase == .connected }
@@ -156,7 +156,7 @@ private extension CompanionNotifySettings {
 
 /// What the Mac lets this iPhone do (its scopes, chosen on the Mac when it paired and in Settings › Devices), to read.
 struct PhoneScopesGroup: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
 
     var body: some View {
         SettingsGroup(title: String(localized: "What this iPhone may do")) {

@@ -22,7 +22,7 @@ struct SessionPrompt: Identifiable {
 struct SessionActionsMenu: View {
     enum Place { case row, header }
 
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     let place: Place
 
@@ -154,7 +154,7 @@ struct SessionActionsMenu: View {
 
 /// The prompts of the session menus: a new name, Delete (with the session's own worktree where the Mac offers it), End.
 struct SessionPromptHost: ViewModifier {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var name = ""
 
     private func shown(_ kind: SessionPrompt.Kind) -> Binding<Bool> {
@@ -201,7 +201,7 @@ struct SessionPromptHost: ViewModifier {
 /// session (`setModel`, `setEffort`, `setAccess`, `setMode`, `mainThreadOn`/`Off`) is offered; another agent or account is
 /// switched on the Mac.
 struct SessionControlsMenu: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
 
     static func shows(_ session: SessionDigest, client: CompanionClient) -> Bool {
@@ -314,7 +314,7 @@ struct SessionControlsMenu: View {
 /// queue tray does with it: edit its words, send it now ahead of the rest, move it up or down, take it out. Only what
 /// the Mac lists for the session is offered (`editQueued`, `sendQueuedNow`, `moveQueued`, `unqueue`).
 struct QueuedMessagesStrip: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     @State private var editing: QueuedDigest?
     @State private var editText = ""
@@ -438,7 +438,7 @@ struct NextPromptLine: View {
 /// The sessions related to this one (`SessionDigest.lineage`), as the Mac's Lineage control: its parent, forks and
 /// comparisons, the tasks it delegated and its side chats, each opening that session.
 struct LineageMenu: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
 
     var body: some View {
@@ -466,7 +466,7 @@ struct LineageMenu: View {
 }
 
 private struct LineageRowButton: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let row: LineageDigest
 
     var body: some View {
@@ -486,7 +486,7 @@ private struct LineageRowButton: View {
 /// Above the composer: the delegated tasks and side chats that still work or wait, as the Mac's sub-thread strip; a row
 /// opens that session.
 struct LineageStrip: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     /// Inside the composer's tray, with the queue: the tray is its background.
     var inTray = false
@@ -574,7 +574,7 @@ enum LineageWords {
 /// at a time with Back and Next, options to tap (a check each where several count), your own words where the agent
 /// takes them, and Send on the last one, as the Mac's question card.
 struct QuestionFlow: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     let item: SessionDigest.Item
     let questions: [SessionQuestion]
@@ -688,7 +688,7 @@ private struct QuestionChoiceRow: View {
 /// with when it resets and *Resume when it resets*, a failed turn with *Retry*, a settled session with *Reopen*. Only
 /// what the Mac lists for the session (`SessionDigest.actions`) is offered; the words stay without buttons otherwise.
 struct SessionEndCard: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
 
     private enum Ending { case limited, failed, settled }

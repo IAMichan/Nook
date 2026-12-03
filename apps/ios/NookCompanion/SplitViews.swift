@@ -137,7 +137,7 @@ enum CompanionLayout {
 /// it), and on the right what was opened from it, as the phone would push it. Files, terminals and pull requests of a
 /// session open in an inspector next to it (`SessionWorkspaceMenu`).
 struct CompanionSplitView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
     @Binding var sessionPath: [String]
     @Binding var chatPath: [ChatRoute]
@@ -258,7 +258,7 @@ struct CompanionSplitView: View {
 
 /// The sections under the sidebar's list, the phone's tab bar: each with its symbol, its name and what waits there.
 private struct SplitSectionBar: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @EnvironmentObject private var router: TabRouter
 
     var body: some View {

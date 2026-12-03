@@ -5,7 +5,7 @@ import WebKit
 /// an address bar at the bottom as in Safari. Every request goes sealed through the Mac, which asks the server on its own
 /// loopback address (`CompanionFeature.preview`); the phone never reaches the server itself.
 struct SessionPreviewView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     @StateObject private var browser = PreviewBrowser()
     @State private var servers: [PreviewServerDigest]?

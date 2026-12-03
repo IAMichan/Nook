@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Observation
 import UIKit
 import WidgetKit
 import UserNotifications
@@ -10,7 +11,8 @@ import UserNotifications
 /// connection dies. A Mac that does not offer live connections yet is asked for the list every few seconds instead.
 /// Messages written while the Mac is away wait in an outbox and go as soon as it answers again.
 @MainActor
-final class CompanionClient: ObservableObject {
+@Observable
+final class CompanionClient {
     static let shared = CompanionClient()
 
     enum Phase: Equatable {
@@ -20,203 +22,210 @@ final class CompanionClient: ObservableObject {
         case offline(String)
     }
 
-    @Published private(set) var phase: Phase {
+    /// The connection's state as the screens read it. Observed through `currentPhase`: an `@Observable` property keeps its
+    /// side effect in a plain setter rather than a `didSet`.
+    private(set) var phase: Phase {
+        get { currentPhase }
         // Any new state (connected again, offline shown, another Mac) ends a grace; while one runs the phase stays.
-        didSet { endGrace() }
+        set {
+            if newValue != currentPhase { currentPhase = newValue }
+            endGrace()
+        }
     }
-    @Published private(set) var sessions: [SessionDigest] = []
-    @Published private(set) var macName = ""
-    @Published var notice: String?
+    private var currentPhase: Phase = .unpaired
+    private(set) var sessions: [SessionDigest] = []
+    private(set) var macName = ""
+    var notice: String? = nil
     /// Set when a notification was tapped: the session to open.
-    @Published var openSession: String?
+    var openSession: String? = nil
     /// The session whose screen is open, so a push about it arrives without a banner.
-    var visibleSession: String?
+    @ObservationIgnored var visibleSession: String?
     /// Approvals and questions answered on this phone, hidden until the Mac drops them (`settle`).
-    private var settledItems = SettledItems()
+    @ObservationIgnored private var settledItems = SettledItems()
     /// A session opened to write to it ("Send a message" on a row): its screen puts the keyboard in its composer once.
-    var focusComposer: String?
+    @ObservationIgnored var focusComposer: String?
     /// A `nook://prompt` link that was opened: the New session sheet shows with its text.
-    @Published var pendingPrompt: PromptLink?
+    var pendingPrompt: PromptLink? = nil
     /// A quick action from the app's icon, for `RootView` to act on once (`AppShortcut`).
-    @Published var pendingShortcut: AppShortcut?
+    var pendingShortcut: AppShortcut? = nil
     /// The session whose snooze moment is being picked (`SnoozeSheet`, shown by `RootView`).
-    @Published var snoozing: SessionDigest?
+    var snoozing: SessionDigest? = nil
     /// A session action that asks first (rename, delete, end), shown by `RootView` (`SessionPromptHost`).
-    @Published var sessionPrompt: SessionPrompt?
+    var sessionPrompt: SessionPrompt? = nil
     /// Whether the Mac has push set up (answer to the last `register`), nil while unknown.
-    @Published private(set) var macPushReady: Bool?
+    private(set) var macPushReady: Bool? = nil
     /// `CompanionFeature` values the Mac understands; empty for a Mac that only answers what waits.
-    @Published private(set) var features: Set<String> = []
+    private(set) var features: Set<String> = []
     /// Whether the active Mac advertises features this phone build does not recognize.
-    @Published private(set) var hasUnrecognizedMacFeatures = false
+    private(set) var hasUnrecognizedMacFeatures = false
     /// What a new session can start with, once asked.
-    @Published private(set) var launchOptions: LaunchOptions?
+    private(set) var launchOptions: LaunchOptions? = nil
     /// The conversation of each session that was opened, by session id.
-    @Published private(set) var timelines: [String: [TimelineEntry]] = [:]
+    private(set) var timelines: [String: [TimelineEntry]] = [:]
     /// Older pages of a session's conversation, asked for by scrolling up (`loadEarlier`), oldest first. Kept apart from
     /// `timelines`, which the Mac replaces whole; the screen joins the two (`conversation`).
-    @Published private(set) var earlier: [String: [TimelineEntry]] = [:]
+    private(set) var earlier: [String: [TimelineEntry]] = [:]
     /// Sessions whose conversation was paged back to its start.
-    @Published private(set) var reachedStart: Set<String> = []
+    private(set) var reachedStart: Set<String> = []
     /// Entries the Mac clipped, in full once asked for (`loadFullEntry`), by entry id.
-    @Published private(set) var fullTexts: [String: String] = [:]
+    private(set) var fullTexts: [String: String] = [:]
     /// The session on screen whose conversation follows live (`CompanionOp.watch`), kept across reconnects.
-    private(set) var watchedSession: String?
+    @ObservationIgnored private(set) var watchedSession: String?
     /// The chat open in the Chats tab, followed live (`watchChat`); watched again after a reconnect.
-    private(set) var watchedChat: String?
+    @ObservationIgnored private(set) var watchedChat: String?
     /// Nook's conversation open on screen, followed live (`watchConversation`); watched again after a reconnect.
-    private(set) var watchedConversation: String?
+    @ObservationIgnored private(set) var watchedConversation: String?
     /// The screen that watches it: a screen that went away only stops its own watch, never a newer screen's.
-    private var conversationOwner: UUID?
+    @ObservationIgnored private var conversationOwner: UUID?
     /// When the watched conversation last changed on this phone: an answer that goes quiet for long is asked again.
-    private(set) var conversationHeard = Date.distantPast
+    @ObservationIgnored private(set) var conversationHeard = Date.distantPast
     /// The changed files of a session (`CompanionOp.diff`).
-    @Published private(set) var diffs: [String: [DiffFileDigest]] = [:]
+    private(set) var diffs: [String: [DiffFileDigest]] = [:]
     /// The Mac's scheduled tasks (`CompanionFeature.scheduledTasks`), as `tasks` and `taskAct` last answered.
-    @Published var scheduledTasks: [ScheduledTaskDigest]?
+    var scheduledTasks: [ScheduledTaskDigest]? = nil
     /// Messages your Mac refused, per session, to edit and send again or to drop, so a
     /// rejected message is restored into the composer instead of lost.
-    @Published var rejected: [RejectedMessage] = []
+    var rejected: [RejectedMessage] = []
     /// Nook's own chats, and the messages of each one that was opened.
-    @Published private(set) var conversations: [ChatDigest] = []
-    @Published private(set) var chatLines: [String: [ChatLine]] = [:]
+    private(set) var conversations: [ChatDigest] = []
+    private(set) var chatLines: [String: [ChatLine]] = [:]
     /// With `CompanionFeature.nookChats`: the conversations the last search or the open archive found (`chatSearch`),
     /// nil while neither is asked for, and how many wait in the archive.
-    @Published var nookFound: [ChatDigest]?
+    var nookFound: [ChatDigest]? = nil
     /// The choices of Nook's composer as the Mac offers them now (`CompanionFeature.nookComposer`).
-    @Published var nookComposer: NookComposerDigest?
+    var nookComposer: NookComposerDigest? = nil
     /// What Nook could do next that you put away here (its conversation and first step), hidden at once.
-    @Published var dismissedSuggestions: Set<String> = []
-    @Published private(set) var nookArchived = 0
+    var dismissedSuggestions: Set<String> = []
+    private(set) var nookArchived = 0
     /// Nook's home as the Mac's Nook tab shows it (`CompanionOp.home`): For you, the agenda, the limits, what plays and
     /// where to start; nil until the Mac answered.
-    @Published private(set) var home: HomeDigest?
+    private(set) var home: HomeDigest? = nil
     /// False when the Mac said Nook has no brain set up, so chatting cannot work yet.
-    @Published private(set) var brainReady = true
+    private(set) var brainReady = true
     /// The Mac's Chats tab: every chat app in one inbox, and the messages of each chat that was opened, by chat id.
-    @Published private(set) var inbox: [InboxChatDigest] = []
-    @Published private(set) var inboxLines: [String: [InboxLine]] = [:]
+    private(set) var inbox: [InboxChatDigest] = []
+    private(set) var inboxLines: [String: [InboxLine]] = [:]
     /// Who is typing in each chat that was opened, by chat id, as the Mac last said.
-    @Published private(set) var inboxTyping: [String: [InboxTypist]] = [:]
+    private(set) var inboxTyping: [String: [InboxTypist]] = [:]
     /// Unread messages in every chat, for the badge on the Chats tab.
     var inboxUnread: Int { inbox.reduce(0) { $0 + $1.unread } }
     /// With `CompanionFeature.chatActions`: whether a chat has older messages than the phone has, by chat id.
-    @Published private(set) var inboxMore: [String: Bool] = [:]
+    private(set) var inboxMore: [String: Bool] = [:]
     /// The chats the last search found (`inboxSearch`), and each chat's info as the Mac last said (`inboxInfo`).
-    @Published private(set) var inboxFound: [InboxChatDigest] = []
-    @Published private(set) var inboxInfo: [String: InboxChatInfo] = [:]
+    private(set) var inboxFound: [InboxChatDigest] = []
+    private(set) var inboxInfo: [String: InboxChatInfo] = [:]
     /// Why the inbox may be empty: "chatsoff" (nothing is collected on the Mac) or "chatsaccess" (macOS does not let
     /// Nook read the notifications); nil when it is fine.
-    @Published private(set) var inboxStatus: String?
+    private(set) var inboxStatus: String? = nil
     /// Messages that wait for the Mac (`CompanionOutbox`); a session shows its own.
-    @Published private(set) var outbox = CompanionOutbox()
+    private(set) var outbox = CompanionOutbox()
     /// The route the live connection (or the last answer) went over.
-    @Published private(set) var activeRoute: CompanionRoute?
+    private(set) var activeRoute: CompanionRoute? = nil
     /// Whether this app and Nook on the Mac speak a protocol both understand (`CompanionCompatibility`), and the Mac's
     /// app version, from the last `hello`, `list` or `subscribe` answer.
-    @Published private(set) var compatibility: CompanionCompatibility = .ok
-    @Published private(set) var macAppVersion: String?
+    private(set) var compatibility: CompanionCompatibility = .ok
+    private(set) var macAppVersion: String? = nil
     /// What the Mac lets this phone do (`CompanionScope` names), from the last answer that listed features; nil from a
     /// Mac without scopes, which allows everything.
-    @Published private(set) var scopes: Set<String>?
+    private(set) var scopes: Set<String>? = nil
     /// Every Mac this phone is paired with (`CompanionPairings`), the active one (the live connection goes there), and
     /// what waits on each of the others, checked now and then.
-    @Published private(set) var macs: [PairedMac] = []
-    @Published private(set) var activeMacID: String?
-    @Published private(set) var otherSessions: [String: [SessionDigest]] = [:]
+    private(set) var macs: [PairedMac] = []
+    private(set) var activeMacID: String? = nil
+    private(set) var otherSessions: [String: [SessionDigest]] = [:]
     /// Whether each other paired computer answered the last time it was checked (`refreshOthers`), by its id; a
     /// computer not checked yet is missing.
-    @Published private(set) var otherReachable: [String: Bool] = [:]
+    private(set) var otherReachable: [String: Bool] = [:]
     /// Pairing another Mac: the pairing screen shows while the current Mac stays paired.
-    @Published var addingMac = false
+    var addingMac = false
 
     /// What kind of computer the active one is (a Mac, or Nook on Windows or Linux); a Mac until it says.
     var platform: CompanionPlatform { macs.first { $0.id == activeMacID }?.kind ?? .mac }
     /// A `bindKey` request is on its way (`bindDeviceKey`): answers to hello, list and subscribe meanwhile send no second.
-    private var bindingKey = false
+    @ObservationIgnored private var bindingKey = false
     /// When the active Mac last answered the list, live or (at launch) from what the phone kept (`CompanionCache`):
     /// while it cannot be reached the list says "Last updated HH:mm · not connected".
-    @Published private(set) var lastUpdated: Date?
+    private(set) var lastUpdated: Date? = nil
     /// Connected, and still catching up on what changed while the phone was away (after connecting, and after the app
     /// comes back to the front), a "synchronizing" step before "live". The header says so while it lasts.
-    @Published private(set) var synchronizing = false
+    private(set) var synchronizing = false
     /// The name of a Mac that removed this iPhone (`CompanionResponse.revoked`), until the user pairs again or lets it go.
-    @Published var revokedMac: String?
+    var revokedMac: String? = nil
     /// The conversation a question that waited in the outbox started, by its request id, once the Mac took it.
-    @Published private(set) var askedConversations: [String: String] = [:]
+    private(set) var askedConversations: [String: String] = [:]
     /// The pull requests of Agents › Pull requests on the Mac, each session's linked ones, and each one opened, by its
     /// address (`CompanionFeature.pullRequests`). Kept per Mac (`PullCache`), so they read without a connection.
-    @Published var pulls: [PullDigest] = []
-    @Published var pullsAt: Date?
-    @Published var linkedPulls: [String: [PullDigest]] = [:]
-    @Published var pullDetails: [String: PullDetailDigest] = [:]
+    var pulls: [PullDigest] = []
+    var pullsAt: Date? = nil
+    var linkedPulls: [String: [PullDigest]] = [:]
+    var pullDetails: [String: PullDetailDigest] = [:]
     /// The Mac's notification settings for its phones (`CompanionFeature.notifySettings`), once read.
-    @Published var notify: CompanionNotifySettings?
+    var notify: CompanionNotifySettings? = nil
     /// Sessions older than the live list (`CompanionOp.history`), paged in on request as the Mac's settled sessions;
     /// where the next page starts, and whether the last one came.
-    @Published var olderSessions: [SessionDigest] = []
-    @Published var olderCursor: String?
-    @Published var olderEnded = false
+    var olderSessions: [SessionDigest] = []
+    var olderCursor: String? = nil
+    var olderEnded = false
     /// Sessions the Mac found for the words in the search field, the older ones included, and where more start.
-    @Published var foundSessions: [SessionDigest] = []
-    @Published var foundCursor: String?
-    @Published var foundQuery = ""
+    var foundSessions: [SessionDigest] = []
+    var foundCursor: String? = nil
+    var foundQuery = ""
     /// A gentle word when the Mac and this app work together but one speaks an older protocol (`CompanionVersionNotice`).
-    @Published private(set) var versionNotice: CompanionVersionNotice?
-    private(set) var pushToken: String?
+    private(set) var versionNotice: CompanionVersionNotice? = nil
+    @ObservationIgnored private(set) var pushToken: String?
     /// What the phone keeps of the active Mac's pull requests (`PullCacheStore`).
-    var pullCache = PullCache()
+    @ObservationIgnored var pullCache = PullCache()
     /// When the limits were last asked for the usage widget.
-    var usageAskedAt: Date?
+    @ObservationIgnored var usageAskedAt: Date?
 
     /// The last answers of the active Mac, kept for the next launch (`CacheStore`), and the save that is coming.
-    private var cache = CompanionCache()
-    private var cacheSave: Task<Void, Never>?
+    @ObservationIgnored private var cache = CompanionCache()
+    @ObservationIgnored private var cacheSave: Task<Void, Never>?
     /// What waited when delivered notifications were last cleared (`DeliveredNotifications`).
-    private var clearedPending: Set<String>?
+    @ObservationIgnored private var clearedPending: Set<String>?
     /// Deny and Reply buttons that could not reach their Mac (`NotificationRetries`).
-    private var retries = RetryStore.load()
+    @ObservationIgnored private var retries = RetryStore.load()
     /// Whether the app is in front; a Mac with `CompanionFeature.foreground` leaves out pushes while it is.
-    private var inFront = false
+    @ObservationIgnored private var inFront = false
     /// Answers to outbox entries that were sent, by request id, for the one waiting on it (`deliver`).
-    private var drained: [String: CompanionResponse] = [:]
+    @ObservationIgnored private var drained: [String: CompanionResponse] = [:]
 
-    private var pairings = CompanionPairings()
-    private var link: PairingLink?
+    @ObservationIgnored private var pairings = CompanionPairings()
+    @ObservationIgnored private var link: PairingLink?
     /// The ways to reach the Mac, the best first (`CompanionRoutes`); what the Mac reports is learned into it.
-    private(set) var routes: [CompanionRoute] = []
+    @ObservationIgnored private(set) var routes: [CompanionRoute] = []
     /// Whether a `hello` or `list` answer told us what the Mac can do. An old Mac sends no `features`: then the
     /// empty set is known too, so a screen does not keep asking.
-    private var featuresKnown = false
+    @ObservationIgnored private var featuresKnown = false
     /// When the Mac was last looked for on the network, so a Mac that is off is not searched on every attempt.
-    private var lastSearch: Date?
+    @ObservationIgnored private var lastSearch: Date?
 
     // The connection: one supervisor while the app is in front, one live channel at a time.
-    private var supervisor: Task<Void, Never>?
-    private var supervisorGeneration = 0
-    private var channel: CompanionChannel?
-    private var failures = 0
+    @ObservationIgnored private var supervisor: Task<Void, Never>?
+    @ObservationIgnored private var supervisorGeneration = 0
+    @ObservationIgnored private var channel: CompanionChannel?
+    @ObservationIgnored private var failures = 0
     /// Set to connect again at once instead of after a backoff: a better route answered, or the app is back after a break.
-    private var replacing = false
+    @ObservationIgnored private var replacing = false
     /// The sleep of the wait between attempts that is going on, if any: cancelled to cut it short (back in front,
     /// another network).
-    private var pauseSleep: Task<Void, Never>?
+    @ObservationIgnored private var pauseSleep: Task<Void, Never>?
     /// A better route found while connected over a later one, tried first next; held back for a while when it then fails.
-    private var preferredRoute: CompanionRoute?
-    private var cooldowns = RouteCooldowns()
-    private var backgroundedAt: Date?
+    @ObservationIgnored private var preferredRoute: CompanionRoute?
+    @ObservationIgnored private var cooldowns = RouteCooldowns()
+    @ObservationIgnored private var backgroundedAt: Date?
     private let pathMonitor = NWPathMonitor()
-    private var pathSignature: String?
-    private var draining = false
+    @ObservationIgnored private var pathSignature: String?
+    @ObservationIgnored private var draining = false
     /// Whether the phone has a network at all, and the last refusal the Mac gave a connection attempt, for
     /// "Why can't I connect?" (`CompanionDiagnosis`).
-    private var isOnline = true
-    private var lastRefusal: CompanionError?
+    @ObservationIgnored private var isOnline = true
+    @ObservationIgnored private var lastRefusal: CompanionError?
     /// A live connection broke a moment ago: the phone keeps trying before it says the Mac is offline
     /// (`ConnectionGrace`), with the reason to show when that time runs out.
-    private var grace = ConnectionGrace()
-    private var graceTimer: Task<Void, Never>?
-    private var graceReason = ""
+    @ObservationIgnored private var grace = ConnectionGrace()
+    @ObservationIgnored private var graceTimer: Task<Void, Never>?
+    @ObservationIgnored private var graceReason = ""
 
     /// What the active Mac could do last time, and its outbox, each kept per Mac (`CompanionPairings.storageName`).
     private var featuresKey: String { storageName("companion.features") }

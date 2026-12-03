@@ -7,7 +7,7 @@ import SwiftUI
 
 /// The row on the Nook tab: how many tasks there are and when the next one runs. Nothing while there are none.
 struct ScheduledTasksRow: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
 
     var body: some View {
         let tasks = client.scheduledTasks ?? []
@@ -44,7 +44,7 @@ struct ScheduledTasksRow: View {
 
 /// Every scheduled task of the Mac.
 struct ScheduledTasksView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @State private var deleting: ScheduledTaskDigest?
 
     var body: some View {

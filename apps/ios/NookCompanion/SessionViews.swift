@@ -5,7 +5,7 @@ import SwiftUI
 /// A session as a conversation: a header with where it works, the messages, the agent's steps folded into groups,
 /// what waits on you, and a field to reply.
 struct SessionDetailView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     /// The suggested next message you closed: it stays away until the Mac suggests another.
     @State private var dismissedPrompt: String?
@@ -231,6 +231,7 @@ struct SessionDetailView: View {
                 }
                 TranscriptConversation(sessionID: sessionID, entries: entries, working: session.attention == "working",
                                        found: finding ? currentMatch : nil)
+                    .equatable()
                     // The match shown: in sight, in the middle of the screen.
                     .onChange(of: finding ? currentMatch : nil) { _, match in
                         guard let match else { return }
@@ -740,7 +741,7 @@ private struct PendingItemDock: View {
 
 /// What waits on you in a session: an approval with Deny/Allow, or a question with its options and your own answer.
 struct ItemView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let session: SessionDigest
     let item: SessionDigest.Item
     @State private var text = ""
@@ -893,7 +894,7 @@ struct ApproveOffLabel: View {
 /// in a tray tucked under the box. Account, model and permissions come from the Mac's own defaults for that agent, and
 /// "allow everything" is never used for a session started here.
 struct NewSessionView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     /// A `nook://prompt` link this sheet was opened for: its text, and the project and agent it names.
     var link: PromptLink? = nil

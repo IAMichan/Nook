@@ -3,7 +3,7 @@ import SwiftUI
 /// "Why can't I connect?": every route to the Mac checked once more, what stands in the way, each hop on the way, and
 /// what to do (`CompanionDiagnosis`, docs/COMPANION.md › When it does not connect).
 struct DiagnosisSheet: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var result: CompanionDiagnosis.Result?
     @State private var checking = false

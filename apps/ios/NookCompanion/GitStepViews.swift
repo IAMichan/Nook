@@ -6,7 +6,7 @@ import SwiftUI
 /// While the step runs it shows which part; when it ends it says how, with the pull request it opened a tap away.
 /// Nothing shows while there is nothing to say, so a clean branch adds nothing to the screen.
 struct GitStepCard: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     /// Read again when this changes (the session's last update), so the card follows the agent's work.
     var refresh: Double = 0

@@ -4,7 +4,7 @@ import SwiftUI
 /// screen; on an iPad with room (a regular width) in an inspector beside the conversation, so you read the files while
 /// you follow and answer the agent.
 struct SessionWorkspaceMenu: ViewModifier {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     @Environment(\.horizontalSizeClass) private var sizeClass
     let sessionID: String
     @State private var showsFiles = false
@@ -178,7 +178,7 @@ private struct WorkspaceInspector: View {
 
 /// A session's folder on the phone, to read. The Mac leaves out secrets by their name.
 struct SessionFilesView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     var path = ""
     /// The file's size as its folder listed it; nil for a folder or when not known.
@@ -273,7 +273,7 @@ struct SessionFilesView: View {
 
 /// The terminals of a session's folder, to follow from the phone.
 struct SessionTerminalsView: View {
-    @EnvironmentObject private var client: CompanionClient
+    @Environment(CompanionClient.self) private var client
     let sessionID: String
     @State private var terminals: [TerminalDigest]?
     @State private var failed = false
