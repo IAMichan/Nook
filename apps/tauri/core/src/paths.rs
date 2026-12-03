@@ -23,6 +23,14 @@ pub fn support_directory() -> PathBuf {
         .clone()
 }
 
+/// Map voor tijdelijke caches die heropgebouwd kunnen worden (zoals `ChatPictures` voor media-miniaturen).
+pub fn cache_directory() -> PathBuf {
+    let dir = dirs::cache_dir().unwrap_or_else(support_directory).join("Nook");
+    let _ = std::fs::create_dir_all(&dir);
+    restrict(&dir, 0o700);
+    dir
+}
+
 pub fn settings_file() -> PathBuf {
     support_directory().join("settings.json")
 }

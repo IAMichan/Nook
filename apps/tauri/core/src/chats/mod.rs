@@ -20,6 +20,7 @@ pub mod link;
 pub mod link_preview;
 pub mod membership;
 pub mod person_notes;
+pub mod picture_disk;
 pub mod poll;
 pub mod priority;
 pub mod profile;

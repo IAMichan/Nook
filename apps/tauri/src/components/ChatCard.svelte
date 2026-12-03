@@ -28,6 +28,8 @@
   import { whatsapp } from "../lib/whatsapp.svelte";
   import { invokeOrFallback } from "../views/chats/chat-actions.svelte";
   import ChatFace from "../views/chats/ChatFace.svelte";
+  import ChatDocumentCard from "../views/chats/ChatDocumentCard.svelte";
+  import ChatVideoCard from "../views/chats/ChatVideoCard.svelte";
   import Ticks from "../views/chats/Ticks.svelte";
   import ServiceIcon from "../views/connectors/ServiceIcon.svelte";
   import Ico from "./ui/Ico.svelte";
@@ -403,6 +405,7 @@
       {/if}
       {#each runs as { m, first, last } (m.id)}
         {@const file = fileLabel(m.media)}
+        {@const preview = isWhatsApp ? waCard?.previews[m.id] ?? null : null}
         {@const image = photo(m)}
         {@const text = file ? m.text : textOf(m)}
         <div class="line" class:mine={m.fromMe} class:first>
@@ -414,6 +417,24 @@
               <button class="photo" title={tr("Groot bekijken", "View larger")} onclick={() => (whatsapp.enlarged = m.id)}>
                 <img src={image} alt={file ?? tr("Foto", "Photo")} />
               </button>
+            {:else if isWhatsApp && m.media.kind === "video"}
+              <ChatVideoCard
+                chat={chatId}
+                messageId={m.id}
+                still={preview?.image ?? null}
+                seconds={preview?.seconds ?? null}
+                label={file ?? undefined}
+                compact={true}
+                onopen={() => whatsapp.open(m.id, file ?? tr("Video", "Video"))}
+              />
+            {:else if isWhatsApp && m.media.kind === "document"}
+              <ChatDocumentCard
+                label={file ?? tr("Document", "Document")}
+                image={preview?.image ?? null}
+                excerpt={preview?.excerpt ?? null}
+                canOpen={true}
+                onopen={() => whatsapp.open(m.id, file ?? tr("Document", "Document"))}
+              />
             {:else if file}
               <div class="file">
                 <Ico name={m.media.kind === "video" ? "play" : m.media.kind === "document" ? "file" : m.media.kind === "image" ? "image" : "mic"} size={14} />

@@ -45,6 +45,8 @@
   import { nook as appState } from "../../lib/state.svelte";
   import ChatGifShelf from "./ChatGifShelf.svelte";
   import ChatImageEditor from "./ChatImageEditor.svelte";
+  import ChatDocumentCard from "./ChatDocumentCard.svelte";
+  import ChatVideoCard from "./ChatVideoCard.svelte";
   import ChatPollForm from "./ChatPollForm.svelte";
   import ChatPollView from "./ChatPollView.svelte";
   import DropdownRow from "../../components/ui/DropdownRow.svelte";
@@ -936,6 +938,7 @@
       {:else}
         {@const m = line.m}
         {@const file = m.deleted ? null : fileLabel(m.media)}
+        {@const preview = !m.deleted && isWhatsApp ? whatsapp.card?.previews[m.id] ?? null : null}
         {@const image = photo(m)}
         {@const call = !m.deleted && !file ? callOf(m.text) : null}
         {@const text = m.deleted || call ? "" : file ? m.text : textOf(m)}
@@ -965,6 +968,23 @@
               <span class="deleted"><Ico name="ban" size={13} />{tr("Dit bericht is verwijderd", "This message was deleted")}</span>
             {:else if image}
               <button class="photo" title={tr("Groot bekijken", "View larger")} onclick={() => (whatsapp.enlarged = m.id)}><img src={image} alt={file ?? tr("Foto", "Photo")} /></button>
+            {:else if isWhatsApp && m.media.kind === "video"}
+              <ChatVideoCard
+                chat={entry.id}
+                messageId={m.id}
+                still={preview?.image ?? null}
+                seconds={preview?.seconds ?? null}
+                label={file ?? undefined}
+                onopen={() => whatsapp.open(m.id, file ?? tr("Video", "Video"))}
+              />
+            {:else if isWhatsApp && m.media.kind === "document"}
+              <ChatDocumentCard
+                label={file ?? tr("Document", "Document")}
+                image={preview?.image ?? null}
+                excerpt={preview?.excerpt ?? null}
+                canOpen={true}
+                onopen={() => whatsapp.open(m.id, file ?? tr("Document", "Document"))}
+              />
             {:else if file}
               <div class="file">
                 <Ico name={m.media.kind === "video" ? "play" : m.media.kind === "document" ? "file" : m.media.kind === "image" ? "image" : "mic"} size={15} />

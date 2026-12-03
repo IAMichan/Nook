@@ -284,10 +284,17 @@ export interface WhatsAppArrived {
   unread: number;
 }
 
-/** One chat for its card in the bar, with the files the card already has (a photo with a small picture). */
+/** Preview for a cached media message: photo, video still (+ duration), or document first page (+ text excerpt). */
+export interface WhatsAppMediaPreview {
+  image: string | null;
+  seconds?: number | null;
+  excerpt?: string | null;
+}
+
+/** One chat for its card in the bar, with the files the card already has (photos, video stills, document first pages). */
 export interface WhatsAppCard {
   conversation: WhatsAppConversation;
-  previews: Record<string, { image: string | null }>;
+  previews: Record<string, WhatsAppMediaPreview>;
 }
 
 export interface WhatsAppSettingsChat {
@@ -400,6 +407,8 @@ export const connectorsApi = {
   whatsappChats: () => invoke<WhatsAppConversation[]>("whatsapp_chats"),
   whatsappChatList: () => invoke<WhatsAppConversation[]>("whatsapp_chat_list"),
   whatsappAudio: (chat: string, message: string) => invoke<{ mime: string; base64: string }>("whatsapp_audio", { chat, message }),
+  whatsappVideo: (chat: string, message: string) => invoke<{ mime: string; base64: string }>("whatsapp_video", { chat, message }),
+  whatsappWarmup: (chat: string) => invoke<void>("whatsapp_warmup", { chat }),
   whatsappReply: (chat: string, text: string) => invoke<string>("whatsapp_reply", { chat, text }),
   whatsappMarkRead: (chat: string) => invoke<void>("whatsapp_mark_read", { chat }),
   whatsappIgnore: (chat: string) => invoke<void>("whatsapp_ignore", { chat }),
