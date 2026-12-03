@@ -267,6 +267,65 @@ pub fn members(list: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What a WhatsApp gateway says of a group besides its messages (`WAGroupProfile`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupProfile {
+    pub about: Option<String>,
+    pub about_by: Option<String>,
+    pub about_since: Option<String>,
+    pub created: Option<String>,
+    pub created_by: Option<String>,
+    /// Admins as `(jid, display_name)`.
+    pub admins: Vec<(String, String)>,
+    pub admins_only: Option<bool>,
+    pub locked: Option<bool>,
+}
+
+impl GroupProfile {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Admins from a gateway's participant list (`IsAdmin` / `IsSuperAdmin` / `isAdmin` / `isSuperAdmin`).
+pub fn participant_admins(list: &Value) -> Vec<(String, String)> {
+    let items = list.as_array().cloned().or_else(|| list["items"].as_array().cloned()).unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|p| {
+            let admin = ["IsAdmin", "isAdmin", "IsSuperAdmin", "isSuperAdmin"].iter().any(|k| p[*k].as_bool() == Some(true));
+            if !admin {
+                return None;
+            }
+            let field = |names: &[&str]| names.iter().find_map(|k| non_empty(&p[*k]));
+            let id =
+                field(&["PhoneNumber", "phoneNumber", "JID", "jid", "LID", "Id", "id"]).or_else(|| non_empty(&p["id"]["_serialized"]))?;
+            let name = field(&["DisplayName", "displayName", "FullName", "Name", "name", "PushName", "pushname"]).unwrap_or_default();
+            Some((id, name.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Parses an RFC 3339 date or epoch seconds from a gateway JSON value; ignores Go's zero time (`0001-01-01...`).
+fn iso_timestamp(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        let s = s.trim();
+        if s.is_empty() || s.starts_with("0001-01-01") {
+            return None;
+        }
+        return chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .filter(|dt| dt.timestamp() > 0)
+            .map(|dt| dt.with_timezone(&chrono::Utc).to_rfc3339());
+    }
+    let raw = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))?;
+    if raw <= 0 {
+        return None;
+    }
+    let secs = if raw > 1_000_000_000_000 { raw / 1000 } else { raw };
+    chrono::DateTime::from_timestamp(secs, 0).map(|dt| dt.to_rfc3339())
+}
+
 /// A chat's picture (a person's profile photo, a group's) as the gateways name it: an address on WhatsApp's own
 /// picture server. Nook fetches it from there only, never with the gateway's credentials.
 pub mod avatar {
@@ -463,6 +522,76 @@ pub mod gowa {
             "--auto-download-media=false".into(),
         ]
     }
+
+    /// `GET /group/info` → whatsmeow's GroupInfo (`Topic`, `TopicSetBy`, `TopicSetAt`, `GroupCreated`, `OwnerJID`,
+    /// `IsAnnounce`, `IsLocked`, `Participants`), under `results` or `results.data`.
+    pub fn group_profile(data: &[u8]) -> GroupProfile {
+        let r = results(data);
+        let info = if r["data"].is_object() { &r["data"] } else { &r };
+        if !info.is_object() {
+            return GroupProfile::default();
+        }
+        let field = |key: &str| {
+            let v = &info[key];
+            if !v.is_null() {
+                v
+            } else {
+                &info[key.to_lowercase()]
+            }
+        };
+        let topic_deleted = field("TopicDeleted").as_bool() == Some(true);
+        let participants = if info["Participants"].is_null() { &info["participants"] } else { &info["Participants"] };
+        GroupProfile {
+            about: if topic_deleted { None } else { crate::chats::profile::clean_text(field("Topic").as_str()) },
+            about_by: non_empty(field("TopicSetBy")),
+            about_since: iso_timestamp(field("TopicSetAt")),
+            created: iso_timestamp(field("GroupCreated")),
+            created_by: non_empty(field("OwnerJID")),
+            admins: participant_admins(participants),
+            admins_only: field("IsAnnounce").as_bool(),
+            locked: field("IsLocked").as_bool(),
+        }
+    }
+
+    /// `GET /user/info?phone=` → `results: {verified_name, status, picture_id, devices}` (or under `results.data[0]`).
+    pub fn person_profile(data: &[u8]) -> crate::chats::ChatProfile {
+        let r = results(data);
+        let info = r["data"].as_array().and_then(|a| a.first()).unwrap_or(&r);
+        let mut profile = crate::chats::ChatProfile::default();
+        profile.about = crate::chats::profile::clean_text(info["status"].as_str());
+        profile.business = crate::chats::profile::clean_text(info["verified_name"].as_str());
+        if profile.business.is_some() {
+            profile.verified = Some(true);
+        }
+        profile
+    }
+
+    /// `GET /user/business-profile?phone=` → `results: {email, address, categories: [{name}], websites}`.
+    pub fn business_profile(data: &[u8], mut over: crate::chats::ChatProfile) -> crate::chats::ChatProfile {
+        let r = results(data);
+        let info = if r["data"].is_object() { &r["data"] } else { &r };
+        if !info.is_object() {
+            return over;
+        }
+        if let Some(email) = crate::chats::profile::clean_text(info["email"].as_str()) {
+            over.email = Some(email);
+        }
+        if let Some(address) = crate::chats::profile::clean_text(info["address"].as_str()) {
+            over.address = Some(address);
+        }
+        if let Some(cats) = info["categories"].as_array() {
+            let names: Vec<String> = cats.iter().filter_map(|c| crate::chats::profile::clean_text(c["name"].as_str())).collect();
+            if !names.is_empty() {
+                over.category = Some(names.join(", "));
+            }
+        }
+        if let Some(sites) = info["websites"].as_array() {
+            if let Some(site) = sites.iter().find_map(|s| crate::chats::profile::clean_text(s.as_str())) {
+                over.website = Some(site);
+            }
+        }
+        over
+    }
 }
 
 // OpenWA
@@ -582,6 +711,33 @@ pub mod openwa {
     /// OpenWA noemt mensen `<nummer>@c.us`; Nook houdt intern de vorm @s.whatsapp.net.
     pub fn id(jid: &str) -> String {
         jid.strip_suffix("@s.whatsapp.net").map(|u| format!("{u}@c.us")).unwrap_or_else(|| jid.to_string())
+    }
+
+    /// `GET /groups/{id}` → `{description, owner, createdAt (epoch s), isAnnounce, isReadOnly, participants}`.
+    pub fn group_profile(data: &[u8]) -> GroupProfile {
+        let obj = parse(data);
+        if !obj.is_object() {
+            return GroupProfile::default();
+        }
+        GroupProfile {
+            about: crate::chats::profile::clean_text(obj["description"].as_str()),
+            about_by: None,
+            about_since: None,
+            created: iso_timestamp(&obj["createdAt"]),
+            created_by: non_empty(&obj["owner"]),
+            admins: participant_admins(&obj["participants"]),
+            admins_only: obj["isAnnounce"].as_bool(),
+            locked: obj["isReadOnly"].as_bool(),
+        }
+    }
+
+    /// `GET /contacts/{id}` → `{name, pushName, number, isMyContact, isBlocked}`.
+    pub fn person_profile(data: &[u8]) -> crate::chats::ChatProfile {
+        let obj = parse(data);
+        let mut profile = crate::chats::ChatProfile::default();
+        profile.own_name = crate::chats::profile::clean_text(obj["pushName"].as_str());
+        profile.blocked = obj["isBlocked"].as_bool();
+        profile
     }
 }
 
@@ -1109,6 +1265,51 @@ impl Provider {
         }
     }
 
+    /// What the gateway says about a group besides its messages (`WAGOWA.groupProfile` / `WAOpenWA.groupProfile`).
+    pub async fn group_profile(&self, chat: &str) -> Option<GroupProfile> {
+        if !jid::is_group(chat) {
+            return None;
+        }
+        let profile = match self.kind {
+            GatewayKind::Gowa => {
+                let data = self.gowa_scoped("GET", "/group/info", &[("group_id", chat.into())], None).await.ok()?;
+                gowa::group_profile(&data)
+            }
+            GatewayKind::Openwa => {
+                let data = self.openwa_scoped("GET", &format!("/groups/{}", path_component(chat)), &[], None).await.ok()?;
+                openwa::group_profile(&data)
+            }
+        };
+        (!profile.is_empty()).then_some(profile)
+    }
+
+    /// What the gateway says about a person or business (`WhatsAppProvider.personInfo`).
+    pub async fn person_profile(&self, chat: &str) -> Option<crate::chats::ChatProfile> {
+        if jid::kind(chat) != super::ChatKind::Person {
+            return None;
+        }
+        let profile = match self.kind {
+            GatewayKind::Gowa => {
+                let data = self.gowa_scoped("GET", "/user/info", &[("phone", chat.into())], None).await.ok()?;
+                let person = gowa::person_profile(&data);
+                if person.business.is_some() {
+                    if let Ok(biz) = self.gowa_scoped("GET", "/user/business-profile", &[("phone", chat.into())], None).await {
+                        gowa::business_profile(&biz, person)
+                    } else {
+                        person
+                    }
+                } else {
+                    person
+                }
+            }
+            GatewayKind::Openwa => {
+                let data = self.openwa_scoped("GET", &format!("/contacts/{}", path_component(&openwa::id(chat))), &[], None).await.ok()?;
+                openwa::person_profile(&data)
+            }
+        };
+        (!profile.is_empty()).then_some(profile)
+    }
+
     /// The file of one message (a document, photo, video or voice note), only when the card shows it or it is opened.
     pub async fn media(&self, chat: &str, message: &str) -> WaResult<WaFile> {
         let id = self.scope_id().await?;
@@ -1398,5 +1599,75 @@ mod tests {
         let presences: Vec<_> = requests.iter().filter(|r| r.path.starts_with("/send/presence")).collect();
         assert_eq!(presences.len(), 4);
         assert!(presences[3].body.contains("\"unavailable\""));
+    }
+
+    #[test]
+    fn gowa_group_and_person_profiles_parse_all_fields() {
+        let group = br#"{
+            "results": {
+                "Topic": "  Weekly planning  ",
+                "TopicSetBy": "31611111111@s.whatsapp.net",
+                "TopicSetAt": "2024-06-15T10:30:00Z",
+                "GroupCreated": "2023-01-20T08:00:00Z",
+                "OwnerJID": "31622222222@s.whatsapp.net",
+                "IsAnnounce": true,
+                "IsLocked": true,
+                "Participants": [
+                    {"JID": "31611111111@s.whatsapp.net", "DisplayName": "Anna", "IsAdmin": true},
+                    {"JID": "31633333333@s.whatsapp.net", "DisplayName": "Bo", "IsAdmin": false}
+                ]
+            }
+        }"#;
+        let gp = gowa::group_profile(group);
+        assert_eq!(gp.about.as_deref(), Some("Weekly planning"));
+        assert_eq!(gp.about_by.as_deref(), Some("31611111111@s.whatsapp.net"));
+        assert!(gp.about_since.as_deref().unwrap().starts_with("2024-06-15"));
+        assert!(gp.created.as_deref().unwrap().starts_with("2023-01-20"));
+        assert_eq!(gp.created_by.as_deref(), Some("31622222222@s.whatsapp.net"));
+        assert_eq!(gp.admins, vec![("31611111111@s.whatsapp.net".to_string(), "Anna".to_string())]);
+        assert_eq!(gp.admins_only, Some(true));
+        assert_eq!(gp.locked, Some(true));
+
+        let deleted_topic = br#"{"results":{"Topic":"Old","TopicDeleted":true,"GroupCreated":"0001-01-01T00:00:00Z"}}"#;
+        let empty_gp = gowa::group_profile(deleted_topic);
+        assert!(empty_gp.about.is_none());
+        assert!(empty_gp.created.is_none());
+
+        let user = br#"{"results":{"status":"Fresh bread daily","verified_name":"Bakkerij Noord"}}"#;
+        let biz = br#"{"results":{"email":"info@bakkerij.nl","address":"Damrak 1","categories":[{"name":"Bakery"},{"name":"Cafe"}],"websites":["https://bakkerij.nl"]}}"#;
+        let p = gowa::business_profile(biz, gowa::person_profile(user));
+        assert_eq!(p.about.as_deref(), Some("Fresh bread daily"));
+        assert_eq!(p.business.as_deref(), Some("Bakkerij Noord"));
+        assert_eq!(p.verified, Some(true));
+        assert_eq!(p.email.as_deref(), Some("info@bakkerij.nl"));
+        assert_eq!(p.address.as_deref(), Some("Damrak 1"));
+        assert_eq!(p.category.as_deref(), Some("Bakery, Cafe"));
+        assert_eq!(p.website.as_deref(), Some("https://bakkerij.nl"));
+    }
+
+    #[test]
+    fn openwa_group_and_person_profiles_parse_fields() {
+        let group = br#"{
+            "description": "Team updates",
+            "owner": "31611111111@c.us",
+            "createdAt": 1700000000,
+            "isAnnounce": true,
+            "isReadOnly": false,
+            "participants": [
+                {"id": "31611111111@c.us", "name": "Anna", "isSuperAdmin": true}
+            ]
+        }"#;
+        let gp = openwa::group_profile(group);
+        assert_eq!(gp.about.as_deref(), Some("Team updates"));
+        assert_eq!(gp.created_by.as_deref(), Some("31611111111@c.us"));
+        assert!(gp.created.is_some());
+        assert_eq!(gp.admins_only, Some(true));
+        assert_eq!(gp.locked, Some(false));
+        assert_eq!(gp.admins.len(), 1);
+
+        let contact = br#"{"pushName":"Anna B","isBlocked":true}"#;
+        let p = openwa::person_profile(contact);
+        assert_eq!(p.own_name.as_deref(), Some("Anna B"));
+        assert_eq!(p.blocked, Some(true));
     }
 }

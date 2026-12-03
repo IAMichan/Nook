@@ -479,12 +479,30 @@ export interface ChatSummary {
 /** What a chat's app says about the chat itself (`ChatProfile`); admins by name, "\u0001me" for you. */
 export interface ChatProfile {
   about?: string;
+  aboutBy?: string;
+  aboutSince?: string;
+  created?: string;
+  createdBy?: string;
   admins?: string[];
+  adminsOnly?: boolean;
+  locked?: boolean;
   disappearAfter?: number;
   username?: string;
   phone?: string;
   email?: string;
+  title?: string;
+  memberCount?: number;
+  ownName?: string;
+  business?: string;
+  category?: string;
+  address?: string;
+  website?: string;
+  location?: string;
+  timeZone?: string;
+  blocked?: boolean;
   bot?: boolean;
+  verified?: boolean;
+  link?: string;
 }
 
 export interface ChatThread extends ChatSummary {
@@ -501,6 +519,7 @@ export interface CommonGroup { key: string; app: string; name: string; members: 
 export const chatsApi = {
   list: () => invoke<ChatSummary[]>("chat_inbox_list"),
   thread: (key: string) => invoke<ChatThread | null>("chat_inbox_thread", { key }),
+  profile: (key: string) => invoke<ChatProfile | null>("chat_profile", { key }),
   commonGroups: (key: string) => invoke<CommonGroup[]>("chat_common_groups", { key }),
   exportChat: (path: string, contents: string) => invoke<void>("chat_export", { path, contents }),
   markRead: (key: string, inApp: boolean) => invoke<void>("chat_inbox_mark_read", { key, inApp }),

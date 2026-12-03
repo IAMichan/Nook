@@ -1,4 +1,5 @@
-// German, French, and Spanish for a chat's info sheet (`ChatsInfoSheet`, `ChatInfoPanel` on the Mac).
+// German, French, and Spanish for a chat's info sheet and shared media/links/docs page
+// (`ChatsInfoSheet`, `ChatsSharedPage`, `ChatInfoPanel` on the Mac).
 import type { Table } from "./catalog";
 
 export const table: Table = {
@@ -8,4 +9,42 @@ export const table: Table = {
   "{n} groups in common": { de: "{n} gemeinsame Gruppen", fr: "{n} groupes en commun", es: "{n} grupos en común" },
   "Export chat": { de: "Chat exportieren", fr: "Exporter la discussion", es: "Exportar chat" },
   "Block or report in {app}": { de: "In {app} blockieren oder melden", fr: "Bloquer ou signaler dans {app}", es: "Bloquear o denunciar en {app}" },
+  "Group · {n} people": { de: "Gruppe · {n} Personen", fr: "Groupe · {n} personnes", es: "Grupo · {n} personas" },
+  "{n} members": { de: "{n} Mitglieder", fr: "{n} membres", es: "{n} miembros" },
+  "Set by {who}": { de: "Festgelegt von {who}", fr: "Définie par {who}", es: "Definida por {who}" },
+  "Created on {date}": { de: "Erstellt am {date}", fr: "Créé le {date}", es: "Creado el {date}" },
+  "Created by {who} on {date}": { de: "Erstellt von {who} am {date}", fr: "Créé par {who} le {date}", es: "Creado por {who} el {date}" },
+  "Created by {who}": { de: "Erstellt von {who}", fr: "Créé par {who}", es: "Creado por {who}" },
+  "Only admins can send messages": { de: "Nur Admins können Nachrichten senden", fr: "Seuls les admins peuvent envoyer des messages", es: "Solo los admins pueden enviar mensajes" },
+  "Only admins can edit the group info": { de: "Nur Admins können die Gruppeninfo ändern", fr: "Seuls les admins peuvent modifier les infos du groupe", es: "Solo los admins pueden editar la info del grupo" },
+  "Their own name": { de: "Eigener Name", fr: "Son propre nom", es: "Su propio nombre" },
+  "Job title": { de: "Position", fr: "Fonction", es: "Cargo" },
+  "Business": { de: "Unternehmen", fr: "Entreprise", es: "Empresa" },
+  "Category": { de: "Kategorie", fr: "Catégorie", es: "Categoría" },
+  "Address": { de: "Adresse", fr: "Adresse", es: "Dirección" },
+  "Website": { de: "Website", fr: "Site web", es: "Sitio web" },
+  "Location": { de: "Ort", fr: "Lieu", es: "Ubicación" },
+  "Time zone": { de: "Zeitzone", fr: "Fuseau horaire", es: "Zona horaria" },
+  "Invite link": { de: "Einladungslink", fr: "Lien d’invitation", es: "Enlace de invitación" },
+  "Link": { de: "Link", fr: "Lien", es: "Enlace" },
+  "You blocked this contact": { de: "Du hast diesen Kontakt blockiert", fr: "Vous avez bloqué ce contact", es: "Has bloqueado a este contacto" },
+  "Verified": { de: "Verifiziert", fr: "Vérifié", es: "Verificado" },
+  "Media, links and docs": { de: "Medien, Links und Doks", fr: "Médias, liens et docs", es: "Archivos, enlaces y docs" },
+  "Media": { de: "Medien", fr: "Médias", es: "Archivos" },
+  "Links": { de: "Links", fr: "Liens", es: "Enlaces" },
+  "Docs": { de: "Doks", fr: "Docs", es: "Docs" },
+  "No media yet": { de: "Noch keine Medien", fr: "Aucun média pour l’instant", es: "Aún no hay archivos" },
+  "No links yet": { de: "Noch keine Links", fr: "Aucun lien pour l’instant", es: "Aún no hay enlaces" },
+  "No docs yet": { de: "Noch keine Doks", fr: "Aucun doc pour l’instant", es: "Aún no hay docs" },
+  "Photos, videos, links and files shared in this chat show here, as far back as Nook has it from {app}.": {
+    de: "Fotos, Videos, Links und Dateien aus diesem Chat erscheinen hier, so weit zurück, wie Nook sie aus {app} hat.",
+    fr: "Les photos, vidéos, liens et fichiers de cette discussion apparaissent ici, aussi loin que Nook les a depuis {app}.",
+    es: "Las fotos, vídeos, enlaces y archivos de este chat aparecen aquí, tan atrás como Nook los tenga de {app}.",
+  },
+  "{n} photos and videos": { de: "{n} Fotos und Videos", fr: "{n} photos et vidéos", es: "{n} fotos y vídeos" },
+  "{n} links": { de: "{n} Links", fr: "{n} liens", es: "{n} enlaces" },
+  "{n} docs": { de: "{n} Doks", fr: "{n} docs", es: "{n} docs" },
+  "Look further back in {app}": { de: "Weiter zurück in {app} suchen", fr: "Remonter plus loin dans {app}", es: "Buscar más atrás en {app}" },
+  "This month": { de: "Diesen Monat", fr: "Ce mois-ci", es: "Este mes" },
+  "Copy link": { de: "Link kopieren", fr: "Copier le lien", es: "Copiar enlace" },
 };

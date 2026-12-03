@@ -328,6 +328,7 @@ pub fn run() {
             chats::gifs::chat_giphy_key_save,
             chats::gifs::chat_giphy_key_remove,
             chats::inbox::chat_inbox_thread,
+            chats::info::chat_profile,
             chats::info::chat_common_groups,
             chats::info::chat_export,
             chats::inbox::chat_inbox_mark_read,
