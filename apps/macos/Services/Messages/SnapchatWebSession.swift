@@ -91,6 +91,8 @@ final class SnapchatWebSession: NSObject, ObservableObject, WKNavigationDelegate
         watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.look() }
         }
+        // Noticing a finished sign-in a moment later is fine: the slack lets macOS bundle the wake-ups.
+        watch?.tolerance = 0.5
     }
 
     /// Forgets the sign-in, here and in the website's store on this Mac.

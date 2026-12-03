@@ -64,6 +64,8 @@ final class SlackWebSession: NSObject, ObservableObject, WKNavigationDelegate, W
         watch = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.look() }
         }
+        // Noticing a finished sign-in a moment later is fine: the slack lets macOS bundle the wake-ups.
+        watch?.tolerance = 0.4
     }
 
     /// Forgets the sign-in, here and in the website's store on this Mac.

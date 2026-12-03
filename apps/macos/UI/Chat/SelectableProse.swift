@@ -864,6 +864,8 @@ final class ProseTextView: NSTextView {
         watch = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkPointer() }
         }
+        // Closing a preview a few dozen milliseconds later is not noticed: the slack lets macOS bundle the wake-ups.
+        watch?.tolerance = 0.05
     }
 
     private func checkPointer() {

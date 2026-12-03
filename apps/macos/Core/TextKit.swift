@@ -112,8 +112,10 @@ enum TextKit {
     /// reads "PR #1785". A bracketed link to an issue or pull request goes when its "#number" is in the text already;
     /// any other link, or one whose number the text does not name, stays.
     static func droppingRedundantLinks(_ text: String) -> String {
+        // Drawn in a view body on every redraw: most texts have no bracketed link, so skip the regex for them.
+        guard text.contains("(http") else { return text }
         let pattern = #"\s*\((https?://[^\s()]+/(?:pull|issues|merge_requests)/(\d+)[^\s()]*)\)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        guard let regex = RegexCache.regex(pattern) else { return text }
         let source = text as NSString
         var result = text
         for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)).reversed() {

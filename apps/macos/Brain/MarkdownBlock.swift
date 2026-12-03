@@ -685,7 +685,7 @@ extension MarkdownBlock {
 
     /// The value of an HTML attribute (`src="a.png"`).
     private static func attribute(_ name: String, in attributes: String) -> String? {
-        guard let rx = try? NSRegularExpression(pattern: #"(?:^|\s)"# + name + #"\s*=\s*["']([^"']*)["']"#, options: [.caseInsensitive]),
+        guard let rx = RegexCache.regex(#"(?:^|\s)"# + name + #"\s*=\s*["']([^"']*)["']"#, options: [.caseInsensitive]),
               let match = rx.firstMatch(in: attributes, range: NSRange(attributes.startIndex..., in: attributes)),
               let range = Range(match.range(at: 1), in: attributes) else { return nil }
         return String(attributes[range])

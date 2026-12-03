@@ -43,6 +43,8 @@ enum BrowserSessionCookies {
             timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { _ in
                 MainActor.assumeIsolated { saveAll() }
             }
+            // A backup every two minutes need not be on the second: let macOS bundle the wake-up with others.
+            timer?.tolerance = 10
         }
     }
 

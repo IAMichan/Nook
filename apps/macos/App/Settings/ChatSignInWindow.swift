@@ -78,6 +78,8 @@ final class ChatSignInWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         checking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.check() }
         }
+        // Noticing a finished sign-in a moment later is fine: the slack lets macOS bundle the wake-ups.
+        checking?.tolerance = 0.3
     }
 
     func close() {

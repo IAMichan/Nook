@@ -203,6 +203,8 @@ final class TeamsWebSession: NSObject, ObservableObject, WKNavigationDelegate, N
         watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.look() }
         }
+        // Noticing a finished sign-in a moment later is fine: the slack lets macOS bundle the wake-ups.
+        watch?.tolerance = 0.5
     }
 
     /// The website's sign-in, found without its requests: the tokens it keeps in its storage and its cookies, each

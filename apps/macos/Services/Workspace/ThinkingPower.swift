@@ -70,26 +70,31 @@ enum ThinkingPower {
         return 0
     }
 
+    // Compiled once: Auto scores every candidate model with these, several times per choice.
+    private static let dottedVersion = try? NSRegularExpression(pattern: #"(?<![0-9a-z])([1-9][0-9]?)\.([0-9]{1,2})(?![0-9a-z])"#)
+    private static let dashedVersion = try? NSRegularExpression(pattern: #"(?:^|[-_\s])([1-9][0-9]?)-([0-9]{1,2})(?=$|[-_\s])"#)
+    private static let generationNumber = try? NSRegularExpression(pattern: #"(?<![0-9a-z.])([1-9][0-9]?)(?![0-9a-z.])"#)
+
     private static func parseVersion(_ text: String) -> Double? {
         let lower = text.lowercased()
         let ns = lower as NSString
         let full = NSRange(location: 0, length: ns.length)
         // Dotted major.minor ("5.5", "2.5", "5.12"), not followed by parameter/token unit.
-        if let rx = try? NSRegularExpression(pattern: #"(?<![0-9a-z])([1-9][0-9]?)\.([0-9]{1,2})(?![0-9a-z])"#),
+        if let rx = dottedVersion,
            let m = rx.firstMatch(in: lower, range: full),
            let major = Int(ns.substring(with: m.range(at: 1))), major <= 20,
            let minor = Int(ns.substring(with: m.range(at: 2))) {
             return Double(major) + Double(minor) / 100.0
         }
         // Dashed major-minor in ids ("claude-opus-5-5", "claude-fable-5-1"), ignoring 4+ digit dates.
-        if let rx = try? NSRegularExpression(pattern: #"(?:^|[-_\s])([1-9][0-9]?)-([0-9]{1,2})(?=$|[-_\s])"#),
+        if let rx = dashedVersion,
            let m = rx.firstMatch(in: lower, range: full),
            let major = Int(ns.substring(with: m.range(at: 1))), major <= 20,
            let minor = Int(ns.substring(with: m.range(at: 2))) {
             return Double(major) + Double(minor) / 100.0
         }
         // Standalone generation number ("gemini-3-pro", "gpt-5-mini"), skipping dates and 8b/200k/1m.
-        if let rx = try? NSRegularExpression(pattern: #"(?<![0-9a-z.])([1-9][0-9]?)(?![0-9a-z.])"#),
+        if let rx = generationNumber,
            let m = rx.firstMatch(in: lower, range: full),
            let major = Int(ns.substring(with: m.range(at: 1))), major <= 20 {
             return Double(major)
