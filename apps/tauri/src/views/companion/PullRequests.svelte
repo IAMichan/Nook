@@ -36,6 +36,8 @@
   let list = $state<PullDigest[] | null>(null);
   let open = $state<string | null>(null);
   let detail = $state<PullDetail | null>(null);
+  /** The Mac was asked and sent nothing: the page says so instead of loading for ever (the iPhone's `asked`). */
+  let detailMissing = $state(false);
   // Android's back button: from one pull request back to the list first.
   $effect(() => {
     if (!open) return;
@@ -79,9 +81,11 @@
     list = r.response?.pulls ?? list ?? [];
   }
   async function loadDetail(url: string) {
+    detailMissing = false;
     const r = await companion.call({ op: "pull", item: url });
     took(r.view);
     if (r.response?.pull) detail = r.response.pull;
+    else if (open === url && !detail) detailMissing = true;
   }
   onMount(() => { void loadList(); if (initial) openPull(initial); });
 
@@ -330,7 +334,12 @@
       {/if}
     </div>
   {:else if !detail}
-    <div class="scroll"><div class="spinner"></div></div>
+    <div class="scroll">
+      {#if detailMissing}
+        <EmptyState icon="nook-pr-open" title={tr("Deze pull request is niet geladen.", "This pull request did not load.")} text={tr("Je Mac heeft hem niet gestuurd. Controleer de verbinding en probeer het opnieuw.", "Your Mac did not send it. Check the connection and try again.")} action={tr("Probeer opnieuw", "Try again")} onaction={() => open && loadDetail(open)} />
+        <button class="openweb press" onclick={() => open && window.open(open, "_blank")}>{tr("Open in browser", "Open in browser")}</button>
+      {:else}<div class="spinner"></div>{/if}
+    </div>
   {:else}
     {@const m = mark({ state: detail.state, conflict: detail.blocker === "conflict" })}
     <div class="scroll">
@@ -601,6 +610,7 @@
   .note { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface); border-radius: 10px; }
   .trash { color: var(--coral) !important; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
   .foot { margin: 0; font: var(--pt-detail); color: var(--text3); }
+  .openweb { display: block; margin: 0 auto; min-height: 44px; border: none; background: none; text-align: center; font: var(--pt-label); color: var(--text2); text-decoration: none; padding: 8px; }
   .spinner { margin: 60px auto; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--smoke); border-top-color: var(--text2); animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes up { from { transform: translateY(100%); } }

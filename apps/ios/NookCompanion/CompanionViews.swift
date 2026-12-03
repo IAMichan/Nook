@@ -107,7 +107,7 @@ struct RootView: View {
         .task { client.appBecameActive() }
         .task { await finishLaunch() }
         #if DEBUG
-        // `-NookDemoShow agents|chats|session|files|preview|chat|scheduled` with `-NookDemo`: opens that screen of the demo.
+        // `-NookDemoShow agents|chats|session|files|preview|chat|scheduled|nookChat|archive|newSession` with `-NookDemo`: opens that screen of the demo.
         .task {
             // After the launch screen, so the tab's stack is in place to push onto.
             try? await Task.sleep(for: .seconds(1.5))
@@ -118,6 +118,9 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(1))
                 client.openSession = UserDefaults.standard.string(forKey: "NookDemoSession") ?? "s2"
             case "scheduled": router.tab = .nook; chatPath = [.scheduled]
+            case "nookChat": router.tab = .nook; chatPath = [.open(UserDefaults.standard.string(forKey: "NookDemoChat") ?? "c2")]
+            case "archive": router.tab = .nook; chatPath = [.archive]
+            case "newSession": router.tab = .agents; newSessionRequested = true
             case "pulls": router.open(.pulls, compact: sizeClass != .regular)
             case "settings":
                 router.tab = .agents
@@ -766,6 +769,8 @@ struct SessionListView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
+                // Room between the search and the first row, which has no shelf title above it in the Mac's list.
+                .padding(.bottom, Theme.Spacing.sm)
                 if let mac {
                     macList(mac)
                 } else {
@@ -1434,6 +1439,12 @@ struct AgentRow: View, Equatable {
                     .font(Theme.TextStyle.code)
             }
             Spacer(minLength: 0)
+            // Pinned on top: the mark says why it is there, as a pinned chat shows it in the Chats list.
+            if session.pinned == true {
+                Image(icon: "pin.fill")
+                    .font(Theme.font(10, .medium))
+                    .accessibilityLabel(Text("Pinned"))
+            }
         }
         .font(Theme.TextStyle.detail)
         .foregroundStyle(Theme.textTertiary)

@@ -597,15 +597,24 @@ struct SessionComposer<Controls: View>: View {
     var body: some View {
         let focused = focus ?? $ownFocus
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .bottom, spacing: 0) {
-                if let attach {
-                    InboxAttachButton(attachments: attach.attachments, photos: attach.photos, files: attach.files,
-                                      tooLargeNote: attach.tooLargeNote ?? InboxAttachButton.chatNote)
+            if minHeight > Self.target {
+                // Room for a few lines (a new session): the text takes the box's whole width from its top, and the
+                // line's buttons sit under it, so the words do not start indented beside an empty corner.
+                field(focused, minHeight: minHeight - Self.target, topAligned: true)
+                    .padding(.horizontal, Theme.Spacing.md)
+                HStack(spacing: 0) {
+                    attachButton
+                    Spacer(minLength: 0)
+                    sendButtons
                 }
-                field(focused)
-                    .padding(.leading, attach == nil ? Theme.Spacing.md : 0)
-                    .padding(.trailing, Theme.Spacing.xs)
-                sendButtons
+            } else {
+                HStack(alignment: .bottom, spacing: 0) {
+                    attachButton
+                    field(focused, minHeight: max(Self.target, minHeight), topAligned: false)
+                        .padding(.leading, attach == nil ? Theme.Spacing.md : 0)
+                        .padding(.trailing, Theme.Spacing.xs)
+                    sendButtons
+                }
             }
             if hasControls, showsControls {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -628,8 +637,10 @@ struct SessionComposer<Controls: View>: View {
 
     private var shape: RoundedRectangle { Theme.shape(Theme.Radius.composer) }
 
-    private func field(_ focused: FocusState<Bool>.Binding) -> some View {
+    private func field(_ focused: FocusState<Bool>.Binding, minHeight: CGFloat, topAligned: Bool) -> some View {
         TextField(prompt, text: $text, axis: .vertical)
+            // Named by what it asks, not by the scroll view it sits in.
+            .accessibilityLabel(Text(prompt))
             .font(Theme.TextStyle.body)
             .foregroundStyle(Theme.paper)
             .tint(Theme.iris)
@@ -637,7 +648,15 @@ struct SessionComposer<Controls: View>: View {
             .focused(focused)
             .padding(.vertical, Theme.Spacing.md)
             // One line sits in the middle of the line's buttons; room for more (a new session) starts at the top.
-            .frame(minHeight: max(Self.target, minHeight), alignment: minHeight > Self.target ? .topLeading : .leading)
+            .frame(minHeight: minHeight, alignment: topAligned ? .topLeading : .leading)
+    }
+
+    @ViewBuilder
+    private var attachButton: some View {
+        if let attach {
+            InboxAttachButton(attachments: attach.attachments, photos: attach.photos, files: attach.files,
+                              tooLargeNote: attach.tooLargeNote ?? InboxAttachButton.chatNote)
+        }
     }
 
     @ViewBuilder

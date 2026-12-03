@@ -130,15 +130,25 @@ struct PullRequestListView: View {
             HStack(spacing: Theme.Spacing.sm) {
                 NookSearchField(prompt: "Search, or label:bug repo: author:", text: $query)
                 Menu {
-                    Picker("State", selection: $stateRaw) {
-                        ForEach(PullList.State.allCases, id: \.self) { option in Text(Self.stateTitle(option)).tag(option.rawValue) }
+                    // Each group under its name, a check on the chosen one: a picker inside a menu shows its options
+                    // inline without the name, so the three groups read as one long list.
+                    Section("State") {
+                        ForEach(PullList.State.allCases, id: \.self) { option in
+                            choice(Self.stateTitle(option), chosen: stateRaw == option.rawValue) { stateRaw = option.rawValue }
+                        }
                     }
-                    Picker("Sort", selection: $sortRaw) {
-                        ForEach(PullList.Sort.allCases, id: \.self) { option in Text(Self.sortTitle(option)).tag(option.rawValue) }
+                    Section("Sort") {
+                        ForEach(PullList.Sort.allCases, id: \.self) { option in
+                            choice(Self.sortTitle(option), chosen: sortRaw == option.rawValue) { sortRaw = option.rawValue }
+                        }
                     }
-                    Picker("Group by", selection: $groupingRaw) {
-                        Text("Involvement").tag(PullList.Grouping.involvement.rawValue)
-                        Text("Repository").tag(PullList.Grouping.repository.rawValue)
+                    Section("Group by") {
+                        choice(String(localized: "Involvement"), chosen: groupingRaw == PullList.Grouping.involvement.rawValue) {
+                            groupingRaw = PullList.Grouping.involvement.rawValue
+                        }
+                        choice(String(localized: "Repository"), chosen: groupingRaw == PullList.Grouping.repository.rawValue) {
+                            groupingRaw = PullList.Grouping.repository.rawValue
+                        }
                     }
                     if filtering {
                         Button { clear() } label: { Label("Clear filters", systemImage: "xmark.circle") }
@@ -182,6 +192,15 @@ struct PullRequestListView: View {
         case .failing: return String(localized: "Failing")
         case .ready: return String(localized: "Ready to merge")
         }
+    }
+
+    /// One choice in the sort and filter menu: a check in front of the chosen one, as a picker draws it.
+    private func choice(_ title: String, chosen: Bool, pick: @escaping () -> Void) -> some View {
+        // A toggle in a menu keeps every row's words in line, the chosen one with its check.
+        Toggle(title, isOn: Binding(get: { chosen }, set: { _ in
+            Haptics.tap()
+            pick()
+        }))
     }
 
     static func stateTitle(_ state: PullList.State) -> String {
@@ -420,6 +439,9 @@ struct PullRequestDetailView: View {
     @State private var confirm: CompanionPullAction.Kind?
     @State private var working = false
     @State private var busy = false
+    /// The Mac was asked once: without an answer by then the page says so, instead of loading for ever.
+    @State private var asked = false
+    @Environment(\.openURL) private var openURL
 
     private var detail: PullDetailDigest? { client.pullDetails[url] }
     private var connected: Bool { client.phase == .connected }
@@ -439,6 +461,17 @@ struct PullRequestDetailView: View {
                     case .checks: checks(detail)
                     case .files: files(detail)
                     }
+                } else if asked {
+                    WSEmptyState(symbol: PullRequestMark.generic, title: String(localized: "This pull request did not load."),
+                                 message: String(localized: "Your Mac did not send it. Check the connection and try again."),
+                                 action: (String(localized: "Try again"), { Task { await load() } })) {
+                        if let link = URL(string: url) {
+                            Button("Open in browser") { openURL(link) }
+                                .font(Theme.TextStyle.label)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                    .padding(.top, Theme.Spacing.xxl)
                 } else {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, Theme.Spacing.xxxl)
                 }
@@ -489,7 +522,14 @@ struct PullRequestDetailView: View {
             Text(kind == .deleteBranch ? String(localized: "The branch \(detail?.headBranch ?? "") is deleted from the repository.")
                                        : String(localized: "You can reopen it later."))
         }
-        .task { await client.loadPull(url) }
+        .task { await load() }
+    }
+
+    /// Asks the Mac for the pull request; the empty page then knows it was asked.
+    private func load() async {
+        asked = false
+        await client.loadPull(url)
+        asked = true
     }
 
     // MARK: Parts

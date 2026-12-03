@@ -121,8 +121,8 @@ private struct GlanceLine<Content: View>: View {
     }
 }
 
-/// What plays on the Mac on one line, with play or pause where this phone may use it (`CompanionScope.music`); the
-/// previous and next track are a touch and hold away.
+/// What plays on the Mac on one line, with the previous track, play or pause and the next track in sight where this
+/// phone may use them (`CompanionScope.music`), as the Mac's player has them side by side.
 private struct HomeMusicLine: View {
     @EnvironmentObject private var client: CompanionClient
     let track: HomeDigest.Track
@@ -137,27 +137,33 @@ private struct HomeMusicLine: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if client.controlsMusic {
-                Button {
-                    Haptics.tap()
-                    Task { await client.music("playpause") }
-                } label: {
-                    Image(icon: track.playing ? "pause.fill" : "play.fill")
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(Theme.paper)
-                        .frame(width: 36, height: 32)
-                        .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
+                HStack(spacing: Theme.Spacing.xxs) {
+                    control("backward.fill", label: "Previous track", command: "previous", filled: false)
+                    control(track.playing ? "pause.fill" : "play.fill", label: track.playing ? "Pause" : "Play",
+                            command: "playpause", filled: true)
+                    control("forward.fill", label: "Next track", command: "next", filled: false)
                 }
-                .buttonStyle(PressFade())
-                .accessibilityLabel(track.playing ? Text("Pause") : Text("Play"))
             }
         }
         .padding(.vertical, Theme.Spacing.xxs)
-        .contextMenu {
-            if client.controlsMusic {
-                Button { Task { await client.music("previous") } } label: { Label("Previous track", systemImage: "backward.fill") }
-                Button { Task { await client.music("next") } } label: { Label("Next track", systemImage: "forward.fill") }
-            }
+    }
+
+    /// One of the player's buttons, a finger wide; play or pause on a fill, as the Mac's player sets it apart.
+    private func control(_ symbol: String, label: LocalizedStringKey, command: String, filled: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            Task { await client.music(command) }
+        } label: {
+            Image(icon: symbol)
+                .font(Theme.font(filled ? 13 : 11, .semibold))
+                .foregroundStyle(filled ? Theme.paper : Theme.textSecondary)
+                .frame(width: 36, height: 32)
+                .roundedBackground(filled ? Theme.smoke : Color.clear, radius: Theme.Radius.control)
+                .frame(minWidth: 40, minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(PressFade())
+        .accessibilityLabel(Text(label))
     }
 }
 
