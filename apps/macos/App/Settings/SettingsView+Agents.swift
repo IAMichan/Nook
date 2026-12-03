@@ -156,10 +156,6 @@ struct AgentsSettingsPanel<LinkRow: View>: View {
     /// The agent picked; nil until you pick one, which shows the first linked agent.
     @State private var selection: String?
 
-    /// The card's height: the list and the agent each scroll inside it.
-    private static var height: CGFloat { 540 }
-    private static var listWidth: CGFloat { 250 }
-
     init(states: [AgentConfigInstaller.Target: AgentConfigInstaller.State], workspace: WorkspaceManager,
          @ViewBuilder linkRow: @escaping (AgentConfigInstaller.Target) -> LinkRow) {
         self.states = states
@@ -172,109 +168,17 @@ struct AgentsSettingsPanel<LinkRow: View>: View {
         let picked = agents.first { $0.id == selection }
             ?? agents.first { agent in agent.targets.contains { isLinked(states[$0]) } }
             ?? agents[0]
-        Section {
-            HStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(agents) { agent in
-                            listRow(agent, selected: agent == picked)
-                        }
-                    }
-                }
-                .scrollIndicators(.never)
-                .frame(width: Self.listWidth)
-                NookDivider(vertical: true)
-                Form {
-                    detail(picked)
-                }
-                .formStyle(SettingsFormStyle())
-                .font(NookTheme.TextStyle.body)
-                .scrollContentBackground(.hidden)
-                .frame(maxWidth: .infinity)
-                .id(picked.id)
-            }
-            .frame(height: Self.height)
-            .roundedBackground(NookTheme.surface, radius: NookTheme.Radius.panel)
-            .roundedClip(NookTheme.Radius.panel)
-            .roundedStrokeBorder(NookTheme.separator, radius: NookTheme.Radius.panel)
-        } header: {
-            SettingsSectionTitle(tr("agents.panel.title"), info: tr("agents.link.info"))
+        SettingsListDetailCard(title: tr("agents.panel.title"), info: tr("agents.link.info"), items: agents, picked: picked,
+                               select: { selection = $0.id }, name: \.name, version: version, standing: standing,
+                               logo: logo) { agent in
+            detail(agent)
         }
-        .settingsBareSection()
-    }
-
-    // MARK: The list
-
-    private func listRow(_ agent: SettingsAgent, selected: Bool) -> some View {
-        let place = standing(agent)
-        return Button {
-            selection = agent.id
-        } label: {
-            HStack(spacing: NookTheme.Spacing.md) {
-                logo(agent, size: 24)
-                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                    HStack(spacing: NookTheme.Spacing.xs) {
-                        Text(agent.name)
-                            .font(NookTheme.TextStyle.strong)
-                            .foregroundStyle(NookTheme.paper)
-                            .lineLimit(1)
-                        if let version = version(agent) {
-                            Text(version)
-                                .font(NookTheme.mono(10.5))
-                                .foregroundStyle(NookTheme.textTertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    HStack(spacing: NookTheme.Spacing.xs) {
-                        Circle().fill(place.color).frame(width: 6, height: 6).accessibilityHidden(true)
-                        Text(place.text)
-                            .font(NookTheme.TextStyle.detail)
-                            .foregroundStyle(NookTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, NookTheme.Spacing.lg)
-            .padding(.vertical, NookTheme.Spacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .hoverRowFill(selected: selected, radius: nil)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.nookPlain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: The agent picked
 
     @ViewBuilder
     private func detail(_ agent: SettingsAgent) -> some View {
-        let place = standing(agent)
-        Section {
-            HStack(spacing: NookTheme.Spacing.lg) {
-                logo(agent, size: 32)
-                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                    Text(agent.name)
-                        .font(NookTheme.TextStyle.heading)
-                        .foregroundStyle(NookTheme.paper)
-                    HStack(spacing: NookTheme.Spacing.xs) {
-                        Circle().fill(place.color).frame(width: 6, height: 6).accessibilityHidden(true)
-                        Text(place.text)
-                            .font(NookTheme.TextStyle.detail)
-                            .foregroundStyle(NookTheme.textSecondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                if let version = version(agent) {
-                    Text(version)
-                        .font(NookTheme.mono(11))
-                        .foregroundStyle(NookTheme.textTertiary)
-                        .textSelection(.enabled)
-                }
-            }
-            .accessibilityElement(children: .combine)
-        }
-        .settingsBareSection()
         if !agent.targets.isEmpty {
             Section {
                 ForEach(agent.targets) { target in linkRow(target) }
@@ -356,28 +260,28 @@ struct AgentsSettingsPanel<LinkRow: View>: View {
     }
 
     /// Where the agent stands, in a word and a color: an update waiting, a link to renew, linked, found, or not yet.
-    private func standing(_ agent: SettingsAgent) -> (text: String, color: Color) {
+    private func standing(_ agent: SettingsAgent) -> ListDetailStanding {
         if let provider = agent.provider, let entry = updater.entries[provider], let latest = entry.latest,
            AgentUpdates.isOutdated(installed: workspace.agentVersions[provider], latest: latest) {
-            return (tr("agentUpdate.available", latest), NookTheme.amber)
+            return ListDetailStanding(text: tr("agentUpdate.available", latest), color: NookTheme.amber)
         }
         if agent.targets.contains(where: { isOutdatedLink(states[$0]) }) {
-            return (tr("agents.link.outdated"), NookTheme.amber)
+            return ListDetailStanding(text: tr("agents.link.outdated"), color: NookTheme.amber)
         }
         if agent.targets.contains(where: { isLinked(states[$0]) }) {
-            return (tr("agents.link.linked"), NookTheme.mint)
+            return ListDetailStanding(text: tr("agents.link.linked"), color: NookTheme.mint)
         }
         if let kind = agent.kind, agent.targets.isEmpty {
             // Nothing to link (Grok, Pi, the ACP agents): found on this Mac or not, and how many you added.
             switch kind {
             case .acp:
-                return (tr("agents.panel.acpSub"), NookTheme.textTertiary)
+                return ListDetailStanding(text: tr("agents.panel.acpSub"), color: NookTheme.textTertiary)
             case .claude, .codex, .gemini, .antigravity, .opencode, .cursor, .grok, .pi:
                 return agent.provider.flatMap({ updater.entries[$0] }) != nil
-                    ? (tr("agentUpdate.installed"), NookTheme.mint)
-                    : (tr("agents.panel.notFound"), NookTheme.textTertiary)
+                    ? ListDetailStanding(text: tr("agentUpdate.installed"), color: NookTheme.mint)
+                    : ListDetailStanding(text: tr("agents.panel.notFound"), color: NookTheme.textTertiary)
             }
         }
-        return (tr("agents.link.notLinked"), NookTheme.textTertiary)
+        return ListDetailStanding(text: tr("agents.link.notLinked"), color: NookTheme.textTertiary)
     }
 }
