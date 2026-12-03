@@ -171,7 +171,7 @@ struct SessionPanel: View {
     private var otherProjects: [String] {
         guard project == nil else { return [] }
         let found = runID == nil ? seenOtherProjects : (run?.allOtherProjects ?? [])
-        return found.filter { !SessionProjects.isSameProject($0, as: directory) && FileManager.default.fileExists(atPath: $0) }
+        return found.filter { !SessionProjects.isSameProject($0, as: directory) && PathProbe.stat($0).exists }
     }
 
     /// The pull requests always in view; the rest wait behind a fold.
@@ -442,7 +442,7 @@ struct SessionPanel: View {
         // A grey symbol like every other row; the app icons stay in the menu, where they help you pick.
         return PanelRow(icon: symbol(target?.id == "com.apple.finder" || target == nil ? "folder" : "arrow.up.forward.app"),
                         title: tr("agents.panel.openIn", target?.name ?? "Finder"),
-                        disabledReason: FileManager.default.fileExists(atPath: directory) ? nil : tr("ws.inspector.worktreeRemoved"),
+                        disabledReason: PathProbe.stat(directory).exists ? nil : tr("ws.inspector.worktreeRemoved"),
                         action: { if let target { open(target) } },
                         menu: AnyView(Group {
                             ForEach(targets) { option in

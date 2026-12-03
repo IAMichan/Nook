@@ -76,7 +76,7 @@ struct RunInspector: View {
                     .nookTip(tr("ws.action.reveal"))
             }
             .controlSize(.small)
-            .disabled(!FileManager.default.fileExists(atPath: run.workingDirectory))
+            .disabled(!PathProbe.stat(run.workingDirectory).exists)
         }
     }
 

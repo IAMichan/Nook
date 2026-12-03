@@ -24,8 +24,14 @@ extension AppModel {
         case .volume(let level):
             proposeQuick(tool: "set_volume", input: ["level": level])
         case .volumeStep(let step):
-            let current = Int(SystemControl.appleScript("output volume of (get volume settings)") ?? "") ?? 50
-            proposeQuick(tool: "set_volume", input: ["level": max(0, min(100, current + step))])
+            // An Apple Event that can wait up to its timeout: asked off the main thread, the plan proposed when it answers.
+            Task { @MainActor [weak self] in
+                let answer = await Task.detached(priority: .userInitiated) {
+                    SystemControl.appleScript("output volume of (get volume settings)")
+                }.value
+                let current = Int(answer ?? "") ?? 50
+                self?.proposeQuick(tool: "set_volume", input: ["level": max(0, min(100, current + step))])
+            }
         case .openApp(let name):
             proposeQuick(tool: "open_app", input: ["name": name])
         case .showTab(let tab):

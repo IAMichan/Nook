@@ -326,7 +326,8 @@ extension UsageLimitSection {
     @MainActor
     static func make(_ app: AppModel, now: Date, hidden: Set<String> = []) -> (sections: [UsageLimitSection], notices: [String]) {
         let byKind = Dictionary(grouping: app.connectedProfiles.filter { !hidden.contains($0.kind.rawValue) }, by: \.kind)
-        let prices = UsagePrices.load()
+        // Runs on every redraw of the modal: decode the prices again only when they changed.
+        let prices = UsagePrices.current()
         var sections: [UsageLimitSection] = []
         var notices: [String] = []
         for kind in AgentKind.allCases {

@@ -507,7 +507,8 @@ private struct NookHoverCard: View {
     }
 
     private var promptText: String? {
-        guard let prompt = conversation.messages.first(where: { $0.role == .user })?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let prompt = conversation.messages.first(where: { $0.role == .user }).map({ String($0.text.prefix(4_000)) })?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
               !prompt.isEmpty, prompt != conversation.title else { return nil }
         let clean = prompt.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -516,14 +517,17 @@ private struct NookHoverCard: View {
         return clean.count > 120 ? String(clean.prefix(119)) + "…" : clean
     }
 
+    private static let markdownStripSet = CharacterSet(charactersIn: "#*_`>|")
+
     private var summaryText: String {
         guard let last = conversation.messages.last(where: { $0.role == .nook && !$0.text.isEmpty }) else { return "" }
-        let raw = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The card shows 200 characters: cleaning a long answer whole on every draw is wasted work.
+        let raw = String(last.text.prefix(4_000)).trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = raw.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
         let sample = lines.joined(separator: " ")
-        let cleaned = String(sample.unicodeScalars.filter { !CharacterSet(charactersIn: "#*_`>|").contains($0) })
+        let cleaned = String(sample.unicodeScalars.filter { !Self.markdownStripSet.contains($0) })
             .trimmingCharacters(in: .whitespaces)
         return cleaned.count > 200 ? String(cleaned.prefix(199)) + "…" : cleaned
     }
@@ -558,12 +562,13 @@ private struct NookHoverCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if !summaryText.isEmpty {
+            let summary = summaryText
+            if !summary.isEmpty {
                 VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
                     Text(tr("nooks.card.summary"))
                         .font(NookTheme.TextStyle.caption)
                         .foregroundStyle(NookTheme.textTertiary)
-                    Text(summaryText)
+                    Text(summary)
                         .font(NookTheme.TextStyle.detail)
                         .foregroundStyle(NookTheme.textSecondary)
                         .lineLimit(3)

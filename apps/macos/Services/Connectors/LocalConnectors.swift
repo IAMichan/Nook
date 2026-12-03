@@ -1044,6 +1044,15 @@ final class BrowserConnector: ContextSource {
 
 /// Reads text from standard documents. Shared by the Shelf and file tools.
 enum FileText {
+    /// A web page: `NSAttributedString` reads HTML through WebKit, which wants the main thread.
+    static func needsMainThread(_ url: URL) -> Bool {
+        ["html", "htm"].contains(url.pathExtension.lowercased())
+    }
+
+    static func modified(_ url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
     static func read(_ url: URL, limit: Int = 5_000_000) throws -> String {
         // A zip archive: its files, and what the readable ones inside say (read the same way as here).
         if ZipText.isZip(url) { return try ZipText.read(url) { try read($0, limit: ZipText.fileLimit) } }
@@ -1236,8 +1245,16 @@ final class FilesConnector: ContextSource {
                     let raw = ((input["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
                     guard FileText.isAllowed(url) else { throw NookError("Nook is not allowed to read that file.") }
-                    let text = try FileText.read(url)
-                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { "modified \(NookDates.short($0))" } ?? ""
+                    // A PDF, a document or a zip takes from a moment to many seconds to read: not on the main thread, where
+                    // the tool runs. A web page is read where it is, as WebKit's import wants the main thread.
+                    let text: String
+                    if FileText.needsMainThread(url) {
+                        text = try FileText.read(url)
+                    } else {
+                        text = try await Task.detached(priority: .userInitiated) { try FileText.read(url) }.value
+                    }
+                    let date = FileText.modified(url)
+                    let modified = date.map { "modified \(NookDates.short($0))" } ?? ""
                     var output = String(text.prefix(15_000))
                     if text.count > 15_000 { output += "\n… (truncated: the first 15,000 characters of \(text.count))" }
                     return output + "\n" + ReferenceParser.line(title: url.lastPathComponent, url: url.absoluteString, detail: modified)

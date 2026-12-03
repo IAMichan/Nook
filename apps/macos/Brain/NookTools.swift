@@ -296,7 +296,8 @@ final class NookTools {
                 tag: { _ in ("", .good) },
                 run: { input in
                     guard let name = input["name"] as? String else { throw NookError("App name is missing.") }
-                    try SystemControl.openApp(name)
+                    // `open` waits for the app to start (seconds for a cold one): not on the main thread.
+                    try await Task.detached(priority: .userInitiated) { try SystemControl.openApp(name) }.value
                     return "Opened \(name)"
                 }
             ),
@@ -344,7 +345,8 @@ final class NookTools {
                 tag: { _ in ("", .good) },
                 run: { input in
                     guard let level = input["level"] as? Int else { throw NookError("Volume level is missing.") }
-                    SystemControl.setVolume(level)
+                    // An Apple Event that can wait up to its timeout: not on the main thread.
+                    await Task.detached(priority: .userInitiated) { SystemControl.setVolume(level) }.value
                     return "Volume set to \(max(0, min(100, level)))%"
                 }
             ),
@@ -524,7 +526,7 @@ final class NookTools {
     /// when it is closed. Apps with a Dock icon, and the system agents of `AppNames.systemAgents` (Control Center).
     static func menuTarget(_ name: String) async throws -> NSRunningApplication {
         if let app = runningApp(named: name) { return app }
-        try SystemControl.openApp(name)
+        try await Task.detached(priority: .userInitiated) { try SystemControl.openApp(name) }.value
         for _ in 0..<50 {
             try? await Task.sleep(nanoseconds: 100_000_000)
             if let app = runningApp(named: name) { return app }

@@ -8,8 +8,10 @@ import NaturalLanguage
 extension AppModel {
     /// Formatted plan steps as presented in chat and action cards.
     func planSteps(_ actions: [PlannedAction]) -> [PlanStep] {
-        actions.enumerated().map { index, action in
-            let spec = allTools.first { $0.name == action.tool }
+        // `allTools` builds every tool again on each read: once for all steps, not once per step.
+        let tools = allTools
+        return actions.enumerated().map { index, action in
+            let spec = tools.first { $0.name == action.tool }
             let tag = spec?.tag(action.input) ?? ("", .neutral)
             return PlanStep(number: index + 1, text: spec?.summarize(action.input) ?? action.summary ?? action.tool, tag: tag.0, tone: tag.1,
                             source: Self.stepSource(action))

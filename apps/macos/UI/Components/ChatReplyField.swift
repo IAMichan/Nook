@@ -1643,6 +1643,8 @@ extension ChatActionSuggestion {
 extension ChatReplySuggestion {
     /// The turn a chat's bubbles end on: its newest message, leaving out the lines about the group.
     static func turn(chat: String, bubbles: [ChatBubble]) -> Turn? {
-        turn(chat: chat, messages: bubbles.filter { $0.notice == nil }.map { ($0.id, $0.fromMe || $0.local, $0.date) })
+        // Built on every key typed in the reply field: only the newest message counts, so do not copy the whole chat.
+        guard let last = bubbles.last(where: { $0.notice == nil }) else { return nil }
+        return turn(chat: chat, messages: [(last.id, last.fromMe || last.local, last.date)])
     }
 }
