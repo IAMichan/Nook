@@ -267,7 +267,11 @@ mod tests {
         let again = CompanionClient::new(phone_secrets, Arc::new(DnsResolver));
         assert_eq!(again.refresh().await.phase, Phase::Connected);
         store.remove(&store.devices()[0].id);
-        assert_eq!(again.refresh().await.phase, Phase::Offline);
+        // The computer stops answering: for the grace (`client::OFFLINE_GRACE`) the phone keeps its place and says
+        // why, then shows it offline (`grace_tests`).
+        let s = again.refresh().await;
+        assert_eq!(s.phase, Phase::Connected);
+        assert!(!s.reason.is_empty());
 
         server.stop();
         assert_eq!(server.state(), ServerState::Stopped);

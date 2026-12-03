@@ -69,13 +69,12 @@ struct ChatListView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PanelHeader()
-                VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xxl) {
                     ConnectionLine()
                     // What needs you across agents and chats, at a glance; an empty first visit leaves the stage to Nook.
                     if showsOverview { AttentionOverview() }
                     if let home = client.home, client.allows(.read) {
                         HomeGlanceRow(home: home, ask: ask)
-                            .padding(.top, Theme.Spacing.sm)
                     }
                     if !client.can(CompanionFeature.chat) {
                         WSEmptyState(symbol: "arrow.down.circle", title: String(localized: "Update Nook on your Mac"),
@@ -93,7 +92,6 @@ struct ChatListView: View {
                             AskNook(suggestions: ChatSuggestions.starters(client.home)) { ask($0) }
                         } else if client.home != nil {
                             HomeStarters(suggestions: ChatSuggestions.starters(client.home), ask: ask)
-                                .padding(.top, Theme.Spacing.sm)
                         }
                     }
                 }
@@ -102,7 +100,7 @@ struct ChatListView: View {
                 if client.showsScheduledTasks {
                     ScheduledTasksRow()
                         .padding(.horizontal, Theme.Spacing.md)
-                        .padding(.top, Theme.Spacing.lg)
+                        .padding(.top, Theme.Spacing.xl)
                 }
                 if !client.conversations.isEmpty || client.nookArchived > 0 {
                     if listsLikeTheMac {
@@ -562,7 +560,7 @@ struct ChatView: View {
                     TranscriptUserMessage(text: entry.request.text ?? "", pending: true)
                 }
             }
-            .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.horizontal, CompanionLayout.conversationMargin)
             .padding(.vertical, Theme.Spacing.lg)
             .readingColumn()
         } floating: {

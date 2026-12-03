@@ -79,6 +79,33 @@ final class CompanionRoutesTests: XCTestCase {
         XCTAssertEqual(RetryBackoff.delay(failures: 30, random: 0), RetryBackoff.cap / 2)
     }
 
+    func testAStableConnectionComesBackAtOnce() {
+        XCTAssertEqual(RetryBackoff.afterStable(random: 0), 0.1, accuracy: 0.001)
+        XCTAssertEqual(RetryBackoff.afterStable(random: 1), 0.4, accuracy: 0.001)
+        XCTAssertLessThan(RetryBackoff.afterStable(random: 1), RetryBackoff.delay(failures: 1, random: 0))
+    }
+
+    func testOfflineShowsOnlyAfterTheGrace() {
+        let start = Date()
+        var grace = ConnectionGrace()
+        // No live connection was lost: a failure shows at once, and waits are the plain backoff.
+        XCTAssertNil(grace.remaining(at: start))
+        XCTAssertEqual(grace.retryWait(8, at: start), 8)
+
+        grace.lost(at: start)
+        XCTAssertEqual(grace.remaining(at: start), CompanionTiming.offlineGrace)
+        XCTAssertEqual(grace.retryWait(8, at: start), CompanionTiming.graceRetry, "tries again quickly while it lasts")
+        XCTAssertEqual(grace.retryWait(0.3, at: start), 0.3)
+        // A second failure does not move the start.
+        grace.lost(at: start.addingTimeInterval(5))
+        XCTAssertEqual(grace.remaining(at: start.addingTimeInterval(5)) ?? -1, CompanionTiming.offlineGrace - 5, accuracy: 0.001)
+        XCTAssertEqual(grace.remaining(at: start.addingTimeInterval(CompanionTiming.offlineGrace + 1)), 0)
+        XCTAssertEqual(grace.retryWait(8, at: start.addingTimeInterval(CompanionTiming.offlineGrace + 1)), 8)
+
+        grace.end()
+        XCTAssertNil(grace.remaining(at: start))
+    }
+
     func testWakeupReplacesTheConnectionAfterARealBreak() {
         let now = Date()
         XCTAssertEqual(CompanionWakeup.onActive(backgroundedAt: nil, now: now), .probe)

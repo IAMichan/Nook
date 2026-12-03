@@ -26,6 +26,9 @@ struct SessionDetailView: View {
     @State private var reviewing = false
     /// The keyboard is in the composer (after "Reply" on an answer).
     @FocusState private var composerFocused: Bool
+    /// The tray over the composer, opened again while you type (it folds to one line then, so the keyboard leaves room
+    /// for the conversation).
+    @State private var trayWhileTyping = false
 
     /// From the live list, or an older session opened from the settled ones or a search.
     private var session: SessionDigest? { client.session(sessionID) }
@@ -263,7 +266,7 @@ struct SessionDetailView: View {
                     .padding(.top, Theme.Spacing.sm)
             }
         }
-        .padding(.horizontal, Theme.Spacing.xl)
+        .padding(.horizontal, CompanionLayout.conversationMargin)
         .padding(.bottom, Theme.Spacing.lg)
         .readingColumn()
     }
@@ -334,8 +337,18 @@ struct SessionDetailView: View {
                     ? SessionPullTray.ordered(client.linkedPulls[session.id] ?? [], branch: session.branch) : []
                 let queued = !(session.queued ?? []).isEmpty
                 let next = session.nextPrompt.flatMap { !$0.isEmpty && message.isEmpty && dismissedPrompt != $0 ? $0 : nil }
+                // While you type, the keyboard takes half the screen: the tray folds to one line of counts (a tap
+                // opens it), so the conversation stays in sight above the box.
+                let folded = composerFocused && !trayWhileTyping && (lineage || !pulls.isEmpty || queued)
                 VStack(spacing: 0) {
-                    if lineage || !pulls.isEmpty || queued || next != nil {
+                    if folded {
+                        ComposerTray(edge: .top) {
+                            FoldedTrayLine(lineage: LineageStrip.live(session).count, pulls: pulls.count,
+                                           queued: session.queued?.count ?? 0) {
+                                withAnimation(Theme.reveal) { trayWhileTyping = true }
+                            }
+                        }
+                    } else if lineage || !pulls.isEmpty || queued || next != nil {
                         ComposerTray(edge: .top) {
                             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                                 if lineage { LineageStrip(session: session, inTray: true) }
@@ -358,6 +371,8 @@ struct SessionDetailView: View {
                     }
                     sessionComposer(session, scroll).zIndex(1)
                 }
+                .animation(Theme.reveal, value: folded)
+                .onChange(of: composerFocused) { _, focused in if !focused { trayWhileTyping = false } }
             }
         } else {
             Label("This agent runs in a terminal on your Mac; answer it there.", systemImage: "terminal")
@@ -710,7 +725,7 @@ private struct PendingItemDock: View {
                     } label: {
                         Label("Stop session", systemImage: "stop.fill")
                             .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
-                            .frame(minHeight: 32).contentShape(Rectangle())
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressFade())
                 }
