@@ -10,6 +10,16 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Fixed
+
+- Windows: an update no longer gets stuck or leaves you without Nook. A failed or cancelled install starts the Nook you
+  had again; agents' hook and MCP helpers no longer lock `nook.exe` during an update; a copy you unzipped yourself is no
+  longer updated with the `.msi` (which installed a second Nook); uninstalling removes the task that kept starting Nook.
+- Using a Windows PC as a machine from your Mac is steadier: the PC stays awake while your Mac runs a session there,
+  more than seven sessions at once no longer shut out the next one (and your phone), sessions always run in your default
+  WSL distribution, a hung WSL no longer leaves Settings or the Mac waiting, and agents installed only on Windows (not
+  in WSL) are no longer listed as ready. The PC's machine page offers *Keep Nook running*.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added

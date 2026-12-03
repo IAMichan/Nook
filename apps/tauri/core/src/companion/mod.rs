@@ -901,6 +901,16 @@ mod tests {
         eager.send(&bytes).await.unwrap();
         assert!(tunnel_reads(&mut eager, Vec::new(), b"client speaks first").await, "the eager bytes came back");
 
+        // More sessions than the eight connection places: tunnels have room of their own, and a phone still gets in.
+        let mut many = Vec::new();
+        for n in 0..12 {
+            let (mut tunnel, rest, _) =
+                machine::open_tunnel(&link, &routes, &DnsResolver).await.unwrap_or_else(|e| panic!("tunnel {n}: {e:?}"));
+            assert!(tunnel_reads(&mut tunnel, rest, b"SSH-2.0-Fake").await, "tunnel {n}");
+            many.push(tunnel);
+        }
+        assert!(pc.open_tunnels() >= 12);
+
         // A phone, paired as one, may not open a tunnel or ask for the machine.
         let phone_code = pc.pairing_link("127.0.0.1").unwrap();
         assert_eq!(phone.pair(&phone_code.url(), "iPhone").await.phase, Phase::Connected);
@@ -910,6 +920,7 @@ mod tests {
             let (answer, _) = client::request(&phone_code, &phone_routes, &CompanionRequest::new(op), None, &DnsResolver).await.unwrap();
             assert_eq!(answer.error, Some(CompanionError::NotAllowedFromPhone), "{op:?}");
         }
+        drop(many);
     }
 
     /// The computer as a server away from home (`relay::RelayHost`): it dials out to the relay and keeps a room per

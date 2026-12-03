@@ -203,6 +203,14 @@ hands the connection over; `core/src/companion/machine.rs` is the same client in
 its own `sshd -i` in WSL as root, so WSL runs as long as a session does. Sessions, git, worktrees, Automatic and the
 browser tools then work as on any machine, and `ssh <name>.nook` works in a terminal too.
 
+What keeps it steady: every live tunnel counts as work for keep-awake, so the PC does not sleep under a Mac's session
+(a closed laptop lid still follows Windows' power settings), and tunnels have room of their own (64) next to the eight
+connections phones share, on the LAN and through the relay. Sessions run in the WSL distribution marked as default
+(`wsl --list --verbose`), never a container tool's (Docker, Rancher, Podman), so a distribution installed later does not
+take over. Every `wsl.exe` question has a time limit and a hung one is stopped. The agent check loads nvm and leaves out
+commands WSL only sees through the Windows `PATH` (`/mnt/…`), since sessions over SSH do not see those. *Keep Nook
+running* sits on the same page, so the Mac reaches the PC after a restart once you have signed in.
+
 A computer paired as a machine gets no scopes: it reads and does nothing a phone does, and only it gets an answer to
 `machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
 computer away from home*). Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,

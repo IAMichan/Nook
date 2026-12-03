@@ -66,12 +66,52 @@ pub fn valid_public_key(line: &str) -> bool {
 /// The script that adds `$1` to the user's `authorized_keys` once.
 const AUTHORIZE: &str = r#"umask 077; mkdir -p "$HOME/.ssh" && touch "$HOME/.ssh/authorized_keys" && chmod 700 "$HOME/.ssh" && chmod 600 "$HOME/.ssh/authorized_keys" && (grep -qxF "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys")"#;
 
-/// Lists which of `AGENTS` the login shell finds, one per line.
-fn agent_script() -> String {
+/// Prints which of `AGENTS` this shell finds, one per line. nvm is loaded when it is there (Ubuntu's `.bashrc` stops
+/// before its lines in a shell that is not interactive). A command found under `/mnt/` is the Windows one that WSL
+/// sees through the Windows `PATH`: sessions come in over SSH without that `PATH`, so it does not count. No single
+/// quotes: [`agent_script`] puts it in some.
+fn agent_check() -> String {
     format!(
-        r#"exec "${{SHELL:-/bin/sh}}" -lc 'for c in {}; do command -v "$c" >/dev/null 2>&1 && printf "%s\n" "$c"; done; true'"#,
+        r#"[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1; for c in {}; do p=$(command -v "$c" 2>/dev/null) && case "$p" in /mnt/*) ;; *) printf "%s\n" "$c";; esac; done; true"#,
         AGENTS.join(" ")
     )
+}
+
+/// [`agent_check`] in the user's login shell, where their `PATH` is.
+fn agent_script() -> String {
+    format!(r#"exec "${{SHELL:-/bin/sh}}" -lc '{}'"#, agent_check())
+}
+
+/// Distributions that belong to a container tool, not to the user: sessions never run there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tool_distro(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["docker-desktop", "rancher-desktop", "podman-machine", "podman-"].iter().any(|p| name.starts_with(p))
+}
+
+/// The distribution sessions run in, from `wsl --list --verbose`: the default one (marked `*`), else the first that is
+/// not a container tool's. `wsl --list --quiet` does not say which is the default, so a distribution installed later
+/// could take over and the Mac's key (added in the first one) would no longer log in.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pick_distro(verbose: &str) -> Option<String> {
+    let mut first = None;
+    for line in verbose.lines().skip(1) {
+        let line = line.replace('\0', "");
+        let line = line.trim();
+        let (default, rest) = match line.strip_prefix('*') {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, line),
+        };
+        let Some(name) = rest.split_whitespace().next() else { continue };
+        if tool_distro(name) {
+            continue;
+        }
+        if default {
+            return Some(name.to_string());
+        }
+        first.get_or_insert_with(|| name.to_string());
+    }
+    first
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -132,16 +172,47 @@ mod imp {
         c
     }
 
-    fn output(mut c: Command) -> Option<String> {
-        let out = c.output().ok()?;
+    /// How long a quick question to WSL may take. A cold start of the WSL VM takes a few seconds; a `wsl.exe` that
+    /// hangs (it does, after sleep or with a stuck WSL service) is stopped instead of keeping Settings or the Mac's
+    /// tunnel waiting forever.
+    const QUICK: std::time::Duration = std::time::Duration::from_secs(20);
+    /// Installing the SSH server: a package download.
+    const PROVISION_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+    /// Runs `c` to the end within `limit`; a process still running then is killed (with what it started).
+    fn run_within(mut c: Command, limit: std::time::Duration) -> std::io::Result<std::process::Output> {
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = c.spawn()?;
+        let pid = child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        match rx.recv_timeout(limit) {
+            Ok(out) => out,
+            Err(_) => {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "WSL did not answer in time."))
+            }
+        }
+    }
+
+    fn output(c: Command) -> Option<String> {
+        let out = run_within(c, QUICK).ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).replace('\0', ""))
     }
 
-    /// The distribution sessions run in: the default one first, never Docker Desktop's own.
+    /// The distribution sessions run in (`pick_distro`): the default one, never a container tool's.
     pub fn distro() -> Option<String> {
         let mut c = wsl();
-        c.args(["--list", "--quiet"]);
-        lines(&output(c)?).into_iter().find(|d| !d.to_ascii_lowercase().starts_with("docker-desktop"))
+        c.args(["--list", "--verbose"]);
+        super::pick_distro(&output(c)?)
     }
 
     /// A program in `distro` as `user` (its default user when none), without a shell in between.
@@ -219,7 +290,7 @@ fi
         };
         let mut c = wsl();
         c.args(["-d", &distro, "-u", "root", "--exec", "/bin/sh", "-c", PROVISION]);
-        let out = c.output().map_err(|e| e.to_string())?;
+        let out = run_within(c, PROVISION_LIMIT).map_err(|e| e.to_string())?;
         if !out.status.success() {
             let why = String::from_utf8_lossy(&out.stderr).replace('\0', "");
             let why = why.trim();
@@ -375,6 +446,41 @@ mod tests {
         assert!(!valid_public_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOHQ me\nssh-rsa AAAA"), "two lines");
         assert!(!valid_public_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOHQ $(reboot)"), "shell");
         assert!(!valid_public_key("not a key"));
+    }
+
+    #[test]
+    fn sessions_run_in_the_default_distribution() {
+        let list = "  NAME                   STATE           VERSION\n  docker-desktop         Running         2\n  Debian                 Stopped         2\n* Ubuntu-24.04           Running         2\n";
+        assert_eq!(pick_distro(list).as_deref(), Some("Ubuntu-24.04"));
+        let list = "  NAME              STATE      VERSION\n* docker-desktop    Running    2\n  rancher-desktop   Stopped    2\n  Ubuntu            Stopped    2\n";
+        assert_eq!(pick_distro(list).as_deref(), Some("Ubuntu"), "never a container tool's, even as the default");
+        assert_eq!(pick_distro("  NAME STATE VERSION\n* podman-machine-default Running 2\n"), None);
+        assert_eq!(pick_distro("Windows Subsystem for Linux has no installed distributions.\n"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn windows_commands_seen_through_mnt_do_not_count() {
+        let dir = std::env::temp_dir().join(format!("nook-agents-{}", std::process::id()));
+        let (win, own) = (dir.join("mnt"), dir.join("bin"));
+        std::fs::create_dir_all(&win).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        for (folder, name) in [(&win, "claude"), (&own, "codex")] {
+            let path = folder.join(name);
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        // The check's own `/mnt/*` pattern, pointed at this test's stand-in for /mnt (a login shell would reset PATH).
+        let script = agent_check().replace("/mnt/*", &format!("{}/*", win.display()));
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", win.display(), own.display()))
+            .env("SHELL", "/bin/sh")
+            .output()
+            .unwrap();
+        let found = lines(&String::from_utf8_lossy(&out.stdout));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found, vec!["codex".to_string()]);
     }
 
     #[cfg(target_os = "linux")]

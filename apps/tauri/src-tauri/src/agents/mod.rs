@@ -267,11 +267,19 @@ pub fn open_bar(app: &AppHandle) {
 }
 
 /// Zet `~/.nook/nook-hook` en `~/.nook/nook-mcp` neer: paden zonder spaties naar Nook zelf, dat in die naam als
-/// hook-commando of MCP-server start. Op Linux een symbolische koppeling; op Windows een harde koppeling (of een
-/// kopie op een andere schijf), omdat symbolische koppelingen daar beheerdersrechten vragen.
+/// hook-commando of MCP-server start. Op Linux een symbolische koppeling. On Windows a copy: a symbolic link needs an
+/// administrator, and a hard link shares the file with the installed `nook.exe`, so a hook or MCP server running from
+/// it (in the user's own terminal, which Nook does not stop) locks `nook.exe` and the update's setup cannot replace it.
+/// Hard links from earlier builds are replaced by copies once (`helpers-are-copies` marks that it happened).
 pub fn install_helpers() {
     let Ok(exe) = std::env::current_exe() else { return };
     let dir = nook_core::paths::dot_nook();
+    #[cfg(windows)]
+    let marker = dir.join("helpers-are-copies");
+    #[cfg(windows)]
+    let copies = marker.is_file();
+    #[cfg(windows)]
+    let mut all_copied = true;
     for name in ["nook-hook", "nook-mcp"] {
         let link = dir.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() });
         #[cfg(unix)]
@@ -290,18 +298,24 @@ pub fn install_helpers() {
                 let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
                 x.len() == y.len() && x.modified().ok() == y.modified().ok()
             };
-            if same(&exe, &link) {
+            // A hard link always looks the same as `exe`: until the marker is there, it is replaced regardless.
+            if copies && same(&exe, &link) {
                 continue;
             }
             let _ = std::fs::remove_file(&link);
-            if std::fs::hard_link(&exe, &link).is_err() {
-                if let Err(e) = std::fs::copy(&exe, &link) {
-                    log::warn!("Kon {} niet maken: {e}", link.display());
-                }
+            // `std::fs::copy` keeps the modification time, so `same` recognises the copy at the next launch.
+            if let Err(e) = std::fs::copy(&exe, &link) {
+                // Still running from the old one (a hook or MCP server): tried again at the next launch.
+                all_copied = false;
+                log::warn!("Kon {} niet maken: {e}", link.display());
             }
         }
         #[cfg(not(any(unix, windows)))]
         let _ = (&exe, link);
+    }
+    #[cfg(windows)]
+    if all_copied && !copies {
+        let _ = std::fs::write(&marker, b"");
     }
 }
 

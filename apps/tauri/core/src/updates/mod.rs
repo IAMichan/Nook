@@ -467,15 +467,18 @@ pub enum InstallKind {
 
 impl InstallKind {
     /// Reads the copy that runs: `os` is `std::env::consts::OS`, `has_uninstaller` whether `uninstall.exe` sits next to
-    /// the executable, `appimage` the `APPIMAGE` variable the AppImage runtime sets, `dpkg_owned` whether
-    /// `dpkg-query -S` names a package for the executable.
-    pub fn detect(os: &str, has_uninstaller: bool, appimage: Option<&str>, dpkg_owned: bool) -> Self {
+    /// the executable, `appimage` the `APPIMAGE` variable the AppImage runtime sets, `package_owned` whether a package
+    /// installed the executable (Linux: `dpkg-query -S` names one; Windows: it sits in Program Files, where only the
+    /// `.msi` puts it). A Windows copy with neither (unzipped or moved by hand) is a `Package`: running the `.msi` for it
+    /// would put a second Nook in Program Files and leave this one old, offering the same update forever.
+    pub fn detect(os: &str, has_uninstaller: bool, appimage: Option<&str>, package_owned: bool) -> Self {
         match os {
             "windows" if has_uninstaller => InstallKind::WindowsSetup,
-            "windows" => InstallKind::WindowsMsi,
+            "windows" if package_owned => InstallKind::WindowsMsi,
+            "windows" => InstallKind::Package,
             "linux" => match appimage.map(str::trim).filter(|p| !p.is_empty()) {
                 Some(path) => InstallKind::AppImage { path: path.to_string() },
-                None if dpkg_owned => InstallKind::Deb,
+                None if package_owned => InstallKind::Deb,
                 None => InstallKind::Package,
             },
             _ => InstallKind::Unsupported,
@@ -520,6 +523,40 @@ pub fn deb_command(path: &str, has_apt: bool, downgrade: bool) -> Vec<String> {
 /// window without questions; `/UPDATE` keeps the shortcuts and skips the "already installed" page; `/R` starts Nook
 /// again once the files are in place. The setup closes a Nook that still runs before it copies.
 pub const WINDOWS_SETUP_ARGS: [&str; 3] = ["/P", "/UPDATE", "/R"];
+
+/// The environment variables [`windows_install_waiter`] reads its paths from, so no quote in a folder name can break
+/// its script: the downloaded installer and Nook's own executable.
+pub const WAITER_INSTALLER_ENV: &str = "NOOK_UPDATE_INSTALLER";
+pub const WAITER_NOOK_ENV: &str = "NOOK_UPDATE_EXE";
+
+/// Exit codes of a Windows installer that mean it installed: 0, and msiexec's "installed, restart later" (3010, 1641).
+pub const WINDOWS_INSTALL_OK: [i32; 3] = [0, 1641, 3010];
+
+/// The PowerShell arguments that run the update's installer and wait for it. On success the installer starts the new
+/// Nook itself (`/R`, `AUTOLAUNCHAPP`). When it fails or is cancelled (a declined administrator prompt, a file it
+/// could not replace) it starts nothing, so this starts the Nook that was there again, unless one runs already:
+/// without it, a failed update left the user without Nook. The next launch then says the update did not take
+/// (the receipt). `msi`: the installer is a `.msi` run by msiexec, else Nook's own setup.
+pub fn windows_install_waiter(msi: bool) -> Vec<String> {
+    let installer = format!("$env:{WAITER_INSTALLER_ENV}");
+    let (program, args) = if msi {
+        // Start-Process joins the list with spaces without quoting: the path gets its own quotes, written as `[char]34`
+        // so no `"` has to survive Windows' command-line quoting into PowerShell.
+        let args = msi_args("PATH")
+            .iter()
+            .map(|a| if a == "PATH" { format!("([char]34 + {installer} + [char]34)") } else { format!("'{a}'") })
+            .collect::<Vec<_>>()
+            .join(", ");
+        ("'msiexec.exe'".to_string(), args)
+    } else {
+        (installer, WINDOWS_SETUP_ARGS.iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(", "))
+    };
+    let ok = WINDOWS_INSTALL_OK.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+    let script = format!(
+        "$p = Start-Process -FilePath {program} -ArgumentList {args} -PassThru; $null = $p.Handle; $p.WaitForExit();          if (@({ok}) -notcontains $p.ExitCode) {{ Start-Sleep -Seconds 2;          $name = [IO.Path]::GetFileNameWithoutExtension($env:{WAITER_NOOK_ENV});          if (-not (Get-Process -Name $name -ErrorAction SilentlyContinue)) {{ Start-Process -FilePath $env:{WAITER_NOOK_ENV} }} }}"
+    );
+    vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), script]
+}
 
 /// The file name the downloaded installer is kept under while it runs; only letters, digits, dots and dashes, so a
 /// release name can never point outside the updates folder.

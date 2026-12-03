@@ -206,6 +206,33 @@
         </div>
       {/if}
     {/if}
+    {#if status.ready && info?.away?.backgroundSupported}
+      <!-- A machine your Mac relies on: Nook has to run (also after Windows restarts for an update) and stay awake. -->
+      <label class="row">
+        <span>{tr("Houd Nook draaiend", "Keep Nook running")}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={info.away.background}
+          onchange={async (e) => {
+            error = null;
+            try {
+              info = await companion.setBackground(e.currentTarget.checked);
+            } catch (err) {
+              error = String(err);
+            }
+          }}
+        />
+      </label>
+      <div class="row stacked">
+        <SettingNote
+          text={tr(
+            "Zo kan je Mac deze computer ook na een herstart bereiken, zodra je bent ingelogd. Zolang je Mac hier een sessie draait, houdt Nook hem wakker. Een dichtgeklapte laptop volgt je energie-instellingen: zet ‘klep sluiten’ op ‘niets doen’ als hij aan de lader dicht moet kunnen.",
+            "So your Mac can reach this computer after a restart too, once you have signed in. While your Mac runs a session here, Nook keeps it awake. A closed laptop lid follows your power settings: set ‘closing the lid’ to ‘do nothing’ if it should work closed on the charger.",
+          )}
+        />
+      </div>
+    {/if}
     {#if error}
       <div class="row stacked"><SettingNote tone="error" text={error} /></div>
     {/if}

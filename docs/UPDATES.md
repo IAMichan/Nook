@@ -140,9 +140,10 @@ the same rules with the same key; `nook_core::updates` is the port of `ReleaseUp
 - The `.msi` and `.deb` are signed the same way and update themselves too: an `.msi` runs with
   `msiexec /i … /passive /norestart AUTOLAUNCHAPP=True` (Windows asks for administrator rights, as for any per-machine
   install), a `.deb` is installed with `pkexec apt-get install` (or `pkexec dpkg -i` without apt), which asks for your
-  password, before Nook restarts. Nook knows a `.deb` by `dpkg-query -S` on its executable and an `.msi` by the missing
-  `uninstall.exe` of the setup.
-  AppImage put there.
+  password, before Nook restarts. Nook knows a `.deb` by `dpkg-query -S` on its executable and an `.msi` by its place in
+  Program Files without the setup's `uninstall.exe`. A Windows copy with neither (unzipped or moved by hand) does not
+  update itself: Settings links to the release, as for any other copy Nook did not put there. Running the `.msi` for it
+  would install a second Nook in Program Files and leave this one old.
 - `src-tauri/src/updates.rs` checks 20 seconds after launch and every 4 minutes (with the same `ETag`), shows an
   **Update** button in the sidebar footer and the details in Settings › Maintenance › Updates (what is new, the steps
   with download progress, Stable/Beta, automatic checks). **Install and restart** downloads the installer and its
@@ -150,7 +151,16 @@ the same rules with the same key; `nook_core::updates` is the port of `ReleaseUp
   - **Windows** (Nook's own setup, recognised by `uninstall.exe` next to `nook.exe`): saves the setup in
     `%APPDATA%\nl.imdigital.nook\Updates`, runs it with `/P /UPDATE /R` (a progress window without questions, the
     shortcuts kept, Nook started again afterwards) and quits. The per-user setup needs no administrator rights, and
-    your data stays where it is.
+    your data stays where it is. The setup (and `msiexec` for an `.msi`) runs under a hidden PowerShell that waits for
+    it (`updates::windows_install_waiter`): when it fails or is cancelled (a declined administrator prompt, a file it
+    could not replace), it starts the Nook that was there again, so a failed update never leaves you without Nook; that
+    Nook then says the update did not take. An `.msi` update has no trial: the rollback runs without administrator
+    rights and cannot write Program Files.
+  - `~/.nook/nook-hook.exe` and `nook-mcp.exe` (the hook and MCP commands agents call, also from your own terminals)
+    are copies of `nook.exe`, not hard links: a hard link shares the file, so a hook or MCP server running from it kept
+    `nook.exe` locked and the setup could not replace it. Copies from builds before are replaced once.
+  - Uninstalling (not updating) removes the Task Scheduler task that keeps Nook running, which would otherwise try to
+    start the removed `nook.exe` every minute.
   - A Windows setup **downloaded by hand** does the same: over an installed copy of the same or an older version it
     updates in place (no "uninstall before installing" page, no folder page, settings and shortcuts kept; WebView2 and
     the finish page as for a new install). It still asks for a downgrade, and it removes an `.msi` install first. To

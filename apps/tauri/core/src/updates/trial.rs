@@ -266,7 +266,8 @@ pub fn clean_up(trial: &UpdateTrial) {
 /// The PowerShell arguments that, once process `pid` has ended, copy the kept install folder over the install folder
 /// (robocopy mirrors it, so files the new build added go) and start `exe_name` again.
 pub fn windows_restore_command(trial: &UpdateTrial, pid: u32, exe_name: &str) -> Vec<String> {
-    let quote = |s: &str| s.replace('\'', "''");
+    // PowerShell also ends a '…' string at the typographic quotes (a folder like `O’Brien`): each is doubled too.
+    let quote = |s: &str| s.replace('\'', "''").replace('\u{2018}', "\u{2018}\u{2018}").replace('\u{2019}', "\u{2019}\u{2019}");
     let script = format!(
         "Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue; robocopy '{prev}' '{app}' /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS | Out-Null; Start-Process -FilePath (Join-Path '{app}' '{exe}')",
         prev = quote(&trial.previous_app),
@@ -405,5 +406,13 @@ mod tests {
         copy_any(&root.join("a"), &root.join("z")).unwrap();
         assert_eq!(fs::read_to_string(root.join("z/b/c.txt")).unwrap(), "x");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_restore_script_quotes_every_apostrophe() {
+        let t = UpdateTrial { app_path: "C:\\Users\\O\u{2019}Brien\\Nook".into(), previous_app: "C:\\x\\O'Neil".into(), ..trial() };
+        let script = windows_restore_command(&t, 1, "nook.exe").pop().unwrap();
+        assert!(script.contains("'C:\\Users\\O\u{2019}\u{2019}Brien\\Nook'"), "{script}");
+        assert!(script.contains("'C:\\x\\O''Neil'"), "{script}");
     }
 }

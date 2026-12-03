@@ -30,6 +30,10 @@ use super::store::CompanionStore;
 use crate::store::NookStore;
 
 const MAX_CONNECTIONS: usize = 8;
+/// Tunnels (`CompanionOp::Tunnel`) do not take one of [`MAX_CONNECTIONS`]: each session another computer runs here is
+/// its own SSH connection for as long as it lives, so eight of them would shut out the next session and every phone.
+/// They have a cap of their own.
+pub(crate) const MAX_TUNNELS: usize = 64;
 
 /// A connection a request came on: its number, its writer, and how many frames wait on that writer.
 type Connection<'a> = (u64, &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>, &'a Arc<AtomicUsize>);
@@ -377,7 +381,7 @@ impl CompanionServer {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                if me.open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                if !me.room_for_connection(me.open.load(Ordering::SeqCst)) {
                     drop(stream);
                     continue;
                 }
@@ -448,6 +452,13 @@ impl CompanionServer {
     /// awake and reachable as when its own agents work.
     pub fn open_tunnels(&self) -> usize {
         self.live_tunnels.load(Ordering::SeqCst)
+    }
+
+    /// Whether one more connection fits next to `open` (tunnels included): at most [`MAX_CONNECTIONS`] that are not
+    /// tunnels, and [`MAX_TUNNELS`] more for those.
+    pub(crate) fn room_for_connection(&self, open: usize) -> bool {
+        let tunnels = self.open_tunnels().min(open);
+        open - tunnels < MAX_CONNECTIONS && open < MAX_CONNECTIONS + MAX_TUNNELS
     }
 
     /// Answers one connection: a phone on this network, or one that came through the relay (`relay::RelayHost`). A

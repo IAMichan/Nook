@@ -158,7 +158,7 @@ fn detect_kind() -> InstallKind {
     // Only asked on Linux without an AppImage: is the executable a file of an installed .deb?
     let dpkg_owned = cfg!(target_os = "linux")
         && appimage.is_none()
-        && exe.is_some_and(|exe| {
+        && exe.as_ref().is_some_and(|exe| {
             std::process::Command::new("dpkg-query")
                 .arg("-S")
                 .arg(exe)
@@ -167,7 +167,18 @@ fn detect_kind() -> InstallKind {
                 .status()
                 .is_ok_and(|s| s.success())
         });
-    InstallKind::detect(std::env::consts::OS, has_uninstaller, appimage.as_deref(), dpkg_owned)
+    // Windows: the .msi installs per machine into Program Files; the setup per user, with its uninstaller.
+    let msi_owned = cfg!(windows) && exe.as_deref().is_some_and(in_program_files);
+    InstallKind::detect(std::env::consts::OS, has_uninstaller, appimage.as_deref(), dpkg_owned || msi_owned)
+}
+
+/// Whether `exe` sits in a Program Files folder (`%ProgramFiles%`, `%ProgramW6432%`, `%ProgramFiles(x86)%`).
+fn in_program_files(exe: &Path) -> bool {
+    let exe = exe.to_string_lossy().to_lowercase();
+    ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"].iter().filter_map(|v| std::env::var(v).ok()).any(|dir| {
+        let dir = dir.trim_end_matches('\\').to_lowercase();
+        !dir.is_empty() && exe.starts_with(&format!("{dir}\\"))
+    })
 }
 
 /// The policy from the environment and what an administrator set: the registry on Windows, `/etc/nook/policy.json`
@@ -679,7 +690,9 @@ fn restart_into(app: &AppHandle, prepared: &Prepared) -> Result<(), String> {
     // The new build is on trial from its first launch: the previous app and the database are kept for a rollback.
     if let (Some(build), Ok(exe)) = (&updater.build, std::env::current_exe()) {
         let target = match &updater.kind {
-            InstallKind::WindowsSetup | InstallKind::WindowsMsi => exe.parent().map(Path::to_path_buf),
+            InstallKind::WindowsSetup => exe.parent().map(Path::to_path_buf),
+            // No trial for the .msi: its folder is in Program Files, which the rollback (run without administrator
+            // rights) cannot write, so it would put the old database under the new build and say nothing.
             InstallKind::AppImage { path } => Some(PathBuf::from(path)),
             _ => None,
         };
@@ -712,23 +725,27 @@ fn restart_into(app: &AppHandle, prepared: &Prepared) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn run_setup(path: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    std::process::Command::new(path)
-        .args(updates::WINDOWS_SETUP_ARGS)
-        .creation_flags(DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| trf("Kon de setup niet starten: {error}", "Could not start the setup: {error}", &[("error", &e)]))
+    run_installer(path, false)
 }
 
 #[cfg(target_os = "windows")]
 fn run_msi(path: &Path) -> Result<(), String> {
+    run_installer(path, true)
+}
+
+/// Starts the installer through a hidden PowerShell that waits for it, and starts this Nook again when the install
+/// failed or was cancelled (`updates::windows_install_waiter`), so a failed update never leaves the user without Nook.
+#[cfg(target_os = "windows")]
+fn run_installer(path: &Path, msi: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    std::process::Command::new("msiexec.exe")
-        .args(updates::msi_args(&path.to_string_lossy()))
-        .creation_flags(DETACHED_PROCESS)
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new("powershell.exe")
+        .args(updates::windows_install_waiter(msi))
+        .env(updates::WAITER_INSTALLER_ENV, path)
+        .env(updates::WAITER_NOOK_ENV, &exe)
+        .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())
         .map_err(|e| trf("Kon de setup niet starten: {error}", "Could not start the setup: {error}", &[("error", &e)]))

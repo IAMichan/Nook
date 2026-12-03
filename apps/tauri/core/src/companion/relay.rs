@@ -304,7 +304,9 @@ async fn serve_room(server: &Arc<CompanionServer>, ws: Socket, state: &RoomState
                 let Some((kind, connection, payload)) = mux_decode(&data) else { continue };
                 match kind {
                     MuxKind::Open => {
-                        if peers.len() >= MAX_PEERS {
+                        // A tunnel (another computer's session here) does not take a phone's place.
+                        let tunnels = server.open_tunnels().min(peers.len());
+                        if peers.len() - tunnels >= MAX_PEERS || peers.len() >= MAX_PEERS + super::server::MAX_TUNNELS {
                             let _ = out_tx.send(Message::Binary(mux_encode(MuxKind::Close, connection, &[]).into()));
                             continue;
                         }

@@ -294,7 +294,9 @@ fn reads_what_the_release_script_signs() {
 #[test]
 fn knows_which_copies_update_themselves() {
     assert_eq!(InstallKind::detect("windows", true, None, false), InstallKind::WindowsSetup);
-    assert_eq!(InstallKind::detect("windows", false, None, false), InstallKind::WindowsMsi);
+    assert_eq!(InstallKind::detect("windows", false, None, true), InstallKind::WindowsMsi);
+    // Unzipped or moved by hand: not the .msi's, so Nook links to the release instead of installing a second copy.
+    assert_eq!(InstallKind::detect("windows", false, None, false), InstallKind::Package);
     assert_eq!(
         InstallKind::detect("linux", false, Some("/home/a/Nook.AppImage"), false),
         InstallKind::AppImage { path: "/home/a/Nook.AppImage".into() }
@@ -396,4 +398,20 @@ fn reads_the_windows_policy_from_reg_query() {
     assert_eq!(UpdatePolicy::parse_reg_query("    DisableBetaChannel    REG_DWORD    0x0", "DisableBetaChannel"), Some(false));
     assert_eq!(UpdatePolicy::parse_reg_query(out, "DisableBetaChannel"), None);
     assert_eq!(UpdatePolicy::parse_reg_query("    DisableUpdates    REG_SZ    1", "DisableUpdates"), None);
+}
+
+/// A failed or cancelled Windows install starts the Nook that was there again; paths come from the environment.
+#[test]
+fn a_failed_windows_install_brings_nook_back() {
+    let setup = super::windows_install_waiter(false).join(" ");
+    assert!(setup.contains("-FilePath $env:NOOK_UPDATE_INSTALLER -ArgumentList '/P', '/UPDATE', '/R'"), "{setup}");
+    assert!(setup.contains("-notcontains $p.ExitCode") && setup.contains("Start-Process -FilePath $env:NOOK_UPDATE_EXE"));
+    assert!(setup.contains("@(0,1641,3010)"));
+    let msi = super::windows_install_waiter(true).join(" ");
+    assert!(
+        msi.contains("-FilePath 'msiexec.exe' -ArgumentList '/i', ([char]34 + $env:NOOK_UPDATE_INSTALLER + [char]34), '/passive'"),
+        "{msi}"
+    );
+    assert!(msi.contains("'AUTOLAUNCHAPP=True'"));
+    assert!(!setup.contains('"') && !msi.contains('"'), "no double quote has to survive the command line");
 }
