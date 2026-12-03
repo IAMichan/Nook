@@ -79,10 +79,23 @@ extension Verification {
     /// A transcript step that checks the agent's work, and how it went.
     static func check(_ step: AgentToolStep) -> VerificationCheck? {
         guard ToolCategory.of(tool: step.name) == .command, let command = step.command ?? (step.summary.isEmpty ? nil : step.summary),
-              let kind = kind(command: command) else { return nil }
+              let kind = stepKind(command) else { return nil }
         let outcome: VerificationCheck.Outcome = step.state == .failed ? .failed : step.state == .done ? .passed : .running
         return VerificationCheck(kind: kind, outcome: outcome, command: command)
     }
+}
+
+extension Verification {
+    /// `kind(command:)` once per command: a transcript is folded again on every poll while its agent works, and each
+    /// command step was split into words again. Keyed by the command itself, which is short next to the work.
+    fileprivate static func stepKind(_ command: String) -> VerificationCheck.Kind? {
+        if let known = stepKinds.value(command) { return known.value }
+        let found = kind(command: command)
+        stepKinds.store(command, MemoBox(value: found))
+        return found
+    }
+
+    private static let stepKinds = KindMemo<MemoBox<VerificationCheck.Kind?>>(limit: 4_096)
 }
 
 extension AgentActivity {

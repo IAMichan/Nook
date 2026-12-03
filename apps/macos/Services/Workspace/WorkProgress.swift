@@ -68,7 +68,19 @@ struct WorkProgress: Equatable, Sendable {
     // MARK: Earlier runs
 
     /// What makes two runs the same work: the command line (spaces folded), or a subagent's kind. Nil for other steps.
+    /// Once per version of the call: every running step compares itself with every earlier one on each change of the
+    /// timeline, and each comparison parsed the other's input again.
     static func key(_ event: RunEvent) -> String? {
+        let memoKey = event.inputMemoKey + "|" + event.kind.rawValue + "|" + event.text
+        if let known = keys.value(memoKey) { return known.value }
+        let found = computedKey(event)
+        keys.store(memoKey, MemoBox(value: found))
+        return found
+    }
+
+    private static let keys = KindMemo<MemoBox<String?>>(limit: 8_192)
+
+    private static func computedKey(_ event: RunEvent) -> String? {
         if CompactionProgress.isCompaction(event) { return "compaction" }
         guard event.kind == .tool, !event.text.hasPrefix("↳") else { return nil }
         if Subagents.isLaunch(event) {

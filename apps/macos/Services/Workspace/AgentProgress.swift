@@ -150,6 +150,17 @@ enum Verification {
 }
 
 /// A small memo from text to what was worked out from it, safe from any thread; it forgets everything once full.
+extension RunEvent {
+    /// What a tool call's input is worked out by, for the per-event memos: the call and the size of its input. A call's
+    /// input does not change once sent (its size says when it does); hashing a long input would cost as much as reading it.
+    var inputMemoKey: String {
+        id.uuidString + "|" + (tool ?? "") + "|" + String(detail?.utf8.count ?? -1)
+    }
+}
+
+/// A value kept in a `KindMemo` that may be nil: a miss and a known nil differ.
+struct MemoBox<Value> { var value: Value }
+
 final class KindMemo<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Value] = [:]

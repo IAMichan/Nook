@@ -46,8 +46,21 @@ struct EditLines: Equatable, Sendable {
     }
 
     /// A tool call in a session's timeline, whose JSON input is in `detail`.
+    /// Worked out once per version of the call: the tool tally of a turn, its row and the turn's diff ask for every edit
+    /// again on each change of the timeline, and each time parsed the input and diffed its lines.
     static func of(_ event: RunEvent) -> EditLines? {
-        guard event.kind == .tool, let json = event.detail, let data = json.data(using: .utf8),
+        guard event.kind == .tool, event.detail != nil else { return nil }
+        let key = event.inputMemoKey
+        if let known = memo.value(key) { return known.value }
+        let found = parsed(event)
+        memo.store(key, MemoBox(value: found))
+        return found
+    }
+
+    private static let memo = KindMemo<MemoBox<EditLines?>>(limit: 8_192)
+
+    private static func parsed(_ event: RunEvent) -> EditLines? {
+        guard let json = event.detail, let data = json.data(using: .utf8),
               let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         return of(tool: event.tool ?? "", input: input)
     }
@@ -112,7 +125,7 @@ struct ToolTally: Equatable, Sendable {
             case .tool:
                 let category = ToolCategory.of(tool: event.tool ?? "")
                 if category == .edit {
-                    if let path = Self.path(event.detail) { editedFiles.insert(path) } else { edits += 1 }
+                    if let path = Self.path(event) { editedFiles.insert(path) } else { edits += 1 }
                     // A failed edit changed nothing.
                     if event.state != .failed, let changed = EditLines.of(event) { lines = (lines ?? EditLines()) + changed }
                 } else {
@@ -132,12 +145,21 @@ struct ToolTally: Equatable, Sendable {
         counts.filter { $0.value > 0 }.sorted { $0.key < $1.key }.map { (category: $0.key, count: $0.value) }
     }
 
-    /// The file path in a tool's JSON input, if it has one.
-    private static func path(_ json: String?) -> String? {
-        guard let json, let data = json.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        return ToolSummary.path(object)
+    /// The file path in a tool call's JSON input, if it has one; once per version of the call, as the open turn's group
+    /// is counted again on every call in it.
+    private static func path(_ event: RunEvent) -> String? {
+        let key = event.inputMemoKey
+        if let known = paths.value(key) { return known.value }
+        var found: String?
+        if let json = event.detail, let data = json.data(using: .utf8),
+           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            found = ToolSummary.path(object)
+        }
+        paths.store(key, MemoBox(value: found))
+        return found
     }
+
+    private static let paths = KindMemo<MemoBox<String?>>(limit: 8_192)
 }
 
 /// One block of the timeline as the notch shows it.
@@ -884,6 +906,21 @@ enum BackgroundWork {
 }
 
 extension AgentToolStep {
+    /// `init(event:)`, worked out once per version of the call. A tool row draws its step on every redraw, and the
+    /// timeline redraws every drawn row on each structural change while an agent works: making the step parses the
+    /// input's JSON and diffs an edit's lines. A call changes by its state, title, input or output (they grow; their size
+    /// says when), so those are the key; hashing a long output would cost as much as reading it.
+    static func memoized(_ event: RunEvent) -> AgentToolStep {
+        let key = event.id.uuidString + "|" + (event.state?.rawValue ?? "") + "|" + (event.tool ?? "") + "|"
+            + String(event.detail?.utf8.count ?? -1) + "|" + String(event.output?.utf8.count ?? -1) + "|" + event.text
+        if let known = memo.value(key) { return known }
+        let step = AgentToolStep(event: event)
+        memo.store(key, step)
+        return step
+    }
+
+    private static let memo = KindMemo<AgentToolStep>(limit: 4_096)
+
     /// A tool call of a session Nook runs as a step of an agent's own transcript, so both read alike ("Ran npm test",
     /// "Edited Login.swift") in the shared work lines (`TranscriptWorkLine`). The event's title is "Tool · what it was
     /// about"; the input gives the command, the file and a task list.

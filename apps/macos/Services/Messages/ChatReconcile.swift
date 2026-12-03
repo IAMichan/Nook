@@ -65,7 +65,8 @@ enum ChatReconcile {
     /// The stored messages a notification brought ("n" and its record) that the page has under the app's own id
     /// (`isCopy`). Only the app's copy stays.
     static func copies(_ stored: [InboxMessage], of page: [InboxMessage]) -> [String] {
-        stored.filter { notice in page.contains { isCopy(notice, of: $0) } }.map(\.id)
+        // Only a notice can be a copy: the rest of the chat is not held against every message of the page.
+        stored.filter { notice in isNotice(notice.id) && page.contains { isCopy(notice, of: $0) } }.map(\.id)
     }
 
     /// Whether `notice`, a message a notification brought, is the app's own `message`: the same words within
@@ -88,6 +89,7 @@ enum ChatReconcile {
 
     /// An id Nook gave a message a notification brought (`ChatCaptureService`: "n" and the notification's record).
     static func isNotice(_ id: String) -> Bool {
-        id.count > 1 && id.first == "n" && id.dropFirst().allSatisfy(\.isNumber)
+        // The cheap test first: asked for every pair of messages when a chat is read, and most ids do not start with "n".
+        id.first == "n" && id.count > 1 && id.dropFirst().allSatisfy(\.isNumber)
     }
 }

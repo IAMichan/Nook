@@ -569,7 +569,7 @@ struct ToolRow: View {
     /// The file a read or an edit was about, as an absolute path; nil for other tools, a folder, or a remote session.
     static func file(_ event: RunEvent, in directory: String?) -> String? {
         guard let directory, [.read, .edit].contains(ToolCategory.of(tool: event.tool ?? "")),
-              let raw = ToolSummary.path(AgentActivity.input(event.detail) ?? [:]) else { return nil }
+              let raw = AgentToolStep.memoized(event).path else { return nil }
         let path = SessionOutputs.resolve(raw, in: directory)
         guard !path.isEmpty, !PathProbe.stat(path).isDirectory else { return nil }
         return path
@@ -577,7 +577,7 @@ struct ToolRow: View {
 
     var body: some View {
         // The same line as a step in an agent's own transcript: what the agent did as a verb, then what it did that to.
-        let step = AgentToolStep(event: event)
+        let step = AgentToolStep.memoized(event)
         let text = TranscriptStepText.parts(step)
         let tasks = step.tasks.flatMap { $0.isEmpty ? nil : $0 }
         let input = step.command ?? event.detail.flatMap { $0.isEmpty || $0 == "{}" ? nil : $0 }

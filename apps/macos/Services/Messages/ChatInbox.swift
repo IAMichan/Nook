@@ -743,7 +743,8 @@ struct InboxThread: Codable, Equatable, Identifiable, Sendable {
     /// something it shows no line for (a vote on a poll) must not hide the emoji the line is about.
     var newestReaction: ChatReactionNote? {
         guard let reaction, reaction.date >= messages.last?.date ?? .distantPast,
-              messages.contains(where: { $0.id == reaction.message }) else { return nil }
+              // From the end: the message reacted to is nearly always among the newest of a chat that can keep thousands.
+              messages.lastIndex(where: { $0.id == reaction.message }) != nil else { return nil }
         return reaction
     }
 
@@ -1240,15 +1241,42 @@ struct ChatInbox: Codable, Equatable, Sendable {
     /// A group beyond doubt: its app lists more than one other person, or more than one person wrote in it. A chat a
     /// group's notifications landed in by mistake has one "sender" only: the group.
     private static func isClearlyGroup(_ thread: InboxThread) -> Bool {
-        (thread.members?.count ?? 0) > 1 || Set(thread.messages.map(\.sender).filter { !$0.isEmpty }).count > 1
+        if (thread.members?.count ?? 0) > 1 { return true }
+        // Stops at the second person: asked of every chat on every notification, and a chat can keep thousands of messages.
+        var first: String?
+        for message in thread.messages where !message.sender.isEmpty {
+            guard let seen = first else { first = message.sender; continue }
+            if seen != message.sender { return true }
+        }
+        return false
     }
 
     /// A chat only notifications made, whose every sender is a group Nook knows: no group is written by groups, so it is a
     /// person's chat the groups' notifications landed in, and is no group itself.
-    private static func holdsOnlyGroups(_ thread: InboxThread, _ groups: Set<String>) -> Bool {
+    private static func holdsOnlyGroups(_ thread: InboxThread, _ groups: Set<String>, keys: inout SenderKeys) -> Bool {
         guard thread.bridged != true else { return false }
-        let senders = Set(thread.messages.filter { !$0.isMine && !$0.sender.isEmpty }.map { Self.key(app: thread.app, chat: $0.sender) })
-        return !senders.isEmpty && senders.isSubset(of: groups.subtracting([thread.id]))
+        // Stops at the first sender that is no group: a person's chat answers after its first message.
+        var any = false
+        for message in thread.messages where !message.isMine && !message.sender.isEmpty {
+            let key = keys.key(app: thread.app, sender: message.sender)
+            guard key != thread.id, groups.contains(key) else { return false }
+            any = true
+        }
+        return any
+    }
+
+    /// `key(app:chat:)` of each sender, folded once per `regroup`: it asks for every message of every chat a
+    /// notification made, on every notification, and most of them come from the same few people.
+    struct SenderKeys {
+        private var known: [String: String] = [:]
+
+        mutating func key(app: String, sender: String) -> String {
+            let memo = app + "\u{1}" + sender
+            if let key = known[memo] { return key }
+            let key = ChatInbox.key(app: app, chat: sender)
+            known[memo] = key
+            return key
+        }
     }
 
     /// A private chat: someone else wrote in it without a sender of their own, and it has no list of people.
@@ -1260,12 +1288,13 @@ struct ChatInbox: Codable, Equatable, Sendable {
     mutating func regroup() {
         let groups = Set(threads.values.filter(Self.isClearlyGroup).map(\.id))
         guard !groups.isEmpty else { return }
+        var keys = SenderKeys()
         // A chat its app knows by an id (`chatID`) is never a notification's guess: its messages stay where its app put them.
         for (key, thread) in threads where thread.chatID == nil && thread.members == nil
-            && (!groups.contains(key) || Self.holdsOnlyGroups(thread, groups)) {
+            && (!groups.contains(key) || Self.holdsOnlyGroups(thread, groups, keys: &keys)) {
             var moved: [String: [InboxMessage]] = [:]
             for message in thread.messages where !message.isMine && !message.sender.isEmpty {
-                let groupKey = Self.key(app: thread.app, chat: message.sender)
+                let groupKey = keys.key(app: thread.app, sender: message.sender)
                 guard groupKey != key, groups.contains(groupKey) else { continue }
                 var copy = message
                 copy.sender = thread.name
@@ -1445,7 +1474,7 @@ struct ChatInbox: Codable, Equatable, Sendable {
         if thread.messages.contains(where: { ChatReconcile.isNotice($0.id) }) {
             let brought = Set(messages.map(\.id))
             let own = thread.messages.filter { brought.contains($0.id) }
-            let copies = Set(thread.messages.filter { notice in own.contains { ChatReconcile.isCopy(notice, of: $0) } }.map(\.id))
+            let copies = Set(thread.messages.filter { notice in ChatReconcile.isNotice(notice.id) && own.contains { ChatReconcile.isCopy(notice, of: $0) } }.map(\.id))
             // What it counted unread stands for the app's copy, which came in no newer than it and was not counted.
             if !copies.isEmpty { thread.messages.removeAll { copies.contains($0.id) } }
         }

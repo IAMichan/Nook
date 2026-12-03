@@ -71,6 +71,18 @@ extension AgentHub {
         }.sorted()
     }
 
+    /// The summary line of each session's last message, kept while that message stays the same: every hook event of any
+    /// agent rebuilds every session, and summing up a long answer splits it and runs its lines through regexes.
+    private static var summaries: [String: (message: String, summary: String)] = [:]
+
+    private static func summary(of key: String, _ message: String) -> String {
+        if let kept = summaries[key], kept.message == message { return kept.summary }
+        let summary = oneLine(message)
+        if summaries.count > 512 { summaries.removeAll(keepingCapacity: true) }
+        summaries[key] = (message, summary)
+        return summary
+    }
+
     private func makeSessions() -> [AgentSession] {
         let order: [AgentStatus: Int] = [.waiting: 0, .failed: 1, .running: 2, .done: 3]
         // The context lines of a finished session are made anew on each rebuild, each with a new id: the ones published
@@ -116,7 +128,7 @@ extension AgentHub {
                     approvalID: approvalIDs[key],
                     linesAdded: record.linesAdded,
                     linesRemoved: record.linesRemoved,
-                    summary: Self.oneLine(record.lastMessage),
+                    summary: Self.summary(of: key, record.lastMessage),
                     sessionID: record.sessionID,
                     transcriptPath: record.transcriptPath,
                     lastPrompt: record.lastPrompt,

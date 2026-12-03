@@ -57,6 +57,20 @@ enum SessionOutputs {
         return URL(fileURLWithPath: directory).appendingPathComponent(trimmed).standardizedFileURL.path
     }
 
+    /// The task list and the file of a call that can set the one or write the other, read from its input once per version
+    /// of the call: the outputs are collected again on every change of a session's timeline, over every edit in it, and a
+    /// write carries the whole file in its input.
+    private static func edit(_ event: RunEvent) -> (tasks: [RunTaskStep]?, path: String?) {
+        let key = event.inputMemoKey
+        if let known = edits.value(key) { return known }
+        let input = AgentActivity.input(event.detail) ?? [:]
+        let found = (tasks: taskList(tool: event.tool ?? "", input: input), path: ToolSummary.path(input))
+        edits.store(key, found)
+        return found
+    }
+
+    private static let edits = KindMemo<(tasks: [RunTaskStep]?, path: String?)>(limit: 8_192)
+
     /// A session's outputs, newest first: its task list (`tasks`, the one it keeps now, else the last one it wrote),
     /// every plan it proposed, and each file worth seeing once, at the last time it was written.
     static func collect(_ events: [RunEvent], tasks: [RunTaskStep]?, directory: String) -> [SessionOutput] {
@@ -85,10 +99,10 @@ enum SessionOutputs {
                 let setsTasks = isTaskTool(tool)
                 let edits = event.state != .failed && ToolCategory.of(tool: tool) == .edit
                 guard setsTasks || edits else { continue }
-                let input = AgentActivity.input(event.detail) ?? [:]
-                if setsTasks, let steps = taskList(tool: tool, input: input) {
+                let read = edit(event)
+                if setsTasks, let steps = read.tasks {
                     latestTasks = (steps, event.date)
-                } else if edits, let path = ToolSummary.path(input) {
+                } else if edits, let path = read.path {
                     add(path, at: event.date)
                 }
             case .fileChange where event.tool != "deleted":
