@@ -709,6 +709,11 @@ impl AcpInstaller {
         }
     }
 
+    /// Returns installed version folders under the default root not referenced in `keeping`.
+    pub fn stale(keeping: &[String]) -> Vec<String> {
+        Self::stale_in(keeping, &Self::root())
+    }
+
     /// Returns installed version folders under `root` not referenced in `keeping`.
     pub fn stale_in(keeping: &[String], root: &Path) -> Vec<String> {
         let kept: HashSet<PathBuf> = keeping.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
@@ -732,6 +737,11 @@ impl AcpInstaller {
             }
         }
         stale
+    }
+
+    /// Moves obsolete version folders under the default root into hidden `.removing`.
+    pub fn set_aside(folders: &[String]) {
+        Self::set_aside_in(folders, &Self::root());
     }
 
     /// Moves obsolete version folders into hidden `.removing` so background cleanup never races with a reinstall.
@@ -758,6 +768,10 @@ impl AcpInstaller {
                 }
             }
         }
+    }
+
+    pub fn empty_trash() {
+        Self::empty_trash_in(&Self::root());
     }
 
     pub fn empty_trash_in(root: &Path) {
