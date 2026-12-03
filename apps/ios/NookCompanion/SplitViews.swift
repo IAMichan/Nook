@@ -121,6 +121,12 @@ enum CompanionLayout {
     static let inspectorMin: CGFloat = 300
     static let inspectorIdeal: CGFloat = 360
     static let inspectorMax: CGFloat = 520
+    /// The room between a conversation (a session's transcript, a chat with Nook, a chat) and the screen's edge, so
+    /// text and cards never run against the rounded corners of a phone.
+    static let conversationMargin: CGFloat = NookTheme.Spacing.xl + NookTheme.Spacing.xs
+    /// The room between the composer and the screen's edge: a little less than the text above, so the box's own inset
+    /// puts what you type in line with what you read.
+    static let composerMargin: CGFloat = NookTheme.Spacing.xl
     /// The smallest window Stage Manager may make: the phone's layout still fits.
     static let minimumWindow = CGSize(width: 375, height: 500)
 }

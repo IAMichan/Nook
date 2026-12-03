@@ -244,7 +244,7 @@ pub fn valid_token(text: &str) -> bool {
 }
 
 pub fn endpoint(production: bool, device_token: &str) -> Option<String> {
-    if !valid_token(device_token) {
+    if !valid_token(device_token) && !super::live_activity::LiveActivityRegistration::valid_token(device_token) {
         return None;
     }
     let host = if production { "api.push.apple.com" } else { "api.sandbox.push.apple.com" };

@@ -30,7 +30,7 @@
   import type { PullRequestLink } from "../../lib/workspace/pull-requests";
   import { ago, folderName } from "./time";
   import { openNewSessionIn } from "./new-session.svelte";
-  import { multiProjectLabel } from "../../lib/workspace/project-sources";
+  import { allOtherProjects, multiProjectLabel } from "../../lib/workspace/project-sources";
   import Ico from "../../components/ui/Ico.svelte";
   import Dropdown from "../../components/ui/Dropdown.svelte";
   import DropdownRow from "../../components/ui/DropdownRow.svelte";
@@ -356,7 +356,7 @@
       removed: r.linesRemoved ?? 0,
       scratch: isScratch(r.projectPath),
       root: r.repoRoot ?? r.projectPath,
-      otherProjects: r.otherProjects ?? [],
+      otherProjects: allOtherProjects(r.extraProjects, r.otherProjects),
     };
   }
 

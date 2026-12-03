@@ -5,6 +5,36 @@ use super::Row;
 
 pub const ROWS: &[Row] = &[
     ("This message no longer exists.", "Diese Nachricht gibt es nicht mehr.", "Ce message n’existe plus.", "Este mensaje ya no existe."),
+    (
+        "The session has stopped; send a message to start it again.",
+        "Die Sitzung wurde beendet; sende eine Nachricht, um sie neu zu starten.",
+        "La session est arrêtée ; envoyez un message pour la relancer.",
+        "La sesión se detuvo; envía un mensaje para reiniciarla.",
+    ),
+    (
+        "This agent does not let apps use the server's tools or resources.",
+        "Dieser Agent lässt Apps keine Werkzeuge oder Ressourcen des Servers nutzen.",
+        "Cet agent ne permet pas aux apps d’utiliser les outils ou ressources du serveur.",
+        "Este agente no deja que las apps usen las herramientas o recursos del servidor.",
+    ),
+    (
+        "The app may not call the tool {name}.",
+        "Die App darf das Werkzeug {name} nicht aufrufen.",
+        "L’app ne peut pas appeler l’outil {name}.",
+        "La app no puede llamar a la herramienta {name}.",
+    ),
+    (
+        "The server did not answer in time.",
+        "Der Server hat nicht rechtzeitig geantwortet.",
+        "Le serveur n’a pas répondu à temps.",
+        "El servidor no respondió a tiempo.",
+    ),
+    (
+        "The file is larger than 25 MB.",
+        "Die Datei ist größer als 25 MB.",
+        "Le fichier dépasse 25 Mo.",
+        "El archivo supera los 25 MB.",
+    ),
     ("Read it over first", "Lies es erst durch", "Relis-le d’abord", "Léelo antes"),
     (
         "Git was not found. Install git and try again.",
@@ -216,4 +246,6 @@ pub const ROWS: &[Row] = &[
         "{agent} tourne encore dans un terminal. Choisis Reprendre dans Nook (cela ferme le terminal), ou attends qu’il ait fini.",
         "{agent} sigue en marcha en una terminal. Elige Tomar el control en Nook (eso cierra la terminal) o espera a que termine.",
     ),
+    ("Added project {name}", "Projekt {name} hinzugefügt", "Projet {name} ajouté", "Proyecto {name} añadido"),
+    ("Removed project {name}", "Projekt {name} entfernt", "Projet {name} retiré", "Proyecto {name} quitado"),
 ];

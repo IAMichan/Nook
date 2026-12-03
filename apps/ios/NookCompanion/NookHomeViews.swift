@@ -33,7 +33,7 @@ struct HomeGlanceRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
             if let offer { HomeUpdateCard(offer: offer) }
             if !events.isEmpty || !limits.isEmpty || home.track != nil {
                 VStack(alignment: .leading, spacing: 0) {
@@ -208,7 +208,7 @@ private struct HomeUpdateCard: View {
                     Text(verbatim: action)
                         .font(Theme.TextStyle.strong)
                         .foregroundStyle(Theme.paper)
-                        .frame(minWidth: 88, minHeight: 36)
+                        .frame(minWidth: 96, minHeight: 44)
                         .padding(.horizontal, Theme.Spacing.md)
                         .roundedBackground(Theme.smoke, radius: Theme.Radius.control)
                 }
@@ -260,12 +260,12 @@ struct HomeStarters: View {
 
     var body: some View {
         if !suggestions.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 Text("Start with")
                     .font(Theme.TextStyle.label)
                     .foregroundStyle(Theme.textTertiary)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.md) {
                         ForEach(suggestions, id: \.self) { suggestion in
                             Button {
                                 Haptics.tap()
@@ -278,8 +278,8 @@ struct HomeStarters: View {
                                 }
                                 .font(Theme.TextStyle.detail)
                                 .foregroundStyle(Theme.textStrong)
-                                .padding(.horizontal, Theme.Spacing.md)
-                                .frame(minHeight: 34)
+                                .padding(.horizontal, Theme.Spacing.lg)
+                                .frame(minHeight: SharedMetrics.chipHeight)
                                 .roundedBackground(Theme.field, radius: Theme.Radius.control)
                                 .roundedHitShape(Theme.Radius.control)
                             }

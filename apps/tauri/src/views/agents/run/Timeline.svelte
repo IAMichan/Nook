@@ -351,6 +351,7 @@
         {:else}
           <EventRow event={e} expanded={expanded.has(e.id)} toggle={() => toggleEvent(e.id)} highlighted={current === e.id}
             {openFile} baseFolder={run.workingDirectory} {onrun}
+            runId={run.id} hasPendingApproval={asking || run.status === "waitingApproval"}
             onrevert={e.kind === "user" && !active && !e.rolledBack && onrevert ? () => onrevert?.(e) : undefined}
             onedit={e.kind === "user" && !active && !e.rolledBack && onedit && (!canEdit || canEdit(e)) ? () => onedit?.(e) : undefined}
             onfork={onfork && !active && !e.rolledBack && (e.kind === "user" || e.kind === "assistant") ? () => onfork?.(e, e.kind === "assistant") : undefined} />

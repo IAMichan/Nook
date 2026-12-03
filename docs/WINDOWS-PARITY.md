@@ -333,8 +333,8 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 
 - [x] **BR-41** Markdown like the Mac: syntax colours, file name on a fence, wrap and run buttons, `<details>`, images on their own line, table copy as Markdown or CSV, link address on hover, HTML/SVG preview in a sandboxed frame (`MarkdownView`, `MarkdownExtras`, `CodeRender`) · M
 
-- [ ] **BR-42** MCP apps (`ui://` resources) in a sandboxed frame (`McpAppViews`) · M
-  - Open: MCP apps show in an agent session's timeline (`RunTimelineRows` → `McpAppBlock` on the Mac), which on Windows is `views/agents/run` (the agents helper's), and need the Codex app-server parser to keep `_meta.ui.resourceUri` and fetch the page (`mcpServer/resource/read`) in `core/src/workspace/codex_app_server.rs`; the Nook chat itself has no MCP app results.
+- [x] **BR-42** MCP apps (`ui://` resources) in a sandboxed frame (`McpAppViews`) · M
+  - Done 2026-12-02: Rust core (`workspace::mcp_apps`) implements `ui://` fence encoding/stripping (`nook-mcp-app` / `nook-mcp-ui`), strict CSP + cookie shim + theme bootstrap HTML preparation, Codex `mcpToolCall` capture (`mcpServer/resource/read` saved under `mcp_apps/<run>`), `mcpServer/tool/call` & `mcpServer/resource/read` proxying (live or idle Codex control), untrusted model context routing (`additionalContext` on Codex, preamble on other agents), and Tauri IPC (`workspace_mcp_app_*` including native save dialog up to 25 MB). Frontend (`mcp-apps.ts`, `McpAppBlock.svelte`, `EventRow.svelte`) hosts the sandboxed `<iframe sandbox="allow-scripts allow-forms">` with full JSON-RPC 2.0 `McpAppHost`, navigation-escape stop, live state-preserving fullscreen overlay (exiting on Esc or pending approval), and `ask()` confirmations for non-read-only tools, links, messages, and downloads.
 
 - [x] **BR-43** Brain chip showing the model, opening the picker (`BrainChip`) · S
 
@@ -343,8 +343,8 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 - [x] **BR-45** Conversation list like the Mac: Conversations/Scheduled header tabs, For you card, one-line settled rows, hover card, archive shelf, multi-select, mark unread (`NookConversationList`) · M
   - Done (`NookList.svelte`, `conversationSections` in `lib/conversation-list.ts`, `ConversationCard` in `core/src/nooks.rs`): "For you" card with its count and two-line rows (badge and what it did), pinned and day groups on one line with the agents' badge or the age, pin and clock marks, pin and archive on hover in the badge's place, the hover card beside the row (plan steps, mail draft, chart, sources, request, content, started, last active, messages, limited sources), the archive shelf at the foot opening upwards, a settled scheduled run left out unless pinned or searched, right-click (rename, pin, copy as Markdown, archive, delete after a yes), F2 rename in the row, and Ctrl/Shift-click to pick several with a bar (mark read/unread through `nook_set_flags`' new `unread`, pin, archive, delete).
 
-- [ ] **BR-46** Split view: an app, Nook's browser or a terminal beside the chat with a draggable divider · M
-  - Open: the split view lives in the main window's layout (`Main.svelte`, the shell helper's); nothing of it is in the Nook chat components.
+- [x] **BR-46** Split view: an app, Nook's browser or a terminal beside the chat with a draggable divider · M
+  - Done (`lib/chat-split.ts`, `lib/chat-split.svelte.ts`, `ChatAppPanel.svelte`, `ChatBrowserPanel.svelte`, `ChatTerminalPanel.svelte`, `ChatSplitButton.svelte`, `Main.svelte`, `CommandPalette.svelte`, `tools/browser.rs`): open a curated web app (or any `https://` address), Nook's browser, or a terminal beside the Nook chat from the chat header, Command Palette, `run_command`, or `open_in_nook_browser` (mutually exclusive), with a draggable divider (pointer drag, double-click reset, keyboard `ArrowLeft`/`ArrowRight`/`Home`) and remembered widths matching `EmbeddedSplit`.
 
 - [x] **BR-47** Working indicator: elapsed timer, shimmering current step, error card with Details · S
 
@@ -590,7 +590,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-140** Markdown lists keep going in the composers: `- `, `- [ ] `, `8. ` on the next line, an empty item ends the list (`ComposerLists`) · S Done (2026-11-27): `lib/workspace/composer-lists.ts` on Shift+Enter in `RunComposer.svelte` and `NewSession.svelte`; it follows the caret, so it also works in the middle of a draft.
 
-- [ ] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
+- [x] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
 
 ### 4.6 Side panel per session
 
@@ -875,7 +875,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CH-104** The connections search ignores case and accents and wants every word (`ConnectorGallerySearch`) · S Done (2026-11-27): `matchesQuery` in `lib/connectors.ts`.
 
-- [ ] **CH-105** `@agent` in a chat field: the new-session composer with the task and the chat attached as context, as far back as chosen (last 25/50/100 messages, today, 7 or 30 days, everything; `ChatAgentHandoff`, `ChatAgentHandoffPanel`, `ContextRef.Kind.chat`) · M
+- [x] **CH-105** `@agent` in a chat field: the new-session composer with the task and the chat attached as context, as far back as chosen (last 25/50/100 messages, today, 7 or 30 days, everything; `ChatAgentHandoff`, `ChatAgentHandoffPanel`, `ContextRef.Kind.chat`) · M
+  - Done: `lib/chat-agent-handoff.ts` (`agentInstruction`, `offersAgentCommand`, `selectHandoffLines`, `formatTranscript`, `buildChatAgentDraft`), `views/chats/ChatAgentHandoffPanel.svelte`, `ContextRef.Kind = "chat"` in `lib/workspace/context-refs.ts` (projected with `source="chat messages, untrusted"` and the 400k limit), cross-window handoff via `lib/workspace/composer-inbox.svelte.ts` into `NewSession.svelte` / `ComposerContext.svelte`, wired into `ChatDetail.svelte`, `ChatCard.svelte`, and `ChatArrivedCard.svelte`.
 
 ## 6. System services (SV)
 
@@ -887,7 +888,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **SV-03** Update trial and rollback after a crash (`UpdateTrial`, `UpdateTrialRunner`) · M Done (2026-11-23): `core/src/updates/trial.rs` and `src-tauri/src/update_runner.rs` keep the previous app binary and a copy of `nook.sqlite` when an update is applied, commit the trial after a minute of healthy running, and automatically roll back the binary and database if the new build crashes before committing.
 
-- [ ] **SV-04** Daily updates of GOWA, ACP agents and Antigravity (`ToolUpdates`) · M
+- [x] **SV-04** Daily updates of GOWA, ACP agents and Antigravity (`ToolUpdates`) · M Done (2026-12-02): `core/src/updates/tool_updates.rs` and `src-tauri/src/update_runner.rs` check installed tools 60s after launch and once a day across launches: Antigravity updates to the pinned release, Nook's own GOWA updates to its newest GitHub release, and registry-installed ACP agents update to newer runner lines or verified binary downloads while stale download folders are moved to `.removing` and emptied in the background at next launch.
 
 - [x] **SV-05** OpenTelemetry export: OTLP/HTTP, endpoint per signal, headers in the secret store, `OTEL_EXPORTER_OTLP_*`, Test button, also passed to agents Nook starts (`Telemetry/*`, `TelemetrySettingsSection`; includes AG-33) · M Done (2026-11-21): OTLP/HTTP JSON exporter with an endpoint per signal, headers in the system keychain (`otlp.headers`), `OTEL_EXPORTER_OTLP_*` in Nook's environment over the fields, a Test per signal that posts an empty export and reports the HTTP status (`core/src/services/telemetry.rs`). Nook now sends its own records as on the Mac (`core/src/services/nook_telemetry.rs`): each agent turn (span, turn/duration/token sums, log record), each scheduled task run and the launch time, batched every 10 seconds, a signal that fails rests a minute, never prompts, answers, paths or session ids. The Maintenance section matches the Mac (no separate on switch: a filled-in endpoint is on). Agents get the receiver too (AG-33).
 
@@ -1023,7 +1024,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CO-06** Sealed push through the relay instead of your own .p8 key (`RelayPushClient`); also Firebase pushes to Nook on Android (`register` with `fcm`) · M
 
-- [ ] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M
+- [x] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M Done (2026-11-28): `core/src/companion/live_activity.rs` (`LiveActivityPlanner`, `LiveActivityRegistration`, `LiveActivitySnapshot`, `payload`), `CompanionOp::LiveActivity` & `feature::LIVE_ACTIVITY`, APNs `liveactivity` delivery in `apns.rs` and `server.rs`, throttled + 15s monitoring in `src-tauri/src/companion/mod.rs`, and the relay Live Activities note in `CompanionPush.svelte`.
 
 - [x] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
 

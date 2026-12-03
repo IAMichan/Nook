@@ -252,6 +252,8 @@ struct Inner {
     connector_checks: HashMap<Uuid, HashMap<String, tokio::task::AbortHandle>>,
     /// Pending replies to control requests sent over a live running agent process, keyed by `request_id`.
     control_replies: HashMap<String, ControlReplySender>,
+    /// Untrusted context notes set by MCP apps for each session's next turn (`mcpAppContexts` on the Mac).
+    pub(super) mcp_app_contexts: HashMap<Uuid, BTreeMap<String, String>>,
     /// Sessions currently running an automatic idle/size `/compact` turn (`idleCompacting` on macOS, AG-32).
     idle_compacting: HashSet<Uuid>,
     /// Shared `opencode serve` hosts keyed by `executable|profile_id` (`openCodeHosts`, AG-22).
@@ -968,6 +970,17 @@ impl Manager {
         }
         let now = Utc::now();
         let title = config.title.trim();
+        let primary_project = repo_root.clone().unwrap_or_else(|| project.clone());
+        let extra_projects = super::session_projects::SessionProjects::sanitized(&config.extra_projects, &working, &primary_project);
+        let (first_prompt, extra_projects_told) = if !config.task.trim().is_empty() {
+            if let Some(note) = super::session_projects::SessionProjects::pending_note(&extra_projects, None, &working) {
+                (super::session_projects::SessionProjects::attach_note(&note, &config.task), Some(extra_projects.clone()))
+            } else {
+                (config.task.clone(), None)
+            }
+        } else {
+            (config.task.clone(), None)
+        };
         let mut run = WorkspaceRun {
             id,
             title: if title.is_empty() { title_from(&config.task, 60) } else { title.into() },
@@ -979,7 +992,7 @@ impl Manager {
             mode: config.mode,
             permission: config.permission,
             isolation: config.isolation,
-            project_path: repo_root.clone().unwrap_or_else(|| project.clone()),
+            project_path: primary_project,
             working_directory: working,
             repo_root: repo_root.clone(),
             branch: branch.clone(),
@@ -1012,6 +1025,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects,
+            extra_projects_told,
             other_projects: vec![],
             remote: None,
         };
@@ -1047,9 +1062,9 @@ impl Manager {
         }
         self.emit(out);
         if let (Some(path), Some(root)) = (worktree, repo_root) {
-            self.prepare_worktree_and_launch(id, root, path, branch.unwrap_or_default(), config.base_branch, config.task, executable);
+            self.prepare_worktree_and_launch(id, root, path, branch.unwrap_or_default(), config.base_branch, first_prompt, executable);
         } else {
-            self.launch_turn(id, config.task.clone(), executable, true);
+            self.launch_turn(id, first_prompt, executable, true);
         }
         Ok(id)
     }
@@ -1410,6 +1425,8 @@ impl Manager {
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects: vec![],
+            extra_projects_told: None,
             other_projects: vec![],
             remote: None,
         };
@@ -1542,9 +1559,10 @@ impl Manager {
             self.emit(out);
             return Err(message);
         }
+        let noted = if clean.starts_with('/') { clean.clone() } else { self.with_extra_projects_note(id, &clean) };
         let prompt = match &run.pending_handoff {
-            Some(handoff) => format!("{handoff}\n\n{clean}"),
-            None => clean.clone(),
+            Some(handoff) => format!("{handoff}\n\n{noted}"),
+            None => noted,
         };
         let compacting = super::context_usage::is_compact_command(&clean);
         self.launch_turn(id, prompt, executable, true);
@@ -1554,6 +1572,127 @@ impl Manager {
             self.emit(out);
         }
         Ok(())
+    }
+
+    /// Attaches an additional project folder to a local session (`addExtraProject` on macOS, AG-144).
+    /// Returns `true` when the list changed.
+    pub fn add_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let mut out = Out::default();
+        let sync_opencode = {
+            let mut s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            if run.remote.is_some() {
+                return false;
+            }
+            let Some(next) = super::session_projects::SessionProjects::adding_project(
+                path,
+                &run.working_directory,
+                &run.project_path,
+                &run.extra_projects,
+            ) else {
+                return false;
+            };
+            let clean = next.last().cloned().unwrap_or_else(|| path.to_string());
+            let label = super::session_projects::SessionProjects::project_label(&clean);
+            Self::update(&mut s, id, |r| {
+                r.extra_projects = next;
+            });
+            Self::load_timeline(&self.store, &mut s, id);
+            Self::append(
+                &mut s,
+                id,
+                RunEvent::new(EventKind::System, trf("Project {name} toegevoegd", "Added project {name}", &[("name", &label)]))
+                    .with_tool("projects")
+                    .with_detail(clean),
+                &mut out,
+            );
+            out.push(ManagerEvent::Changed);
+            s.opencode_links.get(&id).and_then(|l| l.session_id.as_ref()).is_some()
+        };
+        self.emit(out);
+        if sync_opencode {
+            let manager = Arc::clone(self);
+            self.runtime.spawn(async move {
+                manager.apply_opencode_settings(id).await;
+            });
+        }
+        true
+    }
+
+    /// Detaches an additional project folder from a local session (`removeExtraProject` on macOS, AG-144).
+    /// Returns `true` when the list changed.
+    pub fn remove_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let mut out = Out::default();
+        let sync_opencode = {
+            let mut s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            if run.remote.is_some() {
+                return false;
+            }
+            let Some(next) = super::session_projects::SessionProjects::removing_project(path, &run.extra_projects) else {
+                return false;
+            };
+            let clean = super::session_projects::SessionProjects::normalized(path);
+            let detail = if clean.is_empty() { path.to_string() } else { clean };
+            let label = super::session_projects::SessionProjects::project_label(&detail);
+            Self::update(&mut s, id, |r| {
+                r.extra_projects = next;
+                if let Some(trimmed) = super::session_projects::SessionProjects::removing_project(path, &r.other_projects) {
+                    r.other_projects = trimmed;
+                }
+            });
+            Self::load_timeline(&self.store, &mut s, id);
+            Self::append(
+                &mut s,
+                id,
+                RunEvent::new(EventKind::System, trf("Project {name} verwijderd", "Removed project {name}", &[("name", &label)]))
+                    .with_tool("projects")
+                    .with_detail(detail),
+                &mut out,
+            );
+            out.push(ManagerEvent::Changed);
+            s.opencode_links.get(&id).and_then(|l| l.session_id.as_ref()).is_some()
+        };
+        self.emit(out);
+        if sync_opencode {
+            let manager = Arc::clone(self);
+            self.runtime.spawn(async move {
+                manager.apply_opencode_settings(id).await;
+            });
+        }
+        true
+    }
+
+    /// Toggles an additional project folder on a local session. Returns `true` if now attached, `false` if detached.
+    pub fn toggle_extra_project(self: &Arc<Self>, id: Uuid, path: &str) -> bool {
+        let already = self
+            .run(id)
+            .is_some_and(|r| r.extra_projects.iter().any(|p| super::session_projects::SessionProjects::is_same_project(p, path)));
+        if already {
+            self.remove_extra_project(id, path);
+            false
+        } else {
+            self.add_extra_project(id, path)
+        }
+    }
+
+    fn with_extra_projects_note(&self, id: Uuid, text: &str) -> String {
+        let mut s = self.lock();
+        let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return text.to_string() };
+        if run.remote.is_some() {
+            return text.to_string();
+        }
+        let Some(note) = super::session_projects::SessionProjects::pending_note(
+            &run.extra_projects,
+            run.extra_projects_told.as_deref(),
+            &run.working_directory,
+        ) else {
+            return text.to_string();
+        };
+        Self::update(&mut s, id, |r| {
+            r.extra_projects_told = Some(run.extra_projects.clone());
+        });
+        super::session_projects::SessionProjects::attach_note(&note, text)
     }
 
     /// Bewaart een bericht voor als de huidige beurt klaar is: je typt door terwijl de agent werkt.
@@ -1636,15 +1775,29 @@ impl Manager {
         let mut out = Out::default();
         let ok = {
             let mut s = self.lock();
-            let provider = s.runs.iter().find(|r| r.id == id).map(|r| r.provider);
-            if !provider.is_some_and(|p| p.capabilities().steering) {
+            let Some(run) = s.runs.iter().find(|r| r.id == id).cloned() else { return false };
+            let provider = Some(run.provider);
+            if !run.provider.capabilities().steering {
                 return false;
             }
             let Some(input) = s.processes.get(&id).and_then(|p| p.input.clone()) else { return false };
+            let pending_projects = if run.remote.is_none() && !text.trim().starts_with('/') {
+                super::session_projects::SessionProjects::pending_note(
+                    &run.extra_projects,
+                    run.extra_projects_told.as_deref(),
+                    &run.working_directory,
+                )
+            } else {
+                None
+            };
+            let wire = match &pending_projects {
+                Some(note) => super::session_projects::SessionProjects::attach_note(note, text),
+                None => text.to_string(),
+            };
             // Over a driver (Codex's `turn/steer`) or Claude Code's stream; `None`: not now (`codex exec`, no turn yet).
             let lines = match s.processes.get_mut(&id).map(|p| p.driver.as_mut()) {
-                Some(Some(d)) => d.steer(text),
-                _ if provider == Some(RunProvider::Claude) => Some(vec![parsers::claude_user_message(text, true)]),
+                Some(Some(d)) => d.steer(&wire),
+                _ if provider == Some(RunProvider::Claude) => Some(vec![parsers::claude_user_message(&wire, true)]),
                 _ => None,
             };
             let Some(lines) = lines else { return false };
@@ -1652,6 +1805,11 @@ impl Manager {
                 if input.send(Input::Line(line)).is_err() {
                     return false;
                 }
+            }
+            if pending_projects.is_some() {
+                Self::update(&mut s, id, |r| {
+                    r.extra_projects_told = Some(run.extra_projects.clone());
+                });
             }
             if provider == Some(RunProvider::Claude) {
                 if let Some(t) = s.turns.get_mut(&id) {
@@ -1788,15 +1946,28 @@ impl Manager {
                 Some(_) => remote_bridge.as_ref().map(|(b, _, _)| b.clone()),
                 None => local_bridge,
             };
+            let app_contexts = Self::take_mcp_app_contexts_locked(&mut s, id);
+            let codex_app_server = run.provider == RunProvider::Codex
+                && (run.remote.is_some() || driver::probe(RunProvider::Codex, &executable) != Some(false));
+            let (agent_prompt, mcp_app_contexts) = if codex_app_server {
+                (prompt.clone(), app_contexts)
+            } else {
+                (format!("{}{}", super::mcp_apps::context_preamble(&app_contexts), prompt), vec![])
+            };
             let input = CommandInput {
                 provider: run.provider,
                 executable: executable.clone(),
-                prompt: prompt.clone(),
+                prompt: agent_prompt,
                 model: run.model.clone(),
                 mode: run.mode,
                 permission: run.permission,
                 instructions: run.instructions.clone(),
                 working_directory: run.working_directory.clone(),
+                additional_directories: if run.remote.is_some() {
+                    vec![]
+                } else {
+                    super::session_projects::SessionProjects::existing(&run.extra_projects)
+                },
                 resume_session_id,
                 fork_session,
                 resume_at,
@@ -1814,6 +1985,7 @@ impl Manager {
                 } else {
                     None
                 },
+                mcp_app_contexts,
             };
             if show_prompt {
                 s.idle_compacting.remove(&id);
@@ -2142,6 +2314,12 @@ impl Manager {
                                 });
                             }
                         }
+                        driver::DriverEvent::McpApp { call_id, server, tool, arguments, result, resource_uri } => {
+                            let manager = self.clone();
+                            self.runtime.spawn(async move {
+                                manager.capture_mcp_app(id, call_id, server, tool, arguments, result, resource_uri).await;
+                            });
+                        }
                         driver::DriverEvent::ScheduleSettle => {
                             let manager = self.clone();
                             self.runtime.spawn(async move {
@@ -2314,8 +2492,11 @@ impl Manager {
         Self::append(s, id, e, out);
         Self::update(s, id, |r| {
             r.last_change_at = Some(Utc::now());
-            if let Some(next) = super::session_projects::SessionProjects::adding(path, &base, &r.other_projects) {
-                r.other_projects = next;
+            let known = r.all_other_projects();
+            if let Some(next) = super::session_projects::SessionProjects::adding(path, &base, &known) {
+                if let Some(added) = next.last() {
+                    r.other_projects.push(added.clone());
+                }
             }
         });
     }
@@ -3109,6 +3290,7 @@ impl Manager {
             s.fork_next.remove(&id);
             Self::update(&mut s, id, |r| {
                 r.provider_session_id = None;
+                r.extra_projects_told = None;
                 r.pending_handoff = None;
                 r.usage.context_tokens = None;
             });
@@ -3784,6 +3966,7 @@ impl Manager {
                 handle.abort();
             }
             Self::forget_connector_sign_ins_locked(&mut s, id);
+            s.mcp_app_contexts.remove(&id);
             s.bridge_tokens.remove(&id);
             s.git.remove(&id);
             s.dirty_runs = true;
@@ -4039,6 +4222,7 @@ impl Manager {
     pub fn clear_conversation(&self, id: Uuid) -> bool {
         let cleared = self.update_between_turns(id, |r| {
             r.provider_session_id = None;
+            r.extra_projects_told = None;
             r.pending_handoff = None;
             r.conversation = None;
             r.pending_rollback = None;
@@ -4058,6 +4242,7 @@ impl Manager {
             let mut s = self.lock();
             if cleared {
                 Self::forget_connector_sign_ins_locked(&mut s, id);
+                s.mcp_app_contexts.remove(&id);
             }
             Self::append(&mut s, id, event, &mut out);
             drop(s);
@@ -4298,6 +4483,11 @@ impl Manager {
             permission: run.permission,
             instructions: run.instructions.clone(),
             working_directory: run.working_directory.clone(),
+            additional_directories: if run.remote.is_some() {
+                vec![]
+            } else {
+                super::session_projects::SessionProjects::existing(&run.extra_projects)
+            },
             resume_session_id: run.provider_session_id.clone(),
             fork_session: false,
             resume_at: None,
@@ -4315,7 +4505,290 @@ impl Manager {
             } else {
                 None
             },
+            mcp_app_contexts: vec![],
         }
+    }
+
+    // MARK: MCP Apps (`WorkspaceManager+McpApps` on the Mac, BR-42)
+
+    fn take_mcp_app_contexts_locked(s: &mut Inner, id: Uuid) -> Vec<(String, String)> {
+        let Some(contexts) = s.mcp_app_contexts.remove(&id) else {
+            return vec![];
+        };
+        contexts.into_iter().map(|(k, v)| (format!("mcp_app_{k}"), v)).collect()
+    }
+
+    /// Sets or clears what an MCP app wants the agent to know on its next turn.
+    pub fn mcp_app_set_context(&self, id: Uuid, key: String, text: Option<String>) {
+        let mut s = self.lock();
+        match text.filter(|t| !t.trim().is_empty()) {
+            Some(value) => {
+                s.mcp_app_contexts.entry(id).or_default().insert(key, value);
+            }
+            None => {
+                if let Some(map) = s.mcp_app_contexts.get_mut(&id) {
+                    map.remove(&key);
+                    if map.is_empty() {
+                        s.mcp_app_contexts.remove(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends a user-confirmed message from an MCP app to the session: immediately if idle, else queued.
+    pub fn mcp_app_send_message(self: &Arc<Self>, id: Uuid, text: String) -> Result<(), String> {
+        let can_send_now = {
+            let s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id) else {
+                return Err(tr(
+                    "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                    "The session has stopped; send a message to start it again.",
+                )
+                .into());
+            };
+            run.can_continue() && !run.status.is_active() && !s.has_active_driver(id)
+        };
+        if can_send_now {
+            self.send(id, &text)
+        } else {
+            self.enqueue(id, &text);
+            Ok(())
+        }
+    }
+
+    /// Reads a saved MCP app HTML page belonging to `id`, refusing paths outside the session's `mcp_apps/<id>` folder.
+    pub fn mcp_app_read_html(&self, id: Uuid, file: &str) -> Result<String, String> {
+        let folder = self.store.mcp_app_folder(id);
+        let canon_folder = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+        let canon_file = std::fs::canonicalize(file).map_err(|e| e.to_string())?;
+        if !canon_file.starts_with(&canon_folder) {
+            return Err("Invalid MCP app path.".into());
+        }
+        std::fs::read_to_string(&canon_file).map_err(|e| e.to_string())
+    }
+
+    /// Sends a JSON-RPC request for an MCP app through Codex: live running process first, then short-lived
+    /// `IdleCodexControl` resumed on the session's thread when idle.
+    async fn send_codex_mcp_request(self: &Arc<Self>, id: Uuid, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        // 1. Try the live Codex app-server driver if a turn is currently running.
+        let live_rx = {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let req_id = format!("nook-app-{}", &Uuid::new_v4().to_string()[..8]);
+            let mut s = self.lock();
+            let sent = if let Some(proc) = s.processes.get_mut(&id) {
+                let input = proc.input.clone();
+                if let (Some(input), Some(lines)) =
+                    (input, proc.driver.as_mut().and_then(|d| d.mcp_app_request(&req_id, method, params.clone())))
+                {
+                    s.control_replies.insert(req_id.clone(), tx);
+                    lines.into_iter().all(|l| input.send(Input::Line(l)).is_ok())
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if sent {
+                Some((req_id, rx))
+            } else {
+                s.control_replies.remove(&req_id);
+                None
+            }
+        };
+        if let Some((req_id, rx)) = live_rx {
+            return match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok((Some(resp), None))) => Ok(resp),
+                Ok(Ok((_, Some(err)))) => Err(err),
+                Ok(Ok((None, None))) => Ok(serde_json::json!({})),
+                Ok(Err(_)) => Err(tr(
+                    "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                    "The session has stopped; send a message to start it again.",
+                )
+                .into()),
+                Err(_) => {
+                    self.lock().control_replies.remove(&req_id);
+                    Err(tr("De server antwoordde niet op tijd.", "The server did not answer in time.").into())
+                }
+            };
+        }
+
+        // 2. Fallback: open a short-lived `codex app-server` resumed on the session's thread (for Codex sessions).
+        let run = self.run(id).ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        if run.provider != RunProvider::Codex {
+            return Err(tr(
+                "Deze agent laat apps geen tools of bronnen van de server gebruiken.",
+                "This agent does not let apps use the server's tools or resources.",
+            )
+            .into());
+        }
+        let executable = (self.hooks.executable)(RunProvider::Codex).ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let input = self.control_command_input(&run, executable);
+        let mut proc = IdleCodexControl::spawn(&input).await.map_err(|_| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let thread = proc.thread_id.clone().ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let mut req_params = params;
+        if let Some(obj) = req_params.as_object_mut() {
+            obj.entry("threadId".to_string()).or_insert_with(|| serde_json::json!(thread));
+        }
+        match proc.request(method, req_params, timeout).await {
+            Ok((Some(resp), None)) => Ok(resp),
+            Ok((_, Some(err))) => Err(err),
+            Ok((None, None)) => Ok(serde_json::json!({})),
+            Err(_) => Err(tr("De server antwoordde niet op tijd.", "The server did not answer in time.").into()),
+        }
+    }
+
+    /// Reads an MCP app's page through Codex (`mcpServer/resource/read`), saves it with its Content-Security-Policy,
+    /// and puts its reference on the matching tool call event. Any failure leaves a plain tool row.
+    #[allow(clippy::too_many_arguments)]
+    async fn capture_mcp_app(
+        self: &Arc<Self>,
+        id: Uuid,
+        call_id: String,
+        server: String,
+        tool: String,
+        arguments: Option<String>,
+        result: Option<String>,
+        resource_uri: String,
+    ) {
+        let Ok(resp) = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/resource/read",
+                serde_json::json!({"server": server, "uri": resource_uri}),
+                Duration::from_secs(20),
+            )
+            .await
+        else {
+            return;
+        };
+        let Some(contents) = resp.get("contents").and_then(Value::as_array) else { return };
+        let Some(doc) = super::mcp_apps::document(contents, &resource_uri) else { return };
+
+        let folder = self.store.mcp_app_folder(id);
+        let file = folder.join(format!("{}.html", Uuid::new_v4().to_string().to_lowercase()));
+        let html = super::mcp_apps::prepared(&doc.html, doc.csp.as_ref());
+        let file_for_write = file.clone();
+        let saved = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            std::fs::create_dir_all(&folder)?;
+            crate::paths::restrict(&folder, 0o700);
+            crate::paths::write_atomic(&file_for_write, html.as_bytes())
+        })
+        .await
+        .ok()
+        .is_some_and(|r| r.is_ok());
+        if !saved {
+            return;
+        }
+
+        let reference = super::mcp_apps::McpAppReference {
+            file: Some(file.to_string_lossy().into_owned()),
+            server: Some(server),
+            tool,
+            resource_uri,
+            csp: doc.csp,
+            permissions: doc.permissions,
+            prefers_border: doc.prefers_border,
+            arguments,
+            result,
+        };
+
+        let mut out = Out::default();
+        let updated = {
+            let mut s = self.lock();
+            Self::load_timeline(&self.store, &mut s, id);
+            let event_id = s.turns.get(&id).and_then(|t| t.tool_events.get(&call_id).copied()).or_else(|| {
+                s.events.get(&id).and_then(|list| list.iter().rev().find(|e| e.call_id.as_deref() == Some(call_id.as_str())).map(|e| e.id))
+            });
+            if let Some(event_id) = event_id {
+                Self::mutate(&mut s, id, event_id, &mut out, |e| {
+                    let existing = e.output.as_deref().map(super::mcp_apps::stripped).unwrap_or_default();
+                    e.output = Some(super::mcp_apps::encode_app(&reference, &existing));
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.emit(out);
+            self.flush();
+        } else {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+
+    /// Queries Codex for whether an MCP app may call `server`/`name` and whether it is read-only.
+    pub async fn mcp_app_tool_info(
+        self: &Arc<Self>,
+        id: Uuid,
+        server: String,
+        name: String,
+    ) -> Result<super::mcp_apps::McpAppToolInfo, String> {
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServerStatus/list",
+                serde_json::json!({"serverName": server, "detail": "toolsAndAuthOnly"}),
+                Duration::from_secs(30),
+            )
+            .await?;
+        Ok(super::mcp_apps::parse_tool_info(&resp, &server, &name))
+    }
+
+    /// Calls a server tool on behalf of an MCP app through Codex (`mcpServer/tool/call`).
+    /// Re-checks `callable_by_app` server-side so hidden tools are always refused.
+    pub async fn mcp_app_call_tool(self: &Arc<Self>, id: Uuid, server: String, name: String, arguments: Value) -> Result<Value, String> {
+        let info = self.mcp_app_tool_info(id, server.clone(), name.clone()).await?;
+        if !info.callable {
+            return Err(trf("De app mag de tool {name} niet aanroepen.", "The app may not call the tool {name}.", &[("name", &name)]));
+        }
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/tool/call",
+                serde_json::json!({"server": server, "tool": name, "arguments": arguments}),
+                Duration::from_secs(120),
+            )
+            .await?;
+        Ok(super::mcp_apps::normalized_tool_result(&resp))
+    }
+
+    /// Reads an MCP server resource on behalf of an MCP app through Codex (`mcpServer/resource/read`).
+    pub async fn mcp_app_read_resource(self: &Arc<Self>, id: Uuid, server: String, uri: String) -> Result<Value, String> {
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/resource/read",
+                serde_json::json!({"server": server, "uri": uri}),
+                Duration::from_secs(30),
+            )
+            .await?;
+        Ok(serde_json::json!({"contents": resp.get("contents").cloned().unwrap_or_else(|| serde_json::json!([]))}))
     }
 
     async fn send_live_claude_control(
@@ -4895,6 +5368,7 @@ impl Manager {
                     }
                     Plan::Fresh => {
                         r.provider_session_id = None;
+                        r.extra_projects_told = None;
                         r.pending_rollback = None;
                         if let (Some(log), Some(mark)) = (r.conversation.as_mut(), checkpoint.conversation.as_ref()) {
                             log.rewind(mark);
@@ -5492,6 +5966,7 @@ impl Manager {
             if !native {
                 copy.goal = None;
                 copy.provider_session_id = None;
+                copy.extra_projects_told = None;
                 copy.pending_handoff =
                     super::handoff::render(&events, 0, source.provider.display_name(), super::handoff::TOKEN_BUDGET).map(|h| h.text);
             }
@@ -6021,6 +6496,8 @@ read rest
             tasks: None,
             restart: Default::default(),
             prompt_cache: None,
+            extra_projects: vec![],
+            extra_projects_told: None,
             other_projects: vec![],
             remote: None,
         };

@@ -171,13 +171,34 @@ impl Rule {
 }
 
 /// The session's rules for what it may do without asking. The last rule that matches wins, so the session's rights
-/// come first, then what you allowed "for this session", then Plan mode's ban on edits, and last Nook's bridge: only
-/// this session's own (one server serves every session of the folder).
+/// come first, then attached extra project folders, then what you allowed "for this session", then Plan mode's ban on
+/// edits, and last Nook's bridge: only this session's own (one server serves every session of the folder).
 pub fn rules(permission: PermissionPolicy, mode: ExecutionMode, grants: &[Rule], bridge_server: Option<&str>) -> Vec<Rule> {
+    rules_with_directories(permission, mode, grants, bridge_server, &[])
+}
+
+pub fn rules_with_directories(
+    permission: PermissionPolicy,
+    mode: ExecutionMode,
+    grants: &[Rule],
+    bridge_server: Option<&str>,
+    additional_directories: &[String],
+) -> Vec<Rule> {
     let mut out = match permission {
         PermissionPolicy::Bypass => vec![Rule::new("*", "*", "allow")],
         PermissionPolicy::AcceptEdits => {
-            vec![Rule::new("shell", "*", "ask"), Rule::new("edit", "*", "allow"), Rule::new("external_directory", "*", "ask")]
+            let mut base =
+                vec![Rule::new("shell", "*", "ask"), Rule::new("edit", "*", "allow"), Rule::new("external_directory", "*", "ask")];
+            let mut seen = std::collections::HashSet::new();
+            for raw in additional_directories {
+                let dir = super::session_projects::SessionProjects::normalized(raw);
+                if dir.is_empty() || !seen.insert(dir.clone()) {
+                    continue;
+                }
+                base.push(Rule::new("external_directory", dir.clone(), "allow"));
+                base.push(Rule::new("external_directory", format!("{dir}/*"), "allow"));
+            }
+            base
         }
         PermissionPolicy::Ask => {
             vec![Rule::new("shell", "*", "ask"), Rule::new("edit", "*", "ask"), Rule::new("external_directory", "*", "ask")]
@@ -1426,5 +1447,27 @@ mod tests {
         let mut ans = HashMap::new();
         ans.insert("pick".into(), vec!["Apple".into(), "Banana".into()]);
         assert_eq!(form_answer(&multi, &ans), json!({ "answer": { "pick": ["a", "b"] } }));
+    }
+
+    #[test]
+    fn permission_rules_allow_external_directories_under_accept_edits() {
+        let rules = rules_with_directories(
+            super::super::models::PermissionPolicy::AcceptEdits,
+            super::super::models::ExecutionMode::Agent,
+            &[],
+            None,
+            &["/work/api".into()],
+        );
+        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api" && r.effect == "allow"));
+        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api/*" && r.effect == "allow"));
+
+        let ask = rules_with_directories(
+            super::super::models::PermissionPolicy::Ask,
+            super::super::models::ExecutionMode::Agent,
+            &[],
+            None,
+            &["/work/api".into()],
+        );
+        assert!(!ask.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api" && r.effect == "allow"));
     }
 }

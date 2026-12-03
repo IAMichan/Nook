@@ -33,7 +33,7 @@ struct AttentionOverview: View {
     private var macLines: Int? { client.home.map { min($0.lines.count, ForYouCard.limit) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
             // The Mac's home: the date, quiet, over the greeting.
             VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                 Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
@@ -65,13 +65,13 @@ struct AttentionOverview: View {
                     .transition(.opacity)
             }
         }
-        .padding(.top, Theme.Spacing.md)
+        .padding(.top, Theme.Spacing.xs)
         .animation(Theme.reveal, value: [waiting, working, unread])
     }
 
     /// In the Agents list's order: what happens, then what is left for you.
     private func pills(short: Bool) -> some View {
-        HStack(spacing: Theme.Spacing.sm) {
+        HStack(spacing: Theme.Spacing.md) {
             if working > 0 {
                 OverviewPill(count: working, title: String(localized: "Working"), symbol: "circle.dotted", tint: Theme.blue,
                              short: short) { open(.agents) }
@@ -134,7 +134,7 @@ private struct OverviewPill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Theme.Spacing.xs) {
+            HStack(spacing: Theme.Spacing.sm) {
                 Image(icon: symbol)
                     .font(Theme.font(11, .semibold))
                     .foregroundStyle(tint)
@@ -150,8 +150,8 @@ private struct OverviewPill: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, Theme.Spacing.md)
-            .frame(minHeight: 32)
+            .padding(.horizontal, Theme.Spacing.lg)
+            .frame(minHeight: SharedMetrics.chipHeight)
             .cardBackground(Theme.field, stroke: urgent ? tint.opacity(0.3) : .clear, radius: Theme.Radius.control)
             .roundedHitShape(Theme.Radius.control)
         }
@@ -200,13 +200,13 @@ struct ForYouCard: View {
 
     var body: some View {
         if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 Text("For you")
                     .font(Theme.TextStyle.label)
                     .foregroundStyle(Theme.textTertiary)
                 VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 52) }
+                        if index > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 56) }
                         if let route = pushed(row) {
                             // On the phone a session or chat opens right here, on the Nook tab, so Back comes back.
                             NavigationLink(value: route) { label(row) }
@@ -261,8 +261,9 @@ struct ForYouCard: View {
                 Spacer(minLength: Theme.Spacing.sm)
             }
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, Theme.Spacing.sm)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.vertical, Theme.Spacing.md)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
     }
 

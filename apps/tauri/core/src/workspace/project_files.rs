@@ -90,6 +90,48 @@ pub fn search(files: &[String], query: &str, limit: usize) -> Vec<String> {
     ranked.into_iter().take(limit).map(|(_, f)| f.clone()).collect()
 }
 
+/// One `@` file search match: `path` is what goes into the reference (`rel` for the primary project, full path for an
+/// attached extra project) and `display` is what the mention list shows (`rel` or `<project>/<rel>`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatch {
+    pub path: String,
+    pub display: String,
+}
+
+/// Searches `primary` and each `(extra_root, label, files)` in `extras` together, ranking by [`score`].
+pub fn search_multi(primary: &[String], extras: &[(&str, &str, &[String])], query: &str, limit: usize) -> Vec<FileMatch> {
+    if extras.is_empty() {
+        return search(primary, query, limit).into_iter().map(|rel| FileMatch { display: rel.clone(), path: rel }).collect();
+    }
+    let mut seen = std::collections::HashSet::with_capacity(primary.len());
+    let mut candidates: Vec<(i64, FileMatch)> = Vec::new();
+    for rel in primary {
+        if seen.insert(rel.clone()) {
+            if let Some(s) = score(rel, query) {
+                candidates.push((s, FileMatch { path: rel.clone(), display: rel.clone() }));
+            }
+        }
+    }
+    for (root, label, files) in extras {
+        let prefix = if label.is_empty() { *root } else { *label };
+        let sep = if root.contains('\\') { '\\' } else { '/' };
+        let trimmed_root = root.trim_end_matches(['/', '\\']);
+        for rel in *files {
+            let display = format!("{prefix}/{rel}");
+            if seen.insert(display.clone()) {
+                if let Some(s) = score(&display, query) {
+                    let rel_native = if sep == '\\' { rel.replace('/', "\\") } else { rel.clone() };
+                    let full = format!("{trimmed_root}{sep}{rel_native}");
+                    candidates.push((s, FileMatch { path: full, display }));
+                }
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.display.cmp(&b.1.display)));
+    candidates.into_iter().take(limit).map(|(_, m)| m).collect()
+}
+
 /// Where pasted and dropped pictures are kept for the agents to read (`~/.nook/attachments`).
 pub fn pictures() -> PathBuf {
     crate::paths::dot_nook().join("attachments")
@@ -160,5 +202,16 @@ mod tests {
         assert!(second_name.starts_with(&format!("{stem}-")) && second_name.ends_with(".png"));
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(second);
+    }
+
+    #[test]
+    fn searches_across_primary_and_extra_projects() {
+        let primary = vec!["src/app.rs".to_string(), "README.md".to_string()];
+        let api_files = vec!["src/routes.rs".to_string(), "Cargo.toml".to_string()];
+        let results = search_multi(&primary, &[("/work/api", "api", &api_files)], "routes", 10);
+        assert_eq!(results, vec![FileMatch { path: "/work/api/src/routes.rs".into(), display: "api/src/routes.rs".into() }]);
+        let all = search_multi(&primary, &[("/work/api", "api", &api_files)], "src", 10);
+        assert!(all.iter().any(|m| m.path == "src/app.rs" && m.display == "src/app.rs"));
+        assert!(all.iter().any(|m| m.path == "/work/api/src/routes.rs" && m.display == "api/src/routes.rs"));
     }
 }

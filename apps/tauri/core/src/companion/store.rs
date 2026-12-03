@@ -295,6 +295,10 @@ impl CompanionStore {
             push_token: None,
             push_production: None,
             push_service: None,
+            live_activities: None,
+            live_start_token: None,
+            live_tokens: None,
+            live_production: None,
             scopes: Some(if machine { Vec::new() } else { scopes::names(&self.pending_scopes()) }),
             device_key: None,
             protocol_version: None,
@@ -351,6 +355,30 @@ impl CompanionStore {
                     d.push_production = if token.is_none() { None } else { production };
                     d.push_service = token.as_ref().and(service.map(Into::into));
                     d.push_token = token;
+                }
+            },
+            true,
+        );
+    }
+
+    /// What the phone registered for Live Activities (checked with `LiveActivityRegistration::is_valid` first).
+    pub fn apply_live(&self, id: &str, registration: &super::live_activity::LiveActivityRegistration) {
+        self.with(
+            |s| {
+                if let Some(d) = s.devices.iter_mut().find(|d| d.id == id) {
+                    d.apply_live(registration);
+                }
+            },
+            true,
+        );
+    }
+
+    /// Apple refused the push-to-start token; activity tokens and the phone's choice stay.
+    pub fn drop_live_start_token(&self, id: &str) {
+        self.with(
+            |s| {
+                if let Some(d) = s.devices.iter_mut().find(|d| d.id == id) {
+                    d.live_start_token = None;
                 }
             },
             true,
