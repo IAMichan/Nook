@@ -1023,7 +1023,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 - [x] **CO-06** Sealed push through the relay instead of your own .p8 key (`RelayPushClient`); also Firebase pushes to Nook on Android (`register` with `fcm`) · M
 
-- [ ] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M
+- [x] **CO-07** Live Activity planner and updates (`CompanionNotifier`) · M Done (2026-11-28): `core/src/companion/live_activity.rs` (`LiveActivityPlanner`, `LiveActivityRegistration`, `LiveActivitySnapshot`, `payload`), `CompanionOp::LiveActivity` & `feature::LIVE_ACTIVITY`, APNs `liveactivity` delivery in `apns.rs` and `server.rs`, throttled + 15s monitoring in `src-tauri/src/companion/mod.rs`, and the relay Live Activities note in `CompanionPush.svelte`.
 
 - [x] **CO-08** Deploy your own relay on Cloudflare from Settings (`CloudflareRelayDeployer`, `CloudflareRelaySetup`) · M
 
