@@ -40,19 +40,22 @@ struct SnoozeSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
-                DatePicker("Wake at", selection: $date, in: range, displayedComponents: [.date, .hourAndMinute])
-                    .datePickerStyle(.graphical)
-                    .tint(Theme.amber)
-                NookPrimaryButton(title: String(localized: "Snooze")) {
-                    Haptics.tap()
-                    let session = session, date = date
-                    Task { await client.snooze(session, until: date) }
-                    dismiss()
+            // Scrolls, so the calendar, the time and the button all stay in reach on a small iPhone or with large text.
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                    DatePicker("Wake at", selection: $date, in: range, displayedComponents: [.date, .hourAndMinute])
+                        .datePickerStyle(.graphical)
+                        .tint(Theme.amber)
+                    NookPrimaryButton(title: String(localized: "Snooze")) {
+                        Haptics.tap()
+                        let session = session, date = date
+                        Task { await client.snooze(session, until: date) }
+                        dismiss()
+                    }
                 }
-                Spacer(minLength: 0)
+                .padding(Theme.Spacing.xl)
             }
-            .padding(Theme.Spacing.xl)
+            .scrollBounceBehavior(.basedOnSize)
             .screen()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

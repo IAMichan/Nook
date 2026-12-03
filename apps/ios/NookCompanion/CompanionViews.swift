@@ -160,8 +160,13 @@ struct RootView: View {
                 client.openSession = id
             }
         }
-        // The icon's quick actions follow the sessions: the ones that need you, then the newest.
-        .onChange(of: client.sessions, initial: true) { _, sessions in AppShortcut.update(sessions: sessions) }
+        // The icon's quick actions follow the sessions: the ones that need you, then the newest. Keyed on what the
+        // shortcuts show (which sessions, their titles and folders, whether they need you), not on every excerpt or time
+        // an agent streams in, so the system's shortcut list is not rewritten many times a second; going to the
+        // background brings the newest-first order up to date (`scenePhase` below).
+        .onChange(of: client.sessions.map { "\($0.id)|\($0.title)|\($0.folder)|\(SessionListView.needsYou($0))" }, initial: true) { _, _ in
+            AppShortcut.update(sessions: client.sessions)
+        }
         // A chat to open from elsewhere (the iPad's "For you"): on the Chats tab.
         .onChange(of: router.openChat) { _, id in
             guard let id else { return }
@@ -179,7 +184,10 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: client.appBecameActive()
-            case .background: client.appWentToBackground()
+            case .background:
+                // The icon's quick actions show next on the Home Screen: with the newest sessions as they are now.
+                AppShortcut.update(sessions: client.sessions)
+                client.appWentToBackground()
             default: break
             }
         }
@@ -437,11 +445,12 @@ struct PairingView: View {
                         VStack(spacing: Theme.Spacing.md) {
                             TextField("nook://pair?…", text: $text, axis: .vertical)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...4)
+                                .keyboardType(.URL)
                                 .font(Theme.TextStyle.code)
                                 .padding(Theme.Spacing.lg)
                                 .roundedBackground(Theme.well, radius: Theme.Radius.control)
                             NookPrimaryButton(title: String(localized: "Pair")) { client.pair(link: text) }
-                                .disabled(text.isEmpty || client.phase == .pairing)
+                                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.phase == .pairing)
                         }
                         .card(padding: Theme.Spacing.lg)
                     } else {
@@ -468,6 +477,8 @@ struct PairingView: View {
                 .padding(.horizontal, Theme.Spacing.xxl)
                 .padding(.bottom, Theme.Spacing.xxl)
         }
+        // A finger that scrolls puts the keyboard of the pasted link away, so the Pair button is in reach.
+        .scrollDismissesKeyboard(.interactively)
         .screen()
         .sheet(isPresented: $scanning) {
             QRScanner { value in
@@ -475,6 +486,8 @@ struct PairingView: View {
                 client.pair(link: value)
             }
             .ignoresSafeArea()
+            // The camera fills the sheet: the handle says it swipes away.
+            .presentationDragIndicator(.visible)
         }
     }
 }
@@ -704,7 +717,8 @@ struct SessionListView: View {
             Button { withAnimation(Theme.reveal) { showsAllRecent = true } } label: {
                 Text("Show \(rest.count - Self.recentShown) more")
                     .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: SharedMetrics.buttonHeight)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PressFade())
             .padding(.horizontal, Theme.Spacing.xl)
@@ -732,7 +746,10 @@ struct SessionListView: View {
         // Filtered and sorted once per redraw, for both layouts.
         let ordered = self.ordered
         let mac = MacListLanes.place(ordered, needsYou: Self.needsYou)
-        let lanes = self.lanes(ordered)
+        // The phone's own shelves only where the Mac does not lay out the list itself.
+        let lanes = mac == nil ? self.lanes(ordered) : Lanes(all: ordered)
+        // Merged with the live list once per redraw, for the "No session matches" line and the older shelves.
+        let foundOlder = self.foundOlder
         let needsYou = lanes.needsYou
         let working = lanes.working
         let rest = lanes.rest
@@ -780,7 +797,7 @@ struct SessionListView: View {
                 } else {
                     phoneList(lanes, needsYou: needsYou, working: working, rest: rest)
                 }
-                olderShelves(restCount: mac?.active.count ?? rest.count)
+                olderShelves(restCount: mac?.active.count ?? rest.count, foundOlder: foundOlder)
                 otherMacs
                 if client.sessions.isEmpty, client.phase == .connected {
                     WSEmptyState(symbol: "square.stack.3d.up", title: String(localized: "No sessions"),
@@ -977,7 +994,7 @@ struct SessionListView: View {
     /// Below the recent sessions, as the Mac's settled sessions: the older ones, a page at a time, or while searching,
     /// the older ones that match.
     @ViewBuilder
-    private func olderShelves(restCount: Int) -> some View {
+    private func olderShelves(restCount: Int, foundOlder: [SessionDigest]) -> some View {
         if !query.isEmpty {
             group(String(localized: "Older matches"), foundOlder, open: $olderOpen)
             if olderOpen, client.foundCursor != nil, !foundOlder.isEmpty {
@@ -985,6 +1002,7 @@ struct SessionListView: View {
                     .padding(.horizontal, Theme.Spacing.xl)
             }
         } else if hasOlder, groupByProject || (recentOpen && (showsAllRecent || restCount <= Self.recentShown)) {
+            let older = self.older
             group(String(localized: "Older"), older, open: $olderOpen)
             if olderOpen || older.isEmpty, !client.olderEnded {
                 PageButton(title: older.isEmpty ? String(localized: "Show older sessions") : String(localized: "Show more older sessions")) {
@@ -1124,7 +1142,8 @@ private struct PageButton: View {
                     Text(title).font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: SharedMetrics.buttonHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressFade())
         .disabled(loading)
