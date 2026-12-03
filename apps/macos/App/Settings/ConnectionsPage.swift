@@ -42,6 +42,8 @@ struct ConnectionsPage: View {
     @State private var query = ""
     @State private var sheet: Sheet?
     @State private var refreshTick = 0
+    /// The chat app picked on Settings › Chat apps; nil shows the first one in the list.
+    @State private var chatSelection: String?
 
     /// The one sheet this page shows at a time: the Add sheet, opened on a group or on one option.
     private struct Sheet: Identifiable {
@@ -52,14 +54,13 @@ struct ConnectionsPage: View {
 
     var body: some View {
         let options = ConnectionCatalog.options(app)
-        let chats = linkedChats
         // GitLab's tokens for pull requests live with the other code hosts on Code › Pull requests, not here twice.
         let services = Services(cloud: connectedCloud, remote: linkedRemote)
         let own = mcpStore.servers.filter { $0.serviceID == nil && matches($0.name) }
         let nothingLinked = query.isEmpty && services.isEmpty && own.isEmpty && !spotify.isSignedIn
 
         // Modifiers go on one section: on the Group they would be copied to every section in it.
-        top(chats, options)
+        top(options)
             .sheet(item: $sheet, onDismiss: refresh) { sheet in
                 AddConnectionSheet(category: sheet.category, start: sheet.option)
             }
@@ -92,10 +93,10 @@ struct ConnectionsPage: View {
 
     /// The first section of the page: the linked chat apps, or the search over the services (their list grows).
     @ViewBuilder
-    private func top(_ chats: [ChatAppState], _ options: [ConnectionOption]) -> some View {
+    private func top(_ options: [ConnectionOption]) -> some View {
         switch part {
         case .chats:
-            chatsSection(chats, options)
+            chatsSection
         case .services:
             Section {
                 NookSearchField(prompt: tr("hub.search"), text: $query, style: .inline)
@@ -123,19 +124,23 @@ struct ConnectionsPage: View {
 
     // MARK: Sections
 
-    private func chatsSection(_ chats: [ChatAppState], _ options: [ConnectionOption]) -> some View {
-        Section {
-            // Nothing linked yet: what the page is for, and the header's button links the first one.
-            if chats.isEmpty {
-                ConnectionListEmpty(title: tr("hub.empty.title"), detail: tr("connection.emptyChats"))
-                ConnectionOptionGrid(options: featured(ConnectionCatalog.featuredChats, in: options)) {
-                    sheet = Sheet(option: $0)
+    /// Every chat app in one list beside the one picked, the way Settings › Coding agents lists its agents: linked
+    /// apps first (the ones that need you on top), then the ones Nook can link. The app picked shows its steps to link
+    /// it, or once linked its accounts, what it does in Nook, and troubleshooting.
+    private var chatsSection: some View {
+        let apps = chatApps
+        let picked = apps.first { $0.id == chatSelection } ?? apps.first
+        return Group {
+            if let picked {
+                SettingsListDetailCard(title: tr("hub.chats"), info: tr("chats.panel.info"), items: apps, picked: picked,
+                                       select: { chatSelection = $0.id }, name: \.name, version: { _ in nil },
+                                       standing: chatStanding) { state, size in
+                    ServiceTile(domain: state.site, fallback: "bubble.left.and.bubble.right.fill", tint: NookTheme.iris,
+                                size: size, source: state.id)
+                } detail: { state in
+                    chatDetail(state)
                 }
-                .padding(.vertical, NookTheme.Spacing.xs)
             }
-            ForEach(chats) { chatRow($0, options) }
-        } header: {
-            ConnectionListHeader(title: tr("hub.chats"), add: (tr("hub.chats.add"), { sheet = Sheet(category: .chats) }))
         }
     }
 
@@ -207,29 +212,40 @@ struct ConnectionsPage: View {
 
     // MARK: Rows
 
-    /// A linked chat app in the one connection row: the switch shows its chats in Chats (off keeps the link), and opening
-    /// it manages it in place: its accounts, what it does in Nook, troubleshooting.
-    private func chatRow(_ state: ChatAppState, _ options: [ConnectionOption]) -> some View {
-        ConnectionRow(title: state.name, status: state.status, detail: state.detail,
-                      isOn: Binding(get: { state.isOn }, set: { on in
-                          capture.setSource(state.id, on: on)
-                          if on, !capture.enabled { ChatCollecting.set(true) }
-                      }),
-                      startsOpen: route.pending.map { if case .chat(state.id) = $0 { return true } else { return false } } ?? false) {
-            ServiceTile(domain: state.site, fallback: "bubble.left.and.bubble.right.fill", tint: NookTheme.iris, size: 28,
-                        source: state.id)
-        } menu: {
-            Button(tr("chats.link.another")) { sheet = Sheet(option: options.first { $0.id == "chat." + state.id }) }
-        } expanded: {
-            ChatAppSheet(app: state.id, setCollecting: { ChatCollecting.set($0) })
+    /// The chat app picked: whether its chats show in Chats (off keeps the link), then the sheet that links or manages
+    /// it, drawn in place.
+    @ViewBuilder
+    private func chatDetail(_ state: ChatAppState) -> some View {
+        if state.linked {
+            Section {
+                SettingToggle(tr("chats.panel.show"), detail: tr("chats.panel.showDetail"),
+                              isOn: Binding(get: { state.isOn }, set: { on in
+                                  capture.setSource(state.id, on: on)
+                                  if on, !capture.enabled { ChatCollecting.set(true) }
+                              }))
+            }
         }
+        Section {
+            VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
+                ChatAppSheet(app: state.id, setCollecting: { ChatCollecting.set($0) })
+            }
+            .environment(\.sheetEmbedded, true)
+        }
+    }
+
+    /// Where a chat app stands in the list: how it is linked and as whom, or that it is not linked yet.
+    private func chatStanding(_ state: ChatAppState) -> ListDetailStanding {
+        guard state.linked else { return ListDetailStanding(text: state.status.label, color: NookTheme.textTertiary) }
+        let text = state.detail.isEmpty ? state.status.label : state.detail
+        return ListDetailStanding(text: text, color: state.status.color)
     }
 
     // MARK: What is linked
 
-    /// Linked chat apps, the ones that need you first.
-    private var linkedChats: [ChatAppState] {
-        ChatAppStates.all().filter { $0.linked && matches($0.name) }.sorted { rank($0.status) < rank($1.status) }
+    /// Every chat app: the linked ones first, the ones that need you on top, then the rest in the catalog's order.
+    private var chatApps: [ChatAppState] {
+        let all = ChatAppStates.all()
+        return all.filter(\.linked).sorted { rank($0.status) < rank($1.status) } + all.filter { !$0.linked }
     }
 
     private var cloudSources: [ContextSource] {
@@ -354,7 +370,7 @@ struct ConnectionsPage: View {
         case .add(let category):
             sheet = Sheet(category: category)
         case .chat(let id):
-            sheet = Sheet(category: .chats, option: ConnectionCatalog.options(app).first { $0.id == "chat." + id })
+            chatSelection = id
         case .option(let id):
             let option = ConnectionCatalog.options(app).first { $0.id == id }
             sheet = Sheet(category: option?.category, option: option)
