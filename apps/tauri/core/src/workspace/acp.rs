@@ -138,7 +138,7 @@ impl ToolCall {
         for item in raw.get("content").and_then(Value::as_array).into_iter().flatten() {
             match item.get("type").and_then(Value::as_str) {
                 Some("content") => {
-                    if let Some(t) = text(item.get("content")) {
+                    if let Some(t) = text(item.get("content")).or_else(|| item.get("content").and_then(super::mcp_apps::encode_block)) {
                         output.push(t);
                     }
                 }
@@ -938,6 +938,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 

@@ -47,6 +47,8 @@ pub enum DriverEvent {
     ControlReply { request_id: String, response: Option<Value>, error: Option<String> },
     /// Partial output of a running tool (`tool_execution_update` on Pi) without marking it done.
     ToolOutput { id: String, output: String },
+    /// An MCP tool call finished with a `ui://` app resource (Codex app-server): fetch & save its page.
+    McpApp { call_id: String, server: String, tool: String, arguments: Option<String>, result: Option<String>, resource_uri: String },
     /// The agent reported an older end-of-run marker (`agent_end` on Pi); settle the turn after a short grace period
     /// if no further events arrive.
     ScheduleSettle,
@@ -130,6 +132,11 @@ pub trait Driver: Send {
     }
     /// Asks the agent to reload MCP server auth after signing in elsewhere (`config/mcpServer/reload` for Codex).
     fn reconnect_connectors(&mut self, _servers: &[String]) -> Option<Vec<String>> {
+        None
+    }
+    /// Sends an MCP app JSON-RPC request over the running agent (`mcpServer/resource/read`, `mcpServer/tool/call`,
+    /// `mcpServerStatus/list` for Codex). Reply arrives as `DriverEvent::ControlReply`.
+    fn mcp_app_request(&mut self, _request_id: &str, _method: &str, _params: Value) -> Option<Vec<String>> {
         None
     }
     /// Variables of your own environment the agent must not get (an account or project of someone else's).

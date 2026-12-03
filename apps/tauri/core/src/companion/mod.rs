@@ -19,6 +19,7 @@ pub mod home_digest;
 pub mod inbox_digest;
 pub mod keep_awake;
 pub mod live;
+pub mod live_activity;
 pub mod machine;
 pub mod models;
 pub mod pull_digest;
@@ -267,7 +268,11 @@ mod tests {
         let again = CompanionClient::new(phone_secrets, Arc::new(DnsResolver));
         assert_eq!(again.refresh().await.phase, Phase::Connected);
         store.remove(&store.devices()[0].id);
-        assert_eq!(again.refresh().await.phase, Phase::Offline);
+        // The computer stops answering: for the grace (`client::OFFLINE_GRACE`) the phone keeps its place and says
+        // why, then shows it offline (`grace_tests`).
+        let s = again.refresh().await;
+        assert_eq!(s.phase, Phase::Connected);
+        assert!(!s.reason.is_empty());
 
         server.stop();
         assert_eq!(server.state(), ServerState::Stopped);
@@ -1111,5 +1116,128 @@ mod tests {
         let content: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert!(content.get("title").is_some() && content.get("category").is_some(), "{content}");
         assert!(seal::open(vector, &pairing, seal::Direction::Response).is_err(), "the pairing key itself does not");
+    }
+
+    #[tokio::test]
+    async fn live_activity_registration_and_outcomes() {
+        use super::apns::ApnsResult;
+        use super::live_activity::{
+            LiveActivityEvent, LiveActivityPhase, LiveActivityRegistration, LiveActivityRegistrationKind, LiveActivitySnapshot,
+        };
+        use super::push::Outcome;
+
+        let store = Arc::new(CompanionStore::load(temp_file(), Arc::new(MemorySecrets::default())));
+        store.set_enabled(true);
+        let audit = Arc::new(NookStore::in_memory().unwrap());
+        let server = CompanionServer::new(store.clone(), Arc::new(FakeWorkspace::default()), Some(audit), "Workstation".into());
+        assert!(server.features().contains(&feature::LIVE_ACTIVITY.to_string()));
+        let now = chrono::Utc::now();
+        let key = store.begin_pairing(now);
+        let paired = store.complete_pairing("iPhone", now).unwrap();
+        let device_id = paired.id.clone();
+
+        let send_req = |req: &CompanionRequest| {
+            let frame = seal::seal(&serde_json::to_vec(req).unwrap(), &key, &device_id, seal::Direction::Request);
+            let server = &server;
+            let key = &key;
+            async move {
+                let reply = server.respond(&frame).await.unwrap();
+                let opened = seal::open(&FrameReader::default().feed(&reply)[0], key, seal::Direction::Response).unwrap();
+                serde_json::from_slice::<CompanionResponse>(&super::transport::unpack(&opened).unwrap()).unwrap()
+            }
+        };
+
+        // Register push-to-start token.
+        let token = "ab".repeat(80);
+        let req = CompanionRequest {
+            live: Some(LiveActivityRegistration {
+                kind: LiveActivityRegistrationKind::PushToStart,
+                token: Some(token.to_uppercase()),
+                session: None,
+                production: false,
+            }),
+            ..CompanionRequest::new(CompanionOp::LiveActivity)
+        };
+        let res = send_req(&req).await;
+        assert!(res.ok);
+        assert_eq!(res.message.as_deref(), Some("nopush"));
+        let device = store.device(&device_id).unwrap();
+        assert_eq!(device.live_start_token.as_deref(), Some(token.as_str()));
+        assert_eq!(device.live_production, Some(false));
+        assert!(device.wants_live_activities());
+
+        // Invalid token is refused with BadRequest.
+        let bad = CompanionRequest {
+            live: Some(LiveActivityRegistration {
+                kind: LiveActivityRegistrationKind::PushToStart,
+                token: Some("not-hex".into()),
+                session: None,
+                production: true,
+            }),
+            ..CompanionRequest::new(CompanionOp::LiveActivity)
+        };
+        let res = send_req(&bad).await;
+        assert!(!res.ok);
+        assert_eq!(res.error, Some(CompanionError::BadRequest));
+
+        // Plan a start action and simulate APNs DropToken -> start token dropped & session forgotten.
+        let t0 = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let working = vec![LiveActivitySnapshot {
+            session: "S1".into(),
+            project: "nook".into(),
+            title: "Fix".into(),
+            agent: "Claude Code".into(),
+            model: "sonnet".into(),
+            phase: LiveActivityPhase::Working,
+        }];
+        let planned = server.plan_live_activities(std::slice::from_ref(&device), &working, t0);
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].1.event, LiveActivityEvent::Start);
+
+        server.apply_live_activity_outcome(
+            &device_id,
+            "iPhone",
+            &planned[0].1,
+            &ApnsResult { outcome: Outcome::DropToken, status: 410, reason: Some("Unregistered".into()) },
+            t0,
+        );
+        assert_eq!(store.device(&device_id).unwrap().live_start_token, None);
+
+        // Register an activity token, then simulate Delivered on End -> activity token removed.
+        let act_req = CompanionRequest {
+            live: Some(LiveActivityRegistration {
+                kind: LiveActivityRegistrationKind::Activity,
+                token: Some(token.clone()),
+                session: Some("S1".into()),
+                production: true,
+            }),
+            ..CompanionRequest::new(CompanionOp::LiveActivity)
+        };
+        assert!(send_req(&act_req).await.ok);
+        let device = store.device(&device_id).unwrap();
+        assert_eq!(device.live_tokens.as_ref().and_then(|t| t.get("S1")), Some(&token));
+
+        let t1 = t0 + chrono::Duration::seconds(120);
+        let taken = server.plan_live_activities(std::slice::from_ref(&device), &working, t1);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].1.event, LiveActivityEvent::Update);
+
+        let done = vec![LiveActivitySnapshot { phase: LiveActivityPhase::Done, ..working[0].clone() }];
+        let ended = server.plan_live_activities(&[device], &done, t1 + chrono::Duration::seconds(10));
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].1.event, LiveActivityEvent::End);
+        server.apply_live_activity_outcome(
+            &device_id,
+            "iPhone",
+            &ended[0].1,
+            &ApnsResult { outcome: Outcome::Delivered, status: 200, reason: None },
+            t1 + chrono::Duration::seconds(10),
+        );
+        assert_eq!(store.device(&device_id).unwrap().live_tokens.as_ref().and_then(|t| t.get("S1")), None);
+
+        // Turning Live Activities off clears tokens and stops wants_live_activities.
+        let off = CompanionRequest { live: Some(LiveActivityRegistration::off()), ..CompanionRequest::new(CompanionOp::LiveActivity) };
+        assert!(send_req(&off).await.ok);
+        assert!(!store.device(&device_id).unwrap().wants_live_activities());
     }
 }

@@ -12,6 +12,7 @@
   import MachinePasswordField from "../../settings/MachinePasswordField.svelte";
   import { machinesApi, folderFor, isValidRemoteFolder, machineFolderLabel, rememberFolder, rememberedFolder, sharedMachines, type RemoteMachine } from "../../../lib/workspace/machines";
   import { prompts } from "../../../lib/workspace/prompts.svelte";
+  import { composerInbox } from "../../../lib/workspace/composer-inbox.svelte";
   import { compose, project as project_, type ContextRef } from "../../../lib/workspace/context-refs";
   // Een sessie starten (`NewSessionComposer` op de Mac): één vraag, één veld en een paar rustige keuzes eronder.
   // "Wat zullen we bouwen in nook?" — typ de opdracht, druk op Enter. Agent en account, model, modus, rechten, denkniveau, waar hij
@@ -51,6 +52,10 @@
   let attached = $state<ContextRef[]>([]);
   let pictures = $state<string[]>([]);
   let mentions = $state<ContextRef[]>([]);
+  /** Untrusted excerpts attached by reference id (e.g. `@agent …` chat handoff, CH-105). */
+  let excerpts = $state<Record<string, string>>({});
+  /** Quiet note under the composer when a chat was just attached via `@agent`. */
+  let handoffNotice = $state<string | null>(null);
   let context = $state<ReturnType<typeof ComposerContext>>();
   let promptTools = $state<ReturnType<typeof PromptTools>>();
   /** Starting without a project (`ScratchProjects`): the folder is made when the session starts. */
@@ -464,6 +469,8 @@
       pictures = [];
       mentions = [];
       config.extraProjects = [];
+      excerpts = {};
+      handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
       config.task = "";
     }
@@ -487,13 +494,15 @@
       try {
         const place = await machinesApi.pick(config.projectPath, config.provider, !!provider?.executable);
         if (place) {
-          const task = project_(compose(config.task, attached, mentions), pictures);
+          const task = project_(compose(config.task, attached, mentions), pictures, excerpts);
           const id = await workspaceApi.start({ ...config, task, projectPath: place.folder, baseBranch: "", branchName: "", extraProjects: [], machineId: place.machineId }, false);
           toast.success(tr("Gestart op {machine}", "Started on {machine}", { machine: place.name }));
           attached = [];
           pictures = [];
           mentions = [];
           config.extraProjects = [];
+          excerpts = {};
+          handoffNotice = null;
           try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
           config.task = "";
           await workspace.refresh();
@@ -509,7 +518,7 @@
     }
     if (comparing) {
       try {
-        await startComparison(project_(compose(config.task, attached, mentions), pictures), background);
+        await startComparison(project_(compose(config.task, attached, mentions), pictures, excerpts), background);
       } catch (e) {
         error = String(e);
       }
@@ -517,7 +526,7 @@
       return;
     }
     try {
-      const task = project_(compose(config.task, attached, mentions), pictures);
+      const task = project_(compose(config.task, attached, mentions), pictures, excerpts);
       const id = machine
         ? await workspaceApi.start({ ...config, task, projectPath: remoteFolder.trim(), baseBranch: config.isolation === "worktree" ? remoteBase.trim() : "", branchName: "", extraProjects: [], machineId: machine.id }, false)
         : await workspaceApi.start({ ...config, task, projectPath: noProject ? "" : config.projectPath, branchName: "", extraProjects: noProject ? [] : (config.extraProjects ?? []), machineId: "" }, allowShared);
@@ -530,6 +539,8 @@
       pictures = [];
       mentions = [];
       config.extraProjects = [];
+      excerpts = {};
+      handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, machine)); } catch { /* nothing kept */ }
       config.task = "";
       await workspace.refresh();
@@ -565,9 +576,9 @@
     const key = draftKey(config.projectPath, machine);
     const text = config.task;
     if (key !== draftFolder) {
-      // Another folder: its own draft comes back, unless you were typing one already.
+      // Another folder: its own draft comes back, unless you were typing one already or a chat handoff is attached.
       draftFolder = key;
-      if (!text.trim()) {
+      if (!text.trim() && !attached.some((a) => a.kind === "chat")) {
         try { config.task = localStorage.getItem(key) ?? ""; } catch { /* no storage: no draft */ }
       }
       return;
@@ -576,6 +587,28 @@
       if (text.trim()) localStorage.setItem(key, text);
       else localStorage.removeItem(key);
     } catch { /* no storage: the draft lasts while the screen is open */ }
+  });
+
+  // "@agent …" in a chat (`NewSessionComposer.applyChatRequest`, CH-105): attach the chat transcript as an untrusted
+  // context ref and prefill the task so the user can choose project, agent, and options before starting.
+  $effect(() => {
+    void composerInbox.pendingChat;
+    const req = composerInbox.takePendingChat();
+    if (!req) return;
+    draftFolder = draftKey(config.projectPath, machine);
+    attached = [...attached.filter((a) => a.id !== req.ref.id), req.ref];
+    excerpts = { ...excerpts, ...req.excerpts };
+    config.task = req.task;
+    handoffNotice = tr(
+      "De chat zit erbij als context. Kies het project en de agent en start.",
+      "The chat is attached as context. Choose the project and the agent, then start.",
+    );
+    requestAnimationFrame(() => textarea?.focus());
+  });
+
+  // Clear the chat-handoff note if the user removes the chat tile before starting.
+  $effect(() => {
+    if (handoffNotice && !attached.some((a) => a.kind === "chat")) handoffNotice = null;
   });
 
   // "+ Add project" in the session list picks a folder and opens this screen on it.
@@ -856,6 +889,10 @@
   </div>
 
   {#if config.provider === "antigravity"}<AntigravitySetup />{/if}
+
+  {#if handoffNotice}
+    <p class="faint small">{handoffNotice}</p>
+  {/if}
 
   {#if error}
     <p class="err">{error}</p>

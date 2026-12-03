@@ -136,7 +136,7 @@ struct PanelHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.md) {
+        HStack(spacing: Theme.Spacing.lg) {
             MacMenu()
             VStack(alignment: .leading, spacing: 0) {
                 Text(title ?? router.tab.title)
@@ -158,7 +158,7 @@ struct PanelHeader<Trailing: View>: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, Theme.Spacing.xl)
         .padding(.top, Theme.Spacing.md)
-        .padding(.bottom, Theme.Spacing.lg)
+        .padding(.bottom, Theme.Spacing.xl)
         // Where a tab's list scrolls back to when its tab is tapped again.
         .id(PanelHeaderTop.id)
     }
@@ -359,10 +359,12 @@ struct MacMenu: View {
                 if client.hasUnrecognizedMacFeatures {
                     Label("Update Nook Companion to use everything your Mac offers.", systemImage: "arrow.down.circle")
                 }
-                // Opens the update panel on the Mac; installing stays a click there.
-                if client.can(CompanionFeature.requestUpdate) {
-                    Button { Task { await client.requestMacUpdate() } } label: {
-                        Label("Show the update on your Mac", systemImage: "arrow.down.circle")
+                // Installs the Mac's update from here when this phone may; else opens the update panel there.
+                if client.offersMacUpdate {
+                    Button { Task { await client.updateMac() } } label: {
+                        Label(client.installsMacUpdate ? String(localized: "Update Nook on your Mac")
+                                                       : String(localized: "Show the update on your Mac"),
+                              systemImage: "arrow.down.circle")
                     }
                 }
             }
@@ -378,7 +380,7 @@ struct MacMenu: View {
                             .overlay(Circle().strokeBorder(Theme.canvas, lineWidth: 2))
                     }
                 }
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .accessibilityLabel("Nook and your computer")
@@ -528,7 +530,7 @@ struct NookSearchField: View {
                     Image(icon: "xmark.circle.fill")
                         .font(Theme.textFont(11, .medium))
                         .foregroundStyle(Theme.textTertiary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Clear")
@@ -536,7 +538,7 @@ struct NookSearchField: View {
         }
         .padding(.leading, Theme.Spacing.md)
         .padding(.trailing, Theme.Spacing.xxs)
-        .frame(minHeight: 38)
+        .frame(minHeight: 44)
         .roundedBackground(Theme.field, radius: Theme.Radius.control)
         // Also when the field only appeared because of the request: it gets the keys once it is on screen.
         .onChange(of: searchRequest, initial: true) { _, request in
@@ -609,14 +611,14 @@ struct SessionComposer<Controls: View>: View {
             }
             if hasControls, showsControls {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    // In line with the "+" above them.
-                    HStack(spacing: Theme.Spacing.xs) { controls() }.padding(.horizontal, Theme.Spacing.xs)
+                    // In line with the "+" above them, a finger apart.
+                    HStack(spacing: Theme.Spacing.sm) { controls() }.padding(.horizontal, Theme.Spacing.xs)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .padding(.top, Theme.Spacing.xxs)
             }
         }
-        .padding(Theme.Spacing.xs)
+        .padding(Theme.Spacing.sm)
         .background(shape.fill(Theme.surface))
         .overlay(shape.strokeBorder(focused.wrappedValue ? Theme.iris.opacity(0.35) : Theme.fieldStroke, lineWidth: 1))
         .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.paper.opacity(0.06), Theme.paper.opacity(0)],
@@ -670,7 +672,7 @@ struct SessionComposer<Controls: View>: View {
                         .foregroundStyle(active ? Theme.onIris : Theme.textTertiary)
                 }
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 36, height: 36)
             .frame(width: Self.target, height: Self.target)
             .contentShape(Rectangle())
         }
@@ -726,8 +728,8 @@ struct ComposerPill: View {
         }
         .font(Theme.TextStyle.label)
         .foregroundStyle(tint ?? Theme.textSecondary)
-        .padding(.horizontal, Theme.Spacing.md)
-        .frame(height: 30)
+        .padding(.horizontal, Theme.Spacing.md + Theme.Spacing.xxs)
+        .frame(height: 34)
         .roundedBackground(showsChevron ? Theme.paper.opacity(0.06) : Color.clear, radius: Theme.Radius.control)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -789,8 +791,8 @@ struct ComposerDock<Content: View>: View {
             }
             content.disabled(client.isOffline && offline == .sends && !client.writingWaits)
         }
-        .padding(.horizontal, Theme.Spacing.lg)
-        .padding(.top, Theme.Spacing.md)
+        .padding(.horizontal, CompanionLayout.composerMargin)
+        .padding(.top, Theme.Spacing.lg)
         .padding(.bottom, Theme.Spacing.md)
         .background(LinearGradient(colors: [fill.opacity(0), fill], startPoint: .top,
                                    endPoint: UnitPoint(x: 0.5, y: 0.3)))

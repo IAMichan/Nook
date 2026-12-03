@@ -191,6 +191,14 @@ enum UpdatePreflight: Equatable, Sendable {
         if !checkout.changedFiles.isEmpty, !checkout.atTarget { return .hasChanges(files: checkout.changedFiles.count, overlapping: checkout.overlapping) }
         return .ready
     }
+
+    /// Whether the phone may start this update (`installUpdate`) without a decision on the Mac. Only a real blocker
+    /// stops it: uncommitted changes install as the Mac's own Install does with its stash box off, so the changes the
+    /// update does not touch stay and the ones it does are kept in a stash, never lost.
+    var startsFromPhone: Bool {
+        if case .blocked = self { return false }
+        return true
+    }
 }
 
 enum UpdateBlocker: Equatable, Sendable {

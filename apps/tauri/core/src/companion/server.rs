@@ -17,6 +17,10 @@ use tokio::net::TcpListener;
 use super::backend::{BackendSession, CompanionBackend};
 use super::device_key;
 use super::live;
+use super::live_activity::{
+    self, LiveActivityAction, LiveActivityEvent, LiveActivityPlanner, LiveActivityRegistration, LiveActivityRegistrationKind,
+    LiveActivitySnapshot,
+};
 use super::models::*;
 use super::push;
 use super::relay_push;
@@ -52,6 +56,10 @@ pub struct CompanionServer {
     /// This build has a relay of Nook's own, so a new setup starts on the relay route (`PushRoute::default_for`).
     build_relay: std::sync::atomic::AtomicBool,
     ledger: Mutex<push::PushLedger>,
+    /// One Live Activity planner per paired phone (`CompanionNotifier.live` on the Mac).
+    live_planners: Mutex<HashMap<String, LiveActivityPlanner>>,
+    /// Wakes the Live Activity watcher when sessions or settings change.
+    live_nudged: Arc<tokio::sync::Notify>,
     /// Hoe de laatste melding afliep, per toestel; voor Instellingen.
     last_push: Mutex<Option<String>>,
     guards: Mutex<HashMap<String, RequestGuard>>,
@@ -122,6 +130,8 @@ impl CompanionServer {
             relay_http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build().unwrap_or_default(),
             build_relay: Default::default(),
             ledger: Mutex::new(Default::default()),
+            live_planners: Mutex::new(HashMap::new()),
+            live_nudged: Arc::new(tokio::sync::Notify::new()),
             last_push: Mutex::new(None),
             guards: Mutex::new(HashMap::new()),
             state: Mutex::new(ServerState::Stopped),
@@ -191,6 +201,7 @@ impl CompanionServer {
         let backend = self.backend().features();
         let mut list: Vec<&str> = vec![
             feature::DEVICE_KEY,
+            feature::LIVE_ACTIVITY,
             feature::ROUTES,
             feature::RELAY,
             feature::STREAM,
@@ -754,6 +765,23 @@ impl CompanionServer {
                 self.store.set_push_token(device_id, None, None);
                 CompanionResponse::success(id)
             }
+            CompanionOp::LiveActivity => {
+                let Some(live) = request.live.as_ref().filter(|l| l.is_valid()) else {
+                    return fail(CompanionError::BadRequest);
+                };
+                self.store.apply_live(device_id, live);
+                if matches!(live.kind, LiveActivityRegistrationKind::Off | LiveActivityRegistrationKind::PushToStart) {
+                    let action = if live.kind == LiveActivityRegistrationKind::Off { "live_off" } else { "live_registered" };
+                    self.audit(action, &self.store.device(device_id).map(|d| d.name).unwrap_or_default());
+                }
+                self.live_nudged.notify_one();
+                let ready = self.store.can_push() && self.store.push().enabled;
+                CompanionResponse {
+                    mac_name: Some(self.name.clone()),
+                    message: Some(if ready { "push" } else { "nopush" }.into()),
+                    ..CompanionResponse::success(id)
+                }
+            }
             CompanionOp::Decide => {
                 let sessions = backend.sessions().await;
                 let Some(session) = find(&sessions, request.session.as_deref()) else { return fail(CompanionError::UnknownSession) };
@@ -847,9 +875,15 @@ impl CompanionServer {
 // Live connections (`subscribe`, `watch`, `watchChat`, `watchConversation`)
 
 impl CompanionServer {
-    /// Something changed (an action from a phone, or the app says so): the live phones are looked at now.
+    /// Something changed (an action from a phone, or the app says so): the live phones and Live Activities are looked at.
     pub fn nudge(&self) {
         self.nudged.notify_one();
+        self.live_nudged.notify_one();
+    }
+
+    /// Wakes when sessions, Live Activity registrations, or push settings change.
+    pub fn live_nudged(&self) -> Arc<tokio::sync::Notify> {
+        self.live_nudged.clone()
     }
 
     /// Whether a phone is connected live and in front, so a push about what its screen already shows can be left out
@@ -1203,9 +1237,132 @@ async fn push_pass(peers: &Mutex<HashMap<u64, live::Peer>>, backend: &Arc<dyn Co
     !peers.is_empty()
 }
 
-// Pushmeldingen (`CompanionNotifier.swift`)
+// Pushmeldingen en Live Activities (`CompanionNotifier.swift`)
 
 impl CompanionServer {
+    /// Brings every paired phone's Live Activities in line with the sessions as they are now: start, update, end.
+    /// Cheap when nothing changed; nothing at all when no phone wants Live Activities or APNs is not set up.
+    pub async fn refresh_live_activities(&self) {
+        self.refresh_live_activities_at(Utc::now()).await;
+    }
+
+    /// Same as [`Self::refresh_live_activities`], at a given clock instant.
+    pub async fn refresh_live_activities_at(&self, now: chrono::DateTime<Utc>) {
+        let targets: Vec<PairedDevice> = self.store.devices().into_iter().filter(PairedDevice::wants_live_activities).collect();
+        {
+            let mut planners = self.live_planners.lock().unwrap_or_else(|e| e.into_inner());
+            planners.retain(|id, _| targets.iter().any(|d| d.id == *id));
+        }
+        let push = self.store.push();
+        if !self.store.enabled() || !self.store.can_push() || !push.enabled || targets.is_empty() {
+            return;
+        }
+        let snapshots: Vec<LiveActivitySnapshot> =
+            digests(self.backend().sessions().await).iter().map(|d| LiveActivitySnapshot::from_digest(d, push.include_title)).collect();
+        let planned = self.plan_live_activities(&targets, &snapshots, now);
+        for (device, action) in planned {
+            self.deliver_live_activity(&device, &action, now).await;
+        }
+    }
+
+    /// Runs each target phone's [`LiveActivityPlanner`] against `snapshots` without sending over the network.
+    pub fn plan_live_activities(
+        &self,
+        targets: &[PairedDevice],
+        snapshots: &[LiveActivitySnapshot],
+        now: chrono::DateTime<Utc>,
+    ) -> Vec<(PairedDevice, LiveActivityAction)> {
+        let mut planners = self.live_planners.lock().unwrap_or_else(|e| e.into_inner());
+        planners.retain(|id, _| targets.iter().any(|d| d.id == *id));
+        let mut out = Vec::new();
+        for device in targets {
+            let tokens: std::collections::HashSet<String> =
+                device.live_tokens.as_ref().map(|t| t.keys().cloned().collect()).unwrap_or_default();
+            let planner = planners.entry(device.id.clone()).or_default();
+            for action in planner.plan(snapshots, device.live_start_token.is_some(), &tokens, now) {
+                out.push((device.clone(), action));
+            }
+        }
+        out
+    }
+
+    async fn deliver_live_activity(&self, device: &PairedDevice, action: &LiveActivityAction, now: chrono::DateTime<Utc>) {
+        let token = match action.event {
+            LiveActivityEvent::Start => device.live_start_token.as_deref(),
+            LiveActivityEvent::Update | LiveActivityEvent::End => {
+                device.live_tokens.as_ref().and_then(|t| t.get(&action.session)).map(String::as_str)
+            }
+        };
+        let Some(token) = token else { return };
+        let Some(pem) = self.store.apns_pem() else { return };
+        let (key_id, team_id) = self.store.apns_ids();
+        // A push-to-start needs an alert; it has no sound and says only who started working.
+        let alert = if action.event == LiveActivityEvent::Start {
+            action.attributes.as_ref().map(|attributes| {
+                let title = if attributes.title.is_empty() {
+                    attributes.agent.clone()
+                } else {
+                    format!("{} · {}", attributes.agent, attributes.title)
+                };
+                let body = crate::i18n::tr("Is aan het werk op je computer.", "Is working on your computer.").to_string();
+                (title, body)
+            })
+        } else {
+            None
+        };
+        let body = live_activity::payload(action, now, alert.as_ref().map(|(t, b)| (t.as_str(), b.as_str())));
+        let production = device.live_production.or(device.push_production).unwrap_or(true);
+        let result = self.apns.send_live_activity(&pem, &key_id, &team_id, &body, token, production, action.urgent).await;
+        self.apply_live_activity_outcome(&device.id, &device.name, action, &result, Utc::now());
+    }
+
+    /// Updates stored tokens, the phone's planner and the audit log after an APNs Live Activity response.
+    pub fn apply_live_activity_outcome(
+        &self,
+        device_id: &str,
+        device_name: &str,
+        action: &LiveActivityAction,
+        result: &super::apns::ApnsResult,
+        now: chrono::DateTime<Utc>,
+    ) {
+        match (result.outcome, action.event) {
+            (push::Outcome::Delivered, LiveActivityEvent::End) => {
+                self.store.apply_live(device_id, &LiveActivityRegistration::ended(&action.session));
+            }
+            (push::Outcome::Delivered, _) => {}
+            (push::Outcome::DropToken, LiveActivityEvent::Start) => {
+                // The phone sends a new one when iOS gives it one.
+                self.store.drop_live_start_token(device_id);
+                if let Some(planner) = self.live_planners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(device_id) {
+                    planner.forget(&action.session, now);
+                }
+            }
+            (push::Outcome::DropToken, _) => {
+                self.store.apply_live(device_id, &LiveActivityRegistration::ended(&action.session));
+                if let Some(planner) = self.live_planners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(device_id) {
+                    planner.forget(&action.session, now);
+                }
+            }
+            (_, LiveActivityEvent::Start) => {
+                // Not started: try again after the cooldown rather than updating an activity that is not there.
+                if let Some(planner) = self.live_planners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(device_id) {
+                    planner.forget(&action.session, now);
+                }
+            }
+            _ => {}
+        }
+        if action.event != LiveActivityEvent::Update || result.outcome != push::Outcome::Delivered {
+            if let Some(store) = &self.audit {
+                let status = if result.outcome == push::Outcome::Delivered {
+                    "ok".to_string()
+                } else {
+                    result.reason.clone().unwrap_or_else(|| result.status.to_string())
+                };
+                store.audit("companion_live", &format!("{} · {device_name}", action.event.raw()), &status);
+            }
+        }
+    }
+
     /// Een gebeurtenis in de werkruimte (toestemming nodig, een vraag, een klare of mislukte beurt) als melding naar de
     /// gekoppelde iPhones, binnen de regels van de gebruiker. `turn` maakt een klare beurt uniek (bv. de tijd van de
     /// laatste wijziging); `away` = de gebruiker is niet bij de computer. Geeft de reden terug als er niets ging.
@@ -1214,7 +1371,9 @@ impl CompanionServer {
         if !self.store.enabled() || !self.can_send_alerts() {
             return Some(push::PushSkip::Disabled);
         }
-        let targets: Vec<PairedDevice> = self.store.devices().into_iter().filter(|d| d.push_token.is_some()).collect();
+        // A phone connected live with the app in front already shows it (`ForegroundPolicy`).
+        let targets: Vec<PairedDevice> =
+            self.store.devices().into_iter().filter(|d| d.push_token.is_some() && !self.phone_in_front(&d.id)).collect();
         if targets.is_empty() {
             return Some(push::PushSkip::NoDevices);
         }

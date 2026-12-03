@@ -2959,3 +2959,92 @@ pub fn workspace_limit_advice(app: AppHandle, state: State<'_, WorkspaceState>, 
 pub fn workspace_offers_compact_first(state: State<'_, WorkspaceState>, run: String) -> Res<bool> {
     Ok(state.manager.offers_compact_first(id(&run)?))
 }
+
+// MARK: MCP Apps (`McpAppViews` / `WorkspaceManager+McpApps`, BR-42)
+
+/// Reads a saved MCP app HTML page belonging to a session (`mcp_apps/<run>/<uuid>.html`).
+#[tauri::command]
+pub fn workspace_mcp_app_html(state: State<'_, WorkspaceState>, run: String, file: String) -> Res<String> {
+    state.manager.mcp_app_read_html(id(&run)?, &file)
+}
+
+/// Checks whether an MCP app may call a server tool and whether it is read-only.
+#[tauri::command]
+pub async fn workspace_mcp_app_tool_info(
+    state: State<'_, WorkspaceState>,
+    run: String,
+    server: String,
+    name: String,
+) -> Res<nook_core::workspace::mcp_apps::McpAppToolInfo> {
+    state.manager.mcp_app_tool_info(id(&run)?, server, name).await
+}
+
+/// Calls an MCP server tool on behalf of an MCP app through Codex (`mcpServer/tool/call`).
+#[tauri::command]
+pub async fn workspace_mcp_app_call_tool(
+    state: State<'_, WorkspaceState>,
+    run: String,
+    server: String,
+    name: String,
+    arguments: serde_json::Value,
+) -> Res<serde_json::Value> {
+    state.manager.mcp_app_call_tool(id(&run)?, server, name, arguments).await
+}
+
+/// Reads an MCP server resource on behalf of an MCP app through Codex (`mcpServer/resource/read`).
+#[tauri::command]
+pub async fn workspace_mcp_app_read_resource(
+    state: State<'_, WorkspaceState>,
+    run: String,
+    server: String,
+    uri: String,
+) -> Res<serde_json::Value> {
+    state.manager.mcp_app_read_resource(id(&run)?, server, uri).await
+}
+
+/// Sets or clears untrusted context that an MCP app wants included on the agent's next turn.
+#[tauri::command]
+pub fn workspace_mcp_app_set_context(state: State<'_, WorkspaceState>, run: String, key: String, text: Option<String>) -> Res<()> {
+    state.manager.mcp_app_set_context(id(&run)?, key, text);
+    Ok(())
+}
+
+/// Sends a user-confirmed message from an MCP app to the session.
+#[tauri::command]
+pub fn workspace_mcp_app_send_message(state: State<'_, WorkspaceState>, run: String, text: String) -> Res<()> {
+    state.manager.mcp_app_send_message(id(&run)?, text)
+}
+
+/// Saves a file offered by an MCP app (`ui/download-file`) via the native save dialog (at most 25 MB).
+/// Returns `true` if saved, `false` if the user cancelled the save dialog.
+#[tauri::command]
+pub async fn workspace_mcp_app_save_file(app: AppHandle, name: String, data_base64: String) -> Res<bool> {
+    use base64::Engine;
+    let max_bytes = nook_core::workspace::mcp_apps::MAX_DOWNLOAD_BYTES;
+    if data_base64.len() > max_bytes.div_ceil(3) * 4 + 4 {
+        return Err(tr("Het bestand is groter dan 25 MB.", "The file is larger than 25 MB.").into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(&data_base64).map_err(|e| e.to_string())?;
+    if bytes.len() > max_bytes {
+        return Err(tr("Het bestand is groter dan 25 MB.", "The file is larger than 25 MB.").into());
+    }
+    let safe_name = nook_core::workspace::mcp_apps::download_name(None, Some(&name));
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let dialog = app.clone();
+        let chosen = tauri::async_runtime::spawn_blocking(move || dialog.dialog().file().set_file_name(safe_name).blocking_save_file())
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(path) = chosen.and_then(|p| p.into_path().ok()) else {
+            return Ok(false);
+        };
+        nook_core::paths::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, safe_name, bytes);
+        Ok(false)
+    }
+}

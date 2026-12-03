@@ -1010,6 +1010,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 

@@ -633,7 +633,7 @@ struct InboxAttachButton: View {
             Image(icon: "plus")
                 .font(Theme.font(16, .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 36)
                 .background(Circle().fill(Theme.paper.opacity(0.06)))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())

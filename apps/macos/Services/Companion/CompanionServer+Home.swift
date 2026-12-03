@@ -58,7 +58,7 @@ extension CompanionServer {
     }
 
     /// `installUpdate`: installs what the update button offers, or restarts into an update that waited for agents. A
-    /// checkout that needs a decision (uncommitted changes, another branch) or a run from Xcode stays a click on the Mac.
+    /// checkout that needs a decision (another branch, local commits) or a run from Xcode stays a click on the Mac.
     func installUpdate(_ request: CompanionRequest, app: AppModel, deviceID: String) -> CompanionResponse {
         let updater = AppUpdater.shared
         let message: String
@@ -79,7 +79,7 @@ extension CompanionServer {
             if !updater.hasUpdate || updater.releaseUpdate?.downgrade == true {
                 // A step back to Stable starts only from this Mac, never from the phone.
                 message = "none"
-            } else if updater.fromXcode || (updater.available.map { $0.preflight != .ready } ?? false) {
+            } else if updater.fromXcode || updater.available?.preflight.startsFromPhone == false {
                 updater.showPanel()
                 message = "blocked"
             } else {

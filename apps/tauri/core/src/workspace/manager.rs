@@ -252,6 +252,8 @@ struct Inner {
     connector_checks: HashMap<Uuid, HashMap<String, tokio::task::AbortHandle>>,
     /// Pending replies to control requests sent over a live running agent process, keyed by `request_id`.
     control_replies: HashMap<String, ControlReplySender>,
+    /// Untrusted context notes set by MCP apps for each session's next turn (`mcpAppContexts` on the Mac).
+    pub(super) mcp_app_contexts: HashMap<Uuid, BTreeMap<String, String>>,
     /// Sessions currently running an automatic idle/size `/compact` turn (`idleCompacting` on macOS, AG-32).
     idle_compacting: HashSet<Uuid>,
     /// Shared `opencode serve` hosts keyed by `executable|profile_id` (`openCodeHosts`, AG-22).
@@ -1944,10 +1946,18 @@ impl Manager {
                 Some(_) => remote_bridge.as_ref().map(|(b, _, _)| b.clone()),
                 None => local_bridge,
             };
+            let app_contexts = Self::take_mcp_app_contexts_locked(&mut s, id);
+            let codex_app_server = run.provider == RunProvider::Codex
+                && (run.remote.is_some() || driver::probe(RunProvider::Codex, &executable) != Some(false));
+            let (agent_prompt, mcp_app_contexts) = if codex_app_server {
+                (prompt.clone(), app_contexts)
+            } else {
+                (format!("{}{}", super::mcp_apps::context_preamble(&app_contexts), prompt), vec![])
+            };
             let input = CommandInput {
                 provider: run.provider,
                 executable: executable.clone(),
-                prompt: prompt.clone(),
+                prompt: agent_prompt,
                 model: run.model.clone(),
                 mode: run.mode,
                 permission: run.permission,
@@ -1975,6 +1985,7 @@ impl Manager {
                 } else {
                     None
                 },
+                mcp_app_contexts,
             };
             if show_prompt {
                 s.idle_compacting.remove(&id);
@@ -2302,6 +2313,12 @@ impl Manager {
                                     e.output = Some(RunEvent::clip(&output));
                                 });
                             }
+                        }
+                        driver::DriverEvent::McpApp { call_id, server, tool, arguments, result, resource_uri } => {
+                            let manager = self.clone();
+                            self.runtime.spawn(async move {
+                                manager.capture_mcp_app(id, call_id, server, tool, arguments, result, resource_uri).await;
+                            });
                         }
                         driver::DriverEvent::ScheduleSettle => {
                             let manager = self.clone();
@@ -3949,6 +3966,7 @@ impl Manager {
                 handle.abort();
             }
             Self::forget_connector_sign_ins_locked(&mut s, id);
+            s.mcp_app_contexts.remove(&id);
             s.bridge_tokens.remove(&id);
             s.git.remove(&id);
             s.dirty_runs = true;
@@ -4224,6 +4242,7 @@ impl Manager {
             let mut s = self.lock();
             if cleared {
                 Self::forget_connector_sign_ins_locked(&mut s, id);
+                s.mcp_app_contexts.remove(&id);
             }
             Self::append(&mut s, id, event, &mut out);
             drop(s);
@@ -4486,7 +4505,290 @@ impl Manager {
             } else {
                 None
             },
+            mcp_app_contexts: vec![],
         }
+    }
+
+    // MARK: MCP Apps (`WorkspaceManager+McpApps` on the Mac, BR-42)
+
+    fn take_mcp_app_contexts_locked(s: &mut Inner, id: Uuid) -> Vec<(String, String)> {
+        let Some(contexts) = s.mcp_app_contexts.remove(&id) else {
+            return vec![];
+        };
+        contexts.into_iter().map(|(k, v)| (format!("mcp_app_{k}"), v)).collect()
+    }
+
+    /// Sets or clears what an MCP app wants the agent to know on its next turn.
+    pub fn mcp_app_set_context(&self, id: Uuid, key: String, text: Option<String>) {
+        let mut s = self.lock();
+        match text.filter(|t| !t.trim().is_empty()) {
+            Some(value) => {
+                s.mcp_app_contexts.entry(id).or_default().insert(key, value);
+            }
+            None => {
+                if let Some(map) = s.mcp_app_contexts.get_mut(&id) {
+                    map.remove(&key);
+                    if map.is_empty() {
+                        s.mcp_app_contexts.remove(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends a user-confirmed message from an MCP app to the session: immediately if idle, else queued.
+    pub fn mcp_app_send_message(self: &Arc<Self>, id: Uuid, text: String) -> Result<(), String> {
+        let can_send_now = {
+            let s = self.lock();
+            let Some(run) = s.runs.iter().find(|r| r.id == id) else {
+                return Err(tr(
+                    "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                    "The session has stopped; send a message to start it again.",
+                )
+                .into());
+            };
+            run.can_continue() && !run.status.is_active() && !s.has_active_driver(id)
+        };
+        if can_send_now {
+            self.send(id, &text)
+        } else {
+            self.enqueue(id, &text);
+            Ok(())
+        }
+    }
+
+    /// Reads a saved MCP app HTML page belonging to `id`, refusing paths outside the session's `mcp_apps/<id>` folder.
+    pub fn mcp_app_read_html(&self, id: Uuid, file: &str) -> Result<String, String> {
+        let folder = self.store.mcp_app_folder(id);
+        let canon_folder = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+        let canon_file = std::fs::canonicalize(file).map_err(|e| e.to_string())?;
+        if !canon_file.starts_with(&canon_folder) {
+            return Err("Invalid MCP app path.".into());
+        }
+        std::fs::read_to_string(&canon_file).map_err(|e| e.to_string())
+    }
+
+    /// Sends a JSON-RPC request for an MCP app through Codex: live running process first, then short-lived
+    /// `IdleCodexControl` resumed on the session's thread when idle.
+    async fn send_codex_mcp_request(self: &Arc<Self>, id: Uuid, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        // 1. Try the live Codex app-server driver if a turn is currently running.
+        let live_rx = {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let req_id = format!("nook-app-{}", &Uuid::new_v4().to_string()[..8]);
+            let mut s = self.lock();
+            let sent = if let Some(proc) = s.processes.get_mut(&id) {
+                let input = proc.input.clone();
+                if let (Some(input), Some(lines)) =
+                    (input, proc.driver.as_mut().and_then(|d| d.mcp_app_request(&req_id, method, params.clone())))
+                {
+                    s.control_replies.insert(req_id.clone(), tx);
+                    lines.into_iter().all(|l| input.send(Input::Line(l)).is_ok())
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if sent {
+                Some((req_id, rx))
+            } else {
+                s.control_replies.remove(&req_id);
+                None
+            }
+        };
+        if let Some((req_id, rx)) = live_rx {
+            return match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok((Some(resp), None))) => Ok(resp),
+                Ok(Ok((_, Some(err)))) => Err(err),
+                Ok(Ok((None, None))) => Ok(serde_json::json!({})),
+                Ok(Err(_)) => Err(tr(
+                    "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                    "The session has stopped; send a message to start it again.",
+                )
+                .into()),
+                Err(_) => {
+                    self.lock().control_replies.remove(&req_id);
+                    Err(tr("De server antwoordde niet op tijd.", "The server did not answer in time.").into())
+                }
+            };
+        }
+
+        // 2. Fallback: open a short-lived `codex app-server` resumed on the session's thread (for Codex sessions).
+        let run = self.run(id).ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        if run.provider != RunProvider::Codex {
+            return Err(tr(
+                "Deze agent laat apps geen tools of bronnen van de server gebruiken.",
+                "This agent does not let apps use the server's tools or resources.",
+            )
+            .into());
+        }
+        let executable = (self.hooks.executable)(RunProvider::Codex).ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let input = self.control_command_input(&run, executable);
+        let mut proc = IdleCodexControl::spawn(&input).await.map_err(|_| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let thread = proc.thread_id.clone().ok_or_else(|| {
+            tr(
+                "De sessie is gestopt; stuur een bericht om hem weer te starten.",
+                "The session has stopped; send a message to start it again.",
+            )
+            .to_string()
+        })?;
+        let mut req_params = params;
+        if let Some(obj) = req_params.as_object_mut() {
+            obj.entry("threadId".to_string()).or_insert_with(|| serde_json::json!(thread));
+        }
+        match proc.request(method, req_params, timeout).await {
+            Ok((Some(resp), None)) => Ok(resp),
+            Ok((_, Some(err))) => Err(err),
+            Ok((None, None)) => Ok(serde_json::json!({})),
+            Err(_) => Err(tr("De server antwoordde niet op tijd.", "The server did not answer in time.").into()),
+        }
+    }
+
+    /// Reads an MCP app's page through Codex (`mcpServer/resource/read`), saves it with its Content-Security-Policy,
+    /// and puts its reference on the matching tool call event. Any failure leaves a plain tool row.
+    #[allow(clippy::too_many_arguments)]
+    async fn capture_mcp_app(
+        self: &Arc<Self>,
+        id: Uuid,
+        call_id: String,
+        server: String,
+        tool: String,
+        arguments: Option<String>,
+        result: Option<String>,
+        resource_uri: String,
+    ) {
+        let Ok(resp) = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/resource/read",
+                serde_json::json!({"server": server, "uri": resource_uri}),
+                Duration::from_secs(20),
+            )
+            .await
+        else {
+            return;
+        };
+        let Some(contents) = resp.get("contents").and_then(Value::as_array) else { return };
+        let Some(doc) = super::mcp_apps::document(contents, &resource_uri) else { return };
+
+        let folder = self.store.mcp_app_folder(id);
+        let file = folder.join(format!("{}.html", Uuid::new_v4().to_string().to_lowercase()));
+        let html = super::mcp_apps::prepared(&doc.html, doc.csp.as_ref());
+        let file_for_write = file.clone();
+        let saved = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            std::fs::create_dir_all(&folder)?;
+            crate::paths::restrict(&folder, 0o700);
+            crate::paths::write_atomic(&file_for_write, html.as_bytes())
+        })
+        .await
+        .ok()
+        .is_some_and(|r| r.is_ok());
+        if !saved {
+            return;
+        }
+
+        let reference = super::mcp_apps::McpAppReference {
+            file: Some(file.to_string_lossy().into_owned()),
+            server: Some(server),
+            tool,
+            resource_uri,
+            csp: doc.csp,
+            permissions: doc.permissions,
+            prefers_border: doc.prefers_border,
+            arguments,
+            result,
+        };
+
+        let mut out = Out::default();
+        let updated = {
+            let mut s = self.lock();
+            Self::load_timeline(&self.store, &mut s, id);
+            let event_id = s.turns.get(&id).and_then(|t| t.tool_events.get(&call_id).copied()).or_else(|| {
+                s.events.get(&id).and_then(|list| list.iter().rev().find(|e| e.call_id.as_deref() == Some(call_id.as_str())).map(|e| e.id))
+            });
+            if let Some(event_id) = event_id {
+                Self::mutate(&mut s, id, event_id, &mut out, |e| {
+                    let existing = e.output.as_deref().map(super::mcp_apps::stripped).unwrap_or_default();
+                    e.output = Some(super::mcp_apps::encode_app(&reference, &existing));
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.emit(out);
+            self.flush();
+        } else {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+
+    /// Queries Codex for whether an MCP app may call `server`/`name` and whether it is read-only.
+    pub async fn mcp_app_tool_info(
+        self: &Arc<Self>,
+        id: Uuid,
+        server: String,
+        name: String,
+    ) -> Result<super::mcp_apps::McpAppToolInfo, String> {
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServerStatus/list",
+                serde_json::json!({"serverName": server, "detail": "toolsAndAuthOnly"}),
+                Duration::from_secs(30),
+            )
+            .await?;
+        Ok(super::mcp_apps::parse_tool_info(&resp, &server, &name))
+    }
+
+    /// Calls a server tool on behalf of an MCP app through Codex (`mcpServer/tool/call`).
+    /// Re-checks `callable_by_app` server-side so hidden tools are always refused.
+    pub async fn mcp_app_call_tool(self: &Arc<Self>, id: Uuid, server: String, name: String, arguments: Value) -> Result<Value, String> {
+        let info = self.mcp_app_tool_info(id, server.clone(), name.clone()).await?;
+        if !info.callable {
+            return Err(trf("De app mag de tool {name} niet aanroepen.", "The app may not call the tool {name}.", &[("name", &name)]));
+        }
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/tool/call",
+                serde_json::json!({"server": server, "tool": name, "arguments": arguments}),
+                Duration::from_secs(120),
+            )
+            .await?;
+        Ok(super::mcp_apps::normalized_tool_result(&resp))
+    }
+
+    /// Reads an MCP server resource on behalf of an MCP app through Codex (`mcpServer/resource/read`).
+    pub async fn mcp_app_read_resource(self: &Arc<Self>, id: Uuid, server: String, uri: String) -> Result<Value, String> {
+        let resp = self
+            .send_codex_mcp_request(
+                id,
+                "mcpServer/resource/read",
+                serde_json::json!({"server": server, "uri": uri}),
+                Duration::from_secs(30),
+            )
+            .await?;
+        Ok(serde_json::json!({"contents": resp.get("contents").cloned().unwrap_or_else(|| serde_json::json!([]))}))
     }
 
     async fn send_live_claude_control(

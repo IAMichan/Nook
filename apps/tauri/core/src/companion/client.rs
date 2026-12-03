@@ -471,6 +471,28 @@ struct Inner {
     oldest_phone: Option<i64>,
     route: String,
     others: Vec<OtherMac>,
+    /// When the computer stopped answering after it had (`ConnectionGrace` on the iPhone): until
+    /// `OFFLINE_GRACE` has passed the phone keeps showing it as connected while it tries again.
+    lost_at: Option<std::time::Instant>,
+}
+
+/// How long a computer that answered a moment ago may stay silent before the phone says it cannot be reached
+/// (`CompanionTiming.offlineGrace`): the relay moves its sockets now and then, a network switch takes a moment.
+pub const OFFLINE_GRACE: Duration = Duration::from_secs(15);
+
+/// Whether a failed request shows the computer as offline yet: only once `OFFLINE_GRACE` has passed since it stopped
+/// answering, or at once when it was not connected. Starts the grace on the first failure after a connection.
+fn grace_holds(phase: &Phase, lost_at: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    if !matches!(phase, Phase::Connected) {
+        *lost_at = None;
+        return false;
+    }
+    let since = *lost_at.get_or_insert(now);
+    if now.duration_since(since) < OFFLINE_GRACE {
+        return true;
+    }
+    *lost_at = None;
+    false
 }
 
 impl Inner {
@@ -536,6 +558,7 @@ impl CompanionClient {
             oldest_phone: None,
             route: String::new(),
             others: Vec::new(),
+            lost_at: None,
         };
         inner.clear_computer();
         let client = Self {
@@ -1126,6 +1149,7 @@ impl CompanionClient {
                     }
                     i.route = route.kind().into();
                     i.phase = Phase::Connected;
+                    i.lost_at = None;
                     i.reason.clear();
                     if response.ok {
                         if let Some(list) = &response.sessions {
@@ -1167,7 +1191,12 @@ impl CompanionClient {
                     }
                 }
                 Err(e) => {
-                    i.phase = Phase::Offline;
+                    let now = std::time::Instant::now();
+                    let Inner { phase, lost_at, .. } = &mut *i;
+                    // Only a computer that did not answer gets the grace; one that said no is offline at once.
+                    if !(e.is_unreachable() && grace_holds(phase, lost_at, now)) {
+                        i.phase = Phase::Offline;
+                    }
                     i.reason = e.to_string();
                     error = Some(e);
                 }
@@ -1248,5 +1277,26 @@ fn take_list(i: &mut Inner, response: &CompanionResponse) {
     i.oldest_phone = response.oldest_phone;
     if let Some(list) = &response.sessions {
         i.sessions = list.clone();
+    }
+}
+
+#[cfg(test)]
+mod grace_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn offline_shows_only_after_the_grace() {
+        let start = Instant::now();
+        let mut lost = None;
+        // Not connected: offline at once.
+        assert!(!grace_holds(&Phase::Offline, &mut lost, start));
+        // Connected a moment ago: the grace holds, from the first failure on.
+        assert!(grace_holds(&Phase::Connected, &mut lost, start));
+        assert!(grace_holds(&Phase::Connected, &mut lost, start + Duration::from_secs(10)));
+        assert_eq!(lost, Some(start));
+        // Past it: offline, and the grace is over.
+        assert!(!grace_holds(&Phase::Connected, &mut lost, start + OFFLINE_GRACE));
+        assert_eq!(lost, None);
     }
 }

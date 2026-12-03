@@ -28,10 +28,23 @@
   import { whatsapp } from "../lib/whatsapp.svelte";
   import { invokeOrFallback } from "../views/chats/chat-actions.svelte";
   import ChatFace from "../views/chats/ChatFace.svelte";
+  import ChatAgentHandoffPanel from "../views/chats/ChatAgentHandoffPanel.svelte";
   import Ticks from "../views/chats/Ticks.svelte";
   import ServiceIcon from "../views/connectors/ServiceIcon.svelte";
   import Ico from "./ui/Ico.svelte";
   import ImageModal from "./ui/ImageModal.svelte";
+  import {
+    AGENT_COMMAND,
+    AGENT_ICON,
+    agentInstruction,
+    linesFromBubbles,
+    loadAgentScope,
+    offersAgentCommand,
+    saveAgentScope,
+    selectHandoffLines,
+    type AgentHandoffScope,
+  } from "../lib/chat-agent-handoff";
+  import { handChatToAgent } from "../lib/workspace/composer-inbox.svelte";
 
   type CardSource = "auto" | "whatsapp" | "arrived";
   type ExtendedArrived = ChatArrived & { priority?: NoticeScore | null };
@@ -238,6 +251,7 @@
   const textOf = (m: Bubble) => bubbleText({ ...m, chat: chatId, senderName: m.sender, media: m.media });
 
   // Unified draft / sending / notice accessors.
+  let replyInput = $state<HTMLInputElement | null>(null);
   function currentDraft(): string {
     return mode === "whatsapp" ? whatsapp.draft : mode === "arrived" ? arrivedChat.draft : explicitDraft;
   }
@@ -252,10 +266,43 @@
   const noticeText = $derived(
     mode === "whatsapp" ? whatsapp.notice : mode === "arrived" ? arrivedChat.error : explicitError,
   );
-  const canSend = $derived(abilities.send && !!currentDraft().trim() && !sending);
+
+  // "@agent …" (CH-105): open the new-session composer with this chat attached; never sends to the chat.
+  let agentScope = $state<AgentHandoffScope>(loadAgentScope());
+  $effect(() => {
+    saveAgentScope(agentScope);
+  });
+  const agentTask = $derived(agentInstruction(currentDraft()));
+  const asksAgent = $derived(agentTask !== null);
+  const offersAgent = $derived(offersAgentCommand(currentDraft()));
+  const agentContext = $derived(
+    asksAgent ? selectHandoffLines(linesFromBubbles(rawBubbles, title, tr("Jij", "You")), agentScope) : [],
+  );
+  const canSend = $derived(
+    asksAgent ? (agentContext.length > 0 || !!(agentTask ?? "").trim()) && !sending : abilities.send && !!currentDraft().trim() && !sending,
+  );
+
+  function handToAgent() {
+    const task = agentInstruction(currentDraft());
+    if (task === null) return;
+    const contextLines = selectHandoffLines(linesFromBubbles(rawBubbles, title, tr("Jij", "You")), agentScope);
+    if (!contextLines.length && !task.trim()) return;
+    setDraft("");
+    handChatToAgent({
+      app: appName(appId),
+      chat: title,
+      instruction: task,
+      lines: contextLines,
+      showMainWindow: !inline,
+    });
+  }
 
   // CH-68: Reply sends the message AND marks the chat read across WhatsApp + helper apps.
   async function sendReply() {
+    if (asksAgent) {
+      handToAgent();
+      return;
+    }
     if (!canSend || !activeKey) return;
     if (mode === "whatsapp") {
       await whatsapp.send();
@@ -452,8 +499,39 @@
     {#if noticeText}<div class="notice">{noticeText}</div>{/if}
 
     {#if abilities.send}
+      {#if asksAgent}
+        <ChatAgentHandoffPanel
+          bind:scope={agentScope}
+          count={agentContext.length}
+          from={agentContext[0]?.date ?? null}
+          task={agentTask ?? ""}
+          onopen={handToAgent}
+        />
+      {/if}
+      {#if offersAgent}
+        <div class="agent-menu" role="listbox">
+          <button
+            type="button"
+            role="option"
+            aria-selected="false"
+            class="agent-option"
+            onmousedown={(e) => {
+              e.preventDefault();
+              setDraft(`${AGENT_COMMAND} `);
+              replyInput?.focus();
+            }}
+          >
+            <span class="agent-mark"><Ico name={AGENT_ICON} size={12} stroke={2.4} /></span>
+            <span class="agent-words">
+              <span>{AGENT_COMMAND}</span>
+              <span class="agent-detail">{tr("Start een agent met deze chat als context", "Start an agent with this chat as context")}</span>
+            </span>
+          </button>
+        </div>
+      {/if}
       <form class="reply-box" onsubmit={(e) => { e.preventDefault(); void sendReply(); }}>
         <input
+          bind:this={replyInput}
           value={currentDraft()}
           oninput={(e) => setDraft((e.currentTarget as HTMLInputElement).value)}
           onkeydown={keydown}
@@ -461,8 +539,8 @@
           aria-label={tr("Antwoord aan {name}", "Reply to {name}", { name: title })}
           disabled={sending}
         />
-        <button class="send" class:ready={canSend} type="submit" disabled={!canSend} aria-label={tr("Versturen", "Send")}>
-          <Ico name="arrow-up" size={14} stroke={2.5} />
+        <button class="send" class:ready={canSend} type="submit" disabled={!canSend} title={asksAgent ? tr("Open in composer", "Open in composer") : tr("Versturen", "Send")} aria-label={asksAgent ? tr("Open in composer", "Open in composer") : tr("Versturen", "Send")}>
+          <Ico name={asksAgent ? AGENT_ICON : "arrow-up"} size={14} stroke={2.5} />
         </button>
       </form>
     {/if}
@@ -610,6 +688,42 @@
   .file-btn { padding: var(--space-2) var(--space-8); border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--smoke); color: var(--paper); font: var(--text-caption); font-weight: 600; cursor: pointer; }
 
   .notice { font: var(--text-detail); color: var(--coral); }
+
+  .agent-menu {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border: 1px solid var(--field-stroke);
+    border-radius: var(--radius-sheet);
+    background: var(--composer-tray);
+  }
+  .agent-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    padding: var(--space-4) var(--space-8);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    text-align: left;
+    font: var(--text-control);
+    color: var(--paper);
+    cursor: pointer;
+  }
+  .agent-option:hover { background: var(--row-hover); }
+  .agent-mark {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--iris);
+    background: color-mix(in srgb, var(--iris) 14%, transparent);
+  }
+  .agent-words { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .agent-detail { font: var(--text-caption); color: var(--text3); }
 
   .reply-box {
     display: flex;

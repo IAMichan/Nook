@@ -336,6 +336,7 @@ pub fn companion_remove_device(companion: State<'_, Companion>, id: String) -> C
         companion.server.revoke(&id);
         companion.server.store().remove(&id);
         companion::apply_relay(&companion);
+        companion.server.nudge();
     }
     #[cfg(not(desktop))]
     let _ = id;
@@ -365,6 +366,7 @@ pub fn companion_set_push(companion: State<'_, Companion>, settings: PushSetting
     #[cfg(desktop)]
     {
         companion.server.store().set_push_settings(settings);
+        companion.server.nudge();
         Ok(info(&companion))
     }
     #[cfg(not(desktop))]
@@ -410,6 +412,7 @@ pub fn companion_set_apns(
             }
         }
         companion.server.forget_apns_token();
+        companion.server.nudge();
         Ok(info(&companion))
     }
     #[cfg(not(desktop))]
@@ -425,6 +428,7 @@ pub fn companion_remove_apns_key(companion: State<'_, Companion>) -> CompanionIn
     {
         companion.server.store().remove_apns_pem();
         companion.server.forget_apns_token();
+        companion.server.nudge();
     }
     info(&companion)
 }

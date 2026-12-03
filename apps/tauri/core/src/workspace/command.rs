@@ -78,6 +78,8 @@ pub struct CommandInput {
     pub custom_agent: Option<super::custom_agents::CustomAgent>,
     /// Additional local project directories attached to the session (AG-144).
     pub additional_directories: Vec<String>,
+    /// Untrusted context blocks supplied by MCP apps for this turn (`additionalContext` on Codex).
+    pub mcp_app_contexts: Vec<(String, String)>,
 }
 
 /// The launch arguments that carry extra project directories, the way `provider` takes them
@@ -515,6 +517,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 

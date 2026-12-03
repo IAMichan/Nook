@@ -165,6 +165,11 @@ pub fn start(app: &AppHandle) {
     }
     #[cfg(desktop)]
     {
+        // Downloads an earlier update replaced, now that nothing runs from them: moved aside at once, and deleted in
+        // the background, not while Nook starts (`ToolUpdates.start` on the Mac).
+        tool_updates::set_aside_stale_acp();
+        tauri::async_runtime::spawn_blocking(tool_updates::empty_acp_trash);
+
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(tool_updates::FIRST_CHECK).await;
@@ -178,6 +183,8 @@ pub fn start(app: &AppHandle) {
 
 #[cfg(desktop)]
 async fn check_tools(app: &AppHandle) {
+    use tauri::Emitter;
+
     let mut state = tool_updates::load();
     if !tool_updates::due(state.last_check, Utc::now()) {
         return;
@@ -199,5 +206,10 @@ async fn check_tools(app: &AppHandle) {
         if tool_updates::gowa_due(Path::new(&settings.gowa_path) == own && own.is_file(), &settings.gowa_version) {
             let _ = crate::commands::whatsapp::whatsapp_install_gowa(app.clone(), connectors, true).await;
         }
+    }
+    // ACP agents from the registry: npx/uvx lines or newer binary downloads; replaced folders clear on next launch.
+    if tool_updates::update_acp_agents().await > 0 {
+        let _ = app.emit("agents-changed", ());
+        let _ = app.emit("workspace-changed", ());
     }
 }

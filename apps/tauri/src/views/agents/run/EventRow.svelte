@@ -9,6 +9,8 @@
   import MarkdownBody from "../../../components/MarkdownBody.svelte";
   import { tr, locale } from "../../../lib/i18n.svelte";
   import type { RunEvent } from "../../../lib/workspace/api";
+  import { parseMcpUiResource, stripMcpUi } from "../../../lib/workspace/mcp-apps";
+  import McpAppBlock from "./McpAppBlock.svelte";
   import {
     backgroundCommandFromEvent,
     backgroundCommandTail,
@@ -28,6 +30,8 @@
     onfork,
     baseFolder = null,
     onrun,
+    runId = null,
+    hasPendingApproval = false,
   }: {
     event: RunEvent;
     expanded: boolean;
@@ -41,6 +45,8 @@
     onfork?: () => void;
     baseFolder?: string | null;
     onrun?: (command: string, title: string | null) => void;
+    runId?: string | null;
+    hasPendingApproval?: boolean;
   } = $props();
 
   const changeLabels = $derived<Record<string, string>>({
@@ -74,6 +80,11 @@
   const subagent = $derived(subagentFromEvent(event));
   const bgCommand = $derived(backgroundCommandFromEvent(event));
   const bgNoticeTasks = $derived(event.kind === "assistant" ? backgroundLaunchNotice(event.text) : []);
+  // BR-42: MCP app resource carried in a tool call's output, plus the raw output without the app fence.
+  const mcpApp = $derived(event.kind === "tool" ? parseMcpUiResource(event.output) : null);
+  const toolOutput = $derived(
+    event.output ? (mcpApp ? stripMcpUi(event.output) : event.output) : "",
+  );
 
   let now = $state(Date.now());
   $effect(() => {
@@ -230,6 +241,10 @@
         {/if}
         <span class="chev" class:open={expanded}><Icon name="chevron-right" size={12} /></span>
       </button>
+      {#if mcpApp && runId}
+        <!-- An MCP app is there to be used: shown whether or not the tool call is expanded (`RunTimelineRows`, BR-42). -->
+        <McpAppBlock {runId} resource={mcpApp} {event} {hasPendingApproval} />
+      {/if}
       {#if bgCommand && !expanded}
         {@const tail = backgroundCommandTail(bgCommand.printed, 1)}
         {#if tail}
@@ -245,10 +260,11 @@
             <pre>{event.detail}</pre>
           </div>
         {/if}
-        {#if event.output}
+        {#if bgCommand?.printed || toolOutput}
+          {@const outText = bgCommand?.printed ?? toolOutput}
           <div class="code" class:failed={event.state === "failed"}>
-            <div class="code-head"><span>{tr("Uitkomst", "Output")}</span><button class="ghost tiny" onclick={() => copy(event.output ?? "")}>{tr("Kopieer", "Copy")}</button></div>
-            <pre>{bgCommand?.printed ?? event.output}</pre>
+            <div class="code-head"><span>{tr("Uitkomst", "Output")}</span><button class="ghost tiny" onclick={() => copy(outText)}>{tr("Kopieer", "Copy")}</button></div>
+            <pre>{outText}</pre>
           </div>
         {:else if event.state === "running"}
           <span class="faint small">{tr("Loopt nog…", "Still running…")}</span>
