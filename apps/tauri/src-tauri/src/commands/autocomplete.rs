@@ -71,6 +71,21 @@ pub fn autocomplete_playground_cancel(app: AppHandle) {
 }
 
 #[tauri::command]
+pub async fn autocomplete_composer(
+    app: AppHandle,
+    before: String,
+    continuing: bool,
+    situation: Option<autocomplete::ComposerSituation>,
+) -> Result<Option<PlaygroundResult>, String> {
+    autocomplete::composer(&app, before, continuing, situation).await
+}
+
+#[tauri::command]
+pub fn autocomplete_composer_cancel(app: AppHandle) {
+    autocomplete::cancel_composer(&app);
+}
+
+#[tauri::command]
 pub fn autocomplete_emoji(app: AppHandle, text: String) -> Option<autocomplete::EmojiChoices> {
     autocomplete::playground_emoji(&app, &text)
 }

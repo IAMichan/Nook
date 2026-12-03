@@ -133,6 +133,14 @@ export type GhostEvent =
   | { kind: "text"; text: string; caretHeight: number }
   | { kind: "picker"; choices: EmojiChoice[]; selected: number; query: string; layout: PickerLayout };
 
+export interface ComposerSituation {
+  recipient?: string | null;
+  project?: string | null;
+  lastAnswer?: string | null;
+  hint?: string | null;
+  after?: string | null;
+}
+
 export const autocomplete = {
   view: () => invoke<AutocompleteView>("autocomplete_view"),
   pause: (minutes: number | null) => invoke<AutocompleteView>("autocomplete_pause", { minutes }),
@@ -143,6 +151,9 @@ export const autocomplete = {
   models: () => invoke<string[]>("autocomplete_models"),
   playground: (before: string, continuing: boolean) => invoke<PlaygroundResult | null>("autocomplete_playground", { before, continuing }),
   cancelPlayground: () => invoke<void>("autocomplete_playground_cancel"),
+  composer: (before: string, continuing: boolean, situation?: ComposerSituation) =>
+    invoke<PlaygroundResult | null>("autocomplete_composer", { before, continuing, situation: situation ?? null }),
+  cancelComposer: () => invoke<void>("autocomplete_composer_cancel"),
   emoji: (text: string) => invoke<EmojiChoices | null>("autocomplete_emoji", { text }),
 };
 

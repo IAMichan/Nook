@@ -227,6 +227,9 @@ export const services = {
   voiceStart: () => invoke<void>("voice_start"),
   voiceFinish: () => invoke<void>("voice_finish"),
   voiceCancel: () => invoke<void>("voice_cancel"),
+  composerDictationStart: () => invoke<void>("composer_dictation_start"),
+  composerDictationFinish: () => invoke<void>("composer_dictation_finish"),
+  composerDictationCancel: () => invoke<void>("composer_dictation_cancel"),
   voiceFollow: (nookId: string, messageId: string) => invoke<void>("voice_follow", { nookId, messageId }),
   speak: (text: string) => invoke<void>("speak_text", { text }),
   speakStop: () => invoke<void>("speak_stop"),
@@ -273,6 +276,8 @@ export const services = {
 export const serviceEvents = {
   onNowPlaying: (cb: (n: NowPlaying | null) => void): Promise<UnlistenFn> => listen<NowPlaying | null>("now-playing", (e) => cb(e.payload)),
   onVoice: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> => listen<VoiceEvent>("voice-state", (e) => cb(e.payload)),
+  onComposerDictation: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> =>
+    listen<VoiceEvent>("composer-dictation-state", (e) => cb(e.payload)),
   onFlow: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> => listen<VoiceEvent>("flow-state", (e) => cb(e.payload)),
   onNudge: (cb: (n: Nudge | null) => void): Promise<UnlistenFn> => listen<Nudge | null>("nudge", (e) => cb(e.payload)),
   onNoteLive: (cb: (n: NoteLive) => void): Promise<UnlistenFn> => listen<NoteLive>("note-live", (e) => cb(e.payload)),

@@ -9,7 +9,9 @@
   import { pullRequests } from "../../../lib/pulls.svelte";
   import { workspaceApi } from "../../../lib/workspace/api";
   import { workspace } from "../../../lib/workspace/store.svelte";
+  import { catalog } from "../../../lib/workspace/models.svelte";
   import { fileRef, isPicture, mentionToken, type ContextRef } from "../../../lib/workspace/context-refs";
+  import { matchModelMentions, modelCandidates, modelMentionId, modelMentionRef } from "../../../lib/workspace/inline-models";
   import Ico from "../../../components/ui/Ico.svelte";
 
   let {
@@ -47,6 +49,10 @@
   let trigger = $state<{ char: "@" | "#" | "$"; query: string; start: number; end: number } | null>(null);
   type Skill = { name: string; description: string; path: string; source: string };
   let skills = $state<Skill[]>([]);
+  $effect(() => {
+    catalog.load();
+  });
+  const models = $derived(modelCandidates(workspace.providers, catalog.byAgent));
   // The skills on disk the agent reads, read again when the session, folder or agent changes.
   $effect(() => {
     const args = exclude ? { run: exclude, folder: null, provider: null } : { run: null, folder: root, provider: provider ?? null };
@@ -98,6 +104,13 @@
       open = items.length > 0;
       return;
     }
+    const modelItems: Item[] = matchModelMentions(t.query, models).map((m) => ({
+      key: `model:${modelMentionId(m.agent, m.model)}`,
+      icon: "cpu",
+      title: m.name,
+      detail: m.agentName,
+      ref: modelMentionRef(m),
+    }));
     const sessions: Item[] = workspace.runs
       .filter((r) => `run:${r.id}` !== exclude && r.id !== exclude && r.title.toLowerCase().includes(q))
       .slice(0, 4)
@@ -116,7 +129,7 @@
           ref: { kind: "file", id: cleanPath, label: leaf },
         };
       });
-      items = [...fileItems.slice(0, 8), ...sessions];
+      items = [...fileItems.slice(0, 8), ...sessions, ...modelItems];
       index = 0;
       open = items.length > 0;
     };
