@@ -122,13 +122,14 @@ extension WorkspaceManager {
         }
         pullRequestWatcher.inFlight.insert(key)
         Task { [weak self] in
+            let started = Date()
             let snapshot = await fetch(url)
             guard let self else { return }
             self.pullRequestWatcher.inFlight.remove(key)
             let currentAliases = PullRequestStatusStore.shared.repoAliases
             if let snapshot,
                let current = self.run(id).flatMap({ SessionBranches.watch(for: watch.url, in: $0.prWatches, aliases: currentAliases) }) {
-                self.pullRequestChanged(id, old: current, new: snapshot)
+                self.pullRequestChanged(id, old: current, new: snapshot, readAt: started)
             }
             if self.pullRequestWatcher.rechecks.remove(key) != nil { self.checkPullRequestWatch(id, url: watch.url, recheck: false) }
         }
@@ -172,10 +173,11 @@ extension WorkspaceManager {
         }
     }
 
-    func pullRequestChanged(_ id: UUID, old: PullRequestWatch, new: PullRequestSnapshot) {
+    /// `readAt`: when the read began, so a read another place started later (and so knows more) is not overruled by it.
+    func pullRequestChanged(_ id: UUID, old: PullRequestWatch, new: PullRequestSnapshot, readAt: Date = Date()) {
         let now = Date()
         let store = PullRequestStatusStore.shared
-        if let url = URL(string: old.url) { store.record(url: url, snapshot: new, at: now) }
+        if let url = URL(string: old.url) { store.record(url: url, snapshot: new, at: min(readAt, now)) }
         let canonicalURL = new.url?.absoluteString ?? URL(string: old.url).map { store.canonicalURL($0).absoluteString } ?? old.url
         let aliases = store.repoAliases
         let targetPlace = SessionBranches.place(canonicalURL, aliases: aliases)
