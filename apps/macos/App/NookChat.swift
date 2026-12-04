@@ -22,6 +22,9 @@ struct MailDraft: Identifiable, Equatable {
     /// A calendar invitation goes with it (`invite.ics` in `attachments`). Kept so the file is written again with the
     /// recipients as they are when the user sends it, also after they changed To or Cc in the draft.
     var invite: CalendarInvite.Event?
+    /// A draft an agent already saved in the user's mailbox (a ```mail block with `Draft: <link>`): the card shows it
+    /// read-only and opens it there, so it is never sent a second time as a new mail.
+    var savedDraft: URL?
     var state: State = .draft
 
     /// Not sent, opened or closed yet.

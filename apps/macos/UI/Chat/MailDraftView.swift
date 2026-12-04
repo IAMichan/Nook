@@ -8,6 +8,8 @@ struct MailDraftView: View {
     let onOpen: (MailDraft) -> Void
     let onDismiss: (MailDraft) -> Void
     let onReopen: (MailDraft) -> Void
+    /// Opens the draft an agent saved in the user's mailbox (`MailDraft.savedDraft`).
+    let onOpenSaved: (URL) -> Void
 
     @State private var from: String
     @State private var to: String
@@ -19,12 +21,14 @@ struct MailDraftView: View {
     @StateObject private var mentionModel = ComposerModel()
 
     init(draft: MailDraft, onSend: @escaping (MailDraft) -> Void, onOpen: @escaping (MailDraft) -> Void,
-         onDismiss: @escaping (MailDraft) -> Void, onReopen: @escaping (MailDraft) -> Void) {
+         onDismiss: @escaping (MailDraft) -> Void, onReopen: @escaping (MailDraft) -> Void,
+         onOpenSaved: @escaping (URL) -> Void = { _ in }) {
         self.draft = draft
         self.onSend = onSend
         self.onOpen = onOpen
         self.onDismiss = onDismiss
         self.onReopen = onReopen
+        self.onOpenSaved = onOpenSaved
         _from = State(initialValue: draft.from)
         _to = State(initialValue: draft.to)
         _cc = State(initialValue: draft.cc)
@@ -44,10 +48,11 @@ struct MailDraftView: View {
         return copy
     }
 
-    private var locked: Bool { draft.state == .sent || draft.state == .sending }
+    /// Sent, on its way, or already saved in the mailbox: edits here would go nowhere.
+    private var locked: Bool { draft.state == .sent || draft.state == .sending || draft.savedDraft != nil }
 
     /// Sent or on its way: nothing left to close.
-    private var closable: Bool { !locked }
+    private var closable: Bool { draft.state != .sent && draft.state != .sending }
 
     var body: some View {
         if draft.state == .dismissed {
@@ -128,7 +133,7 @@ struct MailDraftView: View {
             Image(icon: "envelope")
                 .font(NookTheme.font(12, .medium))
                 .foregroundStyle(NookTheme.textSecondary)
-            Text(tr("chat.mail.concept"))
+            Text(draft.savedDraft == nil ? tr("chat.mail.concept") : tr("chat.mail.savedDraft"))
                 .font(NookTheme.TextStyle.strong)
                 .foregroundStyle(NookTheme.paper)
             Spacer()
@@ -144,8 +149,11 @@ struct MailDraftView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
             HStack(spacing: NookTheme.Spacing.xs) {
-                // A sent mail says so once, in its header; here only Copy stays.
-                if draft.state != .sent {
+                // A saved draft opens in the mailbox that holds it, where it is sent from its own thread.
+                if let saved = draft.savedDraft {
+                    SmallPrimaryButton(title: tr("chat.mail.openDraft"), systemName: "arrow.up.right") { onOpenSaved(saved) }
+                } else if draft.state != .sent {
+                    // A sent mail says so once, in its header; here only Copy stays.
                     SmallPrimaryButton(title: draft.state == .sending ? tr("button.sending") : tr("button.send"), systemName: "paperplane.fill") {
                         onSend(edited)
                     }
@@ -166,6 +174,15 @@ struct MailDraftView: View {
 
     @ViewBuilder
     private var statusLabel: some View {
+        if draft.savedDraft != nil {
+            Text(tr("chat.mail.notSentYet")).font(NookTheme.TextStyle.detail).foregroundStyle(NookTheme.amber)
+        } else {
+            stateLabel
+        }
+    }
+
+    @ViewBuilder
+    private var stateLabel: some View {
         switch draft.state {
         case .opened:
             Text(tr("chat.mail.openedInMail")).font(NookTheme.TextStyle.detail).foregroundStyle(NookTheme.textTertiary)

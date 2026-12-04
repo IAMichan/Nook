@@ -260,7 +260,7 @@ struct MarkdownCodeBlock: View {
 extension MarkdownBlockView {
     /// A mail block back as its header lines and body, the way it reads in the agent's answer.
     static func mailText(_ mail: MailTemplate) -> String {
-        let headers = [("From", mail.from), ("To", mail.to), ("Cc", mail.cc), ("Bcc", mail.bcc), ("Subject", mail.subject)]
+        let headers = [("From", mail.from), ("To", mail.to), ("Cc", mail.cc), ("Bcc", mail.bcc), ("Subject", mail.subject), ("Draft", mail.draft)]
             .filter { !$0.1.isEmpty }
             .map { "\($0.0): \($0.1)" }
         return headers.isEmpty ? mail.body : headers.joined(separator: "\n") + "\n\n" + mail.body

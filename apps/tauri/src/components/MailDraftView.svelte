@@ -2,9 +2,10 @@
   // A mail draft in the chat: editable, and only gone after a click on Send (through the user's mail app). Either a
   // `compose_mail` draft stored with the chat (`draft` + `nookId`), or a mail an answer wrote as a ```mail block or a
   // quoted mail (`template`), which is not stored: its edits and state live in this card.
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { brainApi, type MailDraft } from "../lib/brain";
   import { locale, tr } from "../lib/i18n.svelte";
-  import type { MailTemplate } from "../lib/mail-block";
+  import { draftUrl, type MailTemplate } from "../lib/mail-block";
   import { hasInviteFile, inviteSummary } from "../lib/mail-invite";
   import Icon from "./Icon.svelte";
 
@@ -25,6 +26,18 @@
   });
 
   const sent = $derived(draft.state === "sent");
+  // A draft the agent already saved in the user's mailbox (`Draft: <link>`): shown read-only and opened there, so it
+  // is never sent a second time as a new mail.
+  const saved = $derived(template ? draftUrl(template) : null);
+
+  async function openSaved() {
+    error = null;
+    try {
+      if (saved) await openUrl(saved);
+    } catch (e) {
+      error = String(e);
+    }
+  }
   const inviteLine = $derived(draft.invite ? inviteSummary(draft.invite, locale()) : "");
   const canOpenInvite = $derived(hasInviteFile(draft));
 
@@ -76,8 +89,8 @@
 
 <div class="mail" class:sent class:card={!!template}>
   <div class="head">
-    <strong>✉ {tr("Mailconcept", "Email draft")}</strong>
-    <span class="faint">{sent ? tr("naar je mailprogramma gestuurd", "sent to your mail app") : draft.state === "opened" ? tr("geopend in je mailprogramma", "opened in your mail app") : tr("nog niet verstuurd", "not sent yet")}</span>
+    <strong>✉ {saved ? tr("Opgeslagen concept", "Saved draft") : tr("Mailconcept", "Email draft")}</strong>
+    <span class="faint">{saved ? tr("nog niet verstuurd", "not sent yet") : sent ? tr("naar je mailprogramma gestuurd", "sent to your mail app") : draft.state === "opened" ? tr("geopend in je mailprogramma", "opened in your mail app") : tr("nog niet verstuurd", "not sent yet")}</span>
   </div>
   {#if editing}
     {#if template?.from}<div class="row"><span class="faint">{tr("Van", "From")}</span> {template.from}</div>{/if}
@@ -110,7 +123,11 @@
     <div class="body">{draft.body}</div>
   {/if}
   {#if error || draft.error}<p class="err">{error ?? draft.error}</p>{/if}
-  {#if !sent}
+  {#if saved}
+    <div class="buttons">
+      <button class="primary" onclick={openSaved}>{tr("Concept openen", "Open draft")}</button>
+    </div>
+  {:else if !sent}
     <div class="buttons">
       {#if editing}
         <button class="ghost" onclick={() => (editing = false)}>{tr("Annuleer", "Cancel")}</button>

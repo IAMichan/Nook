@@ -10,7 +10,7 @@ final class MailTemplateDrafts: ObservableObject {
 
     func draft(for template: MailTemplate) -> MailDraft {
         drafts[template] ?? MailDraft(to: template.to, cc: template.cc, subject: template.subject, body: template.body,
-                                      bcc: template.bcc, from: template.from)
+                                      bcc: template.bcc, from: template.from, savedDraft: template.draftURL)
     }
 
     func set(_ draft: MailDraft, for template: MailTemplate) {
@@ -20,9 +20,12 @@ final class MailTemplateDrafts: ObservableObject {
 
 /// A mail written in an answer (an agent's ```mail block, or a quoted draft), as the same mail card Nook Chat shows: To,
 /// Cc, Bcc and Subject to fill in, the text to edit, and Send or Open in Mail. Nothing goes before the user's own click.
+/// A draft the agent already saved (`Draft: <link>`) shows read-only with Open draft instead.
 struct MailTemplateCard: View {
     let template: MailTemplate
     @ObservedObject private var drafts = MailTemplateDrafts.shared
+    /// The answer's own link handler (`MarkdownView`), so the draft opens where the answer's links open.
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         MailDraftView(
@@ -30,7 +33,8 @@ struct MailTemplateCard: View {
             onSend: { deliver($0, send: true) },
             onOpen: { deliver($0, send: false) },
             onDismiss: { update($0, .dismissed) },
-            onReopen: { update($0, .draft) }
+            onReopen: { update($0, .draft) },
+            onOpenSaved: { openURL($0) }
         )
         // A mail still being written starts over with each new piece of it; a finished one keeps the user's edits.
         .id(template)
