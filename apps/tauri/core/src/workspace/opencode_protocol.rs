@@ -1451,23 +1451,27 @@ mod tests {
 
     #[test]
     fn permission_rules_allow_external_directories_under_accept_edits() {
+        // An absolute path on every platform: "/work/api" is not absolute on Windows, so it would be dropped.
+        let raw = std::env::temp_dir().join("work").join("api").to_string_lossy().into_owned();
+        let dir = super::super::session_projects::SessionProjects::normalized(&raw);
+        assert!(!dir.is_empty());
         let rules = rules_with_directories(
             super::super::models::PermissionPolicy::AcceptEdits,
             super::super::models::ExecutionMode::Agent,
             &[],
             None,
-            &["/work/api".into()],
+            &[raw.clone()],
         );
-        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api" && r.effect == "allow"));
-        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api/*" && r.effect == "allow"));
+        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == dir && r.effect == "allow"));
+        assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == format!("{dir}/*") && r.effect == "allow"));
 
         let ask = rules_with_directories(
             super::super::models::PermissionPolicy::Ask,
             super::super::models::ExecutionMode::Agent,
             &[],
             None,
-            &["/work/api".into()],
+            &[raw],
         );
-        assert!(!ask.iter().any(|r| r.action == "external_directory" && r.resource == "/work/api" && r.effect == "allow"));
+        assert!(!ask.iter().any(|r| r.action == "external_directory" && r.resource == dir && r.effect == "allow"));
     }
 }

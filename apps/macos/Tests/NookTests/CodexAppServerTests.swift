@@ -67,6 +67,13 @@ final class CodexAppServerTests: XCTestCase {
         XCTAssertEqual(resume["excludeTurns"] as? Bool, true)
     }
 
+    func testMainThreadOpensItsThreadWithoutCodexsOwnSubagents() {
+        let plain = CodexRPC.threadParams(cwd: "/w", model: "", mcpServers: nil, resumeID: nil)
+        XCTAssertNil((plain["config"] as? [String: Any])?["features.multi_agent"])
+        let main = CodexRPC.threadParams(cwd: "/w", model: "", mcpServers: nil, resumeID: "th-1", ownSubagentsOff: true)
+        XCTAssertEqual((main["config"] as? [String: Any])?["features.multi_agent"] as? Bool, false)
+    }
+
     func testDecisionsAndAnswers() {
         let command = CodexApprovalRequest(rpcID: .int(5), kind: .command, itemID: "i1", command: "ls", cwd: "/w", reason: "")
         XCTAssertEqual(CodexRPC.decision(command, allow: true, always: false)["decision"] as? String, "accept")

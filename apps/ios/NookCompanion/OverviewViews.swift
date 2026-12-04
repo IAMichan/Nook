@@ -273,7 +273,11 @@ struct ForYouCard: View {
         switch row {
         case .session(let session): return .session(session.id)
         case .chat(let chat): return .inboxChat(chat.id)
-        case .mac: return nil
+        // The Mac's row names what it is about: that session or chat opens, not only the tab it lives on.
+        case .mac(let line):
+            if let id = line.session { return .session(id) }
+            if let id = line.chat, client.allows(.chats) { return .inboxChat(id) }
+            return nil
         }
     }
 
@@ -283,8 +287,15 @@ struct ForYouCard: View {
         case .session(let session): client.openSession = session.id
         case .chat(let chat): router.openChat = chat.id
         case .mac(let line):
-            // An agent's row opens Agents; a session that waits is there on top.
-            if line.icon.hasPrefix("agent:") { withAnimation(Theme.reveal) { router.tab = .agents } }
+            // The session or chat the row is about (the iPad: beside its own list); an older Mac names neither, and an
+            // agent's row then opens Agents, where a session that waits is on top.
+            if let id = line.session {
+                client.openSession = id
+            } else if let id = line.chat, client.allows(.chats) {
+                router.openChat = id
+            } else if line.icon.hasPrefix("agent:") {
+                withAnimation(Theme.reveal) { router.tab = .agents }
+            }
         }
     }
 

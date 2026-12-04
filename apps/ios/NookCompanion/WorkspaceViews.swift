@@ -36,7 +36,8 @@ struct SessionWorkspaceMenu: ViewModifier {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             ForEach(panes, id: \.self) { pane in
-                                Button { show(pane) } label: { Label(pane.title, systemImage: pane.symbol) }
+                                // `Image(icon:)`: the pull request mark is Nook's own, which `systemImage` cannot draw.
+                                Button { show(pane) } label: { Label { Text(pane.title) } icon: { Image(icon: pane.symbol) } }
                             }
                         } label: {
                             Image(icon: "ellipsis.circle")
@@ -163,7 +164,7 @@ private struct WorkspaceInspector: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if panes.count > 1 {
                     Picker("Show", selection: $pane) {
-                        ForEach(panes, id: \.self) { pane in Label(pane.title, systemImage: pane.symbol).tag(pane) }
+                        ForEach(panes, id: \.self) { pane in Label { Text(pane.title) } icon: { Image(icon: pane.symbol) }.tag(pane) }
                     }
                     .pickerStyle(.segmented)
                     .labelStyle(.titleOnly)

@@ -789,6 +789,8 @@ struct InboxChatView: View {
     private func bubble(_ line: InboxLine, first: Bool, last: Bool) -> some View {
         let actionable = full && line.local != true && line.notice != true
         let image = media.image(chat: chatID, line: line)
+        // A private chat never says who wrote each message (its name says who), also when an app sends a name along.
+        let line = chat?.group == false && !line.fromMe ? { var plain = line; plain.sender = ""; return plain }() : line
         ChatBubbleView(line: line, first: first, last: last,
                        onInfo: line.readers?.isEmpty == false ? { info = line } : nil,
                        photo: image,

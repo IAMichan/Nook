@@ -2247,6 +2247,18 @@ extension CompanionClient {
                     CompanionFeature.workspace, CompanionFeature.pullRequests, CompanionFeature.pullActions, CompanionFeature.notifySettings, CompanionFeature.chatActions,
                     CompanionFeature.home, CompanionFeature.music, CompanionFeature.nookChats, CompanionFeature.nookComposer,
                     CompanionFeature.actionSuggestions]
+        // What a new session can start with, as the Mac offers it (the New session sheet, `-NookDemoShow newSession`).
+        launchOptions = LaunchOptions(
+            agents: [.init(id: "claude", name: "Claude Code", canPlan: true,
+                           models: [.init(id: "", name: "Default"), .init(id: "opus", name: "Opus"), .init(id: "sonnet", name: "Sonnet")],
+                           defaultModel: "", canMainThread: true,
+                           efforts: [.init(id: "", name: "Default"), .init(id: "high", name: "High")], defaultEffort: "",
+                           permissions: [.init(id: "ask", name: "Ask first"), .init(id: "edits", name: "Allow edits")],
+                           defaultPermission: "ask"),
+                     .init(id: "codex", name: "Codex", canPlan: true)],
+            projects: [.init(path: "/Users/demo/nook", name: "nook", canWorktree: true, branches: ["main", "develop"], defaultBase: "main"),
+                       .init(path: "/Users/demo/website", name: "website", canWorktree: true)],
+            defaultAgent: "claude", defaultProject: "/Users/demo/nook", defaultPlan: false, defaultWorktree: true)
         // Nook's composer choices, as the Mac offers them.
         nookComposer = NookComposerDigest(
             model: "Claude Code · Opus", models: [
@@ -2356,9 +2368,26 @@ extension CompanionClient {
             ChatDigest(id: "c5", title: "Train times to Utrecht", updated: now - 86400 * 3, busy: false, waiting: false,
                        preview: "The 8:12 gets you there at 8:49."),
         ]
+        // Two of Nook's chats with their messages, so they read as conversations (`-NookDemoShow nookChat`).
+        chatLines = [
+            "c1": [ChatLine(id: "c1-1", fromNook: false, text: "What does tomorrow look like?", date: now - 3700,
+                            streaming: false, status: "", failed: false, onMac: false),
+                   ChatLine(id: "c1-2", fromNook: true, text: """
+                   You have three meetings tomorrow:
+
+                   - **09:30** Stand-up with the team
+                   - **14:00** Design review, room 3
+                   - **16:30** Call with Pieter
+
+                   The morning before the design review is free, a good moment for the slides.
+                   """, date: now - 3600, streaming: false, status: "", failed: false, onMac: false)],
+            "c2": [ChatLine(id: "c2-1", fromNook: true, text: "Anna asks whether you can move Thursday's lunch to Friday. Shall I answer her?",
+                            date: now - 86000, streaming: false, status: "", failed: false, onMac: false)],
+        ]
         nookArchived = Self.demoArchive.count
         home = HomeDigest(
-            lines: [.init(id: "h1", title: "Run swift test", subtitle: "Claude Code waits for your yes", icon: "agent:Claude Code", tone: "amber"),
+            lines: [.init(id: "h1", title: "Run swift test", subtitle: "Claude Code waits for your yes", icon: "agent:Claude Code", tone: "amber",
+                          session: "s1"),
                     .init(id: "h2", title: "Design review at 14:00", subtitle: "In 25 minutes · Room 3", icon: "symbol:calendar", tone: "iris")],
             events: [.init(id: "e1", title: "Design review", start: now + 1500, end: now + 4500, location: "Room 3", calendar: "Work"),
                      .init(id: "e2", title: "Dinner with Anna", start: now + 18000, end: now + 23400, location: "", calendar: "Home")],
@@ -2372,6 +2401,7 @@ extension CompanionClient {
                                    last: now - 120, unread: 2, canSend: true, ticks: nil, waitsInApp: false)
         anna.abilities = everything
         anna.pinned = true
+        anna.group = false
         var team = InboxChatDigest(id: "w2", app: "telegram", appName: "Telegram", name: "Team Nook", preview: "Jan: de build is groen",
                                    last: now - 3000, unread: 0, canSend: true, ticks: nil, waitsInApp: true)
         team.abilities = everything
@@ -2397,11 +2427,11 @@ extension CompanionClient {
                             poll, edited]
         inboxMore["w2"] = true
         inboxLines["w1"] = [
-            InboxLine(id: "l1", text: "Hoi! Ben je morgen op kantoor?", date: now - 900, sender: "Anna de Vries", fromMe: false,
+            InboxLine(id: "l1", text: "Hoi! Ben je morgen op kantoor?", date: now - 900, sender: "", fromMe: false,
                       attachment: nil, ticks: nil, quoteSender: nil, quoteText: nil, reactions: []),
             InboxLine(id: "l2", text: "Ja, vanaf negen uur", date: now - 600, sender: "", fromMe: true,
                       attachment: nil, ticks: "read", quoteSender: nil, quoteText: nil, reactions: ["👍"]),
-            InboxLine(id: "l3", text: "Zie je morgen!", date: now - 120, sender: "Anna de Vries", fromMe: false,
+            InboxLine(id: "l3", text: "Zie je morgen!", date: now - 120, sender: "", fromMe: false,
                       attachment: nil, ticks: nil, quoteSender: nil, quoteText: nil, reactions: []),
         ]
         // `-NookDemoLong YES`: a long conversation on s2 that the agent keeps adding to, to check that reading it holds
