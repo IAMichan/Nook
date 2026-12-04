@@ -213,9 +213,11 @@ pub struct Autocomplete {
     seen: Mutex<Vec<SeenApp>>,
     last_site: Mutex<Option<String>>,
     engine: Mutex<Option<EngineCache>>,
+    composer_engine: Mutex<Option<EngineCache>>,
     paused_until: Mutex<Option<Instant>>,
     playground: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     composer: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    composer_warm: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// The emoji taken from the picker (emoji and counts only).
     emoji: Mutex<EmojiUsage>,
     /// Writing samples and learned phrases.
@@ -405,6 +407,33 @@ impl Autocomplete {
     }
 }
 
+async fn resolve_plan_engine(
+    state: &AppState,
+    settings: &Settings,
+    plan: Plan,
+    forced_local: Option<String>,
+) -> Result<Arc<Engine>, String> {
+    match plan {
+        Plan::Local { server } => {
+            if let Some(model) = forced_local {
+                Ok(Arc::new(Engine::new(EngineTarget::local(server, &model))))
+            } else {
+                match engine::list_local_models(server).await {
+                    Ok(models) => match engine::choose_model(settings, server, &models) {
+                        Some(model) => Ok(Arc::new(Engine::new(EngineTarget::local(server, &model)))),
+                        None => Err(format!("{} heeft nog geen model. Installeer er een bij Instellingen › Brein.", server.title())),
+                    },
+                    Err(_) => {
+                        Err(format!("{} draait niet. Start het, of installeer een lokaal model bij Instellingen › Brein.", server.title()))
+                    }
+                }
+            }
+        }
+        Plan::Remote { provider, model } => Ok(Arc::new(Engine::new(EngineTarget::remote(provider, &model, state.key_for(provider))))),
+        Plan::Unsupported(reason) => Err(reason),
+    }
+}
+
 /// The engine for the current settings, made once and reused; a failure is remembered for a few seconds so a key does
 /// not ask the server for its models every time.
 pub async fn engine_for(app: &AppHandle) -> Result<Arc<Engine>, String> {
@@ -423,18 +452,36 @@ pub async fn engine_for(app: &AppHandle) -> Result<Arc<Engine>, String> {
             return cache.result.clone();
         }
     }
-    let result = match plan {
-        Plan::Local { server } => match engine::list_local_models(server).await {
-            Ok(models) => match engine::choose_model(&settings, server, &models) {
-                Some(model) => Ok(Arc::new(Engine::new(EngineTarget::local(server, &model)))),
-                None => Err(format!("{} heeft nog geen model. Installeer er een bij Instellingen › Brein.", server.title())),
-            },
-            Err(_) => Err(format!("{} draait niet. Start het, of installeer een lokaal model bij Instellingen › Brein.", server.title())),
-        },
-        Plan::Remote { provider, model } => Ok(Arc::new(Engine::new(EngineTarget::remote(provider, &model, state.key_for(provider))))),
-        Plan::Unsupported(reason) => Err(reason),
-    };
+    let result = resolve_plan_engine(&state, &settings, plan, None).await;
     *shared.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(EngineCache { key, result: result.clone(), at: Instant::now() });
+    result
+}
+
+/// The engine for Nook's own composers (`ComposerCompleter` on the Mac): either autocomplete's own engine, a chosen
+/// local model, the brain, or an explicit model API provider.
+pub async fn composer_engine_for(app: &AppHandle) -> Result<Arc<Engine>, String> {
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    if nook_core::services::autocomplete::prefs::ComposerModelChoice::parse(&settings.autocomplete.composer_model)
+        == nook_core::services::autocomplete::prefs::ComposerModelChoice::SameAsAutocomplete
+    {
+        return engine_for(app).await;
+    }
+    let (plan, forced_local) = engine::plan_for_composer(&settings);
+    let key_len = match &plan {
+        Plan::Remote { provider, .. } => state.key_for(*provider).map(|k| k.len()).unwrap_or(0),
+        _ => 0,
+    };
+    let key = format!("{plan:?}|{forced_local:?}|{:?}|{key_len}", settings.autocomplete.local_server);
+    let shared = app.state::<Autocomplete>();
+    if let Some(cache) = shared.composer_engine.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if cache.key == key && (cache.result.is_ok() || cache.at.elapsed() < Duration::from_secs(15)) {
+            return cache.result.clone();
+        }
+    }
+    let result = resolve_plan_engine(&state, &settings, plan, forced_local).await;
+    *shared.composer_engine.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(EngineCache { key, result: result.clone(), at: Instant::now() });
     result
 }
 
@@ -1186,9 +1233,11 @@ pub fn setup(app: &AppHandle, input: Arc<dyn TextInput>) {
         seen: Mutex::new(stats::load(&stats::apps_file())),
         last_site: Mutex::new(None),
         engine: Mutex::new(None),
+        composer_engine: Mutex::new(None),
         paused_until: Mutex::new(None),
         playground: Mutex::new(None),
         composer: Mutex::new(None),
+        composer_warm: Mutex::new(None),
         emoji: Mutex::new(stats::load(&stats::emoji_file())),
         learning: Mutex::new(learning),
     });
@@ -1293,16 +1342,59 @@ fn tail_chars(text: &str, max_chars: usize) -> String {
     text.chars().skip(count - max_chars).collect()
 }
 
-/// Inline completion for Nook's own session composers (#1522): cancels any previous request and runs against the configured autocomplete engine with the session's situation.
+fn build_composer_context(
+    app: &AppHandle,
+    settings: &Settings,
+    before: &str,
+    local: bool,
+    situation: &ComposerSituation,
+) -> CompletionContext {
+    let ac = &settings.autocomplete;
+    let screen_text = situation.last_answer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| tail_chars(s, 1_500)).map(|s| {
+        if local {
+            s
+        } else {
+            privacy::sanitize(&s)
+        }
+    });
+    let mut context = CompletionContext {
+        before: if local { before.to_string() } else { privacy::sanitize(before) },
+        instructions: ac.instructions_for(Some("nook"), None),
+        app_name: Some("Nook".into()),
+        window_title: composer_window_title(situation),
+        field_hint: situation.hint.clone().filter(|s| !s.trim().is_empty()),
+        screen_text,
+        ..Default::default()
+    };
+    if ac.memory_context && settings.use_memory {
+        context.facts = facts(app, local);
+    }
+    if ac.learn && ac.personal_strength > 0.0 {
+        let (samples, phrases) = app.state::<Autocomplete>().prompt_learning("nook", before, before);
+        context.samples = samples;
+        context.phrases = phrases;
+    }
+    context
+}
+
+/// Inline completion for Nook's own composers (`ComposerCompleter` on the Mac): cancels any previous request and runs
+/// against the model chosen for Nook's composers with the current conversation situation.
 pub async fn composer(
     app: &AppHandle,
     before: String,
     continuing: bool,
     situation: Option<ComposerSituation>,
 ) -> Result<Option<PlaygroundResult>, String> {
+    let settings = app.state::<AppState>().settings();
+    if !settings.autocomplete.composer_suggestions {
+        return Ok(None);
+    }
     let shared = app.state::<Autocomplete>();
     if let Some(previous) = shared.composer.lock().unwrap_or_else(|e| e.into_inner()).take() {
         previous.abort();
+    }
+    if let Some(warm) = shared.composer_warm.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        warm.abort();
     }
     let handle = app.clone();
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1323,36 +1415,43 @@ pub fn cancel_composer(app: &AppHandle) {
     }
 }
 
+/// Loads the composer's local model into memory and prefills its KV cache for the conversation context when a
+/// composer takes focus or empties after sending (`ComposerCompleter.warm` on the Mac). No-op for remote APIs or
+/// when composer suggestions are disabled.
+pub fn warm_composer(app: &AppHandle, before: String, situation: Option<ComposerSituation>) {
+    let shared = app.state::<Autocomplete>();
+    if let Some(previous) = shared.composer_warm.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        previous.abort();
+    }
+    let settings = app.state::<AppState>().settings();
+    if !settings.autocomplete.composer_suggestions {
+        return;
+    }
+    let handle = app.clone();
+    let situation = situation.unwrap_or_default();
+    let task = tauri::async_runtime::spawn(async move {
+        let Ok(engine) = composer_engine_for(&handle).await else { return };
+        if !engine.target().is_local() {
+            return;
+        }
+        let settings = handle.state::<AppState>().settings();
+        if !settings.autocomplete.composer_suggestions {
+            return;
+        }
+        let context = build_composer_context(&handle, &settings, &before, true, &situation);
+        let prompt = PromptBuilder::default().build(&context);
+        let _ = engine.warm(&prompt).await;
+    });
+    *shared.composer_warm.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+}
+
 async fn composer_run(app: &AppHandle, before: String, continuing: bool, situation: ComposerSituation) -> Result<PlaygroundResult, String> {
     let settings = app.state::<AppState>().settings();
-    let engine = engine_for(app).await?;
+    let engine = composer_engine_for(app).await?;
     let local = engine.target().is_local();
     let ac = &settings.autocomplete;
     let after = situation.after.clone().unwrap_or_default();
-    let screen_text = situation.last_answer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| tail_chars(s, 1_500)).map(|s| {
-        if local {
-            s
-        } else {
-            privacy::sanitize(&s)
-        }
-    });
-    let mut context = CompletionContext {
-        before: if local { before.clone() } else { privacy::sanitize(&before) },
-        instructions: ac.instructions_for(Some("nook"), None),
-        app_name: Some("Nook".into()),
-        window_title: composer_window_title(&situation),
-        field_hint: situation.hint.clone().filter(|s| !s.trim().is_empty()),
-        screen_text,
-        ..Default::default()
-    };
-    if ac.memory_context && settings.use_memory {
-        context.facts = facts(app, local);
-    }
-    if ac.learn && ac.personal_strength > 0.0 {
-        let (samples, phrases) = app.state::<Autocomplete>().prompt_learning("nook", &before, &before);
-        context.samples = samples;
-        context.phrases = phrases;
-    }
+    let context = build_composer_context(app, &settings, &before, local, &situation);
     let prompt = PromptBuilder::default().build(&context);
     let mut options = CompletionOptions::new(ac.max_words.clamp(1, 30), ac.eagerness);
     if continuing {
@@ -1360,8 +1459,14 @@ async fn composer_run(app: &AppHandle, before: String, continuing: bool, situati
     }
     let output = engine.complete(&prompt, &options).await.map_err(|e| e.to_string())?;
     let shown = output.result.as_ref().and_then(|r| {
-        CompletionSuggestion::make(&r.text, &before, &after, options.max_words, r.truncated, r.unfinished)
-            .map(|s| s.remaining().to_string())
+        let text = if ac.match_spelling {
+            let tail: String = before.chars().rev().take(2_000).collect::<Vec<_>>().into_iter().rev().collect();
+            let habit = spelling::habit(&format!("{tail} {after}")).filling(&app.state::<Autocomplete>().writing_habit());
+            spelling::apply(&habit, &r.text, &before)
+        } else {
+            r.text.clone()
+        };
+        CompletionSuggestion::make(&text, &before, &after, options.max_words, r.truncated, r.unfinished).map(|s| s.remaining().to_string())
     });
     Ok(PlaygroundResult {
         raw: output.raw,

@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::prefs::{EngineChoice, LocalServer};
+use super::prefs::{ComposerModelChoice, EngineChoice, LocalServer};
 use super::prompt::{chat_request, is_chat_model, ChatTemplate, CompletionPrompt};
 use super::suggestion::{CompletionOptions, CompletionResult};
 use crate::brain::conversations::ollama_base_url;
@@ -58,6 +58,47 @@ pub fn plan(settings: &Settings) -> Plan {
             &[("name", &settings.provider.title())],
         )),
         EngineChoice::Brain => Plan::Remote { provider: settings.provider, model: settings.active_model() },
+    }
+}
+
+/// Where the model for Nook's own composers comes from (`ComposerCompleter` on the Mac).
+/// Returns the plan and an optional explicit local model name (`"local:<model>"` or `"api:ollama:<model>"`).
+pub fn plan_for_composer(settings: &Settings) -> (Plan, Option<String>) {
+    match ComposerModelChoice::parse(&settings.autocomplete.composer_model) {
+        ComposerModelChoice::SameAsAutocomplete => (plan(settings), None),
+        ComposerModelChoice::Local(model) => (Plan::Local { server: local_server(settings) }, Some(model)),
+        ComposerModelChoice::Brain => {
+            if settings.provider.is_local_server() {
+                (Plan::Local { server: settings.provider }, None)
+            } else if settings.provider.is_subscription() {
+                (
+                    Plan::Unsupported(crate::i18n::trf(
+                        "{name} als brein kan niet aanvullen. Kies een model op deze computer.",
+                        "{name} as the brain cannot autocomplete. Choose a model on this computer.",
+                        &[("name", &settings.provider.title())],
+                    )),
+                    None,
+                )
+            } else {
+                (Plan::Remote { provider: settings.provider, model: settings.active_model() }, None)
+            }
+        }
+        ComposerModelChoice::Api { provider, model } => match AIProvider::from_id(&provider) {
+            Some(p) if p.is_local_server() => (Plan::Local { server: p }, (!model.is_empty()).then_some(model)),
+            Some(p) if p.is_subscription() => (
+                Plan::Unsupported(crate::i18n::trf(
+                    "{name} als brein kan niet aanvullen. Kies een model op deze computer.",
+                    "{name} as the brain cannot autocomplete. Choose a model on this computer.",
+                    &[("name", &p.title())],
+                )),
+                None,
+            ),
+            Some(p) => {
+                let resolved = if model.is_empty() { p.default_model().to_string() } else { model };
+                (Plan::Remote { provider: p, model: resolved }, None)
+            }
+            None => (plan(settings), None),
+        },
     }
 }
 
@@ -359,6 +400,52 @@ impl Engine {
         };
         self.templates.lock().unwrap_or_else(|e| e.into_inner()).insert(self.target.model.clone(), template);
         template
+    }
+
+    /// Loads a local model into memory and prefills its KV cache for `prompt` (e.g. when a composer takes focus or
+    /// right after sending a message). Remote APIs return immediately without sending a request.
+    pub async fn warm(&self, prompt: &CompletionPrompt) -> Result<()> {
+        if !self.target.is_local() {
+            return Ok(());
+        }
+        let template = self.template().await;
+        let raw_prompt = template.render(prompt);
+        let server = self.target.provider;
+        let (request, body) = match self.target.backend {
+            Backend::Ollama => (
+                self.client.post(format!("{}/api/generate", self.target.base_url)),
+                json!({
+                    "model": self.target.model,
+                    "prompt": raw_prompt,
+                    "raw": true,
+                    "stream": false,
+                    "keep_alive": "10m",
+                    "options": {
+                        "num_predict": 1,
+                        "num_ctx": self.target.num_ctx,
+                        "temperature": 0.0,
+                        "top_k": 1,
+                    },
+                }),
+            ),
+            Backend::LmStudio => (
+                self.client.post(format!("{}/v1/completions", self.target.base_url)),
+                json!({
+                    "model": self.target.model,
+                    "prompt": raw_prompt,
+                    "stream": false,
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                }),
+            ),
+            Backend::OpenAi | Backend::Anthropic => return Ok(()),
+        };
+        let response = request.json(&body).send().await.map_err(|_| nook_err!("{} draait niet.", server.title()))?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            return Err(nook_err!("{} gaf status {status}.", server.title()));
+        }
+        Ok(())
     }
 
     /// Continues the text of `prompt`. `Ok` with `result: None` when the model was not sure enough.
@@ -729,5 +816,49 @@ data: {\"choices\":[{\"text\":\" you\",\"logprobs\":null,\"finish_reason\":\"sto
         let models = list_local_models_at(AIProvider::Ollama, &base).await.unwrap();
         assert_eq!(models, vec![LocalModel { name: "qwen3:4b".into(), size: 2500 }]);
         assert!(list_local_models_at(AIProvider::Ollama, "http://127.0.0.1:9").await.is_err());
+    }
+
+    #[test]
+    fn plans_composer_model_choices() {
+        let mut s = settings(AIProvider::Openai, EngineChoice::Local);
+        assert_eq!(plan_for_composer(&s), (Plan::Local { server: AIProvider::Ollama }, None));
+
+        s.autocomplete.composer_model = "local:qwen3:4b".into();
+        assert_eq!(plan_for_composer(&s), (Plan::Local { server: AIProvider::Ollama }, Some("qwen3:4b".into())));
+
+        s.autocomplete.composer_model = "brain".into();
+        assert!(matches!(plan_for_composer(&s), (Plan::Remote { provider: AIProvider::Openai, .. }, None)));
+
+        s.provider = AIProvider::ClaudeCode;
+        assert!(matches!(plan_for_composer(&s), (Plan::Unsupported(_), None)));
+
+        s.autocomplete.composer_model = "api:claude:claude-haiku-4-5".into();
+        assert_eq!(plan_for_composer(&s), (Plan::Remote { provider: AIProvider::Claude, model: "claude-haiku-4-5".into() }, None));
+
+        s.autocomplete.composer_model = "api:lmstudio:gemma-3-4b".into();
+        assert_eq!(plan_for_composer(&s), (Plan::Local { server: AIProvider::Lmstudio }, Some("gemma-3-4b".into())));
+
+        s.autocomplete.composer_model = "api:unknown:foo".into();
+        assert_eq!(plan_for_composer(&s), (Plan::Local { server: AIProvider::Ollama }, None));
+    }
+
+    #[tokio::test]
+    async fn warm_prefills_local_and_skips_remote() {
+        let prompt = CompletionPrompt { context: "Message to Claude".into(), text: String::new() };
+
+        // Remote targets never touch the network.
+        let remote = Engine::new(EngineTarget::remote(AIProvider::Openai, "gpt-4.1-mini", None).with_base_url("http://127.0.0.1:9"));
+        assert!(remote.warm(&prompt).await.is_ok());
+
+        // Ollama local warm hits /api/show + /api/generate.
+        let ollama_base =
+            serve(vec![("/api/show", "{\"template\":\"<|im_start|>user\"}"), ("/api/generate", "{\"response\":\"\",\"done\":true}")]).await;
+        let ollama = Engine::new(EngineTarget::local(AIProvider::Ollama, "qwen3:4b").with_base_url(&ollama_base));
+        assert!(ollama.warm(&prompt).await.is_ok());
+
+        // LM Studio local warm hits /v1/completions.
+        let lms_base = serve(vec![("/v1/completions", "{\"choices\":[{\"text\":\"\"}]}")]).await;
+        let lms = Engine::new(EngineTarget::local(AIProvider::Lmstudio, "gemma-3-4b-pt").with_base_url(&lms_base));
+        assert!(lms.warm(&prompt).await.is_ok());
     }
 }

@@ -1,6 +1,6 @@
 // Shared dictation, inline autocomplete (#1522), and inline model name completion controller for the
 // session composers (`RunComposer.svelte` and `NewSession.svelte`, AG-91).
-import { autocomplete, type ComposerSituation } from "../autocomplete";
+import { autocomplete, composerCompletionDelay, type ComposerSituation } from "../autocomplete";
 import { nook } from "../state.svelte";
 import { serviceEvents, services, type VoiceEvent } from "../services";
 import type { ContextRef } from "./context-refs";
@@ -113,6 +113,25 @@ export class SessionComposerAssist {
     this.caret = text.length;
     this.prevCaret = text.length;
     this.clearGhosts();
+    if (!text) {
+      const el = this.host.getTextarea();
+      if (el && typeof document !== "undefined" && document.activeElement === el) {
+        this.warm();
+      }
+    }
+  }
+
+  /** Warms the composer's local model and prefills the conversation context (`ComposerCompleter.warm`). */
+  warm() {
+    if (nook.settings?.autocomplete?.composerSuggestions === false) return;
+    if (this.dictating || this.host.isEditing?.()) return;
+    const text = this.host.getText();
+    const before = text.slice(0, this.caret);
+    autocomplete.warmComposer(before, this.host.getSituation()).catch(() => {});
+  }
+
+  onFocus() {
+    this.warm();
   }
 
   clearGhosts() {
@@ -205,6 +224,10 @@ export class SessionComposerAssist {
 
   private scheduleCompletion(continuing: boolean) {
     clearTimeout(this.ghostTimer);
+    if (nook.settings?.autocomplete?.composerSuggestions === false) {
+      this.typingGhost = "";
+      return;
+    }
     const snapshot = this.host.getText();
     const at = this.caret;
     const before = snapshot.slice(0, at);
@@ -221,8 +244,7 @@ export class SessionComposerAssist {
       this.typingGhost = "";
       return;
     }
-    const configuredDelay = nook.settings?.autocomplete?.delayMilliseconds ?? 180;
-    const delay = continuing ? 90 : Math.max(80, Math.min(600, configuredDelay));
+    const delay = composerCompletionDelay(nook.settings?.autocomplete, !!nook.info?.brainLocal, continuing);
     const seq = ++this.ghostSeq;
     const situation: ComposerSituation = { ...this.host.getSituation(), after };
     this.ghostTimer = setTimeout(async () => {

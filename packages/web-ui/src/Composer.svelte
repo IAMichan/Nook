@@ -60,6 +60,13 @@
     under,
     plus,
     rich = false,
+    ghost = "",
+    ghostCaret,
+    onfocus,
+    onblur,
+    oninputchange,
+    oncaretchange,
+    onghostkey,
   }: {
     draft: Draft;
     texts: ComposerTexts;
@@ -89,13 +96,24 @@
     plus?: Snippet<[{ pickFile: () => void; disabled: boolean }]>;
     /** Markdown shows its style as you type (the Mac's rich composer); what is sent stays plain Markdown. */
     rich?: boolean;
+    /** Inline ghost completion shown after the caret (`ComposerCompleter`). */
+    ghost?: string;
+    /** Caret position for inline ghost placement; defaults to the end of `draft.text`. */
+    ghostCaret?: number;
+    onfocus?: () => void;
+    onblur?: () => void;
+    oninputchange?: (text: string, caret: number, selectionEnd: number) => void;
+    oncaretchange?: (caret: number, selectionEnd: number) => void;
+    onghostkey?: (e: KeyboardEvent) => boolean;
   } = $props();
 
   let field = $state<HTMLTextAreaElement>();
   let layer = $state<HTMLDivElement>();
   /// The styled layer under the field: only with something to style, so plain text costs nothing.
   const styled = $derived(rich && hasMarkdown(draft.text));
-  const runs = $derived(styled ? richRuns(draft.text) : []);
+  const caretAt = $derived(ghostCaret ?? draft.text.length);
+  const runsBefore = $derived(styled ? richRuns(ghost && caretAt < draft.text.length ? draft.text.slice(0, caretAt) : draft.text) : []);
+  const runsAfter = $derived(styled && ghost && caretAt < draft.text.length ? richRuns(draft.text.slice(caretAt)) : []);
   let fileInput = $state<HTMLInputElement>();
   let dragging = $state(false);
   const recall = new Recall();
@@ -116,6 +134,18 @@
     field?.focus();
   }
 
+  export function setSelection(offset: number) {
+    requestAnimationFrame(() => {
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(offset, offset);
+    });
+  }
+
+  export function isFocused(): boolean {
+    return typeof document !== "undefined" && !!field && document.activeElement === field;
+  }
+
   const stoppable = $derived(busy && !!onstop);
   const canSend = $derived(!draft.empty && (!busy || queues) && !disabled && !draft.reading);
 
@@ -133,6 +163,7 @@
 
   function key(e: KeyboardEvent) {
     if (e.isComposing || !field) return;
+    if (onghostkey?.(e)) return;
     // Ctrl+Enter and Cmd+Enter belong to the surface (running a plan waiting for approval), not to the field.
     if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -147,6 +178,7 @@
       if (text === null) return;
       e.preventDefault();
       draft.text = text;
+      oncaretchange?.(text.length, text.length);
       queueMicrotask(() => field?.setSelectionRange(text.length, text.length));
     } else if (e.key === "Escape" && escapeStops && stoppable) {
       e.preventDefault();
@@ -216,17 +248,30 @@
     {/if}
     {#if draft.fileError}<p class="err">{draft.fileError}</p>{/if}
     <div class="field" class:styled>
-      {#if styled}
-        <!-- The same characters as the field, drawn with their Markdown style; the field above it shows only the caret
-             and the selection. -->
-        <div class="layer" bind:this={layer} aria-hidden="true">{#each runs as run, i (i)}<span class={run.styles.join(" ")}>{run.text}</span>{/each}{"\u200b"}</div>
+      {#if styled || ghost}
+        <!-- The same characters as the field, drawn with their Markdown style and/or inline ghost suffix. -->
+        <div class="layer" bind:this={layer} aria-hidden="true">
+          {#if styled}
+            {#each runsBefore as run, i (i)}<span class={run.styles.join(" ")}>{run.text}</span>{/each}{#if ghost}<span class="ghost">{ghost}</span>{/if}{#each runsAfter as run, i (i)}<span class={run.styles.join(" ")}>{run.text}</span>{/each}{"\u200b"}
+          {:else}
+            <span class="typed">{draft.text.slice(0, caretAt)}</span><span class="ghost">{ghost}</span>
+          {/if}
+        </div>
       {/if}
       <textarea
         bind:this={field}
         bind:value={draft.text}
         onkeydown={key}
         onpaste={paste}
-        oninput={() => recall.reset()}
+        onfocus={() => onfocus?.()}
+        onblur={() => onblur?.()}
+        oninput={() => {
+          recall.reset();
+          if (layer && field) layer.scrollTop = field.scrollTop;
+          oninputchange?.(draft.text, field?.selectionStart ?? draft.text.length, field?.selectionEnd ?? draft.text.length);
+        }}
+        onkeyup={() => oncaretchange?.(field?.selectionStart ?? draft.text.length, field?.selectionEnd ?? draft.text.length)}
+        onclick={() => oncaretchange?.(field?.selectionStart ?? draft.text.length, field?.selectionEnd ?? draft.text.length)}
         onscroll={() => { if (layer && field) layer.scrollTop = field.scrollTop; }}
         rows="1"
         {disabled}
@@ -283,6 +328,8 @@
   .dragging .box { outline: 2px dashed var(--nc-accent, #1e1e22); outline-offset: -4px; }
   .compact .box { padding: 6px 8px; }
   textarea {
+    position: relative;
+    z-index: 1;
     width: 100%;
     box-sizing: border-box;
     min-height: var(--nc-field-min, 20px);
@@ -315,6 +362,8 @@
     line-height: var(--nc-line-height, 1.25);
     pointer-events: none;
   }
+  .layer .typed { color: transparent; }
+  .layer .ghost { color: var(--nc-faint, #62626c); }
   .styled textarea { color: transparent; caret-color: var(--nc-text, #27272a); position: relative; }
   .styled textarea::selection { color: transparent; }
   .layer .marker { color: var(--nc-faint, #62626c); }
