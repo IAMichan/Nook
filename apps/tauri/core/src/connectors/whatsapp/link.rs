@@ -1203,6 +1203,48 @@ impl WhatsAppLink {
         list
     }
 
+    /// What WhatsApp's gateway says about a group (description, created by/on, admins, rules) or a person/business
+    /// (about, verified business, email, address, category, website, push name, blocked).
+    pub async fn chat_profile(&self, chat: &str) -> Option<crate::chats::ChatProfile> {
+        let provider = self.with(|i| i.provider.clone()).filter(|_| self.is_connected())?;
+        let target = jid::normalized(chat);
+        let me = self.with(|i| i.me.clone());
+        let resolve = |id: &str, hint: &str| -> Option<String> {
+            if me.as_deref().is_some_and(|m| jid::same_user(id, m)) {
+                return Some(crate::chats::membership::ME.to_string());
+            }
+            if !hint.trim().is_empty() {
+                return Some(hint.trim().to_string());
+            }
+            let name = self.person_name(&target, id);
+            (!name.trim().is_empty()).then_some(name)
+        };
+        if jid::is_group(&target) {
+            let group = provider.group_profile(&target).await?;
+            let admins: Vec<String> = group.admins.iter().filter_map(|(id, name)| resolve(id, name)).collect();
+            let profile = crate::chats::ChatProfile {
+                about: group.about,
+                about_by: group.about_by.as_deref().and_then(|id| resolve(id, "")),
+                about_since: group.about_since,
+                created: group.created,
+                created_by: group.created_by.as_deref().and_then(|id| resolve(id, "")),
+                admins: (!admins.is_empty()).then_some(admins),
+                admins_only: group.admins_only,
+                locked: group.locked,
+                ..Default::default()
+            };
+            return (!profile.is_empty()).then_some(profile);
+        }
+        let mut profile = provider.person_profile(&target).await.unwrap_or_default();
+        if profile.phone.is_none() && jid::kind(&target) == super::ChatKind::Person {
+            let number = jid::display_number(&target);
+            if number.starts_with('+') {
+                profile.phone = Some(number);
+            }
+        }
+        (!profile.is_empty()).then_some(profile)
+    }
+
     /// Sends a file to a chat (`WASend`), after your own click, with its caption, as an answer when `reply_to` names a
     /// message. The chat shows it as yours once the gateway took it.
     pub async fn send_file(&self, chat: &str, file: &super::provider::OutgoingFile<'_>, reply_to: Option<&str>) -> CResult<()> {

@@ -1,7 +1,9 @@
-//! What a chat's info sheet needs beyond the thread (`ChatsInfoSheet`): the groups you share with a person and exporting
-//! the chat as a text file. The same for every chat app.
+//! What a chat's info sheet needs beyond the thread (`ChatsInfoSheet`): the chat's live profile (including WhatsApp's
+//! gateway), the groups you share with a person and exporting the chat as a text file. The same for every chat app.
 
 use nook_core::chats::profile::common_groups;
+use nook_core::chats::ChatProfile;
+use nook_core::connectors::whatsapp;
 use serde::Serialize;
 use tauri::State;
 
@@ -16,6 +18,36 @@ pub struct CommonGroup {
     name: String,
     /// The group's people by name.
     members: Vec<String>,
+}
+
+/// What the chat's app says about the chat itself (`ChatProfile`). For WhatsApp chats, also asks the connected gateway
+/// (`/group/info`, `/user/info`, `/user/business-profile`, OpenWA `/groups` or `/contacts`), merges over what Nook
+/// already knew and saves it back to the inbox.
+#[tauri::command]
+pub async fn chat_profile(c: State<'_, Connectors>, key: String) -> Result<Option<ChatProfile>, String> {
+    let (stored, wa_chat) = c.env.chats.read(|inbox| {
+        if let Some(thread) = inbox.threads.get(&key) {
+            let wa = (thread.app == whatsapp::APP).then(|| thread.id.clone());
+            (thread.profile.clone(), wa)
+        } else {
+            let wa =
+                key.strip_prefix("whatsapp:").or_else(|| key.strip_prefix("whatsapp#")).map(str::to_string).filter(|id| !id.is_empty());
+            (None, wa)
+        }
+    });
+    let Some(chat_id) = wa_chat else {
+        return Ok(stored);
+    };
+    let Some(live) = c.wa(&chat_id).chat_profile(&chat_id).await else {
+        return Ok(stored);
+    };
+    let merged = live.merged(stored.as_ref());
+    c.env.chats.with(|inbox| {
+        if let Some(thread) = inbox.threads.get_mut(&key) {
+            thread.profile = Some(merged.clone());
+        }
+    });
+    Ok(Some(merged))
 }
 
 /// The groups of the chat's app that list this chat's person, newest first (`ChatCommonGroups`).
