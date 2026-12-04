@@ -129,13 +129,13 @@ pub fn start(app: &AppHandle) {
                 continue;
             }
             services.think.lock().unwrap_or_else(|e| e.into_inner()).set_extra_gap(plan.think_along_gap());
-            // Een aanbod dat nog naast de balk staat: niet nog een.
+            // Een aanbod dat nog openstaat: niet nog een.
             if services
                 .nudge
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
-                .is_some_and(|n| n.still_fresh(chrono::Utc::now().timestamp()) && super::windows::aside_open(&app))
+                .is_some_and(|n| n.still_fresh(chrono::Utc::now().timestamp()) && (settings.show_bar || super::windows::aside_open(&app)))
             {
                 continue;
             }
@@ -219,8 +219,8 @@ async fn look_and_offer(app: &AppHandle, app_id: &str, app_name: &str, window: &
         date: chrono::Utc::now().timestamp(),
     };
     *services.nudge.lock().unwrap_or_else(|e| e.into_inner()) = Some(nudge.clone());
-    // As Settings › Notifications says for suggestions (`notices::decide`): the aside beside the bar (a card or a strip),
-    // a system notification, or only kept (quiet hours, quiet while sharing, the app switched off, Off).
+    // As Settings › Notifications says for suggestions (`notices::decide`): the bar's proposal sentence (or the Aside
+    // fallback when the top bar is hidden), a system notification, or only kept (quiet hours, quiet while sharing, Off).
     use nook_core::services::notice_rules::{NoticeDecision, NoticeSource, NoticeStyle};
     match crate::notices::decide(app, NoticeSource::Suggestions, app_name, false) {
         NoticeDecision::HistoryOnly | NoticeDecision::Show(NoticeStyle::Off) => {}
@@ -237,7 +237,9 @@ async fn look_and_offer(app: &AppHandle, app_id: &str, app_name: &str, window: &
         NoticeDecision::Show(_) => {
             super::emit(app, "nudge", Some(nudge));
             #[cfg(desktop)]
-            super::windows::show_aside(app);
+            if !app.state::<AppState>().settings().show_bar {
+                super::windows::show_aside(app);
+            }
         }
     }
 }
