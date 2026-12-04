@@ -66,7 +66,7 @@ extension WorkspaceManager {
         }
         // Unused folders: in Nook's worktree folder (`<root>/<repo>/<name>`), used by no session at all.
         let root = (settings.worktreeRoot as NSString).expandingTildeInPath
-        let used = runs.flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) }
+        let used = runs.flatMap(\.occupiedFolders)
         worktreeCleanupRunning = true
         Task { [weak self] in
             var entries = kept
@@ -122,7 +122,7 @@ extension WorkspaceManager {
     }
 
     private func worktreeFacts(_ run: WorkspaceRun, terminals: [String]) -> WorktreeCleanup.Facts {
-        let others = runs.filter { $0.id != run.id }.flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) }
+        let others = runs.filter { $0.id != run.id }.flatMap(\.occupiedFolders)
         let root = run.worktreePath.map(WorkspacePathPolicy.normalize)
         let terminal = root.map { root in
             terminals.map(WorkspacePathPolicy.normalize).contains { $0 == root || $0.hasPrefix(root + "/") }
@@ -186,7 +186,7 @@ extension WorkspaceManager {
         let rules = settings.worktreeCleanupRules(for: repo)
         guard rules.onDeletedSession, let git = gitService else { return }
         let terminals = openTerminalFolders?() ?? []
-        let others = runs.flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) }
+        let others = runs.flatMap(\.occupiedFolders)
         let normalized = WorkspacePathPolicy.normalize(path)
         var facts = WorktreeCleanup.Facts(
             worktree: path, repoRoot: repo, openTerminal: terminals.map(WorkspacePathPolicy.normalize).contains { $0 == normalized || $0.hasPrefix(normalized + "/") },
@@ -251,7 +251,7 @@ extension WorkspaceManager {
         let recent = now.addingTimeInterval(-BuildLeftovers.idleAge)
         let terminals = openTerminalFolders?() ?? []
         let busy = local.filter { $0.status.isActive || processes[$0.id] != nil || $0.updatedAt > recent }
-            .flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) }
+            .flatMap(\.occupiedFolders)
             + terminals
         // Working right now: a turn or the agent's process, or a terminal open there.
         let working = local.filter { $0.status.isActive || processes[$0.id] != nil }
@@ -259,8 +259,8 @@ extension WorkspaceManager {
         // A settled session's worktree, unless a session that is not settled (or is working) or a terminal holds it.
         let settledPaths = local.filter { hasSettled($0) }.compactMap(\.worktreePath)
         let unsettled = local.filter { !hasSettled($0) || workingIDs.contains($0.id) }
-            .flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) } + terminals
-        let workingNow = working.flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) } + terminals
+            .flatMap(\.occupiedFolders) + terminals
+        let workingNow = working.flatMap(\.occupiedFolders) + terminals
         let mainCheckouts = Set(local.compactMap(\.repoRoot).map(WorkspacePathPolicy.normalize))
         Task.detached(priority: .background) { [weak self] in
             // One pool for the whole sweep: Foundation's path calls autorelease, and a task's thread may not drain them

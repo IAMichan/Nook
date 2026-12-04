@@ -597,6 +597,10 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-182** With AG-149: the corner request folds a command list after four lines with Show all / Show less (`ProjectScriptPreview`), and an unanswered cleanup request counts as Skip when its session is archived or deleted, or after a day (`ProjectScriptApprovals.expire`, `settleLifetime`) · S
 
+- [ ] **AG-183** Rewind's conversation for every agent that cannot drop turns (Gemini CLI, Antigravity, OpenCode, Cursor, Grok, Pi, ACP agents): the next turn starts a new conversation with what stays as a summary (`ConversationRollbackRoute.freshWithHistory`, `ConversationRollback.keptHandoff`), and Antigravity's "Auto" through its own ACP mode `auto` where the session lists it (`AntigravityAcp.mode`, `AcpSessionSettings.offers`) · S
+
+- [ ] **AG-184** Multi-repo sessions in worktrees: a worktree of each attached repository on the session's branch from its `HEAD`, folders inside a repository mapped into its worktree, a failed one left on its main checkout with a note, and cleanup that leaves every folder a session works in alone (`SessionRepoWorktrees`, `WorkspaceManager+RepoWorktrees`, `WorkspaceRun.occupiedFolders`) · M
+
 ### 4.6 Side panel per session
 
 - [ ] **AG-100** One right panel per session with Changes, Terminal, Browser, PR, Files, Outputs, Subagents tabs, and one browser per session (`SessionToolPanel`, `SessionTools`, `SidePanelTabOrder`) · L Partly done (2026-11-20): per-session `SessionSidePanel` with all 7 tabs (Plans/Outputs, Subagents, Terminal, Browser, Changes, PR, File), resizable hairline, tab strip with hover close and pinning, maximize, and empty-state launcher. Open: dedicated browser instance per session.
@@ -659,7 +663,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-150** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M
 
-- [ ] **AG-180** Fingerprint-first pull request polling: one cheap batched GraphQL request for `updatedAt`, head commit, check rollup and merge state, then full reads only for pull requests whose fingerprint moved; running checks and reads older than ten minutes are always read in full (`GitHubSnapshotBatcher`, `GitHubPullRequestSnapshotQuery.fingerprintBody`) · S
+- [ ] **AG-180** Fingerprint-first pull request polling: one cheap batched GraphQL request for `updatedAt`, head commit, note counts, check counts per state and merge state, then full reads only for pull requests whose fingerprint moved; reads older than ten minutes are always read in full (`GitHubSnapshotBatcher`, `GitHubPullRequestSnapshotQuery.fingerprintBody`) · S
 
 - [ ] **AG-181** Syntax colors for the added languages in `src/lib/syntax.ts`: Ruby, PHP, Kotlin, Java/Groovy, C/C++/Objective-C, C#, Lua, SQL (keywords in any case), TOML/INI (keys before `=`), Dockerfiles, PowerShell (`<# #>`), fish and ksh as shell, `#include`/`#region` as directives, Lua's `--[[` before its `--` (`SyntaxTokenizer`, `MarkdownView` fence aliases) · S
 

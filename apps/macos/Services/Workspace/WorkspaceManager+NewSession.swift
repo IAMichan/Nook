@@ -87,6 +87,8 @@ extension WorkspaceManager {
         var repoRoot = cached?.repoRoot
         var branch = cached?.currentBranch
         var worktreePath: String?
+        var worktreeSlug = ""
+        var worktreeFolder = ""
         let git = gitService
 
         if config.isolation == .worktree {
@@ -107,13 +109,29 @@ extension WorkspaceManager {
             workingDirectory = path
             worktreePath = path
             branch = name
+            worktreeSlug = WorktreeNaming.directorySlug(branch: name, prefix: prefix)
+            worktreeFolder = (rootFolder as NSString).expandingTildeInPath
         } else {
             if !allowSharedFolder, let other = activeRuns(sharing: projectPath).first {
                 throw StartError.shared(other.title)
             }
         }
 
-        let extraProjects = SessionProjects.sanitized(config.extraProjects, own: workingDirectory, primary: repoRoot ?? projectPath)
+        var extraProjects = SessionProjects.sanitized(config.extraProjects, own: workingDirectory, primary: repoRoot ?? projectPath)
+        // In a worktree, each other repository gets one of its own on the same branch (`SessionRepoWorktrees`); they
+        // are made with the session's worktree, before the agent starts.
+        var repoWorktrees: [RepoWorktree] = []
+        if worktreePath != nil, let git, !extraProjects.isEmpty {
+            let extras = extraProjects
+            let roots = await Task.detached(priority: .userInitiated) {
+                Dictionary(extras.map { ($0, git.repositoryRoot(for: $0)) }, uniquingKeysWith: { first, _ in first })
+            }.value
+            let reserved = Set(runs.flatMap(\.occupiedFolders)).union(worktreePath.map { [$0] } ?? [])
+            repoWorktrees = SessionRepoWorktrees.plan(extras: extras, repoRoot: { roots[$0] ?? nil }, ownRepo: repoRoot,
+                                                      slug: worktreeSlug, worktreeRoot: worktreeFolder,
+                                                      exists: { reserved.contains($0) || FileManager.default.fileExists(atPath: $0) })
+            extraProjects = SessionRepoWorktrees.substituted(extras, with: repoWorktrees)
+        }
         let hasTask = !config.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if hasTask, let note = SessionProjects.pendingNote(
             current: extraProjects,
@@ -164,6 +182,7 @@ extension WorkspaceManager {
         run.mainThreadTold = MainThread.toldAtStart(config)
         run.extraProjects = extraProjects.isEmpty ? nil : extraProjects
         run.extraProjectsTold = (hasTask && !extraProjects.isEmpty) ? extraProjects : nil
+        run.extraWorktrees = repoWorktrees.isEmpty ? nil : repoWorktrees
         run.lineage = config.lineage
         run.starter = config.starter
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).
@@ -267,6 +286,9 @@ extension WorkspaceManager {
                 return
             }
             guard let self, !Task.isCancelled, self.run(id)?.status == .preparing else { return }
+            // The session's worktrees of its other repositories, on the same branch, before the agent gets their folders.
+            await self.makeRepoWorktrees(id, branch: branch)
+            guard !Task.isCancelled, self.run(id)?.status == .preparing else { return }
             self.update(id) {
                 $0.workingDirectory = path
                 $0.worktreePath = path

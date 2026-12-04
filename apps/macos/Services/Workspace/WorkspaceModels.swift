@@ -70,10 +70,11 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .antigravity:
             // ACP, with its conversations on disk in ~/.gemini/antigravity. It restarts its agent session to switch models,
             // which ends a running prompt, so its settings wait for the next message. Its connection is not opened ahead
-            // of time: signing in could open Google's page just because you looked at the session.
+            // of time: signing in could open Google's page just because you looked at the session. "Auto" is its own
+            // reviewer mode ("auto") where the account offers it; elsewhere it edits only (`AntigravityAcp.mode`).
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
-                                        policies: [.ask, .acceptEdits, .bypass], effort: .sessionOption, idleConnection: .none)
+                                        policies: [.ask, .acceptEdits, .auto, .bypass], effort: .sessionOption, idleConnection: .none)
         case .cursor:
             // ACP, with its conversations on disk in ~/.cursor (its ACP server has no session/list).
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
@@ -101,7 +102,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         serverTransport: .openCodeServe,
                                         additionalDirectories: .openCodeRules)
         case .grok, .acp:
-            // No "auto" for any ACP agent (Gemini CLI, Antigravity and Cursor above too): none offers a reviewer that approves
+            // No "auto" for these ACP agents (Gemini CLI and Cursor above too; Antigravity has its own): none offers a reviewer that approves
             // routine actions itself. Gemini CLI's modes are default/auto_edit/yolo/plan, Antigravity's the same, Cursor's
             // agent/plan/ask, OpenCode's build/plan, and Grok only has --always-approve; Nook does not guess what is risky.
             // ACP: permission requests, cancel, streamed messages and thoughts, usage updates with context and cost. Their
@@ -141,8 +142,10 @@ struct ProviderCapabilities: Equatable, Sendable {
     /// The agent can fork its own conversation (Claude Code's `--fork-session`); otherwise a fork starts from a summary.
     var nativeFork = false
     /// Going back to before a message also rolls back the agent's own conversation, and how (`ConversationRollbackRoute`);
-    /// otherwise only the files go back and the agent keeps remembering.
-    var rollback: ConversationRollbackRoute = .none
+    /// otherwise only the files go back and the agent keeps remembering. An agent that cannot drop turns itself starts a new
+    /// conversation that gets what stays as a summary (`freshWithHistory`), as t3code's "Edit from here" does for
+    /// Antigravity.
+    var rollback: ConversationRollbackRoute = .freshWithHistory
     var canRollbackConversation: Bool { rollback != .none }
     /// The agent can fork its conversation at an earlier turn, not only at its end.
     var canForkFromTurn = false
@@ -270,6 +273,10 @@ enum ConversationRollbackRoute: String, Sendable {
     /// The agent drops later turns itself before the next turn (Codex app-server's `thread/rollback`); not over
     /// `codex exec`, which cannot.
     case threadRollback
+    /// The agent cannot drop turns (every ACP agent, OpenCode, Pi): its next turn starts a new conversation, and what
+    /// stays of the timeline goes ahead of your message as a summary (`ContextHandoff`). The agent then knows the kept
+    /// turns as a summary, not word for word.
+    case freshWithHistory
     case none
 }
 
@@ -653,8 +660,17 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var extraProjects: [String]? = nil
     /// The `extraProjects` list last communicated to the agent in `<nook_context>`. Reset on fresh conversations.
     var extraProjectsTold: [String]? = nil
+    /// The session's own worktrees of its other repositories (`SessionRepoWorktrees`): a session in a worktree works on
+    /// the same branch in each attached repository, never in that repository's main checkout. `extraProjects` holds the
+    /// worktree folders; this keeps which repository each came from.
+    var extraWorktrees: [RepoWorktree]? = nil
     /// Every additional project folder explicitly attached to this session.
     var attachedProjects: [String] { extraProjects ?? [] }
+    /// The folders this session works in: its own, its worktree, and its worktrees of other repositories. Worktree
+    /// cleanup leaves every one of them alone while the session exists.
+    var occupiedFolders: [String] {
+        [workingDirectory] + (worktreePath.map { [$0] } ?? []) + (extraWorktrees ?? []).map(\.path)
+    }
     /// Explicitly attached projects followed by any other projects auto-detected from file edits, without duplicates.
     var allOtherProjects: [String] {
         var combined: [String] = []

@@ -289,7 +289,10 @@ extension WorkspaceManager {
 
     /// The mode the run asks for: Antigravity's follows the session's rights, the others only know Plan mode.
     private func wantedAcpMode(_ run: WorkspaceRun, _ client: AcpClient) -> String? {
-        if run.provider == .antigravity { return AntigravityAcp.mode(run.mode, permission: run.permission) }
+        if run.provider == .antigravity {
+            return AntigravityAcp.mode(run.mode, permission: run.permission,
+                                       offersAuto: AcpSessionSettings.offers(mode: "auto", info: client.sessionInfo))
+        }
         return AcpSessionSettings.mode(plan: run.mode == .plan, info: client.sessionInfo, starting: client.startingMode)
     }
 

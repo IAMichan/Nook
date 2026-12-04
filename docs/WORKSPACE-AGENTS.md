@@ -209,6 +209,31 @@ computer away from home*). Not yet: Nook on Windows or Linux adding such a compu
 its ssh `ProxyCommand` is not), a Mac as the machine (it answers `machine` and `tunnel` with a refusal), and installing
 an agent there for you (Settings says how).
 
+### Sessions across several repositories
+
+A session can work in more than one repository: pick other project folders before starting (the project picker in the
+composer) or add them mid-session (the session panel's **Add project**). Every agent gets them: Claude Code and Codex
+through `--add-dir` (Codex app-server as writable roots), Gemini CLI through `--include-directories`, OpenCode through
+its `external_directory` rules, and the others (Antigravity, Cursor, Grok, Pi, ACP agents, whose CLIs have no such
+flag) through the hidden `<nook_context>` note and `workspace_info` (`ProviderCapabilities.additionalDirectories`; the
+per-agent list is in the coding agent matrix in [INTEGRATIONS.md](INTEGRATIONS.md)).
+
+- **Worktrees per repository.** A session that starts in a worktree gets a worktree of each other repository too, on
+  the same branch, made from what that repository has checked out (`HEAD`), so the agent never edits another
+  repository's main checkout (`SessionRepoWorktrees`, `WorkspaceManager.makeRepoWorktrees`). A folder inside a
+  repository (a package of a monorepo) maps to the same place in its worktree, two folders of one repository share one
+  worktree, and a folder in the session's own repository is already in its worktree. A repository whose worktree cannot
+  be made (the branch name is taken there, no commits yet) stays on its main checkout, and the conversation says so.
+- **Review per repository.** Each other repository has its own section in the session panel with its branch, commit,
+  changes and pull requests, read in that folder.
+- **Cleanup.** Worktree cleanup leaves every folder a session works in alone while the session exists
+  (`WorkspaceRun.occupiedFolders`); once the session is deleted its other worktrees follow the same rules as any unused
+  worktree.
+
+Not yet: a project that remembers its other repositories for every new session, worktrees for repositories added in
+the middle of a session (they are attached as they are), and rewinding the files of the other repositories (a rewind
+restores the session's own worktree).
+
 ### Project scripts (`nook.json`)
 
 A project lists its commands in `nook.json` at the repository root (or in a folder below it); the session panel and the

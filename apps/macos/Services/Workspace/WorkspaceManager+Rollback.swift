@@ -162,6 +162,12 @@ extension WorkspaceManager {
         } else if case .claudeResume = plan {
             // The waiting Claude Code process remembers everything: the next turn resumes a copy instead.
             closeClaudeProcess(id)
+        } else if case .freshWithHistory = plan {
+            // The agent cannot drop turns: whatever holds its conversation goes, and the next turn starts a new one.
+            closeAcpClient(id)
+            closeOpenCodeSession(id)
+            closeClaudeProcess(id)
+            closeCodexServer(id)
         }
         checkpointIndices[id] = trimmed.kept.count
         update(id) { run in
@@ -170,9 +176,10 @@ extension WorkspaceManager {
             run.pendingRollback = ConversationRollback.merge(run.pendingRollback, with: plan)
             // The agent forgets the turns whose files went back earlier: nothing left to tell it.
             run.filesRestoredNote = nil
-            if case .fresh = plan {
+            if plan == .fresh || plan == .freshWithHistory {
                 run.providerSessionID = nil
                 run.conversation = ConversationLog(provider: run.provider)
+                run.pendingHandoff = nil
             } else if let mark = checkpoint.conversation {
                 var log = run.conversation ?? ConversationLog(session: mark.session, provider: run.provider)
                 log.rewind(to: mark)
@@ -180,7 +187,18 @@ extension WorkspaceManager {
             }
         }
         if follows { markRolledBack(id, after: checkpoint.date) }
+        if case .freshWithHistory = plan { carryKeptConversation(id) }
         return follows
+    }
+
+    /// After a rollback that starts a new conversation (`ConversationRollbackRoute.freshWithHistory`): what stays of the
+    /// timeline goes ahead of your next message as a summary, so the agent goes on from there.
+    private func carryKeptConversation(_ id: UUID) {
+        guard let run = run(id) else { return }
+        guard let handoff = ConversationRollback.keptHandoff(timeline(id), source: run.provider.displayName,
+                                                             session: bridge(for: id) == nil ? nil : id) else { return }
+        appendHandoffNote(id, handoff)
+        update(id) { $0.pendingHandoff = handoff.text }
     }
 
     /// The messages after the point you went back to show dimmed: the agent no longer remembers them.
