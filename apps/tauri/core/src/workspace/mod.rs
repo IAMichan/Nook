@@ -38,6 +38,7 @@ pub mod handoff;
 pub mod hunk;
 pub mod limits;
 pub mod manager;
+pub mod mcp_apps;
 pub mod model_manifest;
 pub mod models;
 pub mod nook_schedule;

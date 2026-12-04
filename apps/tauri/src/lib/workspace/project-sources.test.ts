@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_EXTRA_PROJECTS,
+  addExtraProjectLocal,
+  allOtherProjects,
   githubCloneUrl,
   isValidCloneUrl,
   multiProjectLabel,
   multiProjectNames,
+  projectSummaryLabel,
+  projectTooltip,
+  removeExtraProjectLocal,
   repositoryUrlFromPage,
+  sameProjectPath,
   sanitizeProjectName,
 } from "./project-sources";
 
@@ -43,5 +50,34 @@ describe("project-sources helpers (AG-113)", () => {
       "Nook + monorepo +2",
     );
     expect(multiProjectNames(["C:\\dev\\api", "C:\\dev\\web"], "Nook")).toEqual(["api", "web"]);
+  });
+
+  it("manages local extra project lists, deduplication, summary labels, and tooltips (AG-144)", () => {
+    expect(sameProjectPath("/work/api/", "/work/api")).toBe(true);
+    expect(sameProjectPath("C:\\Dev\\API\\", "c:/dev/api")).toBe(true);
+
+    let list = addExtraProjectLocal("/work/app", "/work/app", []);
+    expect(list).toEqual([]);
+    list = addExtraProjectLocal("/", "/work/app", list);
+    expect(list).toEqual([]);
+    list = addExtraProjectLocal("/work/api/", "/work/app", list);
+    expect(list).toEqual(["/work/api"]);
+    list = addExtraProjectLocal("/work/api", "/work/app", list);
+    expect(list).toEqual(["/work/api"]);
+    list = addExtraProjectLocal("/work/web", "/work/app", list);
+    expect(list).toEqual(["/work/api", "/work/web"]);
+    expect(projectSummaryLabel(list)).toBe("+ api +1");
+    expect(projectTooltip("/work/app", list)).toBe("/work/app\n/work/api\n/work/web");
+
+    list = removeExtraProjectLocal("/work/api/", list);
+    expect(list).toEqual(["/work/web"]);
+    expect(projectSummaryLabel(list)).toBe("+ web");
+    expect(projectSummaryLabel([])).toBe("");
+
+    const combined = allOtherProjects(["/work/api"], ["/work/api/", "/work/docs"]);
+    expect(combined).toEqual(["/work/api", "/work/docs"]);
+
+    const full = Array.from({ length: MAX_EXTRA_PROJECTS }, (_, i) => `/work/p${i}`);
+    expect(addExtraProjectLocal("/work/extra", "/work/app", full)).toHaveLength(MAX_EXTRA_PROJECTS);
   });
 });

@@ -10,7 +10,8 @@ extension CompanionServer {
         let now = Date()
         let lines = app.todayItems.prefix(8).map { item in
             HomeDigest.Line(id: item.id, title: CompanionPolicy.clip(item.title, limit: 200),
-                            subtitle: CompanionPolicy.clip(item.subtitle, limit: 200), icon: Self.icon(item.logo), tone: Self.tone(item.color))
+                            subtitle: CompanionPolicy.clip(item.subtitle, limit: 200), icon: Self.icon(item.logo), tone: Self.tone(item.color),
+                            session: Self.homeSession(item.id), chat: Self.homeChat(item.id))
         }
         let events = app.upcoming.filter { $0.end > now }.prefix(8).map { event in
             HomeDigest.Event(id: event.id, title: CompanionPolicy.clip(event.title, limit: 200), start: event.start.timeIntervalSince1970,
@@ -26,6 +27,19 @@ extension CompanionServer {
         let digest = HomeDigest(lines: Array(lines), events: Array(events), suggestions: app.startSuggestions.prefix(4).map { CompanionPolicy.clip($0.text, limit: 200) },
                                 track: track, accounts: accounts(app), update: updateOffer())
         return CompanionResponse(id: request.id, ok: true, sessions: digests(app), home: digest)
+    }
+
+    /// The phone's id of the session a Today row is about, from the row's id (`AppModel.agentAttention`): an agent in a
+    /// terminal ("agent-<key>", the phone's `terminal:<key>`) or a session Nook runs ("run-<id>"); nil for other rows.
+    static func homeSession(_ itemID: String) -> String? {
+        if itemID.hasPrefix("agent-") { return CompanionAgents.terminalPrefix + itemID.dropFirst("agent-".count) }
+        if itemID.hasPrefix("run-") { return String(itemID.dropFirst("run-".count)) }
+        return nil
+    }
+
+    /// The chat a Today row about a reply you owe is about ("owed-<chat>", `AppModel.owedChatAttention`); nil otherwise.
+    static func homeChat(_ itemID: String) -> String? {
+        itemID.hasPrefix("owed-") ? String(itemID.dropFirst("owed-".count)) : nil
     }
 
     // MARK: Updates
@@ -58,7 +72,7 @@ extension CompanionServer {
     }
 
     /// `installUpdate`: installs what the update button offers, or restarts into an update that waited for agents. A
-    /// checkout that needs a decision (uncommitted changes, another branch) or a run from Xcode stays a click on the Mac.
+    /// checkout that needs a decision (another branch, local commits) or a run from Xcode stays a click on the Mac.
     func installUpdate(_ request: CompanionRequest, app: AppModel, deviceID: String) -> CompanionResponse {
         let updater = AppUpdater.shared
         let message: String
@@ -79,7 +93,7 @@ extension CompanionServer {
             if !updater.hasUpdate || updater.releaseUpdate?.downgrade == true {
                 // A step back to Stable starts only from this Mac, never from the phone.
                 message = "none"
-            } else if updater.fromXcode || (updater.available.map { $0.preflight != .ready } ?? false) {
+            } else if updater.fromXcode || updater.available?.preflight.startsFromPhone == false {
                 updater.showPanel()
                 message = "blocked"
             } else {

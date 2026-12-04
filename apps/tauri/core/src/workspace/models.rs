@@ -231,6 +231,33 @@ impl RunProvider {
             _ => vec![""],
         }
     }
+
+    /// How extra project folders attached to a session (`WorkspaceRun::extra_projects`) reach the agent's own sandbox
+    /// or workspace list, in addition to the `<nook_context>` note and `workspace_info` every agent receives.
+    pub fn additional_directories(self) -> AdditionalDirectoryDelivery {
+        match self {
+            Self::Claude => AdditionalDirectoryDelivery::LaunchFlag("--add-dir"),
+            Self::Gemini => AdditionalDirectoryDelivery::LaunchListFlag("--include-directories"),
+            Self::Codex => AdditionalDirectoryDelivery::CodexWritableRoots,
+            Self::Opencode => AdditionalDirectoryDelivery::OpenCodeRules,
+            Self::Cursor | Self::Grok | Self::Antigravity | Self::Acp | Self::Pi => AdditionalDirectoryDelivery::ContextOnly,
+        }
+    }
+}
+
+/// See [`RunProvider::additional_directories`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdditionalDirectoryDelivery {
+    /// Repeated launch flag per folder (`--add-dir <path>`): Claude Code.
+    LaunchFlag(&'static str),
+    /// Comma-separated launch flag (`--include-directories <a,b>`): Gemini CLI (both ACP and headless).
+    LaunchListFlag(&'static str),
+    /// Codex app-server `sandboxPolicy.writableRoots` per turn (plus `--add-dir` in `codex exec`).
+    CodexWritableRoots,
+    /// Live `external_directory` allow rules on OpenCode's `opencode serve` session.
+    OpenCodeRules,
+    /// Delivered via `<nook_context>` and `workspace_info` (Cursor, Grok, Antigravity, Pi, custom ACP).
+    ContextOnly,
 }
 
 /// The protocol of a session's process: Claude Code's `stream-json`, Codex's `app-server` (JSON-RPC; `codex exec` when
@@ -534,6 +561,12 @@ pub struct WorkspaceRun {
     /// Other git repositories this session has edited besides its own (`SessionProjects`, #1549, AG-113).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_projects: Vec<String>,
+    /// Additional project folders explicitly selected for this session before starting or mid-session (AG-144).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_projects: Vec<String>,
+    /// The `extra_projects` list last communicated to the agent in `<nook_context>`. Reset on fresh conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_projects_told: Option<Vec<String>>,
     /// The machine the agent runs on over SSH, with its folder there; `None` runs it on this computer (`RemoteTarget`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<super::remote::RemoteTarget>,
@@ -542,6 +575,17 @@ pub struct WorkspaceRun {
 impl WorkspaceRun {
     pub fn project_name(&self) -> String {
         crate::agents::text::project_name(&self.project_path)
+    }
+
+    /// Explicitly attached projects followed by any other projects auto-detected from file edits, without duplicates.
+    pub fn all_other_projects(&self) -> Vec<String> {
+        let mut combined = Vec::new();
+        for path in self.extra_projects.iter().chain(self.other_projects.iter()) {
+            if !combined.iter().any(|existing: &String| super::session_projects::SessionProjects::is_same_project(existing, path)) {
+                combined.push(path.clone());
+            }
+        }
+        combined
     }
 
     pub fn has_unreviewed_changes(&self) -> bool {
@@ -669,7 +713,12 @@ impl RunEvent {
 
     /// Lange uitvoer wordt ingekort; de volledige staat in het eigen transcript van de agent.
     pub fn clip(text: &str) -> String {
-        clip_to(text, Self::OUTPUT_LIMIT)
+        let limit = if text.contains(super::mcp_apps::FENCE) || text.contains(super::mcp_apps::APP_FENCE) {
+            super::mcp_apps::APP_OUTPUT_LIMIT
+        } else {
+            Self::OUTPUT_LIMIT
+        };
+        clip_to(text, limit)
     }
 }
 
@@ -702,6 +751,8 @@ pub struct NewRunConfig {
     /// The saved machine to run on (`RemoteMachine.id`); empty runs it on this computer. On a machine,
     /// `project_path` is the folder there.
     pub machine_id: String,
+    /// Additional local project folders to attach alongside `project_path` when starting the session (AG-144).
+    pub extra_projects: Vec<String>,
 }
 
 impl Default for NewRunConfig {
@@ -722,6 +773,7 @@ impl Default for NewRunConfig {
             instructions: String::new(),
             effort: None,
             machine_id: String::new(),
+            extra_projects: Vec::new(),
         }
     }
 }
@@ -1015,6 +1067,8 @@ pub(crate) mod tests {
             restart: Default::default(),
             prompt_cache: None,
             other_projects: vec![],
+            extra_projects: vec![],
+            extra_projects_told: None,
             remote: None,
         }
     }

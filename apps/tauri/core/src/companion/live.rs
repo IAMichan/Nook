@@ -155,6 +155,7 @@ pub fn keeps(op: CompanionOp) -> bool {
             | InboxMark
             | Register
             | Unregister
+            | LiveActivity
             | RequestUpdate
             | InstallUpdate
             | PullAct

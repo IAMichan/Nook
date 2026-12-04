@@ -99,9 +99,14 @@ impl RunStore {
         write(&self.events_file(id), &serde_json::to_vec(kept).map_err(std::io::Error::other)?)
     }
 
+    pub fn mcp_app_folder(&self, id: Uuid) -> PathBuf {
+        self.directory.join("mcp_apps").join(id.to_string().to_lowercase())
+    }
+
     pub fn delete_events(&self, id: Uuid) {
         let _g = self.guard();
         let _ = std::fs::remove_file(self.events_file(id));
+        let _ = std::fs::remove_dir_all(self.mcp_app_folder(id));
     }
 
     /// De wachtrijen van vervolgberichten blijven over een herstart; ze staan daarna stil tot jij verdergaat.
@@ -339,6 +344,8 @@ mod tests {
             restart: Default::default(),
             prompt_cache: None,
             other_projects: vec![],
+            extra_projects: vec![],
+            extra_projects_told: None,
             remote: None,
         }
     }

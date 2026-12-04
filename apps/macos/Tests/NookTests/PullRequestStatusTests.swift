@@ -119,6 +119,51 @@ final class PullRequestStatusTests: XCTestCase {
         XCTAssertEqual(store.status(url)?.checks, "failure")
     }
 
+    /// The tray above the composer read the checks; while that read ran, a branch sync round started and said the state.
+    /// The checks read lands last but began first: its finished checks must still show, not the old "running".
+    func testAChecksReadThatBeganBeforeTheBranchSyncStillCounts() {
+        let store = PullRequestStatusStore()
+        let url = URL(string: "https://github.com/a/b/pull/8")!
+        let t0 = Date()
+        store.record(url: url, snapshot: PullRequestSnapshot(state: "open", checks: "pending", failedChecks: [], reviews: [],
+                                                             comments: [], conflicted: false), at: t0)
+        XCTAssertEqual(store.status(url)?.mergeStatus, .checksRunning)
+        // The sync round, newer, without checks.
+        store.record([PullRequestLink(host: .github, repository: "a/b", number: 8, url: url.absoluteString, title: "Fix")],
+                     at: t0.addingTimeInterval(12))
+        // The checks read that began at t0 + 10 lands now.
+        store.record(url: url, snapshot: PullRequestSnapshot(state: "open", checks: "success", failedChecks: [], reviews: [],
+                                                             comments: [], conflicted: false,
+                                                             merge: PullRequestMergeFacts(state: "clean")),
+                     at: t0.addingTimeInterval(10))
+        XCTAssertEqual(store.status(url)?.checks, "success")
+        XCTAssertEqual(store.status(url)?.mergeStatus, .ready)
+        XCTAssertEqual(store.status(url)?.title, "Fix")
+        // A newer state still wins over the older read's state: merged by the sync stays merged.
+        store.record([PullRequestLink(host: .github, repository: "a/b", number: 8, url: url.absoluteString, state: .merged)],
+                     at: t0.addingTimeInterval(20))
+        store.record(url: url, snapshot: PullRequestSnapshot(state: "open", checks: "success", failedChecks: [], reviews: [],
+                                                             comments: [], conflicted: false), at: t0.addingTimeInterval(15))
+        XCTAssertEqual(store.status(url)?.glyph, .merged)
+        // An older checks read than the last one changes nothing.
+        store.record(url: url, snapshot: PullRequestSnapshot(state: "open", checks: "pending", failedChecks: [], reviews: [],
+                                                             comments: [], conflicted: false), at: t0.addingTimeInterval(5))
+        XCTAssertEqual(store.status(url)?.checks, "success")
+    }
+
+    /// The pull request page reads again when the shared status knows newer checks or a settled state, not for every
+    /// difference it has no say in.
+    func testThePageFollowsNewerChecksFromTheSharedStatus() {
+        var detail = PullRequestDetail(repo: "acme/app", number: 1, title: "T", body: "", url: nil, author: "ada", state: .open,
+                                       baseBranch: "main", headBranch: "f", headSHA: "a", additions: 0, deletions: 0,
+                                       changedFiles: 0, created: nil, updated: nil, mergeable: true, mergeState: "clean")
+        detail.checks = [PullRequestCheck(name: "ci", outcome: .pending, detail: "in_progress", url: nil)]
+        XCTAssertTrue(PullRequestStatus(glyph: .open, checks: "success").differs(from: detail))
+        XCTAssertFalse(PullRequestStatus(glyph: .open, checks: "pending").differs(from: detail))
+        XCTAssertFalse(PullRequestStatus(glyph: .open, checks: nil).differs(from: detail))
+        XCTAssertTrue(PullRequestStatus(glyph: .merged, checks: "pending").differs(from: detail))
+    }
+
     func testAReadWithoutMergeFactsKeepsTheLastOnes() {
         let store = PullRequestStatusStore()
         let url = URL(string: "https://github.com/a/b/pull/3")!

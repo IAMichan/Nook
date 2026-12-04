@@ -112,7 +112,7 @@ struct TranscriptReply<Extras: View>: View {
                         Image(icon: "doc.on.doc")
                             .font(Theme.TextStyle.caption)
                             .foregroundStyle(Theme.textTertiary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(PressFade())

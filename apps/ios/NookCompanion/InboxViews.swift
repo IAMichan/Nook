@@ -172,7 +172,7 @@ struct InboxListView: View {
     private var filters: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Theme.Spacing.xs) {
+                HStack(spacing: Theme.Spacing.sm) {
                     ForEach(InboxView.allCases, id: \.self) { option in
                         let count = option.counts ? client.inbox.count(where: { option.shows($0) && $0.listKind == "chats" }) : nil
                         NookFilterChip(title: option.title, count: count == 0 ? nil : count, selected: view == option) {
@@ -192,7 +192,8 @@ struct InboxListView: View {
                                 .labelStyle(.iconOnly)
                                 .font(Theme.font(15))
                                 .foregroundStyle(Theme.textSecondary)
-                                .frame(width: 34, height: 30)
+                                .frame(width: SharedMetrics.iconButton, height: SharedMetrics.iconButton)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Mark all as read in Nook")
                     }
@@ -200,7 +201,7 @@ struct InboxListView: View {
             }
             // The apps in one menu chip at the start of the row instead of a second row of chips, so the top of the
             // list stays one calm line. The chip names the app it shows, lit while it narrows the list.
-            .safeAreaInset(edge: .leading, spacing: Theme.Spacing.xs) {
+            .safeAreaInset(edge: .leading, spacing: Theme.Spacing.sm) {
                 if apps.count > 1 { appMenu }
             }
             if !kinds.isEmpty {
@@ -228,7 +229,7 @@ struct InboxListView: View {
             }
             .foregroundStyle(chosen != nil ? Theme.onIris : Theme.textStrong)
             .padding(.horizontal, Theme.Spacing.md + Theme.Spacing.xxs)
-            .padding(.vertical, Theme.Spacing.sm + 1)
+            .frame(minHeight: SharedMetrics.chipHeight)
             .background(Theme.shape(Theme.Radius.control).fill(chosen != nil ? Theme.iris : Theme.smoke))
             .contentShape(Theme.shape(Theme.Radius.control))
         }
@@ -650,7 +651,7 @@ struct InboxChatView: View {
                                    pending: true)
                 }
             }
-            .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.horizontal, CompanionLayout.conversationMargin)
             .padding(.vertical, Theme.Spacing.lg)
             .animation(Theme.reveal, value: typing)
             .onAppear { landNew(scroll) }
@@ -788,6 +789,8 @@ struct InboxChatView: View {
     private func bubble(_ line: InboxLine, first: Bool, last: Bool) -> some View {
         let actionable = full && line.local != true && line.notice != true
         let image = media.image(chat: chatID, line: line)
+        // A private chat never says who wrote each message (its name says who), also when an app sends a name along.
+        let line = chat?.group == false && !line.fromMe ? { var plain = line; plain.sender = ""; return plain }() : line
         ChatBubbleView(line: line, first: first, last: last,
                        onInfo: line.readers?.isEmpty == false ? { info = line } : nil,
                        photo: image,
@@ -939,7 +942,7 @@ struct InboxChatView: View {
             Spacer(minLength: 0)
             Button { withAnimation(Theme.reveal) { replyingTo = nil } } label: {
                 Image(icon: "xmark").font(Theme.font(11, .bold)).foregroundStyle(Theme.textTertiary)
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Cancel reply")
         }

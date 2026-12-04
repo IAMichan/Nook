@@ -13,7 +13,7 @@
   import SearchField from "../../components/ui/SearchField.svelte";
   import { untrack } from "svelte";
   import { locale, tr } from "../../lib/i18n.svelte";
-  import { greeting } from "../../lib/companion";
+  import { greeting, installUpdateNotice } from "../../lib/companion";
   import { rankBy } from "../../lib/attention-rank";
   import PanelHeader from "./ui/PanelHeader.svelte";
   import ConnectionLine from "./ui/ConnectionLine.svelte";
@@ -92,13 +92,7 @@
   async function installUpdate() {
     const r = await companion.call({ op: "installUpdate" });
     if (r.response?.home) home = r.response.home;
-    const said = ({
-      installing: tr("Nook op je computer installeert de update en start daarna vanzelf weer.", "Nook on your computer is installing the update. It starts again by itself."),
-      waiting: tr("Er werken nog agents op je computer. Tik op Nu herstarten om ze te stoppen en de update af te maken.", "Agents on your computer are still working. Tap Restart now to stop them and finish the update."),
-      restarting: tr("Nook op je computer herstart in de nieuwe versie.", "Nook on your computer is restarting into the new version."),
-      blocked: tr("Voor deze update moet je op je computer iets kiezen. Nook heeft hem daar geopend.", "This update needs a choice on your computer. Nook opened it there."),
-      none: tr("Nook op je computer heeft nog geen update klaarstaan.", "Nook on your computer has no update ready yet."),
-    } as Record<string, string>)[r.response?.message ?? ""] ?? tr("Nook op je computer kan zichzelf niet bijwerken.", "Nook on your computer cannot update itself.");
+    const said = installUpdateNotice(r.response?.message);
     took?.({ ...r.view, notice: said });
   }
   const offerStatus = $derived(!offer ? "" : offer.state === "installing"
@@ -208,7 +202,7 @@
               <div class="card">
                 {#each macLines as line, i (line.id)}
                   {#if i > 0}<div class="sep"></div>{/if}
-                  <button class="fy row-press" onclick={() => line.icon.startsWith("agent:") && ontab("agents")}>
+                  <button class="fy row-press" onclick={() => line.session ? onsession(line.session) : line.chat ? onchat(line.chat) : line.icon.startsWith("agent:") && ontab("agents")}>
                     <span class="homelogo" style:color={toneColor(line.tone)}>{#if line.icon.startsWith("agent:")}<AgentMark agent={line.icon.slice(6)} size={18} />{:else}<Ico name="sparkles" size={15} />{/if}</span>
                     <span class="text"><strong>{line.title}</strong>{#if line.subtitle}<span>{line.subtitle}</span>{/if}</span>
                   </button>
@@ -274,7 +268,12 @@
                 <span class="gicon"><Ico name="music" size={13} /></span>
                 <span class="track"><strong>{t.title}</strong>{#if t.artist}<span>{t.artist}</span>{/if}</span>
                 {#if music}
-                  <button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>
+                  <!-- The previous and next track in sight beside play or pause, as the Mac's player has them. -->
+                  <span class="player">
+                    <button class="skipbtn press" aria-label={tr("Vorig nummer", "Previous track")} onclick={() => play("previous")}><Ico name="skip-back" size={13} /></button>
+                    <button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>
+                    <button class="skipbtn press" aria-label={tr("Volgend nummer", "Next track")} onclick={() => play("next")}><Ico name="skip-forward" size={13} /></button>
+                  </span>
                 {/if}
               </div>
             {/if}
@@ -423,6 +422,8 @@
   .gline .track { flex: 1; }
   .gicon { width: 16px; color: var(--text3); display: inline-flex; justify-content: center; flex: none; }
   .gsep { height: 1px; background: var(--separator); margin: 2px 12px; }
+  .player { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+  .skipbtn { width: 40px; height: 44px; border-radius: 8px; background: transparent !important; color: var(--text2) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .playbtn { width: 36px; height: 32px; border-radius: 8px; background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .chiprow { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
   .chiprow::-webkit-scrollbar { display: none; }

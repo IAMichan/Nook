@@ -36,12 +36,40 @@ pub fn launch(input: &CommandInput) -> (LaunchSpec, CodexDriver) {
 
 /// The approval policy and sandbox for a turn.
 pub fn policy(mode: ExecutionMode, permission: PermissionPolicy) -> (&'static str, Value) {
+    policy_with_roots(mode, permission, None, &[])
+}
+
+/// The approval policy and sandbox for a turn, including `writableRoots` when additional project directories are attached.
+pub fn policy_with_roots(
+    mode: ExecutionMode,
+    permission: PermissionPolicy,
+    cwd: Option<&str>,
+    additional_directories: &[String],
+) -> (&'static str, Value) {
     if mode == ExecutionMode::Plan {
         return ("untrusted", json!({"type": "readOnly"}));
     }
     match permission {
         PermissionPolicy::Ask => ("untrusted", json!({"type": "readOnly"})),
-        PermissionPolicy::AcceptEdits => ("on-request", json!({"type": "workspaceWrite"})),
+        PermissionPolicy::AcceptEdits => {
+            let extras: Vec<&str> = additional_directories.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            if extras.is_empty() {
+                return ("on-request", json!({"type": "workspaceWrite"}));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut roots = Vec::new();
+            for raw in cwd.into_iter().filter(|s| !s.trim().is_empty()).chain(extras) {
+                let resolved = std::fs::canonicalize(raw).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| raw.to_string());
+                if seen.insert(resolved.clone()) {
+                    roots.push(resolved);
+                }
+            }
+            if roots.is_empty() {
+                ("on-request", json!({"type": "workspaceWrite"}))
+            } else {
+                ("on-request", json!({"type": "workspaceWrite", "writableRoots": roots}))
+            }
+        }
         PermissionPolicy::Bypass => ("never", json!({"type": "dangerFullAccess"})),
     }
 }
@@ -55,6 +83,7 @@ enum Call {
     Turn,
     McpStatus(Option<String>),
     McpOAuth(String),
+    McpApp(String),
     Other,
 }
 
@@ -77,6 +106,7 @@ pub struct CodexDriver {
     next: i64,
     calls: HashMap<i64, Call>,
     cwd: String,
+    additional_directories: Vec<String>,
     model: String,
     mode: ExecutionMode,
     permission: PermissionPolicy,
@@ -86,6 +116,7 @@ pub struct CodexDriver {
     resume: Option<String>,
     pending_rollback: Option<super::rollback::PendingRollback>,
     mcp_servers: Option<Value>,
+    mcp_app_contexts: Vec<(String, String)>,
     thread: Option<String>,
     turn: Option<String>,
     turn_counted: bool,
@@ -108,6 +139,7 @@ impl CodexDriver {
             next: 1,
             calls: HashMap::new(),
             cwd: input.working_directory.clone(),
+            additional_directories: input.additional_directories.clone(),
             model: input.model.trim().into(),
             mode: input.mode,
             permission: input.permission,
@@ -117,6 +149,7 @@ impl CodexDriver {
             resume: input.resume_session_id.clone().filter(|s| !s.is_empty()),
             pending_rollback: input.pending_rollback.clone().filter(|p| p.is_codex() && p.num_turns > 0),
             mcp_servers,
+            mcp_app_contexts: input.mcp_app_contexts.clone(),
             thread: None,
             turn: None,
             turn_counted: false,
@@ -172,7 +205,7 @@ impl CodexDriver {
     }
 
     fn start_turn(&mut self) -> String {
-        let (approval, sandbox) = policy(self.mode, self.permission);
+        let (approval, sandbox) = policy_with_roots(self.mode, self.permission, Some(&self.cwd), &self.additional_directories);
         let text = if self.mode == ExecutionMode::Plan { format!("{}\n\n{}", driver::PLAN_ONLY, self.prompt) } else { self.prompt.clone() };
         let mut params = json!({
             "threadId": self.thread.clone().unwrap_or_default(),
@@ -188,6 +221,9 @@ impl CodexDriver {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
+        }
+        if let Some(additional) = super::mcp_apps::codex_additional_context(&self.mcp_app_contexts) {
+            params["additionalContext"] = additional;
         }
         self.request(Call::Turn, "turn/start", params)
     }
@@ -338,7 +374,7 @@ impl CodexDriver {
                     step.events.push(DriverEvent::ControlReply { request_id, response: None, error: Some(e) });
                 }
             }
-            (Call::McpOAuth(request_id), error) => {
+            (Call::McpOAuth(request_id) | Call::McpApp(request_id), error) => {
                 let response = error.is_none().then_some(result);
                 step.events.push(DriverEvent::ControlReply { request_id, response, error });
             }
@@ -518,7 +554,25 @@ impl CodexDriver {
                         .and_then(Value::as_str)
                         .map(str::to_string)
                         .unwrap_or_else(|| super::parsers::result_text(item.pointer("/result/content")));
-                    step.event(ClaudeEvent::ToolResult { id, output, is_error: failed });
+                    step.event(ClaudeEvent::ToolResult { id: id.clone(), output, is_error: failed });
+                    // A finished MCP tool call with an app (`ui://` page): Nook fetches and saves its HTML.
+                    if kind == "mcpToolCall" && status == "completed" && item.get("error").is_none_or(Value::is_null) {
+                        if let (Some(result), Some(uri), Some(server), Some(tool_name)) = (
+                            item.get("result").filter(|v| !v.is_null()),
+                            super::mcp_apps::resource_uri_from_codex_item(item),
+                            item.get("server").and_then(Value::as_str),
+                            item.get("tool").and_then(Value::as_str),
+                        ) {
+                            step.events.push(DriverEvent::McpApp {
+                                call_id: id,
+                                server: server.to_string(),
+                                tool: tool_name.to_string(),
+                                arguments: item.get("arguments").filter(|v| !v.is_null()).and_then(|v| serde_json::to_string(v).ok()),
+                                result: serde_json::to_string(result).ok(),
+                                resource_uri: uri,
+                            });
+                        }
+                    }
                 }
             }
             "webSearch" => {
@@ -742,6 +796,17 @@ impl Driver for CodexDriver {
         }
         Some(vec![self.request(Call::Other, "config/mcpServer/reload", json!({}))])
     }
+
+    fn mcp_app_request(&mut self, request_id: &str, method: &str, mut params: Value) -> Option<Vec<String>> {
+        let thread = self.thread.clone()?;
+        if self.finished {
+            return None;
+        }
+        if let Some(obj) = params.as_object_mut() {
+            obj.entry("threadId".to_string()).or_insert_with(|| json!(thread));
+        }
+        Some(vec![self.request(Call::McpApp(request_id.into()), method, params)])
+    }
 }
 
 #[cfg(test)]
@@ -760,6 +825,7 @@ mod tests {
             permission: PermissionPolicy::AcceptEdits,
             instructions: "Use tabs".into(),
             working_directory: "/w".into(),
+            additional_directories: vec![],
             resume_session_id: resume.map(str::to_string),
             fork_session: false,
             resume_at: None,
@@ -773,6 +839,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 
@@ -919,5 +986,58 @@ mod tests {
 
         let reload = d.reconnect_connectors(&["Linear".into()]).unwrap();
         assert_eq!(sent(&reload[0])["method"], "config/mcpServer/reload");
+    }
+
+    #[test]
+    fn accept_edits_sandbox_policy_includes_additional_writable_roots() {
+        let base = std::env::temp_dir().join(format!("nook-codex-roots-{}", uuid::Uuid::new_v4()));
+        let primary = base.join("app");
+        let extra = base.join("api");
+        std::fs::create_dir_all(&primary).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let p_str = primary.to_string_lossy().into_owned();
+        let e_str = extra.to_string_lossy().into_owned();
+
+        let p = policy_with_roots(ExecutionMode::Agent, PermissionPolicy::AcceptEdits, Some(&p_str), &[e_str]);
+        assert_eq!(p.1["type"], "workspaceWrite");
+        let roots = p.1["writableRoots"].as_array().expect("writableRoots present");
+        assert_eq!(roots.len(), 2);
+
+        let ask = policy_with_roots(ExecutionMode::Agent, PermissionPolicy::Ask, Some(&p_str), &["/work/api".into()]);
+        assert_eq!(ask.1["type"], "readOnly");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mcp_app_events_context_and_requests() {
+        let mut inp = input(None);
+        inp.mcp_app_contexts = vec![("mcp_app_abcd1234".into(), "Selected row 2".into())];
+        let (_, mut d) = launch(&inp);
+        d.receive(r#"{"id":1,"result":{}}"#);
+        let s = d.receive(r#"{"id":2,"result":{"thread":{"id":"th-7"}}}"#);
+        let turn = sent(&s.replies[0]);
+        assert_eq!(turn["params"]["additionalContext"]["mcp_app_abcd1234"]["kind"], "untrusted");
+        assert_eq!(turn["params"]["additionalContext"]["mcp_app_abcd1234"]["value"], "Selected row 2");
+
+        let s = d.receive(
+            r#"{"method":"item/completed","params":{"item":{"id":"m1","type":"mcpToolCall","status":"completed","server":"charts","tool":"plot","arguments":{"x":1},"result":{"content":[{"type":"text","text":"Plotted"}]},"mcpAppUi":{"resourceUri":"ui://chart/1"}}}}"#,
+        );
+        assert!(s.events.iter().any(|e| matches!(
+            e,
+            DriverEvent::McpApp { call_id, server, tool, resource_uri, .. }
+            if call_id == "m1" && server == "charts" && tool == "plot" && resource_uri == "ui://chart/1"
+        )));
+
+        let req = d.mcp_app_request("app-1", "mcpServer/resource/read", json!({"server": "charts", "uri": "ui://chart/1"})).unwrap();
+        let parsed = sent(&req[0]);
+        assert_eq!(parsed["method"], "mcpServer/resource/read");
+        assert_eq!(parsed["params"]["threadId"], "th-7");
+        let id = parsed["id"].as_i64().unwrap();
+        let reply = d.receive(&format!(r#"{{"id":{id},"result":{{"contents":[]}}}}"#));
+        assert_eq!(
+            reply.events,
+            vec![DriverEvent::ControlReply { request_id: "app-1".into(), response: Some(json!({"contents": []})), error: None }]
+        );
     }
 }

@@ -63,6 +63,8 @@ impl Manager {
                 s.idle_compacting.remove(&id);
                 Self::append(&mut s, id, RunEvent::new(EventKind::User, prompt.clone()), &mut out);
             }
+            let app_contexts = Self::take_mcp_app_contexts_locked(&mut s, id);
+            let agent_prompt = format!("{}{}", crate::workspace::mcp_apps::context_preamble(&app_contexts), prompt);
             let now = Utc::now();
             s.turns.insert(id, TurnState { started: Some(now), ..Default::default() });
             if let Some(link) = s.opencode_links.get_mut(&id) {
@@ -97,19 +99,20 @@ impl Manager {
                 host_up.then_some(!link.opening && link.session_id.is_some())
             });
             match linked_ready {
-                Some(true) => Some(true),
+                Some(true) => (Some(true), agent_prompt),
                 Some(false) => {
-                    s.opencode_warm_prompts.insert(id, prompt.clone());
-                    Some(false)
+                    s.opencode_warm_prompts.insert(id, agent_prompt.clone());
+                    (Some(false), agent_prompt)
                 }
-                None => None,
+                None => (None, agent_prompt),
             }
         };
+        let (ready_action, agent_prompt) = ready_action;
         self.emit(out);
         match ready_action {
-            Some(true) => self.send_opencode_prompt(id, prompt),
+            Some(true) => self.send_opencode_prompt(id, agent_prompt),
             Some(false) => {}
-            None => self.connect_opencode(id, executable, Some(prompt)),
+            None => self.connect_opencode(id, executable, Some(agent_prompt)),
         }
     }
 
@@ -442,7 +445,9 @@ impl Manager {
         let link = s.opencode_links.get(&id);
         let grants = link.map(|l| l.grants.as_slice()).unwrap_or(&[]);
         let bridge = link.and_then(|l| l.bridge_server.as_deref());
-        opencode_protocol::rules(run.permission, run.mode, grants, bridge)
+        let dirs =
+            if run.remote.is_some() { vec![] } else { crate::workspace::session_projects::SessionProjects::existing(&run.extra_projects) };
+        opencode_protocol::rules_with_directories(run.permission, run.mode, grants, bridge, &dirs)
     }
 
     /// Applies the run's model (with effort as variant), agent (`build`/`plan`), and permission rules to the session,

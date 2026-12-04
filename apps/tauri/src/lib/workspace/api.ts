@@ -79,6 +79,8 @@ export interface WorkspaceRun {
   tasks?: { text: string; status: "pending" | "active" | "done" | "cancelled" }[] | null;
   /** Claude Code: how long the prompt cache of the session's last request stays warm (`IdleCompaction`, AG-32). */
   promptCache?: PromptCacheWindow | null;
+  /** Additional project folders explicitly attached to this session (`extraProjects`, AG-144). */
+  extraProjects?: string[];
   /** Other repository roots this session edited besides its own project (`SessionProjects`, #1549, AG-113). */
   otherProjects?: string[];
   /** The machine the agent runs on over SSH, with its folder there; absent on this computer (`RemoteTarget`). */
@@ -364,6 +366,8 @@ export interface NewRunConfig {
   worktreeRoot: string;
   instructions: string;
   effort: string | null;
+  /** Additional project folders to attach before the first turn (`extraProjects`, AG-144). */
+  extraProjects?: string[];
   /** The saved machine to run on (`RemoteMachine.id`); empty or absent runs it on this computer. */
   machineId?: string;
 }
@@ -532,6 +536,15 @@ export const workspaceApi = {
   search: (query: string) => invoke<{ runId: string; snippet: string; archived: boolean }[]>("workspace_search", { query }),
   /** Files in a project folder matching `query`, for `@` mentions and the File side-panel tab. */
   files: (root: string, query = "") => invoke<string[]>("workspace_files", { root, query }),
+  /** Multi-project `@` file search across `root` and attached `extraRoots` (AG-144). */
+  searchFiles: (root: string, extraRoots: string[], query = "") =>
+    invoke<{ path: string; display: string }[]>("workspace_search_files", { root, extraRoots, query }),
+  /** Attaches an additional project folder to a local session mid-flight (AG-144). */
+  addExtraProject: (id: string, path: string) => invoke<boolean>("workspace_add_extra_project", { run: run(id), path }),
+  /** Detaches an additional project folder from a local session mid-flight (AG-144). */
+  removeExtraProject: (id: string, path: string) => invoke<boolean>("workspace_remove_extra_project", { run: run(id), path }),
+  /** Toggles an additional project folder on a local session mid-flight (AG-144). */
+  toggleExtraProject: (id: string, path: string) => invoke<boolean>("workspace_toggle_extra_project", { run: run(id), path }),
   /** The `/` commands the session's agent announced itself (ACP). */
   agentCommands: (id: string) => invoke<{ name: string; detail: string; takesInput: boolean }[]>("workspace_agent_commands", { run: run(id) }),
   /** The CPU and memory of a working session's agent and what it started; null without a process or on a first read. */
@@ -561,7 +574,53 @@ export const workspaceApi = {
   customAcpAddRegistry: (entry: RegistryEntry) => invoke<CustomAgent>("workspace_custom_acp_add_registry", { entry }),
   customAcpAddManual: (name: string, command: string) => invoke<CustomAgent>("workspace_custom_acp_add_manual", { name, command }),
   customAcpRemove: (profileId: string) => invoke<void>("workspace_custom_acp_remove", { profileId }),
+  /** MCP Apps (`McpAppViews` / `WorkspaceManager+McpApps` on the Mac, BR-42). */
+  mcpAppHtml: (id: string, file: string) => invoke<string>("workspace_mcp_app_html", { run: run(id), file }),
+  mcpAppToolInfo: (id: string, server: string, name: string) =>
+    invoke<McpAppToolInfo>("workspace_mcp_app_tool_info", { run: run(id), server, name }),
+  mcpAppCallTool: (id: string, server: string, name: string, args: Record<string, unknown>) =>
+    invoke<Record<string, unknown>>("workspace_mcp_app_call_tool", { run: run(id), server, name, arguments: args }),
+  mcpAppReadResource: (id: string, server: string, uri: string) =>
+    invoke<Record<string, unknown>>("workspace_mcp_app_read_resource", { run: run(id), server, uri }),
+  mcpAppSetContext: (id: string, key: string, text: string | null) =>
+    invoke<void>("workspace_mcp_app_set_context", { run: run(id), key, text }),
+  mcpAppSendMessage: (id: string, text: string) =>
+    invoke<void>("workspace_mcp_app_send_message", { run: run(id), text }),
+  mcpAppSaveFile: (name: string, dataBase64: string) =>
+    invoke<boolean>("workspace_mcp_app_save_file", { name, dataBase64 }),
 };
+
+export interface McpAppCsp {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+}
+
+export interface McpAppReference {
+  file?: string | null;
+  server?: string | null;
+  tool: string;
+  resourceUri: string;
+  csp?: McpAppCsp | null;
+  permissions?: string[] | null;
+  prefersBorder?: boolean | null;
+  arguments?: string | null;
+  result?: string | null;
+}
+
+export interface McpUiResource {
+  uri: string;
+  html?: string | null;
+  link?: string | null;
+  app?: McpAppReference | null;
+}
+
+export interface McpAppToolInfo {
+  callable: boolean;
+  readOnly: boolean;
+  title?: string | null;
+}
 
 export interface CustomAgent {
   profileId: string;

@@ -597,7 +597,8 @@ export interface UsageLimit { label: string; percent: number; resetsAt?: number;
 export interface UsageAccount { id: string; agent: string; account: string; limits: UsageLimit[] }
 
 export interface HomeDigest {
-  lines: { id: string; title: string; subtitle: string; icon: string; tone: string }[];
+  /** `session` or `chat`: what a tap opens (the Mac's `HomeDigest.Line`); absent from an older Mac. */
+  lines: { id: string; title: string; subtitle: string; icon: string; tone: string; session?: string; chat?: string }[];
   events: { id: string; title: string; start: number; end: number; location: string; calendar: string }[];
   suggestions: string[];
   track?: { title: string; artist: string; album: string; app: string; playing: boolean; position: number; duration: number };
@@ -1084,6 +1085,18 @@ export function fileKind(name: string): "image" | "pdf" | "video" | "audio" | "t
   if (["mp4", "mov", "m4v", "webm"].includes(ext)) return "video";
   if (["mp3", "m4a", "wav", "aac", "ogg", "flac"].includes(ext)) return "audio";
   return "text";
+}
+
+/** What the phone says after `installUpdate`, by the computer's `message`. */
+export function installUpdateNotice(message: string | undefined): string {
+  const said: Record<string, string> = {
+    installing: tr("Nook op je computer installeert de update en start daarna vanzelf weer.", "Nook on your computer is installing the update. It starts again by itself."),
+    waiting: tr("Er werken nog agents op je computer. Tik op Nu herstarten om ze te stoppen en de update af te maken.", "Agents on your computer are still working. Tap Restart now to stop them and finish the update."),
+    restarting: tr("Nook op je computer herstart in de nieuwe versie.", "Nook on your computer is restarting into the new version."),
+    blocked: tr("Voor deze update moet je op je computer iets kiezen. Nook heeft hem daar geopend.", "This update needs a choice on your computer. Nook opened it there."),
+    none: tr("Nook op je computer heeft nog geen update klaarstaan.", "Nook on your computer has no update ready yet."),
+  };
+  return said[message ?? ""] ?? tr("Nook op je computer kan zichzelf niet bijwerken.", "Nook on your computer cannot update itself.");
 }
 
 /** The route line in the computer's menu and Settings. */

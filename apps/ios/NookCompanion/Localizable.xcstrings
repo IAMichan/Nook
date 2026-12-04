@@ -2634,7 +2634,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Archiveren in %@"
+            "value" : "Archiveer in %@"
           }
         },
         "de" : {
@@ -3609,7 +3609,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Snooze opheffen"
+            "value" : "Niet meer uitstellen"
           }
         }
       }
@@ -5614,7 +5614,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verwijderen"
+            "value" : "Verwijder"
           }
         },
         "de" : {
@@ -5732,7 +5732,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verwijderen voor iedereen"
+            "value" : "Verwijder voor iedereen"
           }
         },
         "de" : {
@@ -5760,7 +5760,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verwijderen voor mij"
+            "value" : "Verwijder voor mij"
           }
         },
         "de" : {
@@ -5788,7 +5788,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verwijderen in %@"
+            "value" : "Verwijder in %@"
           }
         },
         "de" : {
@@ -6463,7 +6463,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bewerken"
+            "value" : "Wijzig"
           }
         },
         "de" : {
@@ -7256,7 +7256,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afsplitsen"
+            "value" : "Splits af"
           }
         },
         "de" : {
@@ -7284,7 +7284,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doorsturen"
+            "value" : "Stuur door"
           }
         },
         "de" : {
@@ -7312,7 +7312,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doorsturen naar"
+            "value" : "Stuur door naar"
           }
         },
         "de" : {
@@ -8896,7 +8896,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Markeren als gelezen in %@"
+            "value" : "Markeer als gelezen in %@"
           }
         },
         "de" : {
@@ -8924,7 +8924,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Markeren als gelezen in Nook"
+            "value" : "Markeer als gelezen in Nook"
           }
         },
         "de" : {
@@ -9517,7 +9517,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dempen in %@"
+            "value" : "Demp in %@"
           }
         },
         "de" : {
@@ -12539,7 +12539,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Openen in %@"
+            "value" : "Open in %@"
           }
         },
         "de" : {
@@ -13301,7 +13301,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vastzetten in %@"
+            "value" : "Zet vast in %@"
           }
         },
         "de" : {
@@ -13329,7 +13329,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vastzetten in Nook"
+            "value" : "Zet vast in Nook"
           }
         },
         "de" : {
@@ -14071,7 +14071,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reageren"
+            "value" : "Reageer"
           }
         },
         "de" : {
@@ -14099,7 +14099,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reageren met %@"
+            "value" : "Reageer met %@"
           }
         },
         "de" : {
@@ -14466,7 +14466,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nieuwe titel schrijven"
+            "value" : "Schrijf nieuwe titel"
           }
         },
         "de" : {
@@ -14690,7 +14690,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Heropenen"
+            "value" : "Heropen"
           }
         },
         "de" : {
@@ -15888,7 +15888,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bericht sturen"
+            "value" : "Stuur bericht"
           }
         }
       }
@@ -15926,7 +15926,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Versturen naar"
+            "value" : "Stuur naar"
           }
         },
         "de" : {
@@ -16267,7 +16267,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afronden"
+            "value" : "Rond af"
           }
         },
         "de" : {
@@ -16398,7 +16398,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delen"
+            "value" : "Deel"
           }
         }
       }
@@ -16600,6 +16600,34 @@
         }
       }
     },
+    "Show sub-threads, pull requests and queued messages" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sub-Threads, Pull-Requests und wartende Nachrichten zeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar subhilos, pull requests y mensajes en cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les sous-fils, les pull requests et les messages en attente"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon sub-threads, pull requests en wachtende berichten"
+          }
+        }
+      }
+    },
     "Show the update on your Mac" : {
       "localizations" : {
         "de" : {
@@ -16708,7 +16736,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Snooze"
+            "value" : "Stel uit"
           }
         }
       }
@@ -19091,7 +19119,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dempen opheffen in %@"
+            "value" : "Hef dempen op in %@"
           }
         },
         "de" : {
@@ -19175,7 +19203,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Losmaken in %@"
+            "value" : "Maak los in %@"
           }
         },
         "de" : {
@@ -19203,7 +19231,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Losmaken in Nook"
+            "value" : "Maak los in Nook"
           }
         },
         "de" : {
@@ -22716,7 +22744,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bewerken en opnieuw sturen"
+            "value" : "Wijzig en stuur opnieuw"
           }
         }
       }
@@ -23080,7 +23108,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toevoegen aan bericht"
+            "value" : "Voeg toe aan bericht"
           }
         }
       }
@@ -23920,7 +23948,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hoofdthread maken"
+            "value" : "Maak hoofdthread"
           }
         }
       }
@@ -24406,7 +24434,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sluiten"
+            "value" : "Sluit"
           }
         },
         "de" : {
@@ -26216,7 +26244,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sluiten"
+            "value" : "Sluit"
           }
         }
       }
@@ -27197,6 +27225,734 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bezig: %lld"
+          }
+        }
+      }
+    },
+    "Conflicts" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konflikte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflictos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflits"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflicten"
+          }
+        }
+      }
+    },
+    "Checks running" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks laufen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobaciones en curso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifications en cours"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks lopen"
+          }
+        }
+      }
+    },
+    "Waiting for review" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartet auf Review"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando revisión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de revue"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wacht op review"
+          }
+        }
+      }
+    },
+    "No reviews yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch keine Reviews"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay revisiones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore de revue"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog geen reviews"
+          }
+        }
+      }
+    },
+    "%lld of %lld checks fail" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld von %2$lld Checks schlagen fehl"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fallan %1$lld de %2$lld comprobaciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld vérifications sur %2$lld échouent"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld van %2$lld checks mislukt"
+          }
+        }
+      }
+    },
+    "%lld of %lld checks running" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld von %2$lld Checks laufen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld de %2$lld comprobaciones en curso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld vérifications sur %2$lld en cours"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld van %2$lld checks lopen"
+          }
+        }
+      }
+    },
+    "All checks pass" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Checks bestanden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las comprobaciones pasan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toutes les vérifications réussissent"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle checks geslaagd"
+          }
+        }
+      }
+    },
+    "Update" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettre à jour"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bijwerken"
+          }
+        }
+      }
+    },
+    "Details" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detalles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Détails"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        }
+      }
+    },
+    "%lld failing" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fallan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en échec"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld mislukt"
+          }
+        }
+      }
+    },
+    "%lld running" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld laufen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en curso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en cours"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld lopen"
+          }
+        }
+      }
+    },
+    "%lld passing" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld bestanden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pasan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld réussies"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld geslaagd"
+          }
+        }
+      }
+    },
+    "%lld checks" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Checks"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld comprobaciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld vérifications"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld checks"
+          }
+        }
+      }
+    },
+    "%@ · opened %@ ago" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · vor %2$@ geöffnet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · abierta hace %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · ouverte il y a %2$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@ geleden geopend"
+          }
+        }
+      }
+    },
+    "Show checks" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekijk checks"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks ansehen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voir les vérifications"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver comprobaciones"
+          }
+        }
+      }
+    },
+    "Can be merged" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan samengevoegd worden"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kann zusammengeführt werden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peut être fusionnée"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se puede fusionar"
+          }
+        }
+      }
+    },
+    "Rerun" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repetir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relancer"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opnieuw"
+          }
+        }
+      }
+    },
+    "1 task" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 taak"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 Aufgabe"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 tâche"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 tarea"
+          }
+        }
+      }
+    },
+    "%lld tasks" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld taken"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Aufgaben"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld tâches"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld tareas"
+          }
+        }
+      }
+    },
+    "1 pull request" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 pull request"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 Pull Request"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 pull request"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 pull request"
+          }
+        }
+      }
+    },
+    "%lld pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pull requests"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Pull Requests"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pull requests"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pull requests"
+          }
+        }
+      }
+    },
+    "Shows the tasks and pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toont de taken en pull requests"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt die Aufgaben und Pull Requests"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les tâches et les pull requests"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra las tareas y las pull requests"
+          }
+        }
+      }
+    },
+    "Fold tasks and pull requests" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taken en pull requests inklappen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufgaben und Pull Requests einklappen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replier les tâches et les pull requests"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraer tareas y pull requests"
+          }
+        }
+      }
+    },
+    "How the agent works" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hoe de agent werkt"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie der Agent arbeitet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment l’agent travaille"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo trabaja el agente"
+          }
+        }
+      }
+    },
+    "This pull request did not load." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze pull request is niet geladen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Pull Request wurde nicht geladen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette pull request ne s’est pas chargée."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta pull request no se ha cargado."
+          }
+        }
+      }
+    },
+    "Your Mac did not send it. Check the connection and try again." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je Mac heeft hem niet gestuurd. Controleer de verbinding en probeer het opnieuw."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Mac hat ihn nicht gesendet. Prüfe die Verbindung und versuche es erneut."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Mac ne l’a pas envoyée. Vérifiez la connexion et réessayez."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Mac no la ha enviado. Comprueba la conexión e inténtalo de nuevo."
           }
         }
       }

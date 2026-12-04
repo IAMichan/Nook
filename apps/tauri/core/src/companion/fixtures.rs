@@ -73,8 +73,8 @@ fn pairing_links_match() {
 
 #[test]
 fn core_requests_and_responses_read_and_write_back() {
-    // The core ones, and those the Android companion sends too: a versioned hello and a new session.
-    let phone = ["helloVersioned", "start"];
+    // The core ones, and those the companion sends too: a versioned hello, a new session and Live Activities.
+    let phone = ["helloVersioned", "start", "liveActivity"];
     for entry in fixture("requests.json")["requests"].as_array().unwrap() {
         if entry["core"] != Value::Bool(true) && !phone.contains(&str_of(entry, "name")) {
             continue;

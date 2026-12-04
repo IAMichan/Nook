@@ -140,6 +140,8 @@ impl Manager {
             restart: Default::default(),
             prompt_cache: None,
             other_projects: vec![],
+            extra_projects: vec![],
+            extra_projects_told: None,
             remote: Some(target),
         };
         // Install Nook's small Perl MCP script once per machine per run so the agent gets browser_open/render_page.
@@ -370,6 +372,8 @@ mod tests {
                 restart: Default::default(),
                 prompt_cache: None,
                 other_projects: vec![],
+                extra_projects: vec![],
+                extra_projects_told: None,
                 remote: Some(target.clone()),
             });
             let (launch, forward, tok) = Manager::remote_bridge_for_locked(&mut s, id, &target).unwrap();

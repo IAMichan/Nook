@@ -9,6 +9,8 @@ struct SessionDetailView: View {
     let sessionID: String
     /// The suggested next message you closed: it stays away until the Mac suggests another.
     @State private var dismissedPrompt: String?
+    /// The tray's tasks and pull requests shown in full, where they fold into one line (`TrayFold`).
+    @State private var trayOpen = false
     @State private var message = ""
     @State private var confirmStop = false
     @State private var confirmArchive = false
@@ -26,6 +28,9 @@ struct SessionDetailView: View {
     @State private var reviewing = false
     /// The keyboard is in the composer (after "Reply" on an answer).
     @FocusState private var composerFocused: Bool
+    /// The tray over the composer, opened again while you type (it folds to one line then, so the keyboard leaves room
+    /// for the conversation).
+    @State private var trayWhileTyping = false
 
     /// From the live list, or an older session opened from the settled ones or a search.
     private var session: SessionDigest? { client.session(sessionID) }
@@ -263,7 +268,7 @@ struct SessionDetailView: View {
                     .padding(.top, Theme.Spacing.sm)
             }
         }
-        .padding(.horizontal, Theme.Spacing.xl)
+        .padding(.horizontal, CompanionLayout.conversationMargin)
         .padding(.bottom, Theme.Spacing.lg)
         .readingColumn()
     }
@@ -334,14 +339,38 @@ struct SessionDetailView: View {
                     ? SessionPullTray.ordered(client.linkedPulls[session.id] ?? [], branch: session.branch) : []
                 let queued = !(session.queued ?? []).isEmpty
                 let next = session.nextPrompt.flatMap { !$0.isEmpty && message.isEmpty && dismissedPrompt != $0 ? $0 : nil }
+                // While you type, the keyboard takes half the screen: the tray folds to one line of counts (a tap
+                // opens it), so the conversation stays in sight above the box.
+                let folded = composerFocused && !trayWhileTyping && (lineage || !pulls.isEmpty || queued)
                 VStack(spacing: 0) {
-                    if lineage || !pulls.isEmpty || queued || next != nil {
+                    if folded {
+                        ComposerTray(edge: .top) {
+                            FoldedTrayLine(lineage: LineageStrip.live(session).count, pulls: pulls.count,
+                                           queued: session.queued?.count ?? 0) {
+                                withAnimation(Theme.reveal) { trayWhileTyping = true }
+                            }
+                        }
+                    } else if lineage || !pulls.isEmpty || queued || next != nil {
                         ComposerTray(edge: .top) {
                             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                                if lineage { LineageStrip(session: session, inTray: true) }
-                                if lineage, !pulls.isEmpty || queued || next != nil { NookDivider() }
-                                if !pulls.isEmpty { SessionPullTray(pulls: pulls, branch: session.branch) }
-                                if !pulls.isEmpty, queued || next != nil { NookDivider() }
+                                // On a phone the tray must not push the conversation out of sight: with more than
+                                // two rows of tasks and pull requests besides the queue, they fold into one line
+                                // that opens them (`TrayFold`).
+                                let folds = TrayFold.folds(tasks: LineageStrip.live(session).count, pulls: pulls.count,
+                                                           queued: queued || next != nil)
+                                if folds, !trayOpen {
+                                    TrayFold(session: session, pulls: pulls.count) {
+                                        withAnimation(Theme.reveal) { trayOpen = true }
+                                    }
+                                } else {
+                                    if folds {
+                                        TrayFoldClose { withAnimation(Theme.reveal) { trayOpen = false } }
+                                    }
+                                    if lineage { LineageStrip(session: session, inTray: true) }
+                                    if lineage, !pulls.isEmpty { NookDivider() }
+                                    if !pulls.isEmpty { SessionPullTray(pulls: pulls, branch: session.branch) }
+                                }
+                                if lineage || !pulls.isEmpty, queued || next != nil { NookDivider() }
                                 if queued {
                                     QueuedMessagesStrip(session: session)
                                 } else if let next {
@@ -358,6 +387,8 @@ struct SessionDetailView: View {
                     }
                     sessionComposer(session, scroll).zIndex(1)
                 }
+                .animation(Theme.reveal, value: folded)
+                .onChange(of: composerFocused) { _, focused in if !focused { trayWhileTyping = false } }
             }
         } else {
             Label("This agent runs in a terminal on your Mac; answer it there.", systemImage: "terminal")
@@ -710,7 +741,7 @@ private struct PendingItemDock: View {
                     } label: {
                         Label("Stop session", systemImage: "stop.fill")
                             .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
-                            .frame(minHeight: 32).contentShape(Rectangle())
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressFade())
                 }
@@ -932,7 +963,8 @@ struct NewSessionView: View {
                         .composerDrop(text: $task, images: client.can(CompanionFeature.images) ? $images : nil)
                 } else if loaded {
                     WSEmptyState(symbol: "wifi.slash", title: String(localized: "Your Mac does not answer."),
-                               message: String(localized: "Is the companion on, and are you on the same Wi‑Fi?"))
+                               message: String(localized: "Is the companion on, and are you on the same Wi‑Fi?"),
+                               action: (String(localized: "Try again"), { Task { await retryOptions() } }))
                 } else {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -951,6 +983,14 @@ struct NewSessionView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Theme.paper)
+    }
+
+    /// Asks the Mac again for what a session can start with, from the sheet's "does not answer" state.
+    private func retryOptions() async {
+        loaded = false
+        await client.loadLaunchOptions()
+        loaded = true
+        prepare()
     }
 
     @ViewBuilder
@@ -984,7 +1024,7 @@ struct NewSessionView: View {
                     VStack(spacing: 0) {
                         // Pictures and a file behind one "+" at the start of the line, as in a session and a chat.
                         let attachFiles = client.can(CompanionFeature.agentsTab) && client.can(CompanionFeature.attachments)
-                        SessionComposer(text: $task, prompt: "What should the agent do?", minHeight: 88, lines: 4...10,
+                        SessionComposer(text: $task, prompt: "What should the agent do?", minHeight: 112, lines: 4...10,
                                         canSend: canStart, sending: starting, allowsEmpty: false, focus: $focused,
                                         attach: client.can(CompanionFeature.images) || attachFiles
                                             ? ComposerAttach(attachments: attachments, photos: client.can(CompanionFeature.images),

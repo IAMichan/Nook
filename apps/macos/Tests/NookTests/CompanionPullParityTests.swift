@@ -32,6 +32,21 @@ final class CompanionPullParityTests: XCTestCase {
         XCTAssertEqual(PullList.counted(pulls, query: "#4")[.review], 0)
     }
 
+    // MARK: Standing
+
+    func testStandingSaysWhatBlocksFirstThenWhatWaits() {
+        XCTAssertEqual(PullList.standing(pull(1, state: "draft", ci: "failing")), .draft)
+        XCTAssertEqual(PullList.standing(pull(2, ci: "failing", conflict: true)), .conflict)
+        XCTAssertEqual(PullList.standing(pull(3, ci: "failing", review: "changesRequested")), .failing)
+        XCTAssertEqual(PullList.standing(pull(4, ci: "passing", review: "changesRequested")), .changesRequested)
+        XCTAssertEqual(PullList.standing(pull(5, group: .review, ci: "pending", review: "required")), .yourReview)
+        XCTAssertEqual(PullList.standing(pull(6, ci: "pending", review: "approved")), .running)
+        XCTAssertEqual(PullList.standing(pull(7, ci: "passing", review: "approved")), .ready)
+        XCTAssertEqual(PullList.standing(pull(8, ci: "passing", review: "required")), .awaitingReview)
+        XCTAssertNil(PullList.standing(pull(9, ci: "passing")))
+        XCTAssertNil(PullList.standing(pull(10, state: "merged", ci: "failing")))
+    }
+
     // MARK: Search
 
     func testSearchTakesTheMacsQualifiers() {

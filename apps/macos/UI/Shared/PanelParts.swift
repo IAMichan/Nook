@@ -74,7 +74,8 @@ struct NookFilterChip: View {
             }
             .foregroundStyle(selected ? NookTheme.onIris : (hovering ? NookTheme.paper : NookTheme.textStrong))
             .padding(.horizontal, NookTheme.Spacing.md + NookTheme.Spacing.xxs)
-            .padding(.vertical, SharedMetrics.isPhone ? NookTheme.Spacing.sm + 1 : NookTheme.Spacing.xs + 1)
+            .padding(.vertical, SharedMetrics.isPhone ? 0 : NookTheme.Spacing.xs + 1)
+            .frame(minHeight: SharedMetrics.isPhone ? SharedMetrics.chipHeight : nil)
             .background(NookTheme.shape(NookTheme.Radius.control).fill(selected ? NookTheme.iris : NookTheme.smoke))
             .contentShape(NookTheme.shape(NookTheme.Radius.control))
         }

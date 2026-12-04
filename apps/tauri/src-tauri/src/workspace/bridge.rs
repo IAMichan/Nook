@@ -484,6 +484,16 @@ async fn workspace_info(app: &AppHandle, caller: &BridgeCaller) -> Result<ToolRe
     if let (Some(mode), Some(permission)) = (caller.mode, caller.permission) {
         lines.push(format!("Session: mode {}, rights {}", serde_plain(&mode), serde_plain(&permission)));
     }
+    if let Some(run) = caller.run.as_ref().and_then(|r| Uuid::parse_str(r).ok()).and_then(|id| ws.manager.run(id)) {
+        if !run.extra_projects.is_empty() {
+            lines.push(String::new());
+            lines.push("## Additional projects".into());
+            for path in &run.extra_projects {
+                let label = nook_core::workspace::session_projects::SessionProjects::project_label(path);
+                lines.push(format!("- {label}: {path}"));
+            }
+        }
+    }
     lines.push(String::new());
     lines.push("## Terminals in this folder".into());
     let terminals = ws.terminals.in_folder(&caller.directory);

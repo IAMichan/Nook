@@ -221,7 +221,8 @@ struct SessionControlsMenu: View {
         let mainThread = actions.contains(SessionAction.mainThreadOff.rawValue) ? true
             : actions.contains(SessionAction.mainThreadOn.rawValue) ? false : nil
         HStack(spacing: 0) {
-            ComposerDropdown(title: "Model") {
+            // Its own title: "Model" is the first group's header right under it, and the sheet holds more than that.
+            ComposerDropdown(title: "How the agent works") {
                 ComposerPill(agent: session.agent.isEmpty ? nil : session.agent, text: modelName(controls),
                              detail: effortWord(controls), badge: mainThread == true ? "app.connected.to.app.below.fill" : nil,
                              showsChevron: false)
@@ -327,17 +328,17 @@ struct QueuedMessagesStrip: View {
     var body: some View {
         if let queued = session.queued, !queued.isEmpty {
             let offered = offered
-            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 Text("Waiting for this turn").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
                 ForEach(Array(queued.enumerated()), id: \.element.id) { index, message in
-                    HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
+                    HStack(alignment: .center, spacing: Theme.Spacing.md) {
                         Image(icon: "clock").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
                         Text(verbatim: message.text).font(Theme.TextStyle.detail).foregroundStyle(Theme.textSecondary)
                             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                         if offered.contains(.sendQueuedNow) {
                             Button { run(.sendQueuedNow, message) } label: {
                                 Image(icon: "arrow.up").font(Theme.font(11, .bold)).foregroundStyle(Theme.paper)
-                                    .frame(width: 36, height: 32).contentShape(Rectangle())
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(PressFade())
                             .accessibilityLabel("Send now")
@@ -373,7 +374,7 @@ struct QueuedMessagesStrip: View {
                                 }
                             } label: {
                                 Image(icon: "ellipsis").font(Theme.font(12, .bold)).foregroundStyle(Theme.textSecondary)
-                                    .frame(width: 36, height: 32).contentShape(Rectangle())
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .accessibilityLabel("Queued message actions")
                         }
@@ -518,7 +519,7 @@ struct LineageStrip: View {
                             Image(icon: "chevron.right").font(Theme.font(9, .semibold)).foregroundStyle(Theme.textTertiary)
                         }
                         .font(Theme.TextStyle.detail)
-                        .frame(minHeight: 32)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressFade())
@@ -530,6 +531,83 @@ struct LineageStrip: View {
             .padding(.vertical, inTray ? 0 : Theme.Spacing.xs)
             .roundedBackground(inTray ? Color.clear : Theme.field, radius: Theme.Radius.control)
         }
+    }
+}
+
+/// The tray's delegated tasks and pull requests folded into one line on the phone, so the tray above a session's composer
+/// never takes the room the conversation needs: "2 tasks · 2 pull requests", with a task that waits on you in amber. A
+/// tap shows them in full (`TrayFoldClose` folds them again).
+struct TrayFold: View {
+    let session: SessionDigest
+    let pulls: Int
+    let open: () -> Void
+
+    /// Folds only where both kinds are there and they would take more rows than the room left: two beside the queue
+    /// (or the suggested next message), three without it.
+    static func folds(tasks: Int, pulls: Int, queued: Bool) -> Bool {
+        guard tasks > 0, pulls > 0 else { return false }
+        let rows = min(tasks, 4) + min(pulls, SessionPullTray.shownWhenFolded)
+        return rows > (queued ? 2 : 3)
+    }
+
+    var body: some View {
+        let tasks = LineageStrip.live(session)
+        let waiting = tasks.filter(\.status.needsYou).count
+        Button {
+            Haptics.tap()
+            open()
+        } label: {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: waiting > 0 ? "questionmark.bubble" : "arrow.turn.down.right")
+                    .font(Theme.font(11, .semibold))
+                    .foregroundStyle(waiting > 0 ? Theme.amber : Theme.textTertiary)
+                    .frame(width: 14)
+                Text(summary(tasks: tasks.count))
+                    .foregroundStyle(Theme.paper.opacity(0.85))
+                    .lineLimit(1)
+                Spacer(minLength: Theme.Spacing.sm)
+                if waiting > 0 {
+                    Text(String(localized: "Waiting on you"))
+                        .foregroundStyle(Theme.amber)
+                        .lineLimit(1)
+                }
+                Image(icon: "chevron.up").font(Theme.font(9, .bold)).foregroundStyle(Theme.textTertiary)
+            }
+            .font(Theme.TextStyle.detail)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
+        .accessibilityHint(Text("Shows the tasks and pull requests"))
+    }
+
+    private func summary(tasks: Int) -> String {
+        let taskWords = tasks == 1 ? String(localized: "1 task") : String(localized: "\(tasks) tasks")
+        let pullWords = pulls == 1 ? String(localized: "1 pull request") : String(localized: "\(pulls) pull requests")
+        return taskWords + " · " + pullWords
+    }
+}
+
+/// Folds the tray's tasks and pull requests back into one line (`TrayFold`).
+struct TrayFoldClose: View {
+    let close: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            close()
+        } label: {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: "chevron.down").font(Theme.font(9, .bold))
+                Text("Fold tasks and pull requests")
+                Spacer(minLength: 0)
+            }
+            .font(Theme.TextStyle.caption)
+            .foregroundStyle(Theme.textTertiary)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
     }
 }
 
@@ -720,7 +798,7 @@ struct SessionEndCard: View {
                 }
                 let buttons = buttons(ending)
                 if !buttons.isEmpty {
-                    HStack(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.md) {
                         ForEach(buttons, id: \.action) { button in
                             Button {
                                 Haptics.tap()
@@ -730,7 +808,7 @@ struct SessionEndCard: View {
                                     .font(Theme.TextStyle.label)
                                     .foregroundStyle(button.primary ? Theme.onIris : Theme.paper)
                                     .padding(.horizontal, Theme.Spacing.lg)
-                                    .frame(minHeight: 36)
+                                    .frame(minHeight: 44)
                                     .background(Capsule().fill(button.primary ? Theme.iris : Theme.smoke))
                             }
                             .buttonStyle(PressFade())
@@ -883,6 +961,44 @@ extension CompanionClient {
                                                    "s5": ("settled", 6)]
             if let place = places[session.id] { session.place = SessionListPlace(shelf: place.0, rank: place.1) }
             return session
+        }
+    }
+}
+
+/// The tray over a session's composer folded to one line while you type: how many sub-threads, pull requests and queued
+/// messages it holds, each as its mark and a number. A tap opens the whole tray again.
+struct FoldedTrayLine: View {
+    let lineage: Int
+    let pulls: Int
+    let queued: Int
+    let open: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            open()
+        } label: {
+            HStack(spacing: Theme.Spacing.lg) {
+                count(lineage, symbol: "arrow.turn.down.right")
+                count(pulls, symbol: "nook.pr.open")
+                count(queued, symbol: "clock")
+                Spacer(minLength: 0)
+                Image(icon: "chevron.up").font(Theme.font(11, .semibold)).foregroundStyle(Theme.textTertiary)
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
+        .accessibilityLabel(Text("Show sub-threads, pull requests and queued messages"))
+    }
+
+    @ViewBuilder
+    private func count(_ value: Int, symbol: String) -> some View {
+        if value > 0 {
+            HStack(spacing: Theme.Spacing.xs) {
+                Image(icon: symbol).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textTertiary)
+                Text(value, format: .number).font(Theme.TextStyle.label).monospacedDigit().foregroundStyle(Theme.textSecondary)
+            }
         }
     }
 }

@@ -21,6 +21,11 @@ pub const PROTOCOL_VERSION: i64 = 1;
 
 /// How to start an agent's ACP server (the arguments the ACP registry lists for it).
 pub fn arguments(provider: RunProvider, permission: PermissionPolicy) -> Vec<String> {
+    arguments_with_directories(provider, permission, &[])
+}
+
+/// How to start an agent's ACP server with optional attached project directories (e.g. Gemini's `--include-directories`).
+pub fn arguments_with_directories(provider: RunProvider, permission: PermissionPolicy, additional_directories: &[String]) -> Vec<String> {
     let list: &[&str] = match provider {
         RunProvider::Gemini => &["--acp"],
         RunProvider::Opencode | RunProvider::Cursor => &["acp"],
@@ -31,14 +36,18 @@ pub fn arguments(provider: RunProvider, permission: PermissionPolicy) -> Vec<Str
         // bring their own command and arguments.
         RunProvider::Antigravity | RunProvider::Claude | RunProvider::Codex | RunProvider::Acp | RunProvider::Pi => &[],
     };
-    list.iter().map(|s| s.to_string()).collect()
+    let mut out: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+    if provider.uses_acp() {
+        out.extend(super::command::additional_directory_arguments(provider, additional_directories));
+    }
+    out
 }
 
 /// The process and its driver for one turn.
 pub fn launch(input: &CommandInput) -> Result<(LaunchSpec, AcpDriver), String> {
     let mut environment = std::collections::BTreeMap::new();
     let mut executable = input.executable.clone();
-    let mut args = arguments(input.provider, input.permission);
+    let mut args = arguments_with_directories(input.provider, input.permission, &input.additional_directories);
     if input.provider == RunProvider::Acp {
         let agent = input.custom_agent.as_ref().ok_or_else(|| {
             tr(
@@ -129,7 +138,7 @@ impl ToolCall {
         for item in raw.get("content").and_then(Value::as_array).into_iter().flatten() {
             match item.get("type").and_then(Value::as_str) {
                 Some("content") => {
-                    if let Some(t) = text(item.get("content")) {
+                    if let Some(t) = text(item.get("content")).or_else(|| item.get("content").and_then(super::mcp_apps::encode_block)) {
                         output.push(t);
                     }
                 }
@@ -915,6 +924,7 @@ mod tests {
             permission,
             instructions: "Be brief".into(),
             working_directory: "/w".into(),
+            additional_directories: vec![],
             resume_session_id: resume.map(str::to_string),
             fork_session: false,
             resume_at: None,
@@ -928,6 +938,7 @@ mod tests {
             tuning: Default::default(),
             omit_agent_credits: false,
             custom_agent: None,
+            mcp_app_contexts: vec![],
         }
     }
 
@@ -1086,5 +1097,14 @@ mod tests {
         assert_eq!(blocks[1]["name"], "scan.heic");
         // An agent without image support gets links only.
         assert!(attachments(&paths, false, |_| Some(vec![1])).iter().all(|b| b["type"] == "resource_link"));
+    }
+
+    #[test]
+    fn gemini_acp_passes_include_directories() {
+        let dirs = vec!["/work/api".to_string(), "/work/web".to_string()];
+        let args = arguments_with_directories(RunProvider::Gemini, PermissionPolicy::Ask, &dirs);
+        assert_eq!(args, vec!["--acp", "--include-directories", "/work/api,/work/web"]);
+        let cursor = arguments_with_directories(RunProvider::Cursor, PermissionPolicy::Ask, &dirs);
+        assert_eq!(cursor, vec!["acp"]);
     }
 }

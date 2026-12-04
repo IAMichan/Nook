@@ -20,7 +20,10 @@ final class CompanionClient: ObservableObject {
         case offline(String)
     }
 
-    @Published private(set) var phase: Phase
+    @Published private(set) var phase: Phase {
+        // Any new state (connected again, offline shown, another Mac) ends a grace; while one runs the phase stays.
+        didSet { endGrace() }
+    }
     @Published private(set) var sessions: [SessionDigest] = []
     @Published private(set) var macName = ""
     @Published var notice: String?
@@ -209,6 +212,11 @@ final class CompanionClient: ObservableObject {
     /// "Why can't I connect?" (`CompanionDiagnosis`).
     private var isOnline = true
     private var lastRefusal: CompanionError?
+    /// A live connection broke a moment ago: the phone keeps trying before it says the Mac is offline
+    /// (`ConnectionGrace`), with the reason to show when that time runs out.
+    private var grace = ConnectionGrace()
+    private var graceTimer: Task<Void, Never>?
+    private var graceReason = ""
 
     /// What the active Mac could do last time, and its outbox, each kept per Mac (`CompanionPairings.storageName`).
     private var featuresKey: String { storageName("companion.features") }
@@ -576,6 +584,38 @@ final class CompanionClient: ObservableObject {
         return ordered
     }
 
+    /// The Mac did not answer. Right after a live connection broke this waits out the grace (`ConnectionGrace`) while
+    /// the supervisor tries again; otherwise, or once the grace ran out, the phone says the Mac cannot be reached.
+    private func unreachable(_ reason: String) {
+        let now = Date()
+        if phase == .connected { grace.lost(at: now) }
+        guard let left = grace.remaining(at: now), left > 0 else {
+            endGrace()
+            phase = .offline(reason)
+            return
+        }
+        if graceTimer == nil {
+            CompanionDiagnosticsLog.phone.record("grace", ["reason": reason.isEmpty ? "closed" : "failed"])
+        }
+        graceReason = reason
+        guard graceTimer == nil else { return }
+        graceTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.grace.lostAt != nil else { return }
+            self.graceTimer = nil
+            let reason = self.graceReason
+            self.endGrace()
+            CompanionDiagnosticsLog.phone.record("graceEnded", [:])
+            if self.phase == .connected { self.phase = .offline(reason) }
+        }
+    }
+
+    private func endGrace() {
+        grace.end()
+        graceTimer?.cancel()
+        graceTimer = nil
+    }
+
     private func supervise() async {
         while !Task.isCancelled, let link {
             let macID = PairedDevice.identifier(forKey: link.key)
@@ -589,8 +629,8 @@ final class CompanionClient: ObservableObject {
                                                                      "failures": String(failures)])
                 if await relocate() { continue }
                 failures += 1
-                phase = .offline(CompanionClientError.timeout.localizedDescription)
-                await pause(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)))
+                unreachable(CompanionClientError.timeout.localizedDescription)
+                await pause(grace.retryWait(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)), at: Date()))
                 continue
             }
             if Task.isCancelled { return }
@@ -626,7 +666,7 @@ final class CompanionClient: ObservableObject {
                 replacing = false
                 continue
             }
-            await pause(RetryBackoff.delay(failures: max(failures, 1), random: Double.random(in: 0...1)))
+            await pause(grace.retryWait(RetryBackoff.delay(failures: max(failures, 1), random: Double.random(in: 0...1)), at: Date()))
         }
     }
 
@@ -668,14 +708,14 @@ final class CompanionClient: ObservableObject {
             if Date().timeIntervalSince(since) >= RetryBackoff.stableAfter { failures = 0 }
             if !replacing {
                 failures += 1
-                phase = .offline("")
+                unreachable("")
             }
         } catch {
             channel.close()
             if self.channel === channel { self.channel = nil }
             CompanionDiagnosticsLog.phone.record("channelFailed", ["route": route.logKind, "error": error.localizedDescription])
             failures += 1
-            if !Task.isCancelled { phase = .offline(error.localizedDescription) }
+            if !Task.isCancelled { unreachable(error.localizedDescription) }
         }
     }
 
@@ -1462,6 +1502,15 @@ final class CompanionClient: ObservableObject {
     /// Whether this phone may install the Mac's update: the Mac takes it and the pairing may operate there.
     var installsMacUpdate: Bool { can(CompanionFeature.installUpdate) && allows(.operate) }
 
+    /// Whether Settings and the computer menu offer an update button: installing from here, or else showing it there.
+    var offersMacUpdate: Bool { installsMacUpdate || can(CompanionFeature.requestUpdate) }
+
+    /// The update button in Settings and the computer menu: installs from the phone when it may, else opens the
+    /// update panel on the Mac.
+    func updateMac() async {
+        if installsMacUpdate { await installMacUpdate() } else { await requestMacUpdate() }
+    }
+
     /// Installs the update the home offers on the Mac, or restarts into one that waited for working agents. The answer
     /// carries the home again, so the card follows; `notice` says what happens.
     func installMacUpdate() async {
@@ -1486,6 +1535,8 @@ final class CompanionClient: ObservableObject {
             let response = try await transport(req, link: link)
             if response.ok {
                 apply(response, to: req)
+                // The Mac answered: whatever broke, it is reachable.
+                if phase == .connected { endGrace() }
                 if phase != .connected {
                     phase = .connected
                     // The Mac answers again while the supervisor waits between attempts: try the live connection now.
@@ -1528,8 +1579,8 @@ final class CompanionClient: ObservableObject {
             }
         } catch {
             // With a live connection the supervisor decides whether the Mac is gone; a request that timed out alone
-            // does not say so.
-            if channel == nil { phase = .offline(error.localizedDescription) }
+            // does not say so. Without one, right after it broke, the grace runs while it comes back.
+            if channel == nil { unreachable(error.localizedDescription) }
         }
         return nil
     }
@@ -2196,6 +2247,18 @@ extension CompanionClient {
                     CompanionFeature.workspace, CompanionFeature.pullRequests, CompanionFeature.pullActions, CompanionFeature.notifySettings, CompanionFeature.chatActions,
                     CompanionFeature.home, CompanionFeature.music, CompanionFeature.nookChats, CompanionFeature.nookComposer,
                     CompanionFeature.actionSuggestions]
+        // What a new session can start with, as the Mac offers it (the New session sheet, `-NookDemoShow newSession`).
+        launchOptions = LaunchOptions(
+            agents: [.init(id: "claude", name: "Claude Code", canPlan: true,
+                           models: [.init(id: "", name: "Default"), .init(id: "opus", name: "Opus"), .init(id: "sonnet", name: "Sonnet")],
+                           defaultModel: "", canMainThread: true,
+                           efforts: [.init(id: "", name: "Default"), .init(id: "high", name: "High")], defaultEffort: "",
+                           permissions: [.init(id: "ask", name: "Ask first"), .init(id: "edits", name: "Allow edits")],
+                           defaultPermission: "ask"),
+                     .init(id: "codex", name: "Codex", canPlan: true)],
+            projects: [.init(path: "/Users/demo/nook", name: "nook", canWorktree: true, branches: ["main", "develop"], defaultBase: "main"),
+                       .init(path: "/Users/demo/website", name: "website", canWorktree: true)],
+            defaultAgent: "claude", defaultProject: "/Users/demo/nook", defaultPlan: false, defaultWorktree: true)
         // Nook's composer choices, as the Mac offers them.
         nookComposer = NookComposerDigest(
             model: "Claude Code · Opus", models: [
@@ -2305,9 +2368,26 @@ extension CompanionClient {
             ChatDigest(id: "c5", title: "Train times to Utrecht", updated: now - 86400 * 3, busy: false, waiting: false,
                        preview: "The 8:12 gets you there at 8:49."),
         ]
+        // Two of Nook's chats with their messages, so they read as conversations (`-NookDemoShow nookChat`).
+        chatLines = [
+            "c1": [ChatLine(id: "c1-1", fromNook: false, text: "What does tomorrow look like?", date: now - 3700,
+                            streaming: false, status: "", failed: false, onMac: false),
+                   ChatLine(id: "c1-2", fromNook: true, text: """
+                   You have three meetings tomorrow:
+
+                   - **09:30** Stand-up with the team
+                   - **14:00** Design review, room 3
+                   - **16:30** Call with Pieter
+
+                   The morning before the design review is free, a good moment for the slides.
+                   """, date: now - 3600, streaming: false, status: "", failed: false, onMac: false)],
+            "c2": [ChatLine(id: "c2-1", fromNook: true, text: "Anna asks whether you can move Thursday's lunch to Friday. Shall I answer her?",
+                            date: now - 86000, streaming: false, status: "", failed: false, onMac: false)],
+        ]
         nookArchived = Self.demoArchive.count
         home = HomeDigest(
-            lines: [.init(id: "h1", title: "Run swift test", subtitle: "Claude Code waits for your yes", icon: "agent:Claude Code", tone: "amber"),
+            lines: [.init(id: "h1", title: "Run swift test", subtitle: "Claude Code waits for your yes", icon: "agent:Claude Code", tone: "amber",
+                          session: "s1"),
                     .init(id: "h2", title: "Design review at 14:00", subtitle: "In 25 minutes · Room 3", icon: "symbol:calendar", tone: "iris")],
             events: [.init(id: "e1", title: "Design review", start: now + 1500, end: now + 4500, location: "Room 3", calendar: "Work"),
                      .init(id: "e2", title: "Dinner with Anna", start: now + 18000, end: now + 23400, location: "", calendar: "Home")],
@@ -2321,6 +2401,7 @@ extension CompanionClient {
                                    last: now - 120, unread: 2, canSend: true, ticks: nil, waitsInApp: false)
         anna.abilities = everything
         anna.pinned = true
+        anna.group = false
         var team = InboxChatDigest(id: "w2", app: "telegram", appName: "Telegram", name: "Team Nook", preview: "Jan: de build is groen",
                                    last: now - 3000, unread: 0, canSend: true, ticks: nil, waitsInApp: true)
         team.abilities = everything
@@ -2346,11 +2427,11 @@ extension CompanionClient {
                             poll, edited]
         inboxMore["w2"] = true
         inboxLines["w1"] = [
-            InboxLine(id: "l1", text: "Hoi! Ben je morgen op kantoor?", date: now - 900, sender: "Anna de Vries", fromMe: false,
+            InboxLine(id: "l1", text: "Hoi! Ben je morgen op kantoor?", date: now - 900, sender: "", fromMe: false,
                       attachment: nil, ticks: nil, quoteSender: nil, quoteText: nil, reactions: []),
             InboxLine(id: "l2", text: "Ja, vanaf negen uur", date: now - 600, sender: "", fromMe: true,
                       attachment: nil, ticks: "read", quoteSender: nil, quoteText: nil, reactions: ["👍"]),
-            InboxLine(id: "l3", text: "Zie je morgen!", date: now - 120, sender: "Anna de Vries", fromMe: false,
+            InboxLine(id: "l3", text: "Zie je morgen!", date: now - 120, sender: "", fromMe: false,
                       attachment: nil, ticks: nil, quoteSender: nil, quoteText: nil, reactions: []),
         ]
         // `-NookDemoLong YES`: a long conversation on s2 that the agent keeps adding to, to check that reading it holds

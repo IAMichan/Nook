@@ -81,6 +81,12 @@ pub fn retry_delay(failures: u32, random: f64) -> Duration {
     Duration::from_secs_f64(ceiling / 2.0 + ceiling / 2.0 * random.clamp(0.0, 1.0))
 }
 
+/// The wait after a socket that stayed up (`RetryBackoff.afterStable`): a moment. The relay's host closes long-lived
+/// sockets now and then, and the phones that reach this computer through it should hardly notice.
+pub fn after_stable_delay(random: f64) -> Duration {
+    Duration::from_secs_f64(0.1 + 0.3 * random.clamp(0.0, 1.0))
+}
+
 /// How the relay is doing, for Settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -248,10 +254,11 @@ async fn run_room(server: Arc<CompanionServer>, url: String, state: Arc<RoomStat
         };
         state.connected.store(false, Ordering::SeqCst);
         *state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
-        failures = if since.elapsed() >= Duration::from_secs(30) { 1 } else { failures + 1 };
+        let stable = since.elapsed() >= Duration::from_secs(30);
+        failures = if stable { 0 } else { failures + 1 };
         let mut byte = [0u8; 1];
         let random = rand::rngs::SysRng.try_fill_bytes(&mut byte).map(|_| f64::from(byte[0]) / 255.0).unwrap_or(0.5);
-        tokio::time::sleep(retry_delay(failures, random)).await;
+        tokio::time::sleep(if stable { after_stable_delay(random) } else { retry_delay(failures, random) }).await;
     }
 }
 
@@ -388,6 +395,12 @@ mod tests {
         assert_eq!(host_socket("relay.example.com", "ab"), Some("wss://relay.example.com/v1/rooms/ab?role=mac".into()));
         assert_eq!(host_socket("http://localhost:8787", "ab"), Some("ws://localhost:8787/v1/rooms/ab?role=mac".into()));
         assert_eq!(host_socket("http://relay.example.com", "ab"), None, "plain http only on this machine");
+    }
+
+    #[test]
+    fn a_stable_socket_comes_back_at_once() {
+        assert_eq!(after_stable_delay(0.0), Duration::from_millis(100));
+        assert_eq!(after_stable_delay(1.0), Duration::from_millis(400));
     }
 
     #[test]
