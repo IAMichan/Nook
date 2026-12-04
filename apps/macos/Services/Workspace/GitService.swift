@@ -364,18 +364,19 @@ struct GitService: Sendable {
     ///
     /// The answer depends only on the commits HEAD (and MERGE_HEAD) and `base` point at, so it is kept per those object
     /// ids (`BranchPointCache`): asked again before a ref moves, it costs two quick `rev-parse`s instead of the merge-base
-    /// walks.
+    /// walks. Not in a shallow repository: git takes its boundary commits for roots, so fetching more history can move
+    /// the answer for the same commits.
     func branchPoint(_ directory: String, base: String) -> String? {
         let commits = headCommits(directory)
         guard !commits.isEmpty,
-              let target = (try? run(["rev-parse", "--verify", "--quiet", base + "^{commit}"], in: directory))?
-                  .trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty
+              let resolved = try? run(["rev-parse", "--is-shallow-repository", "--verify", "--quiet", base + "^{commit}"], in: directory),
+              let (target, shallow) = BranchPointCache.parseBase(resolved)
         else { return nil }
         let key = BranchPointCache.key(base: target, heads: commits)
-        if let known = BranchPointCache.memo[key] { return known.point }
+        if !shallow, let known = BranchPointCache.memo[key] { return known.point }
         let point = branchPoint(directory, base: target, commits: commits)
-        // "No shared history" is not kept: a shallow clone that fetches more history can find one for the same commits.
-        if point != nil { BranchPointCache.memo[key] = BranchPointCache.Answer(point: point) }
+        // "No shared history" is not kept either: more history can find one for the same commits.
+        if !shallow, point != nil { BranchPointCache.memo[key] = BranchPointCache.Answer(point: point) }
         return point
     }
 

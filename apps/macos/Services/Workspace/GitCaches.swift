@@ -92,6 +92,14 @@ enum BranchPointCache {
     static func key(base: String, heads: [String]) -> String {
         ([base] + heads).joined(separator: " ")
     }
+
+    /// The base's commit and whether the repository is shallow, from `git rev-parse --is-shallow-repository --verify
+    /// --quiet <base>^{commit}` ("true"/"false", then the object id); nil without a commit.
+    static func parseBase(_ output: String) -> (commit: String, shallow: Bool)? {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.count == 2, ["true", "false"].contains(lines[0]), !lines[1].isEmpty else { return nil }
+        return (lines[1], lines[0] == "true")
+    }
 }
 
 /// A folder's remote URL (`git remote get-url`), kept while the config files that decide it keep their date, size and

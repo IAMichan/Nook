@@ -237,6 +237,29 @@ final class GitCachesTests: XCTestCase {
 
     // MARK: Branch point
 
+    func testBranchPointIsNotKeptInAShallowRepository() throws {
+        XCTAssertEqual(BranchPointCache.parseBase("false\nabc\n")?.commit, "abc")
+        XCTAssertEqual(BranchPointCache.parseBase("true\nabc\n")?.shallow, true)
+        XCTAssertNil(BranchPointCache.parseBase("false\n"), "no such base")
+
+        // O, then H on a branch off it, merged into main as M (first parent O). A shallow clone cuts H's parent off, so
+        // H counts as a root; once the history is fetched the branch point is O. A kept answer would stay H.
+        let origin = try resolve("HEAD")
+        try git.run(["switch", "-q", "-c", "shallow-feature"], in: repo.path)
+        try write("h.txt", "shallow \(UUID().uuidString)\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "h"], in: repo.path)
+        let tip = try resolve("HEAD")
+        try git.run(["switch", "-q", "main"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "--no-edit", "shallow-feature"], in: repo.path)
+        let clone = scratch.appendingPathComponent("clone")
+        try git.run(["clone", "-q", "--depth", "1", "--branch", "shallow-feature", "file://" + repo.path, clone.path], in: scratch.path)
+        try git.run(["fetch", "-q", "--depth", "2", "origin", "main:refs/remotes/origin/main"], in: clone.path)
+        XCTAssertEqual(git.branchPoint(clone.path, base: "origin/main"), tip, "shallow: H is a root")
+        try git.run(["fetch", "-q", "--unshallow", "origin", "main:refs/remotes/origin/main"], in: clone.path)
+        XCTAssertEqual(git.branchPoint(clone.path, base: "origin/main"), origin, "deepened: where H left main")
+    }
+
     func testBranchPointIsKeptUntilARefMoves() throws {
         try git.run(["switch", "-q", "-c", "feature"], in: repo.path)
         try write("f.txt", "f\n")
