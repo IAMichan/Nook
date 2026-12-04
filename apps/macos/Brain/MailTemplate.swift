@@ -22,8 +22,8 @@ struct MailTemplate: Equatable, Hashable {
 
     /// The saved draft to open: an http(s) link only.
     var draftURL: URL? {
-        guard let url = URL(string: draft), url.scheme?.lowercased().hasPrefix("http") == true,
-              MarkdownBlock.isSafeLink(url) else { return nil }
+        guard let url = URL(string: draft), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host != nil, url.user == nil else { return nil }
         return url
     }
 
