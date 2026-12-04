@@ -277,13 +277,7 @@ extension CompanionServer {
 
     /// The workflow runs of the failing checks, each once: what "Rerun failed checks" runs again.
     static func failedRuns(_ detail: PullRequestDetail) -> [Int] {
-        var seen = Set<Int>()
-        return detail.checks.compactMap { check -> Int? in
-            guard check.outcome == .failing, let path = check.url?.path,
-                  let found = path.range(of: #"/actions/runs/\d+"#, options: .regularExpression),
-                  let id = Int(path[found].split(separator: "/").last ?? "") else { return nil }
-            return seen.insert(id).inserted ? id : nil
-        }
+        CIJobLinks.gitHubRuns(detail.checks)
     }
 
     /// The conversation (comments, and reviews with words) and the threads on lines, as the Mac's Conversation tab
@@ -338,7 +332,7 @@ struct PullReader {
     let url: URL
     let account: String
     let item: PullRequestItem
-    private let forge: PullRequestForgeClient?
+    let forge: PullRequestForgeClient?
 
     init?(app: AppModel, address: String?) {
         guard let address, let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),

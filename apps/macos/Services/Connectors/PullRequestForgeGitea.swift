@@ -13,6 +13,11 @@ struct GiteaPullRequestForge: PullRequestForgeClient {
         features.revert = false
         // Both keep a "Viewed" tick per file, but only behind their web pages (pulls/{n}/files/reviewed), not in API v1.
         features.viewedFiles = false
+        // Their Actions link a commit status to a run and job by the repository's own run index, while the job log API
+        // (Gitea 1.24+, none in Forgejo) wants the job's global id, which no API call maps from that index. Neither API
+        // can run a job again: that is only behind the web page.
+        features.ciLogs = false
+        features.rerunChecks = false
         return features
     }()
 

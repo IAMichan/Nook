@@ -1,0 +1,193 @@
+import Foundation
+
+/// The bridge's tools for a pull request's CI and for changing it: `pull_request_ci_logs`, `pull_request_rerun_checks`,
+/// `pull_request_update`, and the labels `pull_request_create` adds. Every forge goes through `PullReader`, the reads and
+/// actions of the pull request page itself (with their audit entries); GitHub's CI through `GitHubCILogs` and
+/// `GitHubActions`, every other forge's through its `PullRequestForgeClient`. Arguments and rules are in
+/// WorkspaceBridgePullRequests and BridgePolicy.
+extension WorkspaceBridge {
+    /// The pull request a call is about, read the way its page reads it.
+    private func pullRequestReader(_ arguments: [String: Any], _ caller: BridgeCaller) async throws -> (reader: PullReader, detail: PullRequestDetail) {
+        guard let app else { throw NookError("Nook is not ready yet.") }
+        let url = try await pullRequestURL(arguments, caller)
+        guard let reader = PullReader(app: app, address: url.absoluteString) else {
+            throw NookError("Nook cannot read \(url.absoluteString): its forge is not connected in Nook (Settings › Connections).")
+        }
+        return (reader, try await reader.read())
+    }
+
+    /// Whether the pull request's head is the branch the caller's folder is on.
+    private func isOwn(_ detail: PullRequestDetail, _ caller: BridgeCaller) async -> Bool {
+        let directory = caller.directory
+        let branch = await Task.detached(priority: .userInitiated) { GitService.shared?.currentBranch(directory) }.value
+        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch)
+    }
+
+    private static func forgeName(_ reader: PullReader) -> String {
+        reader.isGitHub ? "GitHub" : (PullRequestRef.parse(reader.url.absoluteString)?.hostName ?? "This forge")
+    }
+
+    // MARK: CI logs
+
+    func pullRequestCILogs(_ arguments: [String: Any], _ caller: BridgeCaller) async throws -> BridgeRPC.ToolResult {
+        let (reader, detail) = try await pullRequestReader(arguments, caller)
+        let only = BridgeArgs.string(arguments["check"])
+        let failing = CIFailureExcerpt.failing(detail.checks, only: only)
+        guard !failing.isEmpty else {
+            let pending = detail.checks.contains { $0.outcome == .pending }
+            return BridgeRPC.ToolResult(text: "No failed checks\(only.map { " named like \"\($0)\"" } ?? "") on \(reader.url.absoluteString)"
+                                        + (pending ? "; some still run." : "."))
+        }
+        let jobs: [CIFailedJob]
+        if let forge = reader.forge {
+            guard detail.features.ciLogs else {
+                return .error("\(Self.forgeName(reader))'s API gives no CI job logs. Failed checks: "
+                              + failing.map(\.name).joined(separator: ", ") + ".")
+            }
+            jobs = try await forge.failedJobLogs(detail: detail, only: only)
+        } else {
+            jobs = await Self.gitHubFailedJobs(failing, detail: detail, url: reader.url)
+        }
+        return BridgeRPC.ToolResult(text: CIFailureExcerpt.render(jobs, url: reader.url.absoluteString, failing: failing.count))
+    }
+
+    /// GitHub: an Actions job's log, or for another app's check its own report (summary, annotations).
+    private static func gitHubFailedJobs(_ failing: [PullRequestCheck], detail: PullRequestDetail, url: URL) async -> [CIFailedJob] {
+        var result: [CIFailedJob] = []
+        for check in failing.prefix(CIFailureExcerpt.maxJobs) {
+            if let job = CILogParser.jobID(from: check.url) {
+                do {
+                    let log = try await GitHubCILogs.log(repo: detail.repo, jobID: job)
+                    let steps = log.steps.filter { $0.outcome == .failing }.map(\.name)
+                    let text = log.text ?? ""
+                    var note = steps.isEmpty ? "" : "Failed step: " + steps.joined(separator: ", ") + "."
+                    if text.isEmpty { note += (note.isEmpty ? "" : " ") + "GitHub has no log for this job yet." }
+                    result.append(CIFailedJob(name: check.name, url: check.url, log: CIFailureExcerpt.excerpt(text), note: note))
+                } catch {
+                    result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
+                }
+            } else if let report = try? await GitHubCILogs.report(pullRequest: url, check: check), !report.isEmpty {
+                result.append(CIFailedJob(name: check.name, url: check.url,
+                                          log: String(report.plainText.prefix(CIFailureExcerpt.perJob)),
+                                          note: "Not a GitHub Actions job: its own report."))
+            } else {
+                result.append(CIJobLinks.unreadable(check, forge: "GitHub Actions"))
+            }
+        }
+        return result
+    }
+
+    // MARK: Re-running failed checks
+
+    func pullRequestRerunChecks(_ arguments: [String: Any], _ caller: BridgeCaller, _ context: Context) async throws -> BridgeRPC.ToolResult {
+        if case .refuse(let reason) = verdict(.pullRequestRerunChecks, caller) { return .error(Self.refusal(reason)) }
+        let (reader, detail) = try await pullRequestReader(arguments, caller)
+        let target = "\(detail.repo)#\(detail.number)"
+        let failing = CIFailureExcerpt.failing(detail.checks, only: nil)
+        guard !failing.isEmpty else { return BridgeRPC.ToolResult(text: "\(target) has no failed checks to run again.") }
+        if reader.forge != nil, !detail.features.rerunChecks {
+            return .error("\(Self.forgeName(reader))'s API cannot run failed CI again. Push a commit to start it anew, or ask the user to re-run it on the forge.")
+        }
+        let runs = CIJobLinks.gitHubRuns(detail.checks)
+        if reader.isGitHub, runs.isEmpty {
+            return .error("The failed checks of \(target) are not GitHub Actions runs, so Nook cannot run them again: " + failing.map(\.name).joined(separator: ", ") + ".")
+        }
+        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, caller)) {
+        case .refuse(let reason): return .error(Self.refusal(reason))
+        case .ask(let reason):
+            let allowed = await ask(caller, tool: .pullRequestRerunChecks, title: tr("bridge.approval.prRerun", caller.agent),
+                                    detail: "\(target) · **\(detail.title)**\n\n" + failing.map { "- " + $0.name }.joined(separator: "\n"),
+                                    note: reader.url.absoluteString, danger: false, connection: context.connection)
+            guard allowed else {
+                audit(.pullRequestRerunChecks, caller, target, "niet toegestaan")
+                return .error(Self.refusal(reason))
+            }
+        case .allow:
+            break
+        }
+        let count: Int
+        if let forge = reader.forge {
+            do {
+                count = try await forge.rerunFailedChecks(detail: detail)
+            } catch {
+                audit(.pullRequestRerunChecks, caller, target, "error: " + error.localizedDescription)
+                throw error
+            }
+        } else {
+            try await reader.rerunFailed(runs, repo: detail.repo)
+            count = runs.count
+        }
+        audit(.pullRequestRerunChecks, caller, target, "\(count) restarted")
+        return BridgeRPC.ToolResult(text: "Started \(count) failed \(reader.isGitHub ? "workflow run(s)" : "job(s)") of \(target) again. Use watch_pull_request to hear how they end.")
+    }
+
+    // MARK: Changing a pull request
+
+    func pullRequestUpdate(_ arguments: [String: Any], _ caller: BridgeCaller, _ context: Context) async throws -> BridgeRPC.ToolResult {
+        let action: BridgePullRequestUpdate.Action
+        switch BridgePullRequestUpdate.parse(arguments) {
+        case .failure(let error): return .error(error.message)
+        case .success(let parsed): action = parsed
+        }
+        if case .refuse(let reason) = verdict(.pullRequestUpdate, caller, destructive: action.isDestructive) {
+            return .error(Self.refusal(reason))
+        }
+        let (reader, detail) = try await pullRequestReader(arguments, caller)
+        let target = "\(detail.repo)#\(detail.number)"
+        let changes: [PullRequestAction]
+        switch BridgePullRequestUpdate.forgeActions(action, detail: detail) {
+        case .failure(let error): return .error(error.message)
+        case .success(let mapped): changes = mapped
+        }
+        if case .merge = action {} else if changes.isEmpty {
+            return BridgeRPC.ToolResult(text: "Nothing to change on \(target): \(action.summary) is already so.")
+        }
+        let own = await isOwn(detail, caller)
+        switch verdict(.pullRequestUpdate, caller, ownPullRequest: own, destructive: action.isDestructive) {
+        case .refuse(let reason): return .error(Self.refusal(reason))
+        case .ask(let reason):
+            let allowed = await ask(caller, tool: .pullRequestUpdate, title: tr("bridge.approval.prUpdate", caller.agent),
+                                    detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + action.summary,
+                                    note: reader.url.absoluteString, danger: action.isDestructive, connection: context.connection)
+            guard allowed else {
+                audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "niet toegestaan")
+                return .error(Self.refusal(reason))
+            }
+        case .allow:
+            break
+        }
+        do {
+            if case .merge(let method) = action {
+                let merged = try await reader.merge(head: detail.headSHA, method: method)
+                audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", merged)
+                return BridgeRPC.ToolResult(text: "Merged \(target): \(merged).")
+            }
+            for change in changes { try await reader.perform(change, detail: detail) }
+        } catch {
+            audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "error: " + error.localizedDescription)
+            throw error
+        }
+        audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "ok")
+        return BridgeRPC.ToolResult(text: "Done on \(target): \(action.summary).")
+    }
+
+    /// The labels `pull_request_create` was given, added once the pull request exists; approved with it. Returns a
+    /// sentence for the answer, "" without labels.
+    func addLabels(_ labels: [String], to link: URL, _ caller: BridgeCaller) async -> String {
+        guard !labels.isEmpty else { return "" }
+        do {
+            guard let app, let reader = PullReader(app: app, address: link.absoluteString) else {
+                throw NookError("Nook cannot reach this forge to set them.")
+            }
+            let detail = try await reader.read()
+            switch BridgePullRequestUpdate.forgeActions(.addLabels(labels), detail: detail) {
+            case .failure(let error): throw NookError(error.message)
+            case .success(let changes): for change in changes { try await reader.perform(change, detail: detail) }
+            }
+            return " Labels: " + labels.joined(separator: ", ") + "."
+        } catch {
+            audit(.pullRequestCreate, caller, link.absoluteString, "labels: " + error.localizedDescription)
+            return " The labels were not set (\(error.localizedDescription)); try pull_request_update."
+        }
+    }
+}
