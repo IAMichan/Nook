@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager};
 use super::{audit, check, enabled, refusal, workspace, Context};
 use crate::connectors::Connectors;
 
-fn env(app: &AppHandle) -> Result<Env, String> {
+fn env(app: &AppHandle) -> Result<std::sync::Arc<Env>, String> {
     Ok(app.try_state::<Connectors>().ok_or("Connectors are not ready.")?.env.clone())
 }
 
@@ -145,13 +145,14 @@ pub(super) async fn pull_request_rerun_checks(
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
             let list: Vec<String> = failing.iter().map(|c| format!("- {}", c.name)).collect();
+            let title: String = trf("{agent} wil mislukte checks opnieuw draaien", "{agent} wants to re-run failed checks", &[("agent", &caller.agent)]);
             let allowed = ws
                 .bridge
                 .ask(
                     app,
                     caller,
                     tool,
-                    trf("{agent} wil mislukte checks opnieuw draaien", "{agent} wants to re-run failed checks", &[("agent", &caller.agent)]),
+                    title,
                     format!("{target} · **{}**\n\n{}", detail.title, list.join("\n")),
                     reference.url.clone(),
                     &context.connection,
@@ -205,13 +206,14 @@ pub(super) async fn pull_request_update(
     match rules::verdict(tool, caller, own, action.is_destructive(), enabled(app)) {
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
+            let title: String = trf("{agent} wil een pull request aanpassen", "{agent} wants to change a pull request", &[("agent", &caller.agent)]);
             let allowed = ws
                 .bridge
                 .ask(
                     app,
                     caller,
                     tool,
-                    trf("{agent} wil een pull request aanpassen", "{agent} wants to change a pull request", &[("agent", &caller.agent)]),
+                    title,
                     format!("{target} · `{}` → `{}`\n\n**{}**\n\n{summary}", facts.head_branch, facts.base_branch, facts.title),
                     reference.url.clone(),
                     &context.connection,
