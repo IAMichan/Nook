@@ -252,7 +252,6 @@ struct DropdownRow: View {
             }
             .buttonStyle(.nookPlain)
             .padding(.trailing, NookTheme.Spacing.xs)
-            .nookTip(tr(starred ? "compose.favoriteRemove" : "compose.favoriteAdd"))
             .accessibilityLabel(tr(starred ? "compose.favoriteRemove" : "compose.favoriteAdd"))
         }
     }

@@ -532,7 +532,6 @@ private struct ApprovalChatPicker: View {
                     .foregroundStyle(NookTheme.textTertiary)
             }
             .contentShape(Rectangle())
-            .nookTip(tr("bridge.approval.chat.change"))
             .accessibilityLabel(lead + ", " + tr("bridge.approval.chat.change"))
         } content: {
             ApprovalChatList(current: action.chat, onPick: onPick)

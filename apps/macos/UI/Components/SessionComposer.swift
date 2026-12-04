@@ -1018,7 +1018,6 @@ struct SessionComposer<Controls: View>: View {
             .contentShape(Circle())
         }
         .buttonStyle(.nookPlain)
-        .composerTip(label)
         .accessibilityLabel(label)
     }
 }

@@ -620,7 +620,6 @@ struct ComposerPlusMenu<Extra: View>: View {
             ComposerIcon(symbol: "plus")
         }
         .composerMenu()
-        .composerTip(tr("chat.more"))
         .accessibilityLabel(tr("chat.more"))
     }
 }

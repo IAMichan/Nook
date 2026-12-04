@@ -630,7 +630,6 @@ struct PullRequestMergeMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .onHover { hovering = $0 }
-            .nookTip(tr("agents.pulls.quick.more"))
             .accessibilityLabel(tr("agents.pulls.quick.more"))
         }
     }

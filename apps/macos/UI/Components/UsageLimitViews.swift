@@ -504,7 +504,6 @@ struct UsageLimitsModal: View {
                 }
             }
         }
-        .nookTip(tr("usage.filter.agents"))
         .accessibilityLabel(tr("usage.filter.agents"))
     }
 
@@ -1170,7 +1169,6 @@ private struct RedactedText: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(revealed ? tr("limits.hide") : tr("limits.reveal"))
         .accessibilityLabel(revealed ? value : tr("limits.reveal"))
     }
 }

@@ -181,8 +181,8 @@ private struct NookActionBarItem: View {
     }
 }
 
-/// A small borderless symbol button for a panel header or a message's actions (copy, retry, close). The label is the
-/// tooltip and what VoiceOver reads.
+/// A small borderless symbol button for a panel header or a message's actions (copy, retry, close). The label is what
+/// VoiceOver reads; like every button that only names its action, it has no tooltip.
 struct ToolbarIconButton: View {
     let symbol: String
     let label: String
@@ -193,15 +193,11 @@ struct ToolbarIconButton: View {
     var selected: Bool = false
     /// The symbol's size: larger in a diff's toolbar, whose buttons are 28 pt.
     var symbolSize: CGFloat = 11
-    /// Shows its label as the composer's own tip (`composerTip`) instead of the window tip (`nookTip`): a button under a
-    /// composer.
-    var inComposer = false
     let action: () -> Void
     @State private var hovering = false
 
     init(_ symbol: String, _ label: String, height: CGFloat = 24, width: CGFloat = 24, enabled: Bool = true,
-         selected: Bool = false, symbolSize: CGFloat = 11, inComposer: Bool = false, _ action: @escaping () -> Void) {
-        self.inComposer = inComposer
+         selected: Bool = false, symbolSize: CGFloat = 11, _ action: @escaping () -> Void) {
         self.symbol = symbol
         self.label = label
         self.height = height
@@ -227,20 +223,11 @@ struct ToolbarIconButton: View {
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .buttonTip(label, inComposer: inComposer)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private extension View {
-    /// The button's label on hover: the composer's own tip under a composer (`composerTip`), the fast window tip
-    /// (`nookTip`) everywhere else.
-    @ViewBuilder
-    func buttonTip(_ label: String, inComposer: Bool) -> some View {
-        if inComposer { composerTip(label) } else { nookTip(label) }
-    }
-}
 
 /// "Copied" for a moment after a copy. `copy(_:)` puts the text on the pasteboard and raises `copied` for `hold`; a
 /// second copy within that time starts the moment over instead of cutting it short. The copy buttons below hold one;

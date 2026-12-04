@@ -621,7 +621,7 @@ struct DiffLineRow: View, Equatable {
                         .padding(.vertical, NookTheme.Spacing.xxs)
                 }
                 .buttonStyle(.nookPlain)
-                .nookTip(tr("ws.review.add"))
+                .accessibilityLabel(tr("ws.review.add"))
             }
         }
         // A diff without comments has nothing to show under the pointer: no state changes while it moves.

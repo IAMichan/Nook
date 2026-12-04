@@ -1342,7 +1342,6 @@ private struct ChatSendButton: View {
         .disabled(!ready)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: ready)
-        .composerTip(label)
         .accessibilityLabel(label)
     }
 }

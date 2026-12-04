@@ -198,7 +198,7 @@ extension PullRequestDetailView {
                 }
             }
             .disabled(merging)
-            .nookTip(tr("agents.pr.mergeMethod.title"))
+            .accessibilityLabel(tr("agents.pr.mergeMethod.title"))
         }
     }
 

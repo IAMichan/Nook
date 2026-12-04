@@ -73,7 +73,7 @@ struct RunInspector: View {
                 Button(tr("ws.action.openEditor")) { workspace.openInEditor(run.workingDirectory) }
                 Button(tr("ws.action.openTerminal")) { workspace.openTerminal(run.workingDirectory) }
                 Button { workspace.revealInFinder(run.workingDirectory) } label: { Image(icon: "folder") }
-                    .nookTip(tr("ws.action.reveal"))
+                    .accessibilityLabel(tr("ws.action.reveal"))
             }
             .controlSize(.small)
             .disabled(!FileManager.default.fileExists(atPath: run.workingDirectory))
@@ -143,7 +143,6 @@ struct RunInspector: View {
                         Image(icon: "ellipsis.circle")
                     }
                     .menuStyle(.nookBorderlessButton)
-                    .nookTip(tr("a11y.more"))
                     .accessibilityLabel(tr("a11y.more"))
                     .fixedSize()
                 }

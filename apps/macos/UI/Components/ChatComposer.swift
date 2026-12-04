@@ -561,7 +561,6 @@ struct ChatAttachMenu: View {
         } content: {
             ChatAttachPanel(model: model, sends: sends)
         }
-        .composerTip(tr("chat.compose.attach"))
         .accessibilityLabel(tr("chat.compose.attach"))
     }
 }
@@ -696,7 +695,7 @@ struct ChatEmojiButton: View {
     }
 
     var body: some View {
-        ToolbarIconButton("face.smiling", tr("chat.compose.emoji"), height: 26, width: 26, inComposer: true) {
+        ToolbarIconButton("face.smiling", tr("chat.compose.emoji"), height: 26, width: 26) {
             let editor = NSApp.keyWindow?.firstResponder as? NSTextView
             anchor.editor = editor
             anchor.range = editor?.selectedRange() ?? NSRange(location: NSNotFound, length: 0)
@@ -727,7 +726,7 @@ struct ChatMicButton: View {
     let failed: (Error) -> Void
 
     var body: some View {
-        NookIconButton(systemName: "mic.fill", label: tr("chat.compose.voice"), size: ChatReplyField.buttonSide, inComposer: true) {
+        NookIconButton(systemName: "mic.fill", label: tr("chat.compose.voice"), size: ChatReplyField.buttonSide) {
             Task { @MainActor in
                 do { try await recorder.start() } catch { failed(error) }
             }
@@ -917,7 +916,7 @@ private struct ChatAttachmentThumb: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: bin)
-        .nookTip(bin ? tr("chat.compose.remove") : file.name)
+        .nookTip(file.name, enabled: !bin)
         .contextMenu { Button(tr("chat.compose.remove"), role: .destructive, action: remove) }
         .accessibilityLabel(file.name)
         .accessibilityAddTraits(shown ? .isSelected : [])

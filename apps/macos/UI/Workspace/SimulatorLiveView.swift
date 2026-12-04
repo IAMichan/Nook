@@ -125,7 +125,6 @@ struct SimulatorView: View {
                     Task { await hub.shutdown(udid) }
                 }
             } label: { Image(icon: "ellipsis") }
-            .nookTip(tr("a11y.more"))
             .accessibilityLabel(tr("a11y.more"))
             .menuStyle(.nookButton)
             .buttonStyle(.nookBorderless)
@@ -137,7 +136,6 @@ struct SimulatorView: View {
     private func iconButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(icon: symbol).font(NookTheme.font(12)).frame(width: 26, height: 24) }
             .buttonStyle(.nookBorderless)
-            .nookTip(label)
             .accessibilityLabel(label)
     }
 

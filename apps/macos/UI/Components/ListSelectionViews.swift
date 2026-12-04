@@ -250,7 +250,6 @@ struct SelectionBar: View {
         .fixedSize()
         .opacity(usable ? 1 : 0.4)
         .disabled(!usable)
-        .nookTip(tr("select.moreOptions", action.label))
         .accessibilityLabel(tr("select.moreOptions", action.label))
     }
 

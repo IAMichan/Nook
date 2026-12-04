@@ -1186,7 +1186,7 @@ struct AgentListRow: View, Equatable {
                     rowIcon("clock", tr("agents.snooze.menu"))
                 }
                 .composerMenu()
-                .nookTip(tr("agents.snooze.menu"))
+                .accessibilityLabel(tr("agents.snooze.menu"))
             }
             if let onWake = actions.onWake {
                 // Dragged up or down, Wake takes the snoozed rows in between along; its one tip says so.
@@ -1219,8 +1219,8 @@ struct AgentListRow: View, Equatable {
             .accessibilityLabel(label)
     }
 
-    /// A hover button of the row: `ToolbarIconButton`'s look, with one tip of its own (`nookTip`). A button that also
-    /// sweeps says so in that one tip, instead of the button's label and the sweep's text both claiming the pointer.
+    /// A hover button of the row: `ToolbarIconButton`'s look. Only a button that also sweeps has a tip (`nookTip`), which
+    /// says so; a tip that would only repeat the label is left out.
     private struct RowActionButton: View {
         let symbol: String
         let label: String
@@ -1240,7 +1240,7 @@ struct AgentListRow: View, Equatable {
             .buttonStyle(.nookPlain)
             .onHover { hovering = $0 }
             .pointerStyle(.link)
-            .nookTip(tip)
+            .nookTip(tip, enabled: tip != label)
             .accessibilityLabel(label)
         }
     }

@@ -687,7 +687,6 @@ private struct TerminalActionButton: View {
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(label)
         .accessibilityLabel(label)
     }
 }
@@ -831,7 +830,6 @@ struct SessionTerminalActions: View {
                         .contentShape(Rectangle())
                 }
                 .nookMenuButton()
-                .nookTip(tr("workbench.scripts"))
                 .accessibilityLabel(tr("workbench.scripts"))
             }
             TerminalActionBar(terminals: store.sessions(in: directory)) { store.open(in: directory) }

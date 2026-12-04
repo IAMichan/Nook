@@ -252,7 +252,7 @@ private struct ModelPickerAddButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(help)
+        .accessibilityLabel(help)
     }
 }
 

@@ -819,7 +819,6 @@ private struct PanelRow: View {
                 if let menu {
                     Menu { menu } label: { chevron.frame(width: 30, height: 34).contentShape(Rectangle()) }
                         .composerMenu()
-                        .nookTip(tr("a11y.more"))
                         .accessibilityLabel(tr("a11y.more"))
                 }
             } else if let menu {

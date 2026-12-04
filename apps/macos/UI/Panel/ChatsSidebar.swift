@@ -280,7 +280,6 @@ private struct ChatsSidebarRow<Glyph: View>: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(count > 0 ? "\(title): \(count)" : title, enabled: compact)
         .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -495,7 +494,6 @@ struct ChatLimitsLine: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("chats.limits.hide"))
             .accessibilityLabel(tr("chats.limits.hide"))
         }
         // The same row as the read line and the queued messages' header (see `ChatReadLine`).

@@ -29,7 +29,6 @@ struct TabCloseButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(label)
         .accessibilityLabel(spoken ?? label)
     }
 

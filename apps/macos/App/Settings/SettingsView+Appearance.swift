@@ -405,7 +405,6 @@ extension SettingsView {
             .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }

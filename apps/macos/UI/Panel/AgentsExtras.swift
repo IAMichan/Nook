@@ -94,10 +94,10 @@ struct PanelFooter: View {
 
 private struct FooterIcon<Glyph: View>: View {
     let label: String
-    /// A longer explanation for the tooltip, under the label.
+    /// A longer explanation, shown with the label as the icon's tooltip. Without one the icon has no tooltip.
     var hint: String? = nil
     let active: Bool
-    /// Writes the label after the glyph (the back button), instead of only in the tooltip.
+    /// Writes the label after the glyph (the back button).
     var showsLabel = false
     let action: () -> Void
     @ViewBuilder var glyph: (Color) -> Glyph
@@ -122,7 +122,7 @@ private struct FooterIcon<Glyph: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(hint.map { label + "\n" + $0 } ?? label, enabled: !showsLabel)
+        .nookTip(hint.map { label + "\n" + $0 } ?? "", enabled: !showsLabel)
         .accessibilityLabel(label)
     }
 }

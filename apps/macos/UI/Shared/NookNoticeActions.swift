@@ -132,7 +132,6 @@ struct NookMoreMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering = $0 }
-        .sharedTip(sharedText("card.more", "More"))
         .accessibilityLabel(sharedText("card.more", "More"))
     }
 }
