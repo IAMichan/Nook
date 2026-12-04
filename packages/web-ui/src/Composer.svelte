@@ -186,6 +186,16 @@
     }
   }
 
+  // A click in the box that misses its buttons and the field puts the caret in the field, so the space to the right of
+  // the words and the padding work like the field itself (the Mac's `focusesFieldOnClick`).
+  function focusFromBox(e: MouseEvent) {
+    if (disabled || !field || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest("button, a, input, select, textarea, label, [role='button'], [role='menu'], [contenteditable]")) return;
+    e.preventDefault();
+    field.focus();
+  }
+
   function pickFile() {
     draft.picking = true;
     fileInput?.click();
@@ -229,7 +239,9 @@
   }}
 >
   {@render top?.()}
-  <div class="box">
+  <!-- Only the mouse needs the box's click: the field itself stays reachable with the keyboard. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="box" onmousedown={focusFromBox}>
     {#if draft.images.length || draft.attachment || draft.reading || dragging}
       <div class="thumbs">
         {#each draft.images as img, i (img.url)}
