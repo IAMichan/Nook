@@ -238,8 +238,9 @@ final class GitCachesTests: XCTestCase {
     // MARK: Remote URL
 
     func testRemoteURLIsKeptUntilTheConfigChanges() throws {
-        guard let files = RemoteURLCache.configFiles(for: repo.path), !RemoteURLCache.includesOtherFiles(files),
-              RemoteURLCache.signature(for: repo.path) != nil else {
+        let system = git.systemConfigFiles()
+        guard let system, let files = RemoteURLCache.configFiles(for: repo.path, system: system), !RemoteURLCache.includesOtherFiles(files),
+              RemoteURLCache.signature(for: repo.path, system: system) != nil else {
             throw XCTSkip("this Mac's git config includes other files or git is redirected: nothing is kept")
         }
         XCTAssertNil(counted.remoteURL(repo.path), "no remote yet")
@@ -260,13 +261,46 @@ final class GitCachesTests: XCTestCase {
 
     func testConfigFilesOfAWorktree() throws {
         try git.run(["worktree", "add", "-q", "-b", "side", scratch.appendingPathComponent("side").path], in: repo.path)
-        let files = try XCTUnwrap(RemoteURLCache.configFiles(for: scratch.appendingPathComponent("side").path, home: "/h"))
-        let common = try XCTUnwrap(RemoteURLCache.configFiles(for: repo.path, home: "/h"))
+        let files = try XCTUnwrap(RemoteURLCache.configFiles(for: scratch.appendingPathComponent("side").path, system: ["/p/etc/gitconfig"], home: "/h"))
+        let common = try XCTUnwrap(RemoteURLCache.configFiles(for: repo.path, system: ["/p/etc/gitconfig"], home: "/h"))
         XCTAssertEqual(URL(fileURLWithPath: files[0]).resolvingSymlinksInPath(), URL(fileURLWithPath: common[0]).resolvingSymlinksInPath(),
                        "a worktree reads the repository's config")
         XCTAssertTrue(files[1].hasSuffix("/worktrees/side/config.worktree"))
-        XCTAssertEqual(Array(files.suffix(3)), ["/h/.gitconfig", "/h/.config/git/config", "/etc/gitconfig"])
-        XCTAssertNil(RemoteURLCache.configFiles(for: "/"))
-        XCTAssertNil(RemoteURLCache.signature(for: repo.path, environment: ["GIT_DIR": "/x"]), "git is pointed elsewhere")
+        XCTAssertEqual(Array(files.suffix(3)), ["/h/.gitconfig", "/h/.config/git/config", "/p/etc/gitconfig"])
+        XCTAssertNil(RemoteURLCache.configFiles(for: "/", system: []))
+        XCTAssertNil(RemoteURLCache.signature(for: repo.path, system: [], environment: ["GIT_DIR": "/x"]), "git is pointed elsewhere")
+        XCTAssertNil(RemoteURLCache.signature(for: repo.path, system: nil, environment: [:]), "the system files are unknown")
+    }
+
+    func testTheSystemConfigIsTheOneTheSelectedGitReads() {
+        // Homebrew's git: its prefix's file, there or not.
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "file:/opt/homebrew/etc/gitconfig\tcredential.helper=osxkeychain\n", scoped: ""),
+                       ["/opt/homebrew/etc/gitconfig"])
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "fatal: unable to read config file '/usr/local/etc/gitconfig': No such file or directory\n",
+                                                  scoped: ""), ["/usr/local/etc/gitconfig"])
+        // Apple's git: /etc/gitconfig, and Xcode's own file it reads besides.
+        let scoped = "unknown\tfile:/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig\tcredential.helper=osxkeychain\n"
+            + "global\tfile:/Users/me/.gitconfig\tuser.name=Me\n"
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "fatal: unable to read config file '/etc/gitconfig': No such file or directory", scoped: scoped),
+                       ["/etc/gitconfig", "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig"])
+        XCTAssertNil(RemoteURLCache.systemFiles(system: "", scoped: scoped), "an empty system file names nothing: not kept")
+    }
+
+    func testASymlinkedConfigCountsWithItsTarget() throws {
+        let home = scratch.appendingPathComponent("home")
+        let dotfiles = scratch.appendingPathComponent("dotfiles")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        let target = dotfiles.appendingPathComponent("gitconfig")
+        try "[user]\n\tname = A\n".write(to: target, atomically: false, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(".gitconfig").path, withDestinationPath: target.path)
+        let before = try XCTUnwrap(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path))
+        XCTAssertEqual(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path), before, "unchanged: kept")
+        let handle = try FileHandle(forWritingTo: target)
+        handle.seekToEndOfFile()
+        handle.write(Data("[url \"https://mirror/\"]\n\tinsteadOf = https://github.com/\n".utf8))
+        try handle.close()
+        XCTAssertNotEqual(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path), before,
+                          "the link's target changed in place")
     }
 }

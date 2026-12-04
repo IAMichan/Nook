@@ -250,16 +250,31 @@ struct GitService: Sendable {
     /// many panels and every pull request round, and it hardly ever changes. Only a found URL is kept.
     func remoteURL(_ repo: String, remote: String = "origin") -> String? {
         let key = RemoteURLCache.key(directory: repo, remote: remote)
-        let signature = self.remote == nil ? RemoteURLCache.signature(for: repo) : nil
+        let system = self.remote == nil ? systemConfigFiles() : nil
+        let signature = self.remote == nil ? RemoteURLCache.signature(for: repo, system: system) : nil
         if let signature, let known = RemoteURLCache.memo[key], known.signature == signature { return known.url }
         let text = (try? run(["remote", "get-url", remote], in: repo))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = (text?.isEmpty ?? true) ? nil : text
-        if let signature, let url, let files = RemoteURLCache.configFiles(for: repo), !RemoteURLCache.includesOtherFiles(files) {
+        if let signature, let url, let system, let files = RemoteURLCache.configFiles(for: repo, system: system),
+           !RemoteURLCache.includesOtherFiles(files) {
             RemoteURLCache.memo[key] = RemoteURLCache.Entry(signature: signature, url: url)
         } else {
             RemoteURLCache.memo[key] = nil
         }
         return url
+    }
+
+    /// The system config files this git reads, asked of it once per executable: a git outside /usr/bin reads
+    /// `$(prefix)/etc/gitconfig`, not /etc/gitconfig. Nil when it does not say, and then no remote URL is kept.
+    func systemConfigFiles() -> [String]? {
+        if let known = RemoteURLCache.systemMemo[executable] { return known.files }
+        let system = try? ProcessRunner.run(executable, ["config", "--system", "--show-origin", "--list"], in: "/",
+                                            environment: environment, timeout: 15)
+        let scoped = try? ProcessRunner.run(executable, ["config", "--show-origin", "--show-scope", "--list"], in: "/",
+                                            environment: environment, timeout: 15)
+        let files = system.flatMap { RemoteURLCache.systemFiles(system: $0.stdout + "\n" + $0.stderr, scoped: scoped?.stdout ?? "") }
+        RemoteURLCache.systemMemo[executable] = RemoteURLCache.SystemFiles(files: files)
+        return files
     }
 
     // MARK: Status and changes
