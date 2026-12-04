@@ -46,6 +46,15 @@ pub fn relay_enabled_by_default(stored: Option<bool>, build_has_relay: bool) -> 
     stored.unwrap_or(build_has_relay)
 }
 
+/// The relay switch as the user left it, or `None` when they never touched it. Files from before `relay_chosen` existed
+/// count every trace of Settings as a choice: the switch on, their own relay picked, or an address filled in. Only the
+/// untouched default (off, Nook's relay, no address) reads as no choice; a switch turned on and off again on Nook's relay
+/// leaves that same default behind, which is why the changelog asks those users to check it once.
+fn stored_relay_choice(s: &Stored) -> Option<bool> {
+    let traced = s.relay.enabled || s.relay.own || !s.relay.address.is_empty();
+    (s.relay_chosen || traced).then_some(s.relay.enabled)
+}
+
 /// Whose relay, and whether it is on (`CompanionRelayClient` settings on the Mac).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -130,11 +139,7 @@ impl CompanionStore {
     /// [`relay_enabled_by_default`]), so the phone reaches this computer without being on the same Wi-Fi.
     pub fn relay(&self, build_has_relay: bool) -> RelaySettings {
         self.with(
-            |s| RelaySettings {
-                // Turned on before `relay_chosen` existed counts as a choice too.
-                enabled: relay_enabled_by_default((s.relay_chosen || s.relay.enabled).then_some(s.relay.enabled), build_has_relay),
-                ..s.relay.clone()
-            },
+            |s| RelaySettings { enabled: relay_enabled_by_default(stored_relay_choice(s), build_has_relay), ..s.relay.clone() },
             false,
         )
     }
@@ -565,6 +570,20 @@ mod tests {
         std::fs::write(dir.join("companion.json"), r#"{"relay":{"enabled":true,"own":true,"address":"https://r.example.com"}}"#).unwrap();
         let s = store(&dir, Arc::new(MemorySecrets::default()));
         assert!(s.relay(false).enabled);
+    }
+
+    #[test]
+    fn relay_turned_off_with_an_own_relay_before_the_choice_was_stored_stays_off() {
+        for relay in [r#"{"enabled":false,"own":true,"address":""}"#, r#"{"enabled":false,"own":false,"address":"https://r.example.com"}"#]
+        {
+            let dir = tempdir();
+            std::fs::write(dir.join("companion.json"), format!(r#"{{"relay":{relay}}}"#)).unwrap();
+            assert!(!store(&dir, Arc::new(MemorySecrets::default())).relay(true).enabled, "{relay}");
+        }
+        // The untouched default of an older file follows the build.
+        let dir = tempdir();
+        std::fs::write(dir.join("companion.json"), r#"{"relay":{"enabled":false,"own":false,"address":""}}"#).unwrap();
+        assert!(store(&dir, Arc::new(MemorySecrets::default())).relay(true).enabled);
     }
 
     #[test]

@@ -7930,31 +7930,30 @@
         }
       }
     },
-    "Is the companion on, and are you on the same Wi‑Fi?" : {
-      "extractionState" : "stale",
+    "Is the companion on, and is the Mac awake? Away from home, “Reach this Mac away from home” has to be on there." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ist der Companion an, und bist du im selben WLAN?"
+            "value" : "Ist der Companion an, und ist der Mac wach? Unterwegs muss dort „Diesen Mac unterwegs erreichen“ an sein."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿Está activado el companion y estás en la misma Wi‑Fi?"
+            "value" : "¿Está activado el companion y está despierto el Mac? Fuera de casa, «Llegar a este Mac fuera de casa» tiene que estar activado allí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le compagnon est-il activé, et êtes-vous sur le même Wi‑Fi ?"
+            "value" : "Le compagnon est-il activé, et le Mac est-il réveillé ? Hors de chez vous, « Joindre ce Mac hors de chez vous » doit y être activé."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Staat de companion aan, en zit je op hetzelfde wifi?"
+            "value" : "Staat de companion aan, en is de Mac wakker? Buiten de deur moet daar “Deze Mac buiten de deur bereiken” aanstaan."
           }
         }
       }
@@ -21374,31 +21373,30 @@
         }
       }
     },
-    "Your Mac does not answer. Is the companion on, and are you on the same Wi‑Fi?" : {
-      "extractionState" : "stale",
+    "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home, “Reach this Mac away from home” has to be on there." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Mac antwortet nicht. Ist der Begleiter eingeschaltet, und bist du im selben WLAN?"
+            "value" : "Dein Mac antwortet nicht. Ist der Companion an, und ist der Mac wach? Unterwegs muss dort „Diesen Mac unterwegs erreichen“ an sein."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu Mac no responde. ¿Está activado el acompañante y estás en la misma red Wi‑Fi?"
+            "value" : "Tu Mac no responde. ¿Está activado el companion y está despierto el Mac? Fuera de casa, «Llegar a este Mac fuera de casa» tiene que estar activado allí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre Mac ne répond pas. Le compagnon est-il activé, et êtes-vous sur le même Wi‑Fi ?"
+            "value" : "Votre Mac ne répond pas. Le compagnon est-il activé, et le Mac est-il réveillé ? Hors de chez vous, « Joindre ce Mac hors de chez vous » doit y être activé."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Je Mac antwoordt niet. Staat de metgezel aan, en zit je op hetzelfde wifi?"
+            "value" : "Je Mac antwoordt niet. Staat de companion aan, en is de Mac wakker? Buiten de deur moet daar “Deze Mac buiten de deur bereiken” aanstaan."
           }
         }
       }

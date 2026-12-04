@@ -14,7 +14,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 - Nook Companion no longer needs your phone on the same Wi-Fi as your Mac or PC: *Reach this Mac away from home* is now
   on by default, so the phone reaches Nook (and can pair) from anywhere through Nook's relay, sealed end to end. If you
-  turned it off yourself, it stays off.
+  turned it off yourself, it stays off. On Windows and Linux, a switch you turned on and then off again on Nook's relay
+  could not be told apart from one you never touched: look once at Settings › Companion › *Always reachable*.
 
 ### Fixed
 
