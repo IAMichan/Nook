@@ -1,0 +1,56 @@
+import Foundation
+
+/// Translations for small session and terminal conveniences: cycling terminals, moving a session to another project,
+/// locating a moved project folder, snoozing until needed, a title being written again, and hiding viewed files.
+let sessionTidyTranslations: [AppLanguage: [String: String]] = [
+    .en: [
+        "keys.command.terminal.next": "Next terminal",
+        "keys.command.terminal.previous": "Previous terminal",
+        "textgen.next.tab.help": "Use this suggestion",
+        "ws.title.regenerating": "Writing a new title…",
+        "ws.title.regenerating.accessibility": "%@, writing a new title",
+        "agents.pr.files.hideViewed": "Hide viewed files",
+        "agents.pr.files.showViewed": "Show viewed files (%d hidden)",
+        "agents.pr.files.allViewed": "You viewed every file. Show viewed files to see them again.",
+    ],
+    .nl: [
+        "keys.command.terminal.next": "Volgende terminal",
+        "keys.command.terminal.previous": "Vorige terminal",
+        "textgen.next.tab.help": "Dit voorstel gebruiken",
+        "ws.title.regenerating": "Nieuwe titel schrijven…",
+        "ws.title.regenerating.accessibility": "%@, nieuwe titel wordt geschreven",
+        "agents.pr.files.hideViewed": "Bekeken bestanden verbergen",
+        "agents.pr.files.showViewed": "Bekeken bestanden tonen (%d verborgen)",
+        "agents.pr.files.allViewed": "Je hebt elk bestand bekeken. Toon bekeken bestanden om ze weer te zien.",
+    ],
+    .de: [
+        "keys.command.terminal.next": "Nächstes Terminal",
+        "keys.command.terminal.previous": "Vorheriges Terminal",
+        "textgen.next.tab.help": "Diesen Vorschlag verwenden",
+        "ws.title.regenerating": "Neuer Titel wird geschrieben…",
+        "ws.title.regenerating.accessibility": "%@, neuer Titel wird geschrieben",
+        "agents.pr.files.hideViewed": "Angesehene Dateien ausblenden",
+        "agents.pr.files.showViewed": "Angesehene Dateien anzeigen (%d ausgeblendet)",
+        "agents.pr.files.allViewed": "Du hast jede Datei angesehen. Blende angesehene Dateien ein, um sie wieder zu sehen.",
+    ],
+    .fr: [
+        "keys.command.terminal.next": "Terminal suivant",
+        "keys.command.terminal.previous": "Terminal précédent",
+        "textgen.next.tab.help": "Utiliser cette suggestion",
+        "ws.title.regenerating": "Rédaction d’un nouveau titre…",
+        "ws.title.regenerating.accessibility": "%@, nouveau titre en cours de rédaction",
+        "agents.pr.files.hideViewed": "Masquer les fichiers consultés",
+        "agents.pr.files.showViewed": "Afficher les fichiers consultés (%d masqués)",
+        "agents.pr.files.allViewed": "Vous avez consulté tous les fichiers. Affichez les fichiers consultés pour les revoir.",
+    ],
+    .es: [
+        "keys.command.terminal.next": "Terminal siguiente",
+        "keys.command.terminal.previous": "Terminal anterior",
+        "textgen.next.tab.help": "Usar esta sugerencia",
+        "ws.title.regenerating": "Escribiendo un título nuevo…",
+        "ws.title.regenerating.accessibility": "%@, escribiendo un título nuevo",
+        "agents.pr.files.hideViewed": "Ocultar archivos vistos",
+        "agents.pr.files.showViewed": "Mostrar archivos vistos (%d ocultos)",
+        "agents.pr.files.allViewed": "Has visto todos los archivos. Muestra los archivos vistos para verlos de nuevo.",
+    ],
+]

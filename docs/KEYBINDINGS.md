@@ -22,7 +22,7 @@ shows what your file could not use, and the keys that claim the same chord.
    the **last** rule whose key and `when` both match wins.
 4. The view that offers that command (`.keyCommand` / `.keyCommands`) runs it. When several views in the window offer
    it, the newest goes first; a handler that lets the key go (returns false) hands it to the one before it. A
-   window-wide fallback (`priority: -1`, the main window's ⌘N, the terminal keys) yields to any other.
+   window-wide fallback (`priority: -1`, the main window's ⌘N, the terminal keys) yields to any other. The terminal decks offer `terminal.next` / `terminal.previous` themselves: a deck lets the key go when the focused terminal is not one of its own.
 5. A key no rule claims, or a command nothing on screen handles, goes on to the focused view as before. A key being
    composed by an input method and the keys of a mirrored Mac app are never taken.
 
@@ -73,6 +73,7 @@ shows what your file could not use, and the keys that claim the same chord.
 | ⇧⌘B | `sessionPanel.toggle` | `!terminalFocus` | The session panel beside the conversation, where the window has room for it |
 | ⌘W | `tab.close` | `terminalFocus \|\| panelFocus` | With a terminal focused: closes that terminal; with a side or bottom panel focused: closes its tab in view. Anywhere else ⌘W closes the window as before |
 | ⌘D / ⇧⌘D | `terminal.splitRight` / `terminal.splitDown` | `terminalFocus` | A new terminal in the same folder beside or under the focused one (up to four in a split) |
+| ⌃⇥ / ⌃⇧⇥ | `terminal.next` / `terminal.previous` | `terminalFocus` | The next or previous terminal of the ones on screen (also in another split), round the ends, with the keyboard. Only in a terminal: elsewhere ⌃⇥ stays with the focused view |
 | F6 / ⇧F6 | `focus.next` / `focus.previous` | | The keyboard to the next or previous part of the window: the session list, the conversation, the composer, the side panel, the bottom panel (only the parts on screen, round the end, back where it was in each part) |
 
 Every command is wired today (`KeyCommandCenter.wiredCommands`); a command that a future build lists without a view
@@ -83,7 +84,7 @@ Keys that are not commands stay with their view: Return, Tab, Escape and the pla
 `.cancelAction` / `.defaultAction`.
 
 In a session composer that shows a suggested next prompt (ghost text after a finished turn, Settings › Sessions ›
-Text generation), Tab puts the suggestion in the box and Escape dismisses it; typing hides it, and it comes back
+Text generation), Tab (or a click on its Tab hint) puts the suggestion in the box and Escape dismisses it; typing hides it, and it comes back
 when you clear the box again.
 
 ## Keys in the Agents list and the pickers

@@ -223,6 +223,7 @@ targets:
       - path: Core/I18n+Workspace.swift
       - path: Core/I18n+Energy.swift
       - path: Core/I18n+AutoModel.swift
+      - path: Core/I18n+SessionTidy.swift
       - path: Core/I18n+ThinkingPower.swift
       - path: Core/I18n+AgentAsks.swift
       - path: Core/I18n+WebSources.swift
@@ -633,6 +634,7 @@ targets:
       - path: Services/Workspace/NookCommandLine.swift
       - path: Services/Workspace/SyntaxTokenizer.swift
       - path: Services/Workspace/Keybindings.swift
+      - path: Services/Workspace/TerminalCycle.swift
       - path: Services/Workspace/PanelReopening.swift
       - path: Services/Workspace/SubThreadBeside.swift
       - path: Services/Workspace/KeybindingEdits.swift
