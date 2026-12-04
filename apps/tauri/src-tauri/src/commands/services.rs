@@ -33,7 +33,10 @@ pub fn save_services_prefs(app: AppHandle, services: State<'_, Services>, prefs:
     let before = services.prefs();
     let saved = services.update_prefs(|p| *p = prefs);
     #[cfg(desktop)]
-    if before.screen_part_shortcut != saved.screen_part_shortcut || before.notes_shortcut != saved.notes_shortcut {
+    if before.screen_part_shortcut != saved.screen_part_shortcut
+        || before.window_capture_shortcut != saved.window_capture_shortcut
+        || before.notes_shortcut != saved.notes_shortcut
+    {
         crate::platform::desktop::register_shortcuts(&app);
     }
     #[cfg(not(desktop))]
@@ -366,6 +369,21 @@ pub fn screen_part_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64, copy: 
 #[tauri::command]
 pub fn screen_part_cancel(app: AppHandle) {
     services::part::cancel(&app);
+}
+
+// Front-window capture (`WindowCapture`, SV-70)
+
+#[tauri::command]
+pub fn window_capture_now(app: AppHandle) {
+    services::window_capture::capture(&app);
+}
+
+#[tauri::command]
+pub fn window_capture_take(
+    app: AppHandle,
+    target: Option<nook_core::services::window_capture::WindowCaptureTarget>,
+) -> Option<services::window_capture::WindowCaptureDelivery> {
+    services::window_capture::take(&app, target)
 }
 
 // Vandaag en weekoverzicht

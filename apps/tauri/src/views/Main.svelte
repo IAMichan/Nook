@@ -37,6 +37,7 @@
   import NoticeBell from "../components/shell/NoticeBell.svelte";
   import { showChat } from "../lib/chat-arrived.svelte";
   import { composerInbox, type PendingChatHandoff } from "../lib/workspace/composer-inbox.svelte";
+  import { startWindowCaptureListener } from "../lib/window-capture.svelte";
   import { tip } from "../components/ui/tip";
   import { keys as keyRules } from "../lib/keybindings.svelte";
   import { onCommands, runCommand } from "../lib/commands";
@@ -521,12 +522,17 @@
       });
       if (yes) invoke("quit_now").catch(() => {});
     });
+    const unWindowCapture = startWindowCaptureListener({
+      onOpenAgents: () => applyRoute("agents"),
+      onOpenChat: () => applyRoute("chat"),
+    });
     return () => {
       unNav.then((f) => f());
       unTerm.then((f) => f());
       unBrowser.then((f) => f());
       unChatHandoff.then((f) => f());
       unQuit.then((f) => f());
+      unWindowCapture();
     };
   });
 

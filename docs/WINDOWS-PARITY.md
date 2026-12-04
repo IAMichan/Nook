@@ -981,7 +981,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 ### 6.6 Screen, windows, control
 
-- [ ] **SV-70** Capture-window shortcut: picture plus UI Automation text into a composer (`WindowCapture`, `WindowCaptureText`, b2f8b673f) · M
+- [x] **SV-70** Capture-window shortcut: picture plus UI Automation text into a composer (`WindowCapture`, `WindowCaptureText`, b2f8b673f) · M
+  - Done: `window_capture` core outline/document builder (`core/src/services/window_capture.rs`), Windows UI Automation tree walker + OCR fallback (`WindowsScreen::capture_front_window`), Linux X11 + AT-SPI outline + tesseract fallback (`LinuxScreen::capture_front_window`), global shortcut `Alt+CommandOrControl+5` + `Window captures go to` (session or Nook chat) in Settings › Shortcuts, and automatic delivery of the captured PNG and untrusted text file into the active session composer or Nook chat composer. Needs live verification on Windows (FD-01).
 
 - [ ] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
 

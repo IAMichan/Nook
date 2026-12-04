@@ -72,6 +72,7 @@ export function currentLyric(lines: LyricLine[], position: number): number {
 }
 
 export type SpeechEngine = "local" | "windows" | "openai" | "groq";
+export type WindowCaptureTarget = "session" | "chat";
 
 export interface ServicePrefs {
   clipboard: boolean;
@@ -79,12 +80,34 @@ export interface ServicePrefs {
   whisperModel: string;
   thinkAlongMuted: Record<string, string>;
   screenPartShortcut: string;
+  windowCaptureShortcut: string;
+  windowCaptureTarget: WindowCaptureTarget;
   notesShortcut: string;
   files: boolean;
   callNotes: boolean;
   recapSeen: string;
   /// Music: look up lyrics on lrclib.net (only the track's title, artist, album and length go along).
   onlineLyrics: boolean;
+}
+
+export interface WindowCaptureDelivery {
+  id: string;
+  target: WindowCaptureTarget;
+  app: string;
+  title: string;
+  name: string;
+  imagePath: string;
+  textPath: string | null;
+  imageBase64: string;
+  mediaType: string;
+  text: string;
+  chatDescription: string;
+  source: "accessibility" | "recognized";
+}
+
+export interface WindowCaptureNotice {
+  level: "warning" | "error";
+  message: string;
 }
 
 export interface VoiceInfo {
@@ -262,6 +285,10 @@ export const services = {
   partFinish: (x: number, y: number, w: number, h: number, copy: boolean) => invoke<void>("screen_part_finish", { x, y, w, h, copy }),
   partCancel: () => invoke<void>("screen_part_cancel"),
 
+  windowCaptureNow: () => invoke<void>("window_capture_now"),
+  windowCaptureTake: (target?: WindowCaptureTarget) =>
+    invoke<WindowCaptureDelivery | null>("window_capture_take", { target: target ?? null }),
+
   today: () => invoke<TodayItem[]>("today_items"),
   recap: () => invoke<RecapView>("recap_view"),
   soundFile: (name: string, choice?: string) => invoke<string | null>("sound_file", { name, choice: choice ?? null }),
@@ -280,6 +307,10 @@ export const serviceEvents = {
   onQuiet: (cb: (s: QuietState) => void): Promise<UnlistenFn> => listen<QuietState>("quiet-changed", (e) => cb(e.payload)),
   onAttachImage: (cb: (img: { mediaType: string; base64: string }) => void): Promise<UnlistenFn> =>
     listen<{ mediaType: string; base64: string }>("attach-image", (e) => cb(e.payload)),
+  onWindowCapture: (cb: (delivery: WindowCaptureDelivery) => void): Promise<UnlistenFn> =>
+    listen<WindowCaptureDelivery>("window-capture", (e) => cb(e.payload)),
+  onWindowCaptureNotice: (cb: (notice: WindowCaptureNotice) => void): Promise<UnlistenFn> =>
+    listen<WindowCaptureNotice>("window-capture-notice", (e) => cb(e.payload)),
 };
 
 /// 75 → "1:15".

@@ -11,15 +11,27 @@
   import { commandName } from "../../lib/command-names";
   import ShortcutField from "../../components/ShortcutField.svelte";
   import Ico from "../../components/ui/Ico.svelte";
-  import { services, type ServicePrefs } from "../../lib/services";
+  import InfoLabel from "./InfoLabel.svelte";
+  import { services, type ServicePrefs, type WindowCaptureTarget } from "../../lib/services";
 
   const s = $derived(nook.settings!);
   const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform ?? "");
 
   // Shortcuts another app already holds: Rust says which after every change, the row shows it.
   let taken = $state<string[]>([]);
+  // The screen area, front-window capture, and call shortcuts live with the service prefs.
+  let prefs = $state<ServicePrefs | null>(null);
+  $effect(() => {
+    services.prefs().then((p) => (prefs = p)).catch(() => {});
+  });
+  async function savePrefs(patch: Partial<ServicePrefs>) {
+    if (prefs) prefs = await services.savePrefs({ ...prefs, ...patch });
+  }
   $effect(() => {
     void s.shortcuts;
+    void prefs?.screenPartShortcut;
+    void prefs?.windowCaptureShortcut;
+    void prefs?.notesShortcut;
     if (!nook.info?.capabilities.globalShortcuts) return;
     // Registering happens on save; ask a moment later.
     const timer = setTimeout(() => api.shortcutProblems().then((p) => (taken = p)).catch(() => {}), 150);
@@ -32,19 +44,9 @@
   });
   const order = ["talk", "chat", "lookAlong", "window"];
   const actions = $derived(Object.keys(s.shortcuts).sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)));
-  // The Mac's three come first, then its screen part and call rows; Windows' own (the main window) close the list.
+  // The Mac's three come first, then its screen part, window capture, and call rows; Windows' own (the main window) close the list.
   const macActions = $derived(actions.filter((a) => order.slice(0, 3).includes(a)));
   const ownActions = $derived(actions.filter((a) => !order.slice(0, 3).includes(a)));
-
-
-  // The screen area shortcut (the Mac's "Ask about a part of the screen") lives with the service prefs.
-  let prefs = $state<ServicePrefs | null>(null);
-  $effect(() => {
-    services.prefs().then((p) => (prefs = p)).catch(() => {});
-  });
-  async function savePrefs(patch: Partial<ServicePrefs>) {
-    if (prefs) prefs = await services.savePrefs({ ...prefs, ...patch });
-  }
 
   // Panel keys from the live rules: every command, the keys it answers to, and whether you changed it.
   $effect(() => keys.start());
@@ -106,13 +108,33 @@
     {#if prefs && nook.info?.capabilities.screenPart}
       <div class="row">
         <span>{tr("Vraag over een deel van het scherm", "Ask about a part of the screen")}</span>
-        <span class="inline"><button class="small" use:tip={tr("Trek een kader om een stuk van je scherm; dat gaat als afbeelding naar de chat.", "Draw a frame around part of your screen; it goes to the chat as an image.")} onclick={() => services.partBegin()}>{tr("Kader trekken", "Draw a frame")}</button><ShortcutField value={prefs.screenPartShortcut} onchange={(next) => savePrefs({ screenPartShortcut: next })} /></span>
+        <span class="inline"><button class="small" use:tip={tr("Trek een kader om een stuk van je scherm; dat gaat als afbeelding naar de chat.", "Draw a frame around part of your screen; it goes to the chat as an image.")} onclick={() => services.partBegin()}>{tr("Kader trekken", "Draw a frame")}</button><ShortcutField value={prefs.screenPartShortcut} taken={taken.includes("screenPart")} onchange={(next) => savePrefs({ screenPartShortcut: next })} /></span>
       </div>
+      <div class="row">
+        <span>{tr("Leg het voorste venster vast", "Capture the front window")}</span>
+        <span class="inline">
+          <button class="small" use:tip={tr("Leg het voorste venster met zijn tekst vast in het invoerveld.", "Capture the front window and its text into the composer.")} onclick={() => services.windowCaptureNow()}>{tr("Venster vastleggen", "Capture window")}</button>
+          <ShortcutField value={prefs.windowCaptureShortcut} taken={taken.includes("windowCapture")} onchange={(next) => savePrefs({ windowCaptureShortcut: next })} />
+        </span>
+      </div>
+      <label class="row">
+        <InfoLabel
+          label={tr("Vastgelegde vensters gaan naar", "Window captures go to")}
+          info={tr("De sneltoets gebruikt deze keuze om het venster met zijn tekst in het invoerveld te zetten.", "The shortcut uses this choice to put the window and its text in the composer.")}
+        />
+        <select
+          value={prefs.windowCaptureTarget}
+          onchange={(e) => savePrefs({ windowCaptureTarget: e.currentTarget.value as WindowCaptureTarget })}
+        >
+          <option value="session">{tr("De sessie waarin je werkt", "The session you work in")}</option>
+          <option value="chat">{tr("De Nook-chat", "The Nook chat")}</option>
+        </select>
+      </label>
     {/if}
     {#if prefs && nook.info?.capabilities.microphone}
       <div class="row">
         <span>{tr("Gesprek opnemen", "Record a call")}</span>
-        <ShortcutField value={prefs.notesShortcut} onchange={(next) => savePrefs({ notesShortcut: next })} />
+        <ShortcutField value={prefs.notesShortcut} taken={taken.includes("notes")} onchange={(next) => savePrefs({ notesShortcut: next })} />
       </div>
     {/if}
     {#each ownActions as action (action)}{@render shortcutRow(action)}{/each}

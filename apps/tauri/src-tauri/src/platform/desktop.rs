@@ -108,6 +108,13 @@ pub fn shortcut_problems() -> Vec<String> {
     SHORTCUT_PROBLEMS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+pub fn record_shortcut_problem(action: &str) {
+    let mut problems = SHORTCUT_PROBLEMS.lock().unwrap_or_else(|e| e.into_inner());
+    if !problems.iter().any(|p| p == action) {
+        problems.push(action.to_string());
+    }
+}
+
 /// A local brain that is installed but not running is started in the background, so the first question just works.
 pub fn start_local_brain(_app: &AppHandle, provider: nook_core::provider::AIProvider) {
     use super::local_brain::{ensure_running, Server};
