@@ -205,7 +205,6 @@ const DUTCH_LEFT: &[(&str, usize)] = &[
     ("src-tauri/src/services/flow.rs", 2),
     ("src-tauri/src/services/mod.rs", 1),
     ("src-tauri/src/services/notes.rs", 5),
-    ("src-tauri/src/services/part.rs", 1),
     ("src-tauri/src/services/screen.rs", 2),
     ("src-tauri/src/services/think.rs", 4),
     ("src-tauri/src/services/voice.rs", 9),

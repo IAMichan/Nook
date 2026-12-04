@@ -193,4 +193,23 @@ impl X11 {
         press(control, false)?;
         self.conn.flush().map_err(|e| e.to_string())
     }
+
+    /// Brings the topmost viewable window belonging to `pid` to the foreground and returns its WM_CLASS.
+    pub fn activate_pid(&self, pid: u32) -> Option<String> {
+        use x11rb::protocol::xproto::{ClientMessageData, ClientMessageEvent, EventMask};
+        let target = self.all_windows().into_iter().find(|w| w.pid == pid)?;
+        let active_atom = self.atom("_NET_ACTIVE_WINDOW")?;
+        let event = ClientMessageEvent {
+            response_type: x11rb::protocol::xproto::CLIENT_MESSAGE_EVENT,
+            format: 32,
+            sequence: 0,
+            window: target.id,
+            type_: active_atom,
+            data: ClientMessageData::from([1u32, x11rb::CURRENT_TIME, 0, 0, 0]),
+        };
+        let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
+        let _ = self.conn.send_event(false, self.root, mask, event);
+        let _ = self.conn.flush();
+        Some(target.class)
+    }
 }

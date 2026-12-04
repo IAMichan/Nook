@@ -249,6 +249,12 @@ pub trait SystemControl: Send + Sync {
     fn copy_image(&self, _png: &[u8]) -> Result<(), String> {
         Err("Een afbeelding kopiëren kan op dit platform niet.".into())
     }
+    /// Puts a PNG on the clipboard, brings `target_pid` forward if known, and pastes it where the user was.
+    /// Returns `Ok(true)` if paste keys were sent, or `Ok(false)` when the image remains on the clipboard.
+    fn paste_image(&self, png: &[u8], _target_pid: Option<u32>, _target_app: Option<&str>) -> Result<bool, String> {
+        self.copy_image(png)?;
+        Ok(false)
+    }
     /// Zoekt bestanden met de index van het systeem; `None` als die er niet is (dan zoekt de kern zelf).
     fn search_index(&self, _query: &str, _limit: usize) -> Option<Vec<PathBuf>> {
         None

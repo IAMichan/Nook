@@ -694,6 +694,33 @@ impl SystemControl for LinuxSystem {
         self.clipboard(|c| c.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: image.into_raw().into() }))
     }
 
+    fn paste_image(&self, png: &[u8], target_pid: Option<u32>, target_app: Option<&str>) -> Result<bool, String> {
+        let previous = self.clipboard(|c| c.get_text()).ok();
+        self.copy_image(png)?;
+        let Some(x11) = x11::X11::connect() else { return Ok(false) };
+        let activated_class = target_pid.filter(|&p| p != 0).and_then(|pid| x11.activate_pid(pid));
+        std::thread::sleep(Duration::from_millis(200));
+        let active_class = activated_class
+            .or_else(|| x11.active().and_then(|id| x11.windows().into_iter().find(|w| w.id == id)).map(|w| w.class))
+            .or_else(|| target_app.map(str::to_string))
+            .unwrap_or_default();
+        let terminal = is_terminal(&active_class);
+        if x11.paste_keys(terminal).is_err() {
+            return Ok(false);
+        }
+        if let Some(previous) = previous {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Ok(mut board) = arboard::Clipboard::new() {
+                    if board.get_text().is_err() {
+                        let _ = board.set_text(previous);
+                    }
+                }
+            });
+        }
+        Ok(true)
+    }
+
     fn search_index(&self, query: &str, limit: usize) -> Option<Vec<PathBuf>> {
         if !process::which("locate") {
             return None;

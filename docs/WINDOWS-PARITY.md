@@ -993,7 +993,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 - [x] **SV-73** Record-call global shortcut on Windows defaults · S
   - Done: "Record a call" is a global shortcut (Alt+Ctrl+R by default, `notes_shortcut` in the service prefs), registered with the others and set in Settings › Shortcuts; it starts and stops the Notetaker. Needs a run on a real Windows PC (FD-01).
 
-- [ ] **SV-74** Screen region: annotate (arrows, boxes, pen), paste where you were, Ask (`ScreenPart`) · M
+- [x] **SV-74** Screen region: annotate (arrows, boxes, pen), paste where you were, Ask (`ScreenPart`) · M. Done: `services/part.rs` captures the frontmost non-Nook app before taking the screenshot, accepts full-resolution annotated PNGs, and dispatches Ask Nook, Copy, or Paste via `SystemControl::paste_image` (focusing the target window on Windows/X11, sending Ctrl+V / Ctrl+Shift+V, and restoring prior clipboard text after 1.5s with clipboard-only fallback); `ScreenPart.svelte` + `screen-part-annotate.ts` add the full macOS `CaptureAnnotationView`-style annotator (arrow, box, pen, 4 ink colors, Undo, Clear) and "Paste in {app}" action. Not verified live on a Windows PC yet.
 
 - [x] **SV-75** One permissions page with Windows privacy deep links (`SystemPermissions`) · S
 

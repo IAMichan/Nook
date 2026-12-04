@@ -282,7 +282,25 @@ export const services = {
 
   partBegin: () => invoke<void>("screen_part_begin"),
   partImage: () => invoke<string | null>("screen_part_image"),
-  partFinish: (x: number, y: number, w: number, h: number, copy: boolean) => invoke<void>("screen_part_finish", { x, y, w, h, copy }),
+  partState: () =>
+    invoke<{ image: string; width: number; height: number; targetApp: string | null } | null>("screen_part_state"),
+  partFinish: (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    copy: boolean,
+    options?: { action?: "ask" | "copy" | "paste"; annotatedPng?: string | null },
+  ) =>
+    invoke<void>("screen_part_finish", {
+      x,
+      y,
+      w,
+      h,
+      copy,
+      action: options?.action ?? null,
+      annotatedPng: options?.annotatedPng ?? null,
+    }),
   partCancel: () => invoke<void>("screen_part_cancel"),
 
   windowCaptureNow: () => invoke<void>("window_capture_now"),
