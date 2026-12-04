@@ -19,7 +19,7 @@ struct DevServer: Equatable, Identifiable, Sendable {
 /// when the process works in the folder (or below it). No network traffic; `lsof` only reads this Mac's own table.
 enum DevServerScanner {
     /// Ports that are never a page to open (databases, caches, debuggers).
-    private static let skippedPorts: Set<Int> = [22, 53, 3306, 5432, 6379, 9229, 9222, 27017, 11211]
+    static let skippedPorts: Set<Int> = [22, 53, 3306, 5432, 6379, 9229, 9222, 27017, 11211]
 
     static func scan(folder: String) -> [DevServer] {
         let root = folder.hasSuffix("/") ? String(folder.dropLast()) : folder

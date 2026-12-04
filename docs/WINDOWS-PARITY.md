@@ -671,6 +671,14 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-134** Stop a dev server the session started, also on settle · S Done (2026-11-23): `core/src/workspace/dev_stop.rs` tracks dev servers by process ancestry from Nook's terminals and spawned agents, re-verifies the PID before stopping, and exposes `workspace_dev_servers` and `workspace_stop_dev_server` in `views/workspace/Terminals.svelte`.
 
+- [ ] **AG-165** Continue a session on another machine: "Continue on" (this computer ⇄ an SSH machine, or between machines) after a confirmation and an audit entry; WIP as a snapshot commit on a temporary `nook/handoff/<id>` branch through the shared remote into a new worktree there (changes uncommitted again), else an rsync copy; the old session ends with a link to the new one (`RemoteHandoff`, `WorkspaceManager+RemoteHandoff`, `AppModel+RemoteHandoff`) · L
+
+- [ ] **AG-166** The agent's own conversation carried along on "Continue on" where its CLI resumes a copied file: Claude Code's `projects/<folder>/<session>.jsonl`, Codex's rollout file, Pi's session file (`ProviderCapabilities.conversationImport`, `ConversationPaths`); every other agent starts from the switch summary · M
+
+- [ ] **AG-167** Ports of a session on another machine forwarded to this computer: listening ports from its folder there (`ss`/`lsof`, `RemotePortScan`) above its browser, local addresses the agent prints offered once in the timeline, `ssh -N -L` on loopback, forwards listed per machine with Stop in Settings › Machines, stopped on quit (`PortForwardManager`, `RemoteForwardStrip`, `ForwardedPortsSection`) · M
+
+- [ ] **AG-168** Heavy load (CPU, memory, disk) of the place a session runs on told to its agent once per episode in the hidden part of the next message, with hysteresis and a timeline line (`MachineLoad`, `LoadEpisodes`, `WorkspaceManager+MachineLoad`) · S
+
 ## 5. Chat apps, mail and connectors (CH)
 
 ### 5.1 Foundation (blocks almost every chat app)

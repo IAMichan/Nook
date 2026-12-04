@@ -152,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.workspace.shutdown()
         // Secrets delivered to agents as private files never outlive Nook.
         WorkspaceBridge.shared.removeAllSecrets()
+        // Ports forwarded from machines end with Nook: their ssh processes would otherwise hold the ports here.
+        PortForwardManager.shared.stopAll()
         model.recap.flush()
         // Debounced saves still waiting for their moment: written now, or the last edits are lost with the process.
         model.chat.flush()

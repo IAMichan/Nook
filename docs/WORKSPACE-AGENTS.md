@@ -176,6 +176,59 @@ session is at work, and every tool that acts on this computer (terminals, pull r
 connectors, secrets) and every other session is refused, because whoever controls that machine controls what comes
 through. `localhost` in the browser is this computer. Without Perl the session simply runs without these tools.
 
+### Continue on another machine
+
+**Continue on** in a session's menu (and in the command palette) moves an idle session to this Mac or another machine and
+lets the same agent go on there, as t3code does. Nook asks first: the confirmation names the place, says how the work
+travels and whether the agent resumes its own conversation; the move is written to the audit log
+(`session_continue_on`). Then (`WorkspaceManager+RemoteHandoff`, pure plans in `RemoteHandoff`):
+
+1. **The worktree.** When the new place has the project (this Mac's own folder, or the folder a machine keeps for it in
+   `projectFolders`) under the same remote (compared as `RemoteRepository.key`, so SSH and HTTPS addresses match), the
+   work in progress becomes a snapshot commit (`checkpoint`, tracked and untracked files), is pushed to a temporary
+   branch `nook/handoff/<id>`, fetched there into a new worktree on the session's branch (with `-moved-<4>` added when
+   that branch exists there, so nothing is reset), and its changes are uncommitted again (`reset --mixed` to the commit
+   the session had). The temporary branch and refs are deleted on both sides. Without a shared remote, or when the push
+   is refused, the folder is copied with rsync into a new folder under the worktree root there (`.gitignore` files leave
+   out builds and dependencies; a worktree's `.git` pointer stays behind); between two machines it goes through a
+   temporary folder on this Mac.
+2. **The conversation.** An agent whose CLI resumes a conversation from a file wherever it is copied to has
+   `ProviderCapabilities.conversationImport` (`ConversationImportRoute`): Nook finds the file on the old place, reads
+   it, and writes it where the agent looks on the new one, under the new folder's name. Claude Code
+   (`~/.claude/projects/<folder>/<session>.jsonl`, or the account's `CLAUDE_CONFIG_DIR` here), Codex
+   (`~/.codex/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`, the account's `CODEX_HOME` here) and Pi
+   (`~/.pi/agent/sessions/--<folder>--/<file>.jsonl`, resumed by its path) resume their own conversation. Pi's session
+   header and Codex's `session_meta` name the folder the session works in (Pi does not resume a file whose header names
+   another folder), so that first line gets the new folder (`ConversationPaths.rebased`). Every other
+   agent, and any import that fails, starts from the summary a switch hands over (`ContextHandoff`), shown in the
+   timeline as usual. See the coding agent feature matrix in [INTEGRATIONS.md](INTEGRATIONS.md) for why each agent is
+   or is not imported.
+3. **The sessions.** The new session takes the old timeline, a line back to it, and how the work and the conversation
+   came along; the old session ends with "Continued on … in a new session" and **Open**. The old worktree stays as it
+   was.
+
+### Ports forwarded from a machine
+
+A dev server of a session on another machine listens on that machine's `localhost`. Above that session's browser,
+`RemoteForwardStrip` lists what listens on a port from the session's folder there (`RemotePortScan`: `ss -tlnp` with
+`/proc/<pid>/cwd` on Linux, `lsof` elsewhere, one ssh call over the shared connection, only while the browser is seen),
+and a local address the agent prints (`http://localhost:3000`, `127.0.0.1`, `0.0.0.0`, `[::1]`) adds a line to the
+timeline with **Forward and open**, once per port and session. Forwarding starts `ssh -N -L 127.0.0.1:<port>:localhost:<port>`
+(the same port here when free, else the next free one; bound to loopback only) and opens it in Nook's browser
+(`PortForwardManager`). Settings › Devices › Machines lists the forwards per machine with **Open** and **Stop**;
+removing a machine stops its forwards, and quitting Nook stops them all. Nothing polls while no browser shows a remote
+session.
+
+### Machine load in the agent's context
+
+When the place a session runs on is under heavy load, its agent hears of it once, in the hidden part of your next
+message (`<nook_context>`, `MachineLoad`), so it does not pile a parallel build on top: load per core of 1.5 or more,
+memory 92 % in use or more (on this Mac: macOS's own pressure at warning or worse), or 5 % disk free or less. The
+episode ends only when every figure is clearly back (below 1.0 per core, 85 %, 8 %), and each session hears of an
+episode at most once (`LoadEpisodes`). This Mac is read from the kernel at no cost; a machine with one small script over
+the shared ssh connection when a turn ends or you send a message, at most once a minute (`MachineLoadMonitor`). The
+timeline says the agent was told, with the note itself behind it. The same for every agent.
+
 ### A Nook computer as a machine
 
 A Windows or Linux computer with Nook can be a machine without Tailscale, an open port or an ssh config by hand, as

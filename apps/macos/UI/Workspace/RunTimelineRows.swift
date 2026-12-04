@@ -164,6 +164,14 @@ struct EventRow: View {
             // Another agent or account picked while the agent worked: the turn stops here, the handoff follows.
             TranscriptWorkLine(symbol: "stop.circle", label: event.text)
 
+        case .system where event.tool == "moved":
+            // "Continue on…": the line that leads to the session on the other place (`RemoteHandoff`).
+            SessionMovedLine(text: event.text, sessionID: event.output)
+
+        case .system where event.tool == "forward-offer":
+            // A server the agent started on another machine, offered for forwarding to this Mac (`PortForwardManager`).
+            ForwardOfferLine(text: event.text, runID: event.callID.flatMap(UUID.init(uuidString:)), port: event.detail.flatMap { Int($0) })
+
         case .system where event.tool == "origin":
             // Another agent, a script or Nook Chat started this session (`NewRunConfig.startedBy`).
             TranscriptWorkLine(symbol: "arrow.turn.right.down", label: event.text)

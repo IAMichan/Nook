@@ -1092,7 +1092,7 @@ final class WorkspaceManager: ObservableObject {
             return false
         }
         let fresh = (fromYou && takeFreshArm(id)) || fresh
-        let text = fromYou ? withRewindNote(id, withMainThreadNote(id, text)) : text
+        let text = fromYou ? withLoadNote(id, withRewindNote(id, withMainThreadNote(id, text))) : text
         let waiting = queued[id].map { !$0.isEmpty && !$0.isHeld } ?? false
         let busy = run.status.isActive || processes[id] != nil || checkpointing.contains(id) || waiting
         var cleared = false
