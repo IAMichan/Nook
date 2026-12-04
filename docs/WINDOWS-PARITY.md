@@ -657,6 +657,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-150** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M
 
+- [ ] **AG-180** Fingerprint-first pull request polling: one cheap batched GraphQL request for `updatedAt`, head commit, check rollup and merge state, then full reads only for pull requests whose fingerprint moved; running checks and reads older than ten minutes are always read in full (`GitHubSnapshotBatcher`, `GitHubPullRequestSnapshotQuery.fingerprintBody`) · S
+
 ### 4.9 Automation and remote
 
 - [x] **AG-130** Scheduled tasks that act on their own without a session (#1676); Nook Chat as a target is BR-15…BR-17 · M

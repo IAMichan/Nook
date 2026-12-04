@@ -4,6 +4,11 @@ import Foundation
 /// the same beat) and sends them as one GraphQL request per account, up to `GitHubPullRequestSnapshotQuery.batchLimit`
 /// at a time, as t3code's request resolver batches its summaries. Foundation only: the request itself is `send`, so tests
 /// give their own.
+///
+/// Fingerprint first, as t3code polls: when a pull request in a batch was read in full not long ago, a cheap request
+/// asks only the batch's fingerprints (`updatedAt`, head commit, check rollup and merge state), and only the ones whose
+/// fingerprint moved are read in full; the rest answer with the snapshot they had. A pull request whose checks still run
+/// has no fingerprint and is always read in full, and every snapshot is read in full again after `maxAge`.
 actor GitHubSnapshotBatcher {
     /// What a read came back with.
     enum Answer: Equatable, Sendable {
@@ -23,13 +28,31 @@ actor GitHubSnapshotBatcher {
         var reply: CheckedContinuation<Answer, Never>
     }
 
+    /// A full read kept for the next fingerprint to be compared with.
+    private struct Known {
+        var fingerprint: String
+        var snapshot: PullRequestSnapshot
+        var readAt: Date
+    }
+
     private let window: Duration
+    private let maxAge: TimeInterval
+    private let now: @Sendable () -> Date
     private let send: Send
     private var waiting: [String: [Waiting]] = [:]
+    /// By account token, then `owner/repo#number` (lowercased).
+    private var known: [String: [String: Known]] = [:]
+    /// Pull requests answered from their fingerprint, without a full read.
+    private(set) var skippedFullReads = 0
 
-    /// - Parameter window: how long the first read waits for others to join it.
-    init(window: Duration = .seconds(1), send: @escaping Send) {
+    /// - Parameters:
+    ///   - window: how long the first read waits for others to join it.
+    ///   - maxAge: how long a full read may answer for an unchanged fingerprint before it is read in full again.
+    init(window: Duration = .seconds(1), maxAge: TimeInterval = 600, now: @escaping @Sendable () -> Date = { Date() },
+         send: @escaping Send) {
         self.window = window
+        self.maxAge = maxAge
+        self.now = now
         self.send = send
     }
 
@@ -43,6 +66,8 @@ actor GitHubSnapshotBatcher {
         }
     }
 
+    private static func key(_ repo: String, _ number: Int) -> String { repo.lowercased() + "#\(number)" }
+
     private func flush(token: String, after delay: Duration) async {
         try? await Task.sleep(for: delay)
         let all = waiting.removeValue(forKey: token) ?? []
@@ -50,7 +75,7 @@ actor GitHubSnapshotBatcher {
         var order: [String] = []
         var groups: [String: [Waiting]] = [:]
         for item in all {
-            let key = item.repo.lowercased() + "#\(item.number)"
+            let key = Self.key(item.repo, item.number)
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(item)
         }
@@ -61,8 +86,8 @@ actor GitHubSnapshotBatcher {
             for chunk in chunks {
                 let items = chunk.compactMap { groups[$0]?.first }.map { (repo: $0.repo, number: $0.number) }
                 let replies = chunk.map { groups[$0] ?? [] }
-                group.addTask { [send] in
-                    let answers = await Self.read(items, token: token, send: send)
+                group.addTask {
+                    let answers = await self.read(items, token: token)
                     for (index, waiting) in replies.enumerated() {
                         for item in waiting { item.reply.resume(returning: answers[index]) }
                     }
@@ -71,11 +96,46 @@ actor GitHubSnapshotBatcher {
         }
     }
 
-    private static func read(_ items: [(repo: String, number: Int)], token: String, send: Send) async -> [Answer] {
-        guard let body = GitHubPullRequestSnapshotQuery.batchBody(items),
-              let root = await send(body, token), root["data"] is [String: Any] else {
-            return items.map { _ in .failed }
+    private func read(_ items: [(repo: String, number: Int)], token: String) async -> [Answer] {
+        let started = now()
+        let keys = items.map { Self.key($0.repo, $0.number) }
+        let fresh: [Known?] = keys.map { key in
+            guard let old = known[token]?[key], started.timeIntervalSince(old.readAt) < maxAge else { return nil }
+            return old
         }
-        return GitHubPullRequestSnapshotQuery.parseBatch(root, count: items.count).map { $0.map(Answer.snapshot) ?? .missing }
+        var answers = [Answer?](repeating: nil, count: items.count)
+        // Fingerprints only pay off when there is something to compare them with. A failed fingerprint request is no
+        // answer: everything is read in full below, which says whether GitHub is reachable at all.
+        if fresh.contains(where: { $0 != nil }), let body = GitHubPullRequestSnapshotQuery.fingerprintBody(items),
+           let root = await send(body, token), root["data"] is [String: Any] {
+            let prints = GitHubPullRequestSnapshotQuery.parseFingerprints(root, count: items.count)
+            for index in items.indices {
+                guard let old = fresh[index], let print = prints[index], print == old.fingerprint else { continue }
+                answers[index] = .snapshot(old.snapshot)
+                skippedFullReads += 1
+            }
+        }
+        let rest = items.indices.filter { answers[$0] == nil }
+        guard !rest.isEmpty else { return answers.map { $0 ?? .failed } }
+        let restItems = rest.map { items[$0] }
+        guard let body = GitHubPullRequestSnapshotQuery.batchBody(restItems),
+              let root = await send(body, token), root["data"] is [String: Any] else {
+            return answers.map { $0 ?? .failed }
+        }
+        let parsed = GitHubPullRequestSnapshotQuery.parseBatchWithFingerprints(root, count: restItems.count)
+        for (offset, index) in rest.enumerated() {
+            guard let found = parsed[offset] else {
+                answers[index] = .missing
+                known[token]?[keys[index]] = nil
+                continue
+            }
+            answers[index] = .snapshot(found.snapshot)
+            if let print = found.fingerprint {
+                known[token, default: [:]][keys[index]] = Known(fingerprint: print, snapshot: found.snapshot, readAt: started)
+            } else {
+                known[token]?[keys[index]] = nil
+            }
+        }
+        return answers.map { $0 ?? .failed }
     }
 }
