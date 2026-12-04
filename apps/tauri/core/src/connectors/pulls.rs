@@ -428,7 +428,7 @@ pub fn parse_watched(root: &Value, entries: &[String]) -> CResult<(Vec<PullReque
     Ok((open_first(items), unreadable))
 }
 
-async fn post_graphql(env: &Env, token: &str, body: &Value) -> CResult<Value> {
+pub(super) async fn post_graphql(env: &Env, token: &str, body: &Value) -> CResult<Value> {
     let url = format!("{}/graphql", api());
     let (status, bytes) = env.http.send("POST", &url, &[("Authorization", format!("Bearer {token}"))], Some(body), "GitHub").await?;
     match status {
