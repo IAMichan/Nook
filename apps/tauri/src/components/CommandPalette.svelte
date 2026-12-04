@@ -30,6 +30,8 @@
   import { searchApi, type AISource } from "../lib/search-api";
   import { sessionFind } from "../lib/session-find.svelte";
   import { chatFocus } from "../lib/chat-focus.svelte";
+  import { chatsApi } from "../lib/connectors";
+  import { parseChatSearchHit, resolveSessionSelectionId } from "../lib/search-reveal";
   import { chatSplit } from "../lib/chat-split.svelte";
   import { CHAT_SIDE_APPS } from "../lib/chat-split";
   import { whatsapp } from "../lib/whatsapp.svelte";
@@ -313,22 +315,28 @@
         await nook.select(value);
         onnavigate("chat");
         break;
-      case "session":
-        // A run that matched in its transcript opens with its find bar on the first words that matched.
-        if (id.startsWith("run:") && doc.anchor && doc.snippet) {
+      case "session": {
+        const targetId = resolveSessionSelectionId(id);
+        if (doc.anchor) {
+          chatFocus.showSession(targetId, doc.anchor);
+        } else if (id.startsWith("run:") && doc.snippet) {
           const first = highlightRanges(doc.snippet, query)[0];
           const words = first ? doc.snippet.slice(first[0], first[1]).trim() : "";
           if (words) sessionFind.open(value, words);
         }
-        agents.select(id.startsWith("run:") || id.startsWith("past:") ? id : value);
+        agents.select(targetId);
         onnavigate("agents");
         break;
+      }
       case "chat": {
-        // "chat:<app>:<id>": the Chats tab opens the chat it opened last (`chats.lastOpened`, by the inbox's key) when it
-        // comes up; a WhatsApp chat shows at once too. A window event tells a Chats tab already on screen.
-        const app = value.slice(0, value.indexOf(":"));
-        const chat = value.slice(value.indexOf(":") + 1);
-        const key = `${app}#${chat}`;
+        // "chat:<app>:<id>": bring a history-only chat into the inbox first (`ChatCaptureService.bringIn`), then open
+        // the chat and scroll to the matched message (`ChatTranscript.reveal`, CH-09).
+        const hit = parseChatSearchHit(id);
+        const app = hit?.app ?? value.slice(0, value.indexOf(":"));
+        const chat = hit?.chatId ?? value.slice(value.indexOf(":") + 1);
+        const key = hit?.key ?? `${app}#${chat}`;
+        if (doc.anchor) chatFocus.showChat(key, doc.anchor);
+        await chatsApi.bringIn(key, doc.title).catch(() => null);
         try { localStorage.setItem("chats.lastOpened", key); } catch { /* opens on the list instead */ }
         onnavigate("chats");
         window.dispatchEvent(new CustomEvent("nook-open-chat", { detail: key }));
@@ -349,15 +357,20 @@
         const route = doc.route ?? "";
         if (route.startsWith("agent:")) {
           const target = route.slice(6);
-          agents.select(target.startsWith("run-") ? `run:${target.slice(4)}` : target);
+          const sessionId = target.startsWith("run-") ? `run:${target.slice(4)}` : target;
+          if (doc.anchor) chatFocus.showSession(sessionId, doc.anchor);
+          agents.select(sessionId);
           onnavigate("agents");
         } else if (route.startsWith("chat:")) {
           const key = route.slice(5);
+          if (doc.anchor) chatFocus.showChat(key, doc.anchor);
+          await chatsApi.bringIn(key, doc.title).catch(() => null);
           try { localStorage.setItem("chats.lastOpened", key); } catch { /* opens on the list instead */ }
           onnavigate("chats");
           window.dispatchEvent(new CustomEvent("nook-open-chat", { detail: key }));
           if (key.startsWith("whatsapp#")) await whatsapp.show(key.slice("whatsapp#".length));
         } else if (route.startsWith("nook:")) {
+          if (doc.anchor) chatFocus.show(doc.anchor);
           await nook.select(route.slice(5));
           onnavigate("chat");
         } else if (route.startsWith("settings:")) {

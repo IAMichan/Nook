@@ -842,6 +842,37 @@ impl ChatInbox {
         changed
     }
 
+    /// Brings a chat that only exists in its app's history (or was unlisted/removed) into the live inbox so opening a
+    /// search hit always lands on a real thread (`ChatCaptureService.bringIn` on the Mac, CH-09). Returns the thread key.
+    pub fn bring_in(&mut self, app: &str, chat_id: &str, title: Option<&str>, now: DateTime<Utc>) -> String {
+        let key = Self::key(app, chat_id);
+        self.removed.remove(&key);
+        if let Some(thread) = self.threads.get_mut(&key) {
+            thread.listed = Some(now);
+            if thread.name.trim().is_empty() {
+                if let Some(name) = title.map(str::trim).filter(|s| !s.is_empty()) {
+                    thread.name = name.to_string();
+                }
+            }
+            return key;
+        }
+        let name = title.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(chat_id).to_string();
+        self.merge_one(
+            BridgedChat {
+                app: app.to_string(),
+                name,
+                chat_id: Some(chat_id.to_string()),
+                listed: true,
+                history: true,
+                activity: Some(now),
+                ..Default::default()
+            },
+            now,
+        );
+        self.drop_quietest(now);
+        key
+    }
+
     fn merge_one(&mut self, chat: BridgedChat, now: DateTime<Utc>) -> bool {
         let key = Self::key_of(&chat);
         let known = self.threads.get(&key).cloned();
@@ -1886,5 +1917,34 @@ mod tests {
         inbox.merge(chat("telegram", "1", vec![m1, m2]), at(3));
         assert!(inbox.message_info(&key, "b").is_none());
         assert_eq!(inbox.threads[&key].messages.len(), 1);
+    }
+
+    #[test]
+    fn bring_in_surfaces_unlisted_and_history_only_chats() {
+        let mut inbox = ChatInbox::default();
+        // A chat that only existed in history (not yet in the inbox) is brought in and listed.
+        let key = inbox.bring_in("telegram", "hist-42", Some("Archive Group"), at(10));
+        assert_eq!(key, "telegram#hist-42");
+        let thread = inbox.threads.get(&key).expect("brought-in thread present");
+        assert_eq!(thread.name, "Archive Group");
+        assert!(ChatInbox::is_listed(thread, at(10)));
+
+        // A chat that was previously removed can be brought back cleanly when opened from search.
+        inbox.remove(&key, at(11));
+        assert!(inbox.removed.contains_key(&key));
+        assert!(!inbox.threads.contains_key(&key));
+        let restored = inbox.bring_in("telegram", "hist-42", Some("Archive Group"), at(12));
+        assert_eq!(restored, key);
+        assert!(!inbox.removed.contains_key(&key));
+        assert!(inbox.threads.contains_key(&key));
+
+        // An existing unlisted thread with no messages becomes listed again without losing its messages.
+        let existing_key = ChatInbox::key("signal", "9");
+        inbox.merge(chat("signal", "9", vec![msg("m1", 1, false)]), at(13));
+        inbox.threads.get_mut(&existing_key).unwrap().listed = None;
+        inbox.bring_in("signal", "9", None, at(14));
+        let existing = &inbox.threads[&existing_key];
+        assert!(ChatInbox::is_listed(existing, at(14)));
+        assert_eq!(existing.messages.len(), 1);
     }
 }

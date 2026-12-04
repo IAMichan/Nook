@@ -510,6 +510,8 @@ export interface CommonGroup { key: string; app: string; name: string; members: 
 export const chatsApi = {
   list: () => invoke<ChatSummary[]>("chat_inbox_list"),
   thread: (key: string) => invoke<ChatThread | null>("chat_inbox_thread", { key }),
+  /** Brings a chat that only exists in its app's history into the inbox so a search hit can open it (`ChatCaptureService.bringIn`). */
+  bringIn: (key: string, title?: string | null) => invoke<ChatSummary | null>("chat_inbox_bring_in", { key, title: title ?? null }),
   commonGroups: (key: string) => invoke<CommonGroup[]>("chat_common_groups", { key }),
   exportChat: (path: string, contents: string) => invoke<void>("chat_export", { path, contents }),
   markRead: (key: string, inApp: boolean) => invoke<void>("chat_inbox_mark_read", { key, inApp }),
