@@ -219,7 +219,10 @@ final class CompanionNotifier: ObservableObject {
         case .approval: return (title, tr("push.approval"))
         case .question: return (title, tr("push.question"))
         case .failed: return (title, tr("push.failed"))
-        case .limited: return (title, tr("push.limited"))
+        case .limited:
+            let run = UUID(uuidString: event.session).flatMap { app?.workspace.run($0) }
+            let next = run.flatMap { app?.workspace.limitNextStep($0) }
+            return (title, [tr("push.limited"), next].compactMap { $0 }.joined(separator: " "))
         case .finished: return (title, tr("push.finished"))
         }
     }
