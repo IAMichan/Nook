@@ -13,9 +13,9 @@
   import Ico from "../../../components/ui/Ico.svelte";
   import Dropdown from "../../../components/ui/Dropdown.svelte";
   import DropdownRow from "../../../components/ui/DropdownRow.svelte";
-  import MicButton from "../../../components/MicButton.svelte";
   import AgentModelPicker from "./AgentModelPicker.svelte";
   import ComposerContext from "./ComposerContext.svelte";
+  import ComposerDictationBar from "./ComposerDictationBar.svelte";
   import ContextBreakdown from "./ContextBreakdown.svelte";
   import PromptTools from "./PromptTools.svelte";
   import RunBranchTray from "./RunBranchTray.svelte";
@@ -25,15 +25,16 @@
   import { prompts } from "../../../lib/workspace/prompts.svelte";
   import { compose, fileRef, isPicture, project, timeline, type ContextRef } from "../../../lib/workspace/context-refs";
   import { workspace } from "../../../lib/workspace/store.svelte";
+  import { catalog } from "../../../lib/workspace/models.svelte";
   import { tr } from "../../../lib/i18n.svelte";
   import { onCommands } from "../../../lib/commands";
   import { keyFlags } from "../../../lib/key-context";
   import { stashKey } from "../../../lib/workspace/draft-stash";
   import { nook } from "../../../lib/state.svelte";
-  import { listening } from "../../../lib/listening.svelte";
   import { oneLine } from "../../../lib/workspace/timeline";
   import { replacingPasted } from "../../../lib/workspace/session-link";
   import { continued as continuedList } from "../../../lib/workspace/composer-lists";
+  import { SessionComposerAssist } from "../../../lib/workspace/session-composer-assist.svelte";
 
   let { run, onsidechat }: { run: WorkspaceRun; onsidechat?: (question: string) => void } = $props();
 
@@ -46,15 +47,19 @@
   let profiles = $state<AgentProfile[]>([]);
   let collapsed = $state(false);
   let textarea = $state<HTMLTextAreaElement>();
+  let mirrorEl = $state<HTMLDivElement>();
 
   $effect(() => {
+    catalog.load();
     try {
       draft = localStorage.getItem(key) ?? "";
     } catch {
       draft = "";
     }
+    assist.sync(draft);
     workspace.loadQueue(runId);
     requestAnimationFrame(() => textarea?.focus());
+    return () => assist.dispose();
   });
 
   $effect(() => {
@@ -75,6 +80,13 @@
   const short = $derived(run.provider === "claude" ? "Claude" : workspace.provider(run.provider)?.name ?? run.provider);
   const prompt = $derived(active ? (steers ? tr("{agent} is bezig… typ om bij te sturen", "{agent} is working… type to steer", { agent: short }) : tr("{agent} is bezig… typ een vervolg voor de wachtrij", "{agent} is working… type a follow-up for the queue", { agent: short })) : tr("Stuur een vervolgbericht…", "Send a follow-up…"));
   const events = $derived(workspace.timelines[run.id] ?? []);
+  const lastAssistantText = $derived.by(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (!ev.rolledBack && ev.kind === "assistant" && ev.text?.trim()) return ev.text;
+    }
+    return null;
+  });
   /// The agents the picker offers: the ones on this computer, and this session's own in any case.
   const pickable = $derived(workspace.providers.filter((p) => p.supported && (p.executable || p.provider === run.provider)));
 
@@ -106,6 +118,7 @@
     draft = replaced.text;
     const fresh = replaced.refs.filter((r) => !mentions.some((m) => m.kind === r.kind && m.id === r.id));
     if (fresh.length) mentions = [...mentions, ...fresh];
+    assist.sync(draft);
     requestAnimationFrame(() => textarea?.setSelectionRange(caret, caret));
   }
   let context = $state<ReturnType<typeof ComposerContext>>();
@@ -131,10 +144,28 @@
       const added = delivery.pictures.filter((p) => !pictures.includes(p));
       if (added.length) pictures = [...pictures, ...added];
     }
+    assist.sync(draft);
     requestAnimationFrame(() => textarea?.focus());
   });
   let listOpen = $state(false);
   const hasAttachments = $derived(attached.length + pictures.length > 0);
+
+  const assist = new SessionComposerAssist({
+    getText: () => draft,
+    setText: (next) => (draft = next),
+    getTextarea: () => textarea,
+    getMentions: () => mentions,
+    setMentions: (next) => (mentions = next),
+    isPopupOpen: () => listOpen || matching.length > 0,
+    isEditing: () => editing !== null,
+    getSituation: () => ({
+      recipient: short,
+      project: run.workingDirectory ? projectName(run.workingDirectory) : null,
+      lastAnswer: lastAssistantText,
+      hint: prompt,
+    }),
+    onError: (message) => (workspace.error = message),
+  });
 
   /** Puts an earlier user message back into the composer after "Edit from here" (AG-62). */
   export function loadEdited(text: string) {
@@ -146,6 +177,7 @@
     pictures = unpacked.paths.filter(isPicture);
     attached = unpacked.paths.filter((p) => !isPicture(p)).map(fileRef);
     draft = unpacked.words;
+    assist.sync(draft);
     requestAnimationFrame(() => textarea?.focus());
   }
 
@@ -157,6 +189,7 @@
     pictures = [];
     mentions = [];
     excerpts = {};
+    assist.sync("");
     return out;
   }
 
@@ -169,6 +202,7 @@
   const sideDraft = $derived(parseSideChat(draft.trim()));
 
   async function send() {
+    if (assist.sendWhenReady(() => void send())) return;
     const text = draft.trim();
     if (editing) {
       await saveEdit();
@@ -268,6 +302,7 @@
     } else {
       draft = c.insertion;
     }
+    assist.sync(draft);
     textarea?.focus();
   }
 
@@ -323,6 +358,14 @@
   );
 
   function keydown(e: KeyboardEvent) {
+    if (assist.dictating) {
+      if (assist.handleKeydown(e)) return;
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        send();
+      }
+      return;
+    }
     if (context?.key(e)) return;
     if (matching.length) {
       if (e.key === "ArrowDown") { e.preventDefault(); commandIndex = (commandIndex + 1) % matching.length; return; }
@@ -330,11 +373,13 @@
       if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pickCommand(matching[Math.min(commandIndex, matching.length - 1)]); return; }
       if (e.key === "Escape") { e.preventDefault(); draft = ""; return; }
     }
+    if (assist.handleKeydown(e)) return;
     if (ghostSuggestion) {
       if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         draft = ghostSuggestion;
         suggestedPrompt = null;
+        assist.sync(draft);
         return;
       }
       if (e.key === "Escape") {
@@ -365,9 +410,10 @@
   function walkHistory(delta: number): boolean {
     if (!sent.length || editing) return false;
     const next = walking < 0 ? (delta < 0 ? sent.length - 1 : -1) : walking + delta;
-    if (next < 0 || next >= sent.length) { walking = -1; if (delta > 0) draft = ""; return delta > 0 || walking === -1; }
+    if (next < 0 || next >= sent.length) { walking = -1; if (delta > 0) { draft = ""; assist.sync(draft); } return delta > 0 || walking === -1; }
     walking = next;
     draft = sent[next];
+    assist.sync(draft);
     return true;
   }
   const access: PermissionPolicy[] = ["ask", "acceptEdits", "bypass"];
@@ -381,7 +427,7 @@
   }
   $effect(() => onCommands({
     "composer.send": () => {
-      if (active || (!draft.trim() && !hasAttachments)) return false;
+      if (active || (!draft.trim() && !hasAttachments && !assist.dictating)) return false;
       send();
     },
     "composer.sendAlternate": () => {
@@ -397,12 +443,13 @@
       if (!active) return false;
       workspace.act(() => workspaceApi.stop(run.id));
     },
-    "composer.stash": () => { draft = stashKey(draft); textarea?.focus(); },
+    "composer.stash": () => { draft = stashKey(draft); assist.sync(draft); textarea?.focus(); },
     "composer.pasteAsText": () => {
       navigator.clipboard.readText().then((text) => {
         const at = textarea?.selectionStart ?? draft.length;
         const to = textarea?.selectionEnd ?? at;
         draft = draft.slice(0, at) + text + draft.slice(to);
+        assist.sync(draft);
       }).catch(() => {});
     },
     "composer.startInBackground": () => {
@@ -415,7 +462,7 @@
       const at = access.indexOf(run.permission);
       setPermission(access[(at + 1) % access.length]);
     },
-    "composer.dictate": () => { if (!nook.info?.capabilities.microphone) return false; listening.toggle(); },
+    "composer.dictate": () => { if (!nook.info?.capabilities.microphone) return false; assist.toggleDictation(); },
     "effort.increase": () => stepEffort(1),
     "effort.decrease": () => stepEffort(-1),
   }));
@@ -424,6 +471,7 @@
     if (!editing) savedDraft = draft;
     editing = id;
     draft = text;
+    assist.sync(draft);
     textarea?.focus();
   }
 
@@ -433,6 +481,7 @@
     const text = draft.trim();
     editing = null;
     draft = savedDraft;
+    assist.sync(draft);
     if (text) await workspace.act(() => workspaceApi.queueEdit(run.id, id, text));
     workspace.loadQueue(run.id);
   }
@@ -440,6 +489,7 @@
   function cancelEdit() {
     editing = null;
     draft = savedDraft;
+    assist.sync(draft);
   }
 
   async function queueAction(f: () => Promise<unknown>) {
@@ -488,16 +538,25 @@
     }
   }
 
+  function syncMirrorScroll() {
+    if (mirrorEl && textarea) mirrorEl.scrollTop = textarea.scrollTop;
+  }
+
   // Markdown lists keep going (`ComposerLists`): a new line after "- item" or "7." starts the next item; one after an
   // empty item ends the list.
   function listInput(e: Event) {
     const field = e.currentTarget as HTMLTextAreaElement;
-    if ((e as InputEvent).inputType !== "insertLineBreak" && !((e as InputEvent).inputType === "insertText" && (e as InputEvent).data === "\n")) return;
-    const next = continuedList(field.value, field.selectionStart ?? field.value.length);
-    if (!next) return;
-    draft = next.text;
-    field.value = next.text;
-    field.setSelectionRange(next.caret, next.caret);
+    const ie = e as InputEvent;
+    if (ie.inputType === "insertLineBreak" || (ie.inputType === "insertText" && ie.data === "\n")) {
+      const next = continuedList(field.value, field.selectionStart ?? field.value.length);
+      if (next) {
+        draft = next.text;
+        field.value = next.text;
+        field.setSelectionRange(next.caret, next.caret);
+      }
+    }
+    assist.onInput();
+    syncMirrorScroll();
   }
 </script>
 
@@ -556,20 +615,56 @@
       </div>
     {/if}
     <ComposerContext bind:this={context} {textarea} bind:draft root={run.workingDirectory || null} extraRoots={run.remote ? [] : (run.extraProjects ?? [])} bind:attached bind:pictures bind:mentions exclude={run.id} bind:open={listOpen} />
+    <ComposerDictationBar
+      phase={assist.dictation.phase}
+      sendsWhenDone={assist.dictation.sendsWhenDone}
+      level={assist.voiceLevel}
+      ondiscard={() => assist.discardDictation()}
+      onfinish={() => assist.finishDictation()}
+    />
     <div class="input-wrap">
-      <textarea bind:this={textarea} bind:value={draft} placeholder={ghostSuggestion ? "" : editing ? tr("Bewerk het bericht in de wachtrij (Enter bewaart, Esc annuleert)", "Edit the queued message (Enter saves, Esc cancels)") : prompt} rows="1" onkeydown={keydown} onpaste={paste} oninput={listInput}></textarea>
+      {#if assist.activeGhost}
+        <div class="field-mirror" bind:this={mirrorEl} aria-hidden="true">
+          <span class="mirror-typed">{draft.slice(0, assist.caret)}</span><span class="mirror-ghost">{assist.activeGhost}</span>
+        </div>
+      {/if}
+      <textarea
+        bind:this={textarea}
+        bind:value={draft}
+        readonly={assist.dictating}
+        placeholder={ghostSuggestion ? "" : editing ? tr("Bewerk het bericht in de wachtrij (Enter bewaart, Esc annuleert)", "Edit the queued message (Enter saves, Esc cancels)") : prompt}
+        rows="1"
+        onkeydown={keydown}
+        onkeyup={() => assist.onSelectionChange()}
+        onclick={() => assist.onSelectionChange()}
+        onblur={() => assist.onBlur()}
+        onscroll={syncMirrorScroll}
+        onpaste={paste}
+        oninput={listInput}></textarea>
       {#if ghostSuggestion}
         <button
           type="button"
           class="ghost-suggestion"
           tabindex="-1"
           title={tr("Druk op Tab om over te nemen of Esc om te verbergen", "Press Tab to accept or Esc to dismiss")}
-          onclick={() => { draft = ghostSuggestion; suggestedPrompt = null; textarea?.focus(); }}>
+          onclick={() => { draft = ghostSuggestion; suggestedPrompt = null; assist.sync(draft); textarea?.focus(); }}>
           <span class="ghost-text">{ghostSuggestion}</span>
           <kbd class="ghost-kbd">Tab</kbd>
         </button>
       {/if}
     </div>
+    {#if assist.midLineNameMatch}
+      {@const match = assist.midLineNameMatch}
+      <button
+        type="button"
+        class="inline-model-pill"
+        tabindex="-1"
+        title={tr("Tab voegt {name} in", "Tab inserts {name}", { name: match.candidate.label })}
+        onmousedown={(e) => { e.preventDefault(); assist.acceptModelName(); }}>
+        <span>{match.candidate.label}</span>
+        <kbd class="ghost-kbd">Tab</kbd>
+      </button>
+    {/if}
     <div class="bar">
       <Dropdown width={260} label={tr("Meer opties", "More options")}>
         {#snippet trigger({ toggle, open })}
@@ -629,20 +724,31 @@
       {/if}
       <span class="spacer"></span>
       <ContextBreakdown {run} {events} {canCompact} />
-      {#if active && draft.trim()}
+      {#if active && (draft.trim() || assist.dictating)}
         {#if sideDraft !== null}
           <button class="pill" onclick={send} title={tr("Stel een snelle zijvraag zonder de agent te onderbreken", "Ask a quick side question without interrupting the agent")}>{tr("Zijgesprek", "Side chat")}</button>
         {:else}
-          <button class="pill" onclick={() => deliver(steers ? "steer" : "queue")} title={steers ? tr("Bijsturen: gaat nu naar de agent", "Steer: goes to the agent now") : tr("In de wachtrij: gaat na deze beurt", "Queue: goes after this turn")}>{steers ? tr("Bijsturen", "Steer") : tr("In de wachtrij", "Queue")}</button>
+          <button class="pill" onclick={() => { if (assist.sendWhenReady(() => void deliver(steers ? "steer" : "queue"))) return; deliver(steers ? "steer" : "queue"); }} title={steers ? tr("Bijsturen: gaat nu naar de agent", "Steer: goes to the agent now") : tr("In de wachtrij: gaat na deze beurt", "Queue: goes after this turn")}>{steers ? tr("Bijsturen", "Steer") : tr("In de wachtrij", "Queue")}</button>
         {/if}
       {/if}
-      <MicButton size={15} />
+      {#if nook.info?.capabilities.microphone}
+        <button
+          type="button"
+          class="dictate-btn"
+          class:active={assist.dictating}
+          aria-pressed={assist.dictating}
+          title={assist.dictating ? tr("Klaar met inspreken", "Finish dictating") : tr("Inspreken (Ctrl+Shift+D)", "Dictate (Ctrl+Shift+D)")}
+          aria-label={assist.dictating ? tr("Klaar met inspreken", "Finish dictating") : tr("Inspreken (Ctrl+Shift+D)", "Dictate (Ctrl+Shift+D)")}
+          onclick={() => assist.toggleDictation()}>
+          <Ico name="mic" size={15} />
+        </button>
+      {/if}
       {#if active}
         <button class="round stop" title={tr("Stop de agent (Ctrl+.)", "Stop the agent (Ctrl+.)")} aria-label={tr("Stop de agent", "Stop the agent")} onclick={() => workspace.act(() => workspaceApi.stop(run.id))}><Ico name="square" size={12} fill="currentColor" /></button>
       {:else if editing}
         <button class="primary save" disabled={!draft.trim()} title={tr("Bewaar het bericht in de wachtrij", "Save the queued message")} onclick={send}>{tr("Bewaar", "Save")}</button>
       {:else}
-        <button class="round send" disabled={!draft.trim() && !hasAttachments} title={tr("Stuur je bericht. De agent gaat verder in dezelfde sessie.", "Send your message. The agent continues in the same session.")} aria-label={tr("Stuur", "Send")} onclick={send}><Ico name="arrow-up" size={14} stroke={2.6} /></button>
+        <button class="round send" disabled={!draft.trim() && !hasAttachments && !assist.dictating} title={tr("Stuur je bericht. De agent gaat verder in dezelfde sessie.", "Send your message. The agent continues in the same session.")} aria-label={tr("Stuur", "Send")} onclick={send}><Ico name="arrow-up" size={14} stroke={2.6} /></button>
       {/if}
     </div>
   </div>
@@ -674,14 +780,21 @@
   .cdetail { font: var(--text-detail); color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .box:focus-within { border-color: color-mix(in srgb, var(--iris) 28%, var(--composer)); }
   .input-wrap { position: relative; display: flex; flex-direction: column; }
-  textarea { background: transparent; border: none; resize: none; padding: 0; min-height: 20px; max-height: 200px; font: var(--text-body); line-height: 20px; color: var(--paper); field-sizing: content; width: 100%; }
+  .field-mirror { position: absolute; inset: 0; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; overflow: hidden; font: var(--text-body); line-height: 20px; padding: 0; margin: 0; border: 0; }
+  .mirror-typed { color: transparent; }
+  .mirror-ghost { color: var(--text3); }
+  textarea { position: relative; z-index: 1; background: transparent; border: none; resize: none; padding: 0; min-height: 20px; max-height: 200px; font: var(--text-body); line-height: 20px; color: var(--paper); field-sizing: content; width: 100%; overflow-wrap: break-word; word-break: break-word; }
   textarea::placeholder { color: var(--text3); }
   textarea:focus, textarea:focus-visible { border: none; outline: none; box-shadow: none; }
-  .ghost-suggestion { position: absolute; inset: 0; display: flex; align-items: center; gap: var(--space-8); margin: 0; padding: 0 var(--space-8) 0 0; border: 0; background: transparent; font: var(--text-body); line-height: 20px; color: var(--text3); text-align: left; pointer-events: auto; cursor: text; overflow: hidden; }
+  .ghost-suggestion { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-8); margin: 0; padding: 0 var(--space-8) 0 0; border: 0; background: transparent; font: var(--text-body); line-height: 20px; color: var(--text3); text-align: left; pointer-events: auto; cursor: text; overflow: hidden; }
   .ghost-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.72; }
   .ghost-kbd { flex: none; padding: 1px 5px; border-radius: var(--radius-chip); border: 1px solid var(--line2); background: var(--surface); font: var(--text-label); font-family: var(--mono); line-height: 15px; color: var(--text2); }
+  .inline-model-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-6); margin: 0; padding: var(--space-2) var(--space-8); border: 1px solid var(--line2); border-radius: var(--radius-chip); background: var(--surface); font: var(--text-detail); color: var(--text2); }
+  .inline-model-pill:hover { background: var(--smoke); color: var(--paper); }
   .bar { display: flex; align-items: center; gap: var(--space-4); margin-left: calc(-1 * var(--space-8)); min-width: 0; }
-  .bar :global(.mic) { width: 28px; height: 28px; color: var(--text2); }
+  .dictate-btn { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text2); }
+  .dictate-btn:hover { background: var(--smoke); color: var(--paper); }
+  .dictate-btn.active { color: var(--coral); background: color-mix(in srgb, var(--coral) 14%, transparent); }
   /* The plus as the Mac's `ComposerIcon`: a 26 pt square, quiet until hovered. */
   .plus { display: grid; place-items: center; width: 26px; height: 26px; flex: none; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text2); }
   .plus:hover, .plus.lit { background: var(--smoke); color: var(--paper); }

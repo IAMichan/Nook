@@ -132,6 +132,21 @@ pub fn voice_cancel(app: AppHandle) {
     voice::cancel(&app);
 }
 
+#[tauri::command]
+pub fn composer_dictation_start(app: AppHandle) -> Res<()> {
+    voice::start(&app, voice::Purpose::Composer)
+}
+
+#[tauri::command]
+pub fn composer_dictation_finish(app: AppHandle) {
+    voice::request_finish(&app);
+}
+
+#[tauri::command]
+pub fn composer_dictation_cancel(app: AppHandle) {
+    voice::cancel(&app);
+}
+
 /// Het antwoord op een gesproken vraag wordt voorgelezen (als dat aanstaat).
 #[tauri::command]
 pub fn voice_follow(app: AppHandle, nook_id: String, message_id: String) {
