@@ -52,6 +52,8 @@ export interface AutocompleteSettings {
   acceptWord: string;
   acceptAll: string;
   menuBarCount?: boolean;
+  composerSuggestions?: boolean;
+  composerModel?: string;
 }
 
 export interface WritingSample {
@@ -95,6 +97,7 @@ export interface AutocompleteView {
   status: AutocompleteStatus;
   stats: StatsSummary;
   seenApps: SeenApp[];
+  lastSite?: string | null;
   offByDefault: string[];
   acceptKeys: string[];
   paused: boolean;
@@ -141,6 +144,61 @@ export interface ComposerSituation {
   after?: string | null;
 }
 
+export type ComposerModelChoice =
+  | { kind: "same" }
+  | { kind: "local"; model: string }
+  | { kind: "brain" }
+  | { kind: "api"; provider: string; model: string };
+
+/** Parses `AutocompleteSettings.composerModel` (`ComposerCompletion.Choice` on the Mac). */
+export function parseComposerModelChoice(stored: string | null | undefined): ComposerModelChoice {
+  const raw = stored?.trim() ?? "";
+  if (raw === "brain") return { kind: "brain" };
+  if (raw.startsWith("local:")) {
+    const model = raw.slice(6).trim();
+    if (model) return { kind: "local", model };
+  }
+  if (raw.startsWith("api:")) {
+    const rest = raw.slice(4);
+    const colon = rest.indexOf(":");
+    const provider = (colon >= 0 ? rest.slice(0, colon) : rest).trim();
+    const model = (colon >= 0 ? rest.slice(colon + 1) : "").trim();
+    if (provider) return { kind: "api", provider, model };
+  }
+  return { kind: "same" };
+}
+
+/** Formats a composer model choice back to the stored string. */
+export function formatComposerModelChoice(choice: ComposerModelChoice): string {
+  switch (choice.kind) {
+    case "same":
+      return "";
+    case "local":
+      return `local:${choice.model.trim()}`;
+    case "brain":
+      return "brain";
+    case "api":
+      return `api:${choice.provider.trim()}:${choice.model.trim()}`;
+  }
+}
+
+/** Debounce before requesting a composer completion: local models start quickly, remote APIs wait for a pause. */
+export function composerCompletionDelay(
+  ac: Partial<AutocompleteSettings> | null | undefined,
+  brainLocal: boolean,
+  continuing: boolean,
+): number {
+  const choice = parseComposerModelChoice(ac?.composerModel);
+  const isRemote =
+    (choice.kind === "api" && choice.provider !== "ollama" && choice.provider !== "lmstudio") ||
+    (choice.kind === "brain" && !brainLocal) ||
+    (choice.kind === "same" && ac?.engine === "brain" && !brainLocal);
+  if (isRemote) return continuing ? 250 : 450;
+  if (continuing) return 90;
+  const configured = ac?.delayMilliseconds ?? 120;
+  return Math.max(40, Math.min(400, configured));
+}
+
 export const autocomplete = {
   view: () => invoke<AutocompleteView>("autocomplete_view"),
   pause: (minutes: number | null) => invoke<AutocompleteView>("autocomplete_pause", { minutes }),
@@ -154,6 +212,8 @@ export const autocomplete = {
   composer: (before: string, continuing: boolean, situation?: ComposerSituation) =>
     invoke<PlaygroundResult | null>("autocomplete_composer", { before, continuing, situation: situation ?? null }),
   cancelComposer: () => invoke<void>("autocomplete_composer_cancel"),
+  warmComposer: (before = "", situation?: ComposerSituation) =>
+    invoke<void>("autocomplete_composer_warm", { before, situation: situation ?? null }),
   emoji: (text: string) => invoke<EmojiChoices | null>("autocomplete_emoji", { text }),
 };
 
@@ -214,4 +274,55 @@ export function nextChunk(remaining: string, attachedPunctuation = false, traili
   }
   if (trailingSpace && remaining.slice(chunk.length).startsWith(" ")) chunk += " ";
   return chunk;
+}
+
+/** Normalizes a typed host or URL ("https://www.Mail.Google.com/mail" -> "mail.google.com"), matching Mac `cleanedSite` and Rust `clean_site`. */
+export function cleanSite(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || /[\s\u0000-\u001f]/.test(trimmed)) return null;
+  let host = trimmed.toLowerCase();
+  try {
+    const parsed = new URL(host.includes("://") ? host : `https://${host}`);
+    if (parsed.hostname) host = parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  host = host.replace(/\.$/, "");
+  if (host.startsWith("www.")) host = host.slice(4);
+  if (!host.includes(".") || host.startsWith(".") || host.endsWith(".") || host.includes("..") || !/^[a-z0-9.-]+$/.test(host)) {
+    return null;
+  }
+  return host;
+}
+
+/** The rule for a website, ignoring case, scheme, path or leading "www.". */
+export function siteRule(settings: AutocompleteSettings, site: string): SiteRule {
+  const wanted = cleanSite(site);
+  const sites = settings.sites ?? {};
+  if (!wanted) return { enabled: "inherit", instructions: "" };
+  const key = Object.keys(sites).find((k) => cleanSite(k) === wanted);
+  if (!key) return { enabled: "inherit", instructions: "" };
+  const rule = sites[key];
+  return { enabled: rule.enabled ?? "inherit", instructions: rule.instructions ?? "" };
+}
+
+/** Whether autocomplete is enabled on this website (default on unless the site rule turns it off). */
+export function siteEnabled(settings: AutocompleteSettings, site: string): boolean {
+  return siteRule(settings, site).enabled !== "off";
+}
+
+/** Returns settings with a website's rule updated under its normalized host name. */
+export function withSiteRule(settings: AutocompleteSettings, site: string, rule: SiteRule): AutocompleteSettings {
+  const host = cleanSite(site);
+  if (!host) return settings;
+  const sites = Object.fromEntries(Object.entries(settings.sites ?? {}).filter(([k]) => cleanSite(k) !== host));
+  sites[host] = { enabled: rule.enabled, instructions: rule.instructions };
+  return { ...settings, sites };
+}
+
+/** Returns settings with a website's rule removed. */
+export function withoutSiteRule(settings: AutocompleteSettings, site: string): AutocompleteSettings {
+  const host = cleanSite(site) ?? site;
+  const sites = Object.fromEntries(Object.entries(settings.sites ?? {}).filter(([k]) => (cleanSite(k) ?? k) !== host));
+  return { ...settings, sites };
 }

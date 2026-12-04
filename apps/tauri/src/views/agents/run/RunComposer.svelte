@@ -637,20 +637,24 @@
         onkeydown={keydown}
         onkeyup={() => assist.onSelectionChange()}
         onclick={() => assist.onSelectionChange()}
+        onfocus={() => assist.onFocus()}
         onblur={() => assist.onBlur()}
         onscroll={syncMirrorScroll}
         onpaste={paste}
         oninput={listInput}></textarea>
       {#if ghostSuggestion}
-        <button
-          type="button"
-          class="ghost-suggestion"
-          tabindex="-1"
-          title={tr("Druk op Tab om over te nemen of Esc om te verbergen", "Press Tab to accept or Esc to dismiss")}
-          onclick={() => { draft = ghostSuggestion; suggestedPrompt = null; assist.sync(draft); textarea?.focus(); }}>
-          <span class="ghost-text">{ghostSuggestion}</span>
-          <kbd class="ghost-kbd">Tab</kbd>
-        </button>
+        <div class="ghost-suggestion">
+          <span class="ghost-text" aria-hidden="true">{ghostSuggestion}</span>
+          <button
+            type="button"
+            class="ghost-tab"
+            title={tr("Dit voorstel gebruiken", "Use this suggestion")}
+            aria-label={tr("Dit voorstel gebruiken", "Use this suggestion")}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => { draft = ghostSuggestion; suggestedPrompt = null; assist.sync(draft); textarea?.focus(); }}>
+            <kbd class="ghost-kbd">Tab</kbd>
+          </button>
+        </div>
       {/if}
     </div>
     {#if assist.midLineNameMatch}
@@ -786,8 +790,10 @@
   textarea { position: relative; z-index: 1; background: transparent; border: none; resize: none; padding: 0; min-height: 20px; max-height: 200px; font: var(--text-body); line-height: 20px; color: var(--paper); field-sizing: content; width: 100%; overflow-wrap: break-word; word-break: break-word; }
   textarea::placeholder { color: var(--text3); }
   textarea:focus, textarea:focus-visible { border: none; outline: none; box-shadow: none; }
-  .ghost-suggestion { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-8); margin: 0; padding: 0 var(--space-8) 0 0; border: 0; background: transparent; font: var(--text-body); line-height: 20px; color: var(--text3); text-align: left; pointer-events: auto; cursor: text; overflow: hidden; }
+  .ghost-suggestion { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-8); margin: 0; padding: 0 var(--space-8) 0 0; border: 0; background: transparent; font: var(--text-body); line-height: 20px; color: var(--text3); text-align: left; pointer-events: none; overflow: hidden; }
   .ghost-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.72; }
+  .ghost-tab { pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; flex: none; }
+  .ghost-tab:hover .ghost-kbd, .ghost-tab:focus-visible .ghost-kbd { background: var(--smoke); color: var(--paper); border-color: var(--line2); }
   .ghost-kbd { flex: none; padding: 1px 5px; border-radius: var(--radius-chip); border: 1px solid var(--line2); background: var(--surface); font: var(--text-label); font-family: var(--mono); line-height: 15px; color: var(--text2); }
   .inline-model-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-6); margin: 0; padding: var(--space-2) var(--space-8); border: 1px solid var(--line2); border-radius: var(--radius-chip); background: var(--surface); font: var(--text-detail); color: var(--text2); }
   .inline-model-pill:hover { background: var(--smoke); color: var(--paper); }

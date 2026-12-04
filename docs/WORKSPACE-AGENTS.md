@@ -237,6 +237,31 @@ prompt; a terminal that still runs something you started by hand stays. When ano
 the same folder (or a folder around it), nothing is touched, since those terminals are its too. Remote sessions are left
 alone. The plan is pure and tested (`SettleActions`, `SettleActionsTests`); `AppModel.applySettleActions` carries it out.
 
+#### Which commands run by themselves (trust)
+
+`nook.json` comes with the repository, so a repository you just cloned could put any command in it. Nook therefore runs
+a command by itself (`runOnWorktreeCreate`, `runOnSettle`) only when you allowed **that exact command in that project**
+before (`ProjectScriptTrust`):
+
+- The trust list is keyed by the project (the repository's own checkout; a worktree counts as its checkout, so one yes
+  holds for every worktree of the project) and the exact command text, without the whitespace around it. A command that
+  changed by a single character is a new command and asks again; the same command in another project asks too.
+- A command that is not allowed yet waits for you in a request above the session's composer
+  (`ProjectScriptApprovalStrip`), and in the panel's top-right corner while that session is not on screen
+  (`PanelApprovalBar`). It shows the exact commands with **Run** (this once), **Always allow for this project** (remember
+  these exact commands) and **Skip** (`ProjectScriptApprovals`).
+- Waiting never holds more than the scripts asked for: commands you allowed run at once, and the agent starts as
+  before. Only a script with `"async": false` keeps the first turn waiting, now until you answered and the script ended.
+  **Skip** goes on without the skipped scripts (the conversation names them), and stopping the session skips too.
+  "Always allow" also lets other requests of the same project go on when all their commands are now allowed.
+- A command you typed yourself (the session panel's **Add script**) counts as allowed. Running a script yourself from
+  the session panel or the terminal bar is your own yes for that run and asks nothing.
+- *Settings › Code › Projects › Allowed nook.json commands* lists the commands a project may run by itself, with the
+  day you allowed each, and takes them back one by one or all at once.
+
+The list lives in Nook's user defaults (`workspace.trustedProjectCommands`), never in the repository, so a repository
+cannot allow its own commands. The rules are tested in `ProjectScriptTrustTests`.
+
 ### Dev servers
 
 The bar of servers above a session (`DevServerStrip`) lists what listens on a port from the session's folder. A server

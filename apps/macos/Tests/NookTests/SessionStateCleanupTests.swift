@@ -47,6 +47,7 @@ final class SessionStateCleanupTests: XCTestCase {
         ("Services/Workspace/WorkspaceManager+Git.swift", "GitRefreshState", "gitRefresh"),
         ("Services/Workspace/WorkspaceManager+PullRequestWatch.swift", "PullRequestWatcher", "pullRequestWatcher"),
         ("Services/Workspace/WorkspaceManager+Capacity.swift", "CapacityScheduler", "capacity"),
+        ("Services/Workspace/WorkspaceManager+QuietRunChanges.swift", "QuietRunChanges", "quietChanges"),
     ]
 
     func testOwnedPerSessionStateIsForgottenToo() throws {

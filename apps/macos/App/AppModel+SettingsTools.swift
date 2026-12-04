@@ -191,6 +191,12 @@ extension AppModel {
         case "agent_instructions": return text(ws.agentInstructions)
         case "commit_instructions": return text(ws.commitInstructions)
         case "title_instructions": return text(ws.titleInstructions)
+        case "trusted_project_commands":
+            // A count per project: the commands themselves stay in Settings › Projects.
+            let projects = Dictionary(grouping: ProjectScriptTrust.shared.entries, by: \.project)
+            guard !projects.isEmpty else { return "(none)" }
+            return projects.keys.sorted().map { "\(URL(fileURLWithPath: $0).lastPathComponent): \(projects[$0]!.count)" }
+                .joined(separator: ", ")
         default: return ""
         }
     }

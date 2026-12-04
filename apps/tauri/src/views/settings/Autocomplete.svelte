@@ -4,21 +4,63 @@
   // computer.
   import { nook } from "../../lib/state.svelte";
   import {
-    autocomplete, autocompleteEvents, appRule, offByDefault, withAppRule,
-    type AutocompleteSettings, type AutocompleteStatus, type AutocompleteView, type AppRule, type TriState, type WritingSample,
+    autocomplete, autocompleteEvents, appRule, cleanSite, formatComposerModelChoice, offByDefault, parseComposerModelChoice, siteEnabled, siteRule,
+    withAppRule, withSiteRule, withoutSiteRule,
+    type AutocompleteSettings, type AutocompleteStatus, type AutocompleteView, type AppRule, type ComposerModelChoice, type SiteRule, type TriState, type WritingSample,
   } from "../../lib/autocomplete";
+  import { apiTextProviders, textGeneratorProviderName } from "../../lib/text-generation";
+  import { workspace } from "../../lib/workspace/store.svelte";
+  import { workspaceApi, type WorkspaceSettings } from "../../lib/workspace/api";
+  import type { ProviderInfo } from "../../lib/types";
+  import Ico from "../../components/ui/Ico.svelte";
+  import { tip } from "../../components/ui/tip";
   import Playground from "./AutocompletePlayground.svelte";
   import StatusRow from "./StatusRow.svelte";
   import { locale, tr } from "../../lib/i18n.svelte";
   import { api } from "../../lib/api";
 
-  // The models a suggestion can use, as the Mac's `TextGeneratorRow` offers them: the brain's own, then the models of
-  // the chosen brain's provider (and a model typed in before, so it stays chosen).
-  let suggestionModels = $state<string[]>([]);
+  // Providers for suggestion models and composer API choices, plus whether each API provider has a key saved.
+  let allProviders = $state<ProviderInfo[]>([]);
+  let keyMasks = $state<Record<string, string | null>>({});
   $effect(() => {
-    const provider = nook.settings?.provider;
-    api.providers().then((list) => (suggestionModels = list.find((p) => p.id === provider)?.suggestedModels ?? [])).catch(() => {});
+    let cancelled = false;
+    api.providers().then((list) => {
+      if (cancelled) return;
+      allProviders = list;
+      for (const p of apiTextProviders(list)) {
+        if (!p.needsKey) continue;
+        api.keyStatus(p.id).then((mask) => {
+          if (!cancelled) keyMasks = { ...keyMasks, [p.id]: mask };
+        }).catch(() => {});
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   });
+  const suggestionModels = $derived(
+    allProviders.find((p) => p.id === nook.settings?.provider)?.suggestedModels ?? [],
+  );
+  const composerApiProviders = $derived(apiTextProviders(allProviders));
+  const claudeApiLabel = $derived(tr("Claude · API-sleutel", "Claude · API key"));
+
+  // Workspace setting for "Suggest the next prompt" (same switch as Settings › Sessions › Behavior).
+  let ws = $state<WorkspaceSettings | null>(null);
+  $effect(() => {
+    workspace.start().then(() => (ws = workspace.settings ? { ...workspace.settings } : null)).catch(() => {});
+  });
+  async function setSuggestNextPrompt(v: boolean) {
+    if (ws) {
+      ws.suggestNextPrompt = v;
+      try {
+        await workspaceApi.saveSettings($state.snapshot(ws));
+        await workspace.refresh();
+      } catch {
+        // Keep the local preference in sync even if workspace settings aren't reachable yet.
+      }
+    }
+    try { localStorage.setItem("nook.suggestNextPrompt", v ? "true" : "false"); } catch {}
+  }
 
   type Tab = "general" | "apps" | "style" | "playground" | "stats";
   /// The subject of Settings › Typing this shows (`AutocompleteSettingsSection(page:)` on the Mac).
@@ -32,12 +74,78 @@
   let models = $state<string[]>([]);
   let modelError = $state<string | null>(null);
   let confirmBrain = $state(false);
+  let composerModelDraft = $state("");
   let openApp = $state<string | null>(null);
   let newApp = $state("");
+  let openSite = $state<string | null>(null);
+  let newSite = $state("");
+  let confirmRemoveSite = $state<string | null>(null);
   let confirmReset = $state(false);
   let confirmForgetAll = $state(false);
   let showSamples = $state(false);
   let confirmDeleteKey = $state<string | null>(null);
+
+  const composerChoice = $derived<ComposerModelChoice>(parseComposerModelChoice(ac.composerModel));
+  const composerPickerValue = $derived(
+    composerChoice.kind === "api"
+      ? formatComposerModelChoice({ kind: "api", provider: composerChoice.provider, model: "" })
+      : formatComposerModelChoice(composerChoice),
+  );
+  const selectedComposerProvider = $derived<ProviderInfo | null>(
+    composerChoice.kind === "api"
+      ? (composerApiProviders.find((p) => p.id === composerChoice.provider) ?? null)
+      : null,
+  );
+  const composerSameLabel = $derived(
+    tr("Zelfde als aanvullen ({model})", "Same as autocomplete ({model})", {
+      model: view?.status.engine || ac.model || tr("Automatisch", "Automatic"),
+    }),
+  );
+  const composerBrainLabel = $derived(
+    tr("Het brein uit Instellingen › Brein ({brain})", "The brain from Settings › Brain ({brain})", {
+      brain: nook.info?.brainLabel || tr("Brein", "Brain"),
+    }),
+  );
+  const composerNeedsLocal = $derived(
+    (composerChoice.kind === "same" && ac.engine === "local") || composerChoice.kind === "local",
+  );
+
+  $effect(() => {
+    composerModelDraft = composerChoice.kind === "api" ? composerChoice.model : "";
+  });
+
+  function composerProviderName(provider: ProviderInfo): string {
+    return textGeneratorProviderName(provider, claudeApiLabel);
+  }
+
+  function composerApiOptionLabel(provider: ProviderInfo): string {
+    const name = composerProviderName(provider);
+    if (provider.needsKey && !keyMasks[provider.id]) {
+      return `${name} · ${tr("nog geen sleutel", "no key yet")}`;
+    }
+    if (provider.id === "ollama" || provider.id === "lmstudio") {
+      return `${name} · ${tr("op deze computer", "on this computer")}`;
+    }
+    return name;
+  }
+
+  async function pickComposerModel(raw: string) {
+    const picked = parseComposerModelChoice(raw);
+    if (picked.kind === "api" && composerChoice.kind === "api" && picked.provider === composerChoice.provider) {
+      return;
+    }
+    await save({ composerModel: formatComposerModelChoice(picked) });
+  }
+
+  async function saveComposerApiModel() {
+    if (composerChoice.kind !== "api") return;
+    const next = formatComposerModelChoice({
+      kind: "api",
+      provider: composerChoice.provider,
+      model: composerModelDraft.trim(),
+    });
+    if (next !== (ac.composerModel ?? "")) await save({ composerModel: next });
+  }
 
   function sampleKey(sample: WritingSample): string {
     return `${sample.app}|${sample.date}|${sample.text}`;
@@ -71,7 +179,8 @@
     }
   }
   $effect(() => {
-    if (tab === "general" && ac.engine === "local") loadModels();
+    // Load local models on General even when system-wide autocomplete is off, so the composer picker can list them.
+    if (tab === "general") loadModels();
   });
 
   async function save(patch: Partial<AutocompleteSettings>) {
@@ -81,6 +190,16 @@
 
   async function saveRule(id: string, patch: Partial<AppRule>) {
     await nook.saveSettings({ autocomplete: withAppRule(ac, id, { ...appRule(ac, id), ...patch }) });
+  }
+
+  async function saveSiteRule(site: string, patch: Partial<SiteRule>) {
+    await nook.saveSettings({ autocomplete: withSiteRule(ac, site, { ...siteRule(ac, site), ...patch }) });
+  }
+
+  async function removeSite(site: string) {
+    await nook.saveSettings({ autocomplete: withoutSiteRule(ac, site) });
+    if (openSite === site) openSite = null;
+    if (confirmRemoveSite === site) confirmRemoveSite = null;
   }
 
   // Nooit stilletjes naar de cloud: het externe brein kies je pas na een tweede klik.
@@ -118,6 +237,24 @@
     saveRule(name, { enabled: "off" });
     newApp = "";
   }
+
+  function addSite(raw?: string) {
+    const host = cleanSite(raw ?? newSite);
+    if (!host) return;
+    if (!Object.keys(ac.sites ?? {}).some((k) => cleanSite(k) === host)) {
+      saveSiteRule(host, { enabled: "inherit", instructions: "" });
+    }
+    openSite = host;
+    if (raw === undefined) newSite = "";
+  }
+
+  const listedSites = $derived(Object.keys(ac.sites ?? {}).sort());
+  const cleanedNewSite = $derived(cleanSite(newSite));
+  const quickLastSite = $derived.by(() => {
+    const last = view?.lastSite ? cleanSite(view.lastSite) : null;
+    if (!last) return null;
+    return Object.keys(ac.sites ?? {}).some((k) => cleanSite(k) === last) ? null : last;
+  });
 
   const ruleApps = $derived(Object.keys(ac.apps));
   const listedApps = $derived.by(() => {
@@ -194,10 +331,22 @@
       </label>
     {/if}
   </div>
-  <!-- Nook's composers (`ComposerAutocompleteSection` on the Mac): the steps Nook offers from what a conversation says.
-       The Mac's next-prompt, chat-reply and composer-autocomplete rows have no Windows feature behind them yet. -->
+  <!-- Nook's composers (`ComposerAutocompleteSection` on the Mac): next-prompt, action suggestions, and inline composer autocomplete. -->
   <h3>{tr("In de composers van Nook", "In Nook's composers")}</h3>
+  <p class="section-info">{tr(
+    "Terwijl je aan een agent, aan Nook of in een chat schrijft, staat de rest van de zin als grijze tekst achter je cursor. Dit werkt los van de rest: ook als aanvullen in andere apps uit staat. Het laatste antwoord van de agent of het laatste bericht in de chat gaat mee, zodat het voorstel bij het gesprek past.",
+    "While you write to an agent, to Nook or in a chat, the rest of the sentence shows as gray text after the caret. This works on its own: also with autocomplete off in other apps. The agent's last answer or the chat's last message goes along, so the suggestion fits the conversation.",
+  )}</p>
   <div class="group">
+    {#if ws}
+      <label class="row">
+        <span>
+          {tr("Volgende prompt voorstellen", "Suggest the next prompt")}<br />
+          <small class="faint">{tr("Stelt na een antwoord van de agent een vervolgbericht voor in het lege invoerveld (Tab neemt over, Esc verbergt).", "Suggests a follow-up prompt in the empty composer after the agent replies (Tab accepts, Esc dismisses).")}</small>
+        </span>
+        <input type="checkbox" role="switch" checked={ws.suggestNextPrompt !== false} onchange={(e) => setSuggestNextPrompt(e.currentTarget.checked)} />
+      </label>
+    {/if}
     <label class="row">
       <span>{tr("Acties voorstellen uit gesprekken", "Suggest actions from conversations")}<br /><small class="faint">{tr("In een open chat, een agentsessie en Nook Chat leest Nook de nieuwste berichten en biedt boven het invoerveld aan wat het ervoor kan doen, zoals een agent starten op een taak die ter sprake kwam. Er gebeurt niets tot je op Uitvoeren klikt. Nook stelt alleen een stap voor die je echt werk bespaart en helemaal is ingevuld, zoals een programmeertaak met het project erbij; reacties en vage ideeën krijgen niets.", "In an open chat, an agent's session and Nook Chat, Nook reads the newest messages and offers what it can do for them above the field, such as starting an agent on a task that came up. Nothing runs until you click Do it. Nook only suggests a step that saves you real work and is filled in completely, such as a coding task with its project; reactions and vague ideas get nothing.")}</small></span>
       <input type="checkbox" role="switch" checked={nook.settings?.suggestChatActions !== false} onchange={(e) => nook.saveSettings({ suggestChatActions: e.currentTarget.checked })} />
@@ -210,6 +359,84 @@
           {#each [...new Set([...suggestionModels, ...(nook.settings?.actionSuggestionModel ? [nook.settings.actionSuggestionModel] : [])])] as m (m)}<option value={m}>{m}</option>{/each}
         </select>
       </label>
+    {/if}
+    <label class="row">
+      <span>
+        {tr("Voorstellen hoe je bericht verdergaat", "Suggest how your message goes on")}<br />
+        <small class="faint">{tr(
+          "Tab neemt het volgende woord, Shift+Tab het hele voorstel, Escape stuurt het weg. Doortypen wat er staat houdt de rest.",
+          "Tab takes the next word, Shift+Tab the whole suggestion, Escape sends it away. Typing what it says keeps the rest.",
+        )}</small>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={ac.composerSuggestions !== false}
+        onchange={(e) => save({ composerSuggestions: e.currentTarget.checked })}
+      />
+    </label>
+    {#if ac.composerSuggestions !== false}
+      <label class="row">
+        <span>{tr("Model voor composers", "Model for composers")}</span>
+        <select value={composerPickerValue} onchange={(e) => pickComposerModel(e.currentTarget.value)}>
+          <option value="">{composerSameLabel}</option>
+          <optgroup label={tr("Op deze computer", "On this computer")}>
+            {#each models as m (m)}
+              <option value={`local:${m}`}>{m}</option>
+            {/each}
+            {#if composerChoice.kind === "local" && !models.includes(composerChoice.model)}
+              <option value={`local:${composerChoice.model}`}>{composerChoice.model}</option>
+            {/if}
+          </optgroup>
+          <optgroup label={tr("Brein", "Brain")}>
+            <option value="brain">{composerBrainLabel}</option>
+          </optgroup>
+          {#if composerApiProviders.length > 0}
+            <optgroup label={tr("Model-API", "Model API")}>
+              {#each composerApiProviders as provider (provider.id)}
+                <option value={`api:${provider.id}:`}>{composerApiOptionLabel(provider)}</option>
+              {/each}
+            </optgroup>
+          {/if}
+        </select>
+      </label>
+      {#if selectedComposerProvider}
+        <label class="row">
+          <span>{tr("Modelnaam", "Model name")}</span>
+          <input
+            type="text"
+            bind:value={composerModelDraft}
+            placeholder={selectedComposerProvider.defaultModel || tr("Geladen model", "Loaded model")}
+            onblur={saveComposerApiModel}
+            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveComposerApiModel(); } }}
+          />
+        </label>
+        {#if selectedComposerProvider.needsKey && !keyMasks[selectedComposerProvider.id]}
+          <p class="err note">{tr(
+            "{provider} heeft een API-sleutel nodig. Voeg hem toe bij Instellingen › Brein of Sessies › Tekstgeneratie.",
+            "{provider} needs an API key. Add it under Settings › Brain or Sessions › Text generation.",
+            { provider: composerProviderName(selectedComposerProvider) },
+          )}</p>
+        {/if}
+        {#if selectedComposerProvider.id !== "ollama" && selectedComposerProvider.id !== "lmstudio"}
+          <p class="faint note">{tr(
+            "Wat je in een composer of chat typt en het laatste antwoord van de agent of de chat gaan bij elk voorstel naar {provider}, zodra je even stopt met typen.",
+            "What you type in a composer or chat and the last answer of the agent or chat go to {provider} for each suggestion, once you pause typing.",
+            { provider: composerProviderName(selectedComposerProvider) },
+          )}</p>
+        {/if}
+      {:else if composerChoice.kind === "brain" && !nook.info?.brainLocal}
+        <p class="faint note">{tr(
+          "Wat je in een composer of chat typt en het laatste antwoord van de agent of de chat gaan bij elk voorstel naar {provider}, zodra je even stopt met typen.",
+          "What you type in a composer or chat and the last answer of the agent or chat go to {provider} for each suggestion, once you pause typing.",
+          { provider: nook.info?.brainLabel || tr("het brein", "the brain") },
+        )}</p>
+      {:else if composerNeedsLocal && models.length === 0}
+        <p class="err note">{modelError ?? tr(
+          "Nog geen lokaal model op deze computer. Installeer er een in Ollama of LM Studio (bij Instellingen › Brein), of kies een model-API.",
+          "No local model on this computer yet. Install one in Ollama or LM Studio (under Settings › Brain), or choose a model API.",
+        )}</p>
+      {/if}
     {/if}
   </div>
   {#if ac.enabled}
@@ -383,7 +610,70 @@
       { apps: (view?.offByDefault ?? []).join(", ") },
     )}
   </p>
-  <p class="faint note">{tr("Websites: eigen regels per website komen nog; Nook ziet op Windows het adres van de browser nog niet.", "Websites: rules per website are coming; on Windows Nook can't see the browser's address yet.")}</p>
+
+  <h3>{tr("Websites", "Websites")}</h3>
+  <p class="section-info">{tr("Zet aanvullen uit op een website of geef er eigen uitleg aan (bijvoorbeeld formeel op mail.google.com).", "Turn off autocomplete on a website, or give it its own instructions (for example, formal on mail.google.com).")}</p>
+  <div class="group">
+    {#each listedSites as site (site)}
+      {@const rule = siteRule(ac, site)}
+      <div class="row">
+        <button
+          type="button"
+          class="ghost appname"
+          onclick={() => { openSite = openSite === site ? null : site; confirmRemoveSite = null; }}
+        >
+          <span class="site-head">
+            <Ico name="globe" size={14} />
+            <span>{site}</span>
+          </span>
+          {#if rule.instructions.trim()}
+            <small class="faint">{tr("Met eigen uitleg", "With its own instructions")}</small>
+          {/if}
+        </button>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={siteEnabled(ac, site)}
+          onchange={(e) => saveSiteRule(site, { enabled: e.currentTarget.checked ? "inherit" : "off" })}
+        />
+      </div>
+      {#if openSite === site}
+        <div class="detail">
+          <label class="column">
+            <span>{tr("Extra uitleg voor deze website (bijv. formeel op mail.google.com)", "Extra instructions for this website (e.g. formal on mail.google.com)")}</span>
+            <textarea rows="2" value={rule.instructions} onchange={(e) => saveSiteRule(site, { instructions: e.currentTarget.value })}></textarea>
+          </label>
+          {#if confirmRemoveSite === site}
+            <div class="row">
+              <span>{tr("Website verwijderen?", "Remove website?")}</span>
+              <span class="inline">
+                <button type="button" class="primary" onclick={() => removeSite(site)}>{tr("Verwijder", "Remove")}</button>
+                <button type="button" onclick={() => (confirmRemoveSite = null)}>{tr("Nee", "No")}</button>
+              </span>
+            </div>
+          {:else}
+            <button type="button" onclick={() => (confirmRemoveSite = site)}>{tr("Verwijder", "Remove")}</button>
+          {/if}
+        </div>
+      {/if}
+    {/each}
+    <div class="row site-add">
+      <input
+        placeholder={tr("Website toevoegen, bijv. mail.google.com", "Add a website, e.g. mail.google.com")}
+        bind:value={newSite}
+        onkeydown={(e) => e.key === "Enter" && addSite()}
+      />
+      <button type="button" disabled={!cleanedNewSite} onclick={() => addSite()}>{tr("Voeg toe", "Add")}</button>
+      {#if quickLastSite}
+        <button
+          type="button"
+          class="ghost"
+          use:tip={tr("De website waar je het laatst typte toevoegen", "Add the website you last typed on")}
+          onclick={() => addSite(quickLastSite)}
+        >{quickLastSite}</button>
+      {/if}
+    </div>
+  </div>
 {:else if tab === "style"}
   <h3>{tr("Wat het model weet", "What the model knows")}</h3>
   <div class="group">
@@ -576,4 +866,8 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
   .tile { display: flex; flex-direction: column; gap: 2px; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   .tile strong { font: var(--text-heading); }
+  .site-head { display: inline-flex; align-items: center; gap: var(--space-6); }
+  .site-add { flex-wrap: wrap; gap: var(--space-6); }
+  .site-add input { flex: 1; min-width: 180px; }
+  .inline { display: inline-flex; gap: var(--space-6); }
 </style>

@@ -94,7 +94,6 @@ struct SessionTabStrip<Accessory: View>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.nookPlain)
-                    .nookTip(tr("agents.newSession"))
                     .accessibilityLabel(tr("agents.newSession"))
                 }
                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.width) } action: { contentWidth = $0 }

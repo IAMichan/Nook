@@ -2380,7 +2380,6 @@ private struct ChatsDetail: View, Equatable {
             }
             .buttonStyle(.nookPlain)
             .pointerStyle(.link)
-            .nookTip(tr("chats.info.open"))
             .accessibilityLabel(tr("chats.info.open"))
             .popover(isPresented: $infoOpen, arrowEdge: .bottom) { infoSheet }
             VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
@@ -2489,7 +2488,6 @@ private struct ChatsDetail: View, Equatable {
                 .contentShape(Rectangle())
         }
         .composerMenu()
-        .nookTip(tr("chat.moreActions"))
         .accessibilityLabel(tr("chat.moreActions"))
         .confirmDelete($removing, question: { _ in tr("confirm.deleteChat", entry.name) },
                        detail: removingInApp ? tr("chats.deleteInApp.detail", appName) : tr("confirm.deleteChat.detail"),

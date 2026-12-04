@@ -129,7 +129,6 @@ struct ActionsRepoPicker: View {
             .padding(.horizontal, store.recent.isEmpty ? NookTheme.Spacing.md : 0)
             .frame(minWidth: 30, minHeight: 30)
             .contentShape(Rectangle())
-            .nookTip(tr("actions.repo.help"), enabled: !store.recent.isEmpty)
             .accessibilityLabel(tr("actions.repo.help"))
         } content: {
             ActionsRepoPickerList(store: store, candidates: candidates)

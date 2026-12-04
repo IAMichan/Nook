@@ -165,7 +165,6 @@ struct BrowserMoreMenu: View {
                 // An extension run from the menu opens its popup here, once the menu is gone.
                 .background(ViewAnchor(box: anchor))
                 .onHover { hovering = $0 }
-                .nookTip(tr("a11y.more"))
                 .accessibilityLabel(tr("a11y.more"))
         } content: {
             menu
@@ -303,7 +302,6 @@ private struct ExtensionMenuRow: View {
             .buttonStyle(.nookPlain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .nookTip(tr("a11y.more"))
             .accessibilityLabel(tr("a11y.more"))
         }
         .padding(.leading, NookTheme.Spacing.md)
@@ -389,7 +387,7 @@ private struct ExtensionButton: View {
         .buttonStyle(.nookPlain)
         .background(ViewAnchor(box: anchor))
         .onHover { hovering = $0 }
-        .nookTip(button.name)
+        .accessibilityLabel(button.name)
         .contextMenu {
             Button { BrowserExtensions.shared.setPinned(button.id, false) } label: { Label(tr("browser.extensions.unpin"), icon: "pin.slash") }
             ExtensionActions(id: button.id, enabled: true) { removing = true }

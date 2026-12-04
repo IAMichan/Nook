@@ -261,13 +261,15 @@ final class BrainService {
     }
 
     /// A small rewrite without tools (Flow's clean-up, a dictated prompt): the chosen brain, so on this Mac by default.
-    /// Nil when it takes longer than `timeout` seconds or fails; the caller then keeps the original text.
-    func rewrite(system: String, prompt: String, timeout: Double) async -> String? {
+    /// Nil when it takes longer than `timeout` seconds or fails; the caller then keeps the original text. `maxTokens`: the
+    /// longest answer when the default (`shortAnswerTokens`) is too short, such as a letter Double Tap writes; a brain on
+    /// this Mac keeps its own limit.
+    func rewrite(system: String, prompt: String, timeout: Double, maxTokens: Int? = nil) async -> String? {
         guard settings.brainReady else { return nil }
         let profile = settings.brainProfile
         return try? await RetrievalLedger.withTimeout(timeout) { [weak self] in
             guard let self else { throw CancellationError() }
-            return try await self.complete(system: system, prompt: prompt, profile: profile)
+            return try await self.complete(system: system, prompt: prompt, profile: profile, maxTokens: maxTokens)
         }
     }
 
@@ -355,12 +357,16 @@ final class BrainService {
     }
 
     /// One answer without tools. With Claude, a fast model does this small job; the chosen model still answers.
-    private func complete(system: String, prompt: String, profile: ModelProfile) async throws -> String {
+    /// The longest answer of a short completion on an API brain, unless the caller asks for more.
+    static let shortAnswerTokens = 600
+
+    private func complete(system: String, prompt: String, profile: ModelProfile, maxTokens: Int? = nil) async throws -> String {
         let selection = settings.selection
         if selection.runtime == .external, selection.provider.textWire == .anthropicMessages {
             guard let key = settings.key(for: selection.provider), !key.isEmpty else { throw NookError("No API key configured.") }
             let model = "claude-haiku-5-5"
-            var body: [String: Any] = ["model": model, "max_tokens": 600, "system": system, "messages": [["role": "user", "content": prompt]]]
+            var body: [String: Any] = ["model": model, "max_tokens": maxTokens ?? Self.shortAnswerTokens, "system": system,
+                                       "messages": [["role": "user", "content": prompt]]]
             Self.applySpeed(to: &body, model: model)
             let response = try await send(body, key: key)
             let blocks = (response["content"] as? [[String: Any]]) ?? []

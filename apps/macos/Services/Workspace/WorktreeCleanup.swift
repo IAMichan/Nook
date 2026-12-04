@@ -206,6 +206,14 @@ enum WorktreeCleanup {
         if let branch, branchExists { return .branch(branch) }
         return .impossible
     }
+
+    /// Whether retrying a session whose worktree is gone brings it back as a message to it would (`reopen`), instead
+    /// of making its branch anew. Only a session whose worktree never got made (its setup failed) has no branch yet;
+    /// one that already worked has its branch here or on the remote, or its pull request merged, and making that
+    /// branch again fails with "already exists".
+    static func retryReopens(branchExists: Bool, remoteBranchExists: Bool, merged: Bool) -> Bool {
+        branchExists || remoteBranchExists || merged
+    }
 }
 
 /// One operation at a time per folder: a checkpoint, a restore and the removal of the same worktree never overlap

@@ -70,17 +70,19 @@ struct GitSnapshot: Equatable {
     var error: String?
     var updated: Date
     var loading: Bool
+    /// The folder is not there at all (moved, renamed or deleted): "Locate folder…" can point the session at it again.
+    var folderGone = false
 
     static func == (lhs: GitSnapshot, rhs: GitSnapshot) -> Bool {
         lhs.status == rhs.status && lhs.divergence?.ahead == rhs.divergence?.ahead
             && lhs.divergence?.behind == rhs.divergence?.behind && lhs.error == rhs.error
-            && lhs.updated == rhs.updated && lhs.loading == rhs.loading
+            && lhs.updated == rhs.updated && lhs.loading == rhs.loading && lhs.folderGone == rhs.folderGone
     }
 
     /// The same status, divergence and error: what git said, apart from when and whether it is being read.
     func sameContent(as other: GitSnapshot) -> Bool {
         status == other.status && divergence?.ahead == other.divergence?.ahead
-            && divergence?.behind == other.divergence?.behind && error == other.error
+            && divergence?.behind == other.divergence?.behind && error == other.error && folderGone == other.folderGone
     }
 }
 
@@ -117,6 +119,9 @@ final class WorkspaceManager: ObservableObject {
     /// How many delegated sub-threads still work under each session (`workingSubThreads(of:)`), made again on the first
     /// read after `runs` changed. `attention` asks it for every finished row on every redraw.
     var subThreadCounts: [UUID: Int]?
+    /// Activity times and conversation heads that wait to reach `runs` in one shared write
+    /// (`WorkspaceManager+QuietRunChanges`), so streaming agents do not redraw everything that observes the manager.
+    var quietChanges = QuietRunChanges()
 
     /// The index of session `id` in `runs`; the first one when an id appears twice.
     func runIndex(_ id: UUID) -> Int? {
@@ -170,8 +175,10 @@ final class WorkspaceManager: ObservableObject {
     /// as a draft is: "Keep this conversation" takes it back.
     @Published var freshArmed: Set<UUID> = []
     /// What each session's model writes now that has no row yet (a hidden thought, a tool call whose input streams),
-    /// for the live line (`AgentActivity.current(_:composing:)`).
-    @Published var composing: [UUID: AgentComposing] = [:]
+    /// for the live line (`AgentActivity.current(_:composing:)`). Not `@Published`: it changes many times a turn and only
+    /// the session's own timeline draws it, so a change is announced on that session's `timelineChanges(for:)`
+    /// (`feed`) instead of redrawing every view that observes the manager.
+    var composing: [UUID: AgentComposing] = [:]
     /// Questions an agent asked in a session and that wait for your answer.
     @Published var questions: [UUID: [PendingQuestion]] = [:] {
         didSet { waitingChanged(questions.keys, oldValue.keys) }
@@ -179,8 +186,8 @@ final class WorkspaceManager: ObservableObject {
     /// Connectors (MCP servers) each session's agent has but cannot use until you sign in (see ConnectorSignIn).
     @Published var connectorSignIns: [UUID: [ConnectorSignIn]] = [:]
     /// Sessions whose title is being written again on request (`regenerateTitle`): a second request waits for the first.
-    /// Not published: nothing draws it.
-    var regeneratingTitles: Set<UUID> = []
+    /// Published: the row and the header show the title shimmering meanwhile. It changes only on that request.
+    @Published var regeneratingTitles: Set<UUID> = []
     /// The message you will likely send next, per session, shown as ghost text in its empty composer
     /// (`NextPromptSuggestion`, WorkspaceManager+NextPrompt).
     @Published var nextPrompts: [UUID: NextPromptState] = [:]
@@ -792,6 +799,11 @@ final class WorkspaceManager: ObservableObject {
         }
         guard run.isRemote || WorkspacePathPolicy.verdict(for: run.workingDirectory) == .ok else {
             append(id, RunEvent(kind: .error, text: tr("ws.error.folderGone", run.workingDirectory)))
+            // Also a folder without git: its menus offer "Locate folder…" (`folderGone`).
+            if WorkspacePathPolicy.verdict(for: run.workingDirectory) == .missing, git[id]?.folderGone != true {
+                git[id] = GitSnapshot(status: nil, divergence: nil, error: tr("ws.error.folderGone", run.workingDirectory),
+                                      updated: Date(), loading: false, folderGone: true)
+            }
             return false
         }
         // Its timeline was released while the session sat idle: it is read back off the main thread (a long one took the
@@ -945,6 +957,8 @@ final class WorkspaceManager: ObservableObject {
             heldWakeCompletions.insert(id)
         } else {
             heldWakeCompletions.remove(id)
+            // A session snoozed until it needs you wakes for good once its turn ended.
+            liftSnoozeUntilNeeded(id)
             onTurnFinished?(run)
             // Not while a message still waits to go out to it: then it reports after that turn (`sendQueued`).
             deliverDelegatedResult(id)
@@ -1314,6 +1328,16 @@ final class WorkspaceManager: ObservableObject {
         let lastPrompt = timeline(id).last { $0.kind == .user }?.text ?? run.task
         if run.isolation == .worktree, !worktreeExists(run), !run.isRemote,
            let root = run.repoRoot, let branch = run.branch, let executable = launchExecutable(run) {
+            // The worktree was removed after the session worked (its pull request merged, it settled, or by hand): its
+            // branch still exists, so it comes back the way a message to it would, never as a branch made again.
+            let merged = PullRequestSync.shared.merged(id) || run.prWatch?.state == "merged"
+            let local = gitService?.localBranchExists(branch, in: root) ?? false
+            let remote = !local && (gitService?.remoteBranchExists(branch, in: root) ?? false)
+            if needsWorktreeReopen(run),
+               WorktreeCleanup.retryReopens(branchExists: local, remoteBranchExists: remote, merged: merged) {
+                reopenWorktree(id, message: lastPrompt, shown: false)
+                return
+            }
             let prefix = settings.sessionDefaults(for: root).branchPrefix
             let reserved = Set(runs.filter { $0.id != id }.compactMap(\.worktreePath))
             let path = WorktreeNaming.worktreePath(
@@ -1559,6 +1583,7 @@ final class WorkspaceManager: ObservableObject {
         heldForSignIn.remove(id)
         codexTotals[id] = nil
         composing[id] = nil
+        quietChanges.forget(id)
         codexSubagents[id] = nil
         openPullRequests[id] = nil
         contextUsages[id] = nil
@@ -1693,6 +1718,8 @@ final class WorkspaceManager: ObservableObject {
     }
 
     private func saveForQuit() {
+        // What waited for the next shared write is saved with the list.
+        flushQuietChanges()
         // Saves still queued go first: one that ran after these would write an older timeline over the newer one.
         store.flush()
         if runsLoaded { try? store.saveRuns(durableRuns(runs)) }
@@ -1711,6 +1738,8 @@ final class WorkspaceManager: ObservableObject {
     func update(_ id: UUID, save: Bool = true, _ change: (inout WorkspaceRun) -> Void) {
         guard let index = runIndex(id) else { return }
         var run = runs[index]
+        // What waited for the next shared write goes along with this one (`WorkspaceManager+QuietRunChanges`).
+        if quietChanges.waits(id) { applyQuietChanges(id, to: &run) }
         change(&run)
         guard run != runs[index] else { return }
         // A version the API refused while a custom endpoint is in between: the failure says what really happened.

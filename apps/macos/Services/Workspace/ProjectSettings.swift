@@ -153,6 +153,18 @@ struct ProjectOverrides: Codable, Equatable, Sendable {
     /// The folders that override anything, sorted.
     var projects: [String] { byProject.filter { !$0.value.isEmpty }.keys.sorted() }
 
+    /// The settings of `old` and the folders inside it, moved to `new` ("Locate folder…"). What the new place already set
+    /// for itself wins over what moves along.
+    func relinked(from old: String, to new: String) -> ProjectOverrides {
+        var copy = self
+        for (path, values) in byProject {
+            guard let moved = SessionRelocation.rebased(path, from: old, to: new) else { continue }
+            copy.byProject[path] = nil
+            copy.byProject[moved] = values.merging(byProject[moved] ?? [:]) { _, existing in existing }
+        }
+        return copy
+    }
+
     func values(for project: String) -> [String: SettingValue] { byProject[Self.normalize(project)] ?? [:] }
 
     func isOverridden(_ key: ProjectSettingKey, for project: String) -> Bool { values(for: project)[key.raw] != nil }

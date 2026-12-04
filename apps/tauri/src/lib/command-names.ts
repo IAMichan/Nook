@@ -43,6 +43,8 @@ export function commandName(command: string): string {
     "sessionPanel.toggle": tr("Sessiepaneel tonen of verbergen", "Show or hide the session panel"),
     "terminal.splitRight": tr("Terminal rechts splitsen", "Split the terminal to the right"),
     "terminal.splitDown": tr("Terminal naar onder splitsen", "Split the terminal down"),
+    "terminal.next": tr("Volgende terminal", "Next terminal"),
+    "terminal.previous": tr("Vorige terminal", "Previous terminal"),
     "composer.newline": tr("Nieuwe regel", "New line"),
     "composer.stash": tr("Concept opzijzetten of terughalen", "Stash or restore the draft"),
     "composer.pasteAsText": tr("Plakken als tekst", "Paste as text"),

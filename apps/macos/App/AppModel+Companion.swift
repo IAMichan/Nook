@@ -95,10 +95,22 @@ extension AppModel {
     /// what a brain on this Mac may read and nothing it reads leaves the Mac.
     func startDoubleTap() {
         let doubleTap = DoubleTap.shared
-        doubleTap.ask = { [weak self] system, prompt, timeout in
+        doubleTap.ask = { [weak self] system, prompt, timeout, maxTokens in
             guard let self else { return nil }
-            return await self.onScreenBrain { await self.brain.rewrite(system: system, prompt: prompt, timeout: timeout) }
+            return await self.onScreenBrain {
+                await self.brain.rewrite(system: system, prompt: prompt, timeout: timeout, maxTokens: maxTokens)
+            }
         }
+        // What fits on the brain Double Tap runs on (the screen brain when one keeps the screen on this Mac): a model on
+        // this Mac gets a prompt it can read at once instead of one it refuses or reads slowly.
+        doubleTap.budget = { [weak self] system in
+            guard let self else { return DoubleTapLogic.unlimited }
+            let profile = ScreenBrain.$routed.withValue(ScreenBrain.routed ?? self.settings.screenWorker) { self.settings.brainProfile }
+            return DoubleTapLogic.promptBudget(contextTokens: profile.contextTokens, outputTokens: profile.maxOutputTokens,
+                                               systemChars: system.count)
+        }
+        // The field just opened: the brain gets ready while you type, so the answer does not wait for a model to load.
+        doubleTap.warmUp = { [weak self] in self?.warmUpDoubleTap() }
         doubleTap.facts = { [weak self] in
             guard let self, self.settings.useMemory, !self.doubleTapHidden.contains(SourceCatalog.memory) else { return [] }
             let local = self.settings.isLocalBrain || self.settings.screenWorker != nil
@@ -151,6 +163,24 @@ extension AppModel {
             self?.presentTakeoverPrompt()
         }
         doubleTap.refresh()
+    }
+
+    /// Gets the brain Double Tap runs on ready: the model on this Mac in memory (Apple Intelligence's assets too), or the
+    /// connection to an external brain open.
+    private func warmUpDoubleTap() {
+        let selection = ScreenBrain.$routed.withValue(settings.screenWorker) { settings.selection }
+        switch selection.runtime {
+        case .mlx:
+            if selection.model == AppleModel.id {
+                AppleIntelligence.prewarm()
+            } else {
+                EmbeddedModel.shared.preload(selection.model)
+            }
+        case .external:
+            brain.prewarm()
+        case .ollama, .lmstudio:
+            break
+        }
     }
 
     /// The sources Double Tap may not read: none when it runs on the screen brain, which is on this Mac.

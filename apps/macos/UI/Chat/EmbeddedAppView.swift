@@ -377,7 +377,6 @@ struct EmbeddedAppPane: View {
                                 .contentShape(Rectangle())
                         }
                         .composerMenu()
-                        .nookTip(tr("a11y.more"))
                         .accessibilityLabel(tr("a11y.more"))
                         .confirmDelete($forgetting, question: { tr("confirm.logout", $0.title) }, detail: tr("confirm.forgetSite.detail"),
                                        confirmTitle: tr("accounts.logout")) { confirmed in

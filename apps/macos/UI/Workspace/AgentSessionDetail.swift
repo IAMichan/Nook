@@ -242,6 +242,12 @@ struct AgentSessionDetail: View {
                     .sessionComposerBounds()
             } else if !app.demoMode, let question = app.hub.question(for: session.id) {
                 questionPanel(question).chatColumn().sessionComposerBounds()
+            } else if !app.demoMode, let run = app.continuingRun(for: session) {
+                // Taken over: the conversation goes on in the Nook session, not in a second composer here.
+                ContinuedInNookStrip(agent: session.name) {
+                    app.viewModel.continueSession(as: "run:" + run.id.uuidString, from: app.viewModel.selectedAgentID)
+                }
+                .chatColumn()
             } else {
                 AutoSettledLine(finishKey: FinishedSessions.key(session: session)).chatColumn()
                 errorLine
@@ -408,9 +414,10 @@ struct AgentSessionDetail: View {
                 sessionMenu(session)
                 agentMenu(name: session.name, kind: AgentKind(agentName: session.name), profile: app.profile(for: session),
                           canSwitch: canTakeOver)
-                if canTakeOver { turnControls(kind: AgentKind(agentName: session.name)) }
+                if canTakeOver { planToggle(kind: AgentKind(agentName: session.name)) }
             }
-            .rich(composerModel, composerConfig(folder: session.cwd))
+            .rich(composerModel, composerConfig(folder: session.cwd,
+                                                planFor: canTakeOver ? app.nookProvider(for: AgentKind(agentName: session.name)) : nil))
             .images($composerState.images)
             .dictating()
         }
@@ -418,7 +425,8 @@ struct AgentSessionDetail: View {
 
     /// The agent, account and model to continue with. The session runs outside Nook, so a pick waits for the next
     /// message: sending continues the conversation in Nook with it (another agent or account starts from a summary of
-    /// what happened, a model counts from that message on). Without a way to continue in Nook the pill stays fixed.
+    /// what happened, a model counts from that message on). Access and effort sit in the picker, as in a session Nook
+    /// runs. Without a way to continue in Nook the pill stays fixed.
     @ViewBuilder
     private func agentMenu(name: String, kind: AgentKind?, profile: AgentProfile?, canSwitch: Bool) -> some View {
         if canSwitch, let own = app.nookProvider(for: kind) {
@@ -428,13 +436,18 @@ struct AgentSessionDetail: View {
             let account = shown.map { AccountLabel.name($0, app: app) }
             let model = current.model.isEmpty ? nil : app.modelName(current.model, for: current.provider, profileID: current.profileID)
             let providers = app.connectedProviders
-            ModelPickerDropdown {
+            let effort = reasoning(current)
+            ModelPickerDropdown(holdsOptions: true, hasSideColumn: effort != nil) {
                 ComposerPill(agent: current.provider.displayName, account: AccountTag.badge(shown, app: app),
                              text: [current.provider.displayName, account, model].compactMap { $0 }.joined(separator: " · "),
-                             short: model ?? current.provider.displayName)
+                             short: model ?? current.provider.displayName,
+                             detail: effortWord(current),
+                             showsChevron: false)
             } content: {
                 AgentModelPicker(providers: providers, provider: current.provider, profileID: current.profileID,
                                  model: current.model, showsAccounts: true,
+                                 footer: AnyView(turnOptions(current.provider)),
+                                 trailing: effort.map { AnyView(ModelPickerReasoning(effort: $0)) },
                                  effort: turnSettings.effort, pickEffort: { turnSettings.effort = $0 }) { provider, accountID, option in
                     let same = provider == current.provider
                     let next = AgentChoice(
@@ -456,45 +469,51 @@ struct AgentSessionDetail: View {
                             text: [name, label].compactMap { $0 }.joined(separator: " · "), short: name, showsChevron: false)
     }
 
-    /// The mode, permissions and effort the conversation continues with in Nook, as a session Nook runs shows them.
+    /// What the conversation may do once it continues in Nook, in the footer of the model picker (as for a session
+    /// Nook runs).
+    private func turnOptions(_ provider: RunProvider) -> some View {
+        ModelPickerOptions(
+            access: .init(provider: provider,
+                          chosen: turnSettings.permission ?? app.workspace.settings.permission(for: provider),
+                          readOnly: turnSettings.mode == .plan,
+                          pick: { turnSettings.permission = $0 }))
+    }
+
+    /// The reasoning levels, in the column beside the models; nil when the agent has none for this model.
+    private func reasoning(_ current: AgentChoice) -> ModelPickerOptions.Effort? {
+        let workspace = app.workspace
+        let levels = workspace.effortLevels(for: current.provider, profileID: current.profileID,
+                                            model: current.model.isEmpty ? nil : current.model)
+        let effort = ModelPickerOptions.Effort(
+            family: app.modelFamily(current.model, for: current.provider, profileID: current.profileID),
+            model: current.model,
+            modelName: current.model.isEmpty ? current.provider.displayName
+                : app.modelMenuName(current.model, for: current.provider, profileID: current.profileID),
+            levels: levels, chosen: turnSettings.effort,
+            title: { workspace.effortTitle($0, for: current.provider, profileID: current.profileID) },
+            pickLevel: { turnSettings.effort = $0 },
+            pickModel: { model in
+                let next = AgentChoice(provider: current.provider, profileID: current.profileID, model: model)
+                choice = next
+            })
+        return effort.family != nil || !levels.isEmpty ? effort : nil
+    }
+
+    /// The chosen effort as the model pill says it ("High"); nil on the agent's default.
+    private func effortWord(_ current: AgentChoice) -> String? {
+        if let family = app.modelFamily(current.model, for: current.provider, profileID: current.profileID) {
+            guard let level = family.members.first(where: { $0.id == current.model })?.level, !level.isEmpty else { return nil }
+            return tr(EffortLevels.label(variant: level))
+        }
+        return turnSettings.effort.map { app.workspace.effortTitle($0, for: current.provider, profileID: current.profileID) }
+    }
+
+    /// Plan mode, shown only while it is on (`/plan` turns it on), as in a session Nook runs.
     @ViewBuilder
-    private func turnControls(kind: AgentKind?) -> some View {
-        if let own = app.nookProvider(for: kind) {
-            let provider = choice?.provider ?? own
-            let permission = turnSettings.permission ?? app.workspace.settings.permission(for: provider)
+    private func planToggle(kind: AgentKind?) -> some View {
+        if turnSettings.mode == .plan, app.nookProvider(for: kind) != nil {
             ComposerDivider()
             ModeToggle(mode: $turnSettings.mode)
-            ComposerDivider()
-            ComposerDropdown(width: 300) {
-                ComposerPill(symbol: turnSettings.mode == .plan ? "lock" : permission.symbol,
-                             text: turnSettings.mode == .plan ? tr("compose.readOnly") : permission.label,
-                             tint: permission == .bypass && turnSettings.mode != .plan ? NookTheme.coralSoft : nil)
-            } content: {
-                DropdownHeader(title: tr("compose.access"))
-                ForEach(provider.capabilities.policies) { policy in
-                    DropdownRow(symbol: policy.symbol, title: policy.label, detail: policy.help(for: provider),
-                                chosen: permission == policy, tint: policy == .bypass ? NookTheme.coralSoft : nil) {
-                        turnSettings.permission = policy
-                    }
-                }
-            }
-            .disabled(turnSettings.mode == .plan)
-            let levels = app.workspace.effortLevels(for: provider, profileID: choice?.profileID, model: choice?.model ?? "")
-            if !levels.isEmpty {
-                ComposerDivider()
-                Menu {
-                    ForEach([nil] + levels.map { Optional($0) }, id: \.self) { level in
-                        Button { turnSettings.effort = level } label: {
-                            let title = app.workspace.effortTitle(level, for: provider, profileID: choice?.profileID)
-                            if turnSettings.effort == level { Label(title, icon: "checkmark") } else { Text(title) }
-                        }
-                    }
-                } label: {
-                    ComposerPill(symbol: "gauge.with.dots.needle.33percent",
-                                 text: app.workspace.effortTitle(turnSettings.effort, for: provider, profileID: choice?.profileID))
-                }
-                .composerMenu()
-            }
         }
     }
 
@@ -699,9 +718,10 @@ struct AgentSessionDetail: View {
                         pastMenu(session, canContinue: app.canContinueInNook(session))
                         agentMenu(name: session.agent.name, kind: session.agent, profile: app.profile(for: session),
                                   canSwitch: app.canContinueInNook(session))
-                        if app.canContinueInNook(session) { turnControls(kind: session.agent) }
+                        if app.canContinueInNook(session) { planToggle(kind: session.agent) }
                     }
-                    .rich(composerModel, composerConfig(folder: session.cwd))
+                    .rich(composerModel, composerConfig(folder: session.cwd,
+                                                        planFor: app.canContinueInNook(session) ? app.nookProvider(for: session.agent) : nil))
                     .images($composerState.images)
                     .dictating()
                 }
@@ -727,8 +747,15 @@ struct AgentSessionDetail: View {
 
     /// The same box as the chat and the sessions Nook runs: `/` commands are for those; here `@` points at files and the
     /// agent's own tint colors the box.
-    private func composerConfig(folder: String) -> ComposerConfig {
+    /// `planFor`: the agent the conversation continues with in Nook, whose `/plan` turns on Plan mode for it.
+    private func composerConfig(folder: String, planFor provider: RunProvider? = nil) -> ComposerConfig {
         var config = ComposerConfig()
+        if let provider {
+            config.commands = AgentCommands.startCommands(for: provider, offered: [])
+            config.onCommand = { command in
+                if command.action == .plan { turnSettings.mode = .plan }
+            }
+        }
         config.fileRoot = folder.isEmpty ? nil : folder
         config.keepsBigPastes = true
         // "#Lead": the exact chat a message goes to, for `chat_send`.

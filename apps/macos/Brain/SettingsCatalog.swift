@@ -268,7 +268,9 @@ enum SettingsCatalog {
         Locked(id: "worktree_root", section: "worktrees", about: "The folder new worktrees are created in."),
         Locked(id: "agent_instructions", section: "instructions", about: "Instructions every agent gets in every project, unless a project sets its own."),
         Locked(id: "commit_instructions", section: "pullRequests", about: "The user's own instructions for commit messages and pull requests (commit_style custom)."),
-        Locked(id: "title_instructions", section: "sessions", about: "The user's own rules for written session titles.")
+        Locked(id: "title_instructions", section: "sessions", about: "The user's own rules for written session titles."),
+        Locked(id: "trusted_project_commands", section: "projects",
+               about: "nook.json commands the user allowed to run by themselves (worktree setup, runOnSettle), per project.")
     ]
 
     static var ids: [String] { entries.map(\.id) }

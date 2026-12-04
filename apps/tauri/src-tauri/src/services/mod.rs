@@ -16,6 +16,7 @@ pub mod screen;
 pub mod speech;
 pub mod think;
 pub mod voice;
+pub mod window_attach;
 pub mod window_capture;
 pub mod windows;
 
@@ -51,6 +52,8 @@ pub struct Services {
     pub part: Mutex<Option<part::Pending>>,
     /// Latest front-window capture waiting for the frontend window that opened to receive it (SV-70).
     pub window_capture: Mutex<Option<window_capture::WindowCaptureDelivery>>,
+    /// Active drag-to-attach session and floating halo state (SV-71).
+    pub window_attach: window_attach::WindowAttachState,
     /// The energy plan every background worker follows.
     pub energy: energy::EnergyState,
     /// What Nook does in a meeting or while you share your screen.
@@ -105,6 +108,7 @@ pub fn setup(app: &AppHandle) {
         note_session: Default::default(),
         part: Mutex::new(None),
         window_capture: Mutex::new(None),
+        window_attach: Default::default(),
         energy: Default::default(),
         quiet: Default::default(),
         started: Instant::now(),

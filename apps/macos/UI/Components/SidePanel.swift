@@ -291,7 +291,6 @@ struct SidePanelToggle: View {
         }
         .buttonStyle(.nookPlain)
         .animation(NookTheme.reveal, value: fresh)
-        .nookTip(help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(open ? .isSelected : [])
     }

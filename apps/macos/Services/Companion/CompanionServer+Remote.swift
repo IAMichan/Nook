@@ -405,7 +405,7 @@ extension CompanionServer {
         if let until = run.snoozedUntil, until > now {
             actions.append(.unsnooze)
         } else {
-            actions += [.snoozeHour, .snoozeEvening, .snoozeTomorrow, .snoozeUntil]
+            actions += [.snoozeHour, .snoozeEvening, .snoozeTomorrow, .snoozeUntil, .snoozeUntilNeeded]
             // "Until the usage limit resets" only while a limit stopped it and Nook knows when it resets.
             if SnoozePolicy.limitResetEnd(limitedAt: run.limitedAt, resetAt: run.limitResetAt, now: now) != nil {
                 actions.append(.snoozeLimitReset)
@@ -443,6 +443,7 @@ extension CompanionServer {
         case .snoozeEvening: workspace.snooze(runID, .evening)
         case .snoozeTomorrow: workspace.snooze(runID, .tomorrow)
         case .unsnooze: workspace.unsnooze(runID)
+        case .snoozeUntilNeeded: workspace.snoozeUntilNeeded(runID)
         case .snoozeUntil:
             guard let end = CompanionSnooze.end(request.text) else { return .failure(request.id, .badRequest) }
             workspace.snooze(runID, until: end)

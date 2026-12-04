@@ -240,7 +240,6 @@ struct PullRequestMoreMenu: View {
                 }
             }
         }
-        .nookTip(tr("agents.pr.action.more"))
         .accessibilityLabel(tr("agents.pr.action.more"))
         .disabled(state.sending)
     }

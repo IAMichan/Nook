@@ -560,6 +560,13 @@ struct SessionComposer<Controls: View>: View {
         return true
     }
 
+    /// Puts the suggested next message in the box, as Tab or a click on its Tab hint does, with the caret at its end.
+    private func acceptSuggestion(_ suggestion: (text: String, accept: () -> Void, dismiss: () -> Void)) {
+        bodyBinding.wrappedValue = suggestion.text
+        suggestion.accept()
+        Self.placeCaretAtEnd()
+    }
+
     private func tabKey(_ press: KeyPress) -> KeyPress.Result {
         let outdent = press.modifiers.contains(.shift) || press.key.character == "\u{19}"
         if extras != nil, let shown = ComposerInlineGhost.shared.shown(for: ComposerFieldStyle.focusedEditor(expecting: shownText)) {
@@ -571,11 +578,7 @@ struct SessionComposer<Controls: View>: View {
         if !outdent, let suggestion, typedText.isEmpty, !(extras?.model.isOpen ?? false) {
             // SwiftUI handles key presses while it updates its views, and taking the suggestion changes the draft and
             // the session's published suggestion, so that runs right after.
-            DispatchQueue.main.async {
-                bodyBinding.wrappedValue = suggestion.text
-                suggestion.accept()
-                Self.placeCaretAtEnd()
-            }
+            DispatchQueue.main.async { acceptSuggestion(suggestion) }
             return .handled
         }
         if !outdent, let extras, extras.model.isOpen, extras.model.suggestions.indices.contains(extras.model.selection) {
@@ -679,13 +682,14 @@ struct SessionComposer<Controls: View>: View {
             .lineLimit(lines)
             .background(alignment: .topLeading) {
                 if typedText.isEmpty, let suggestion {
-                    // The suggestion in the ghost text's quiet grey, with the key that takes it.
+                    // The suggestion in the ghost text's quiet grey; the key that takes it is in the overlay below, where
+                    // it can be clicked. The hidden hint keeps both layouts the same.
                     HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.sm) {
                         Text(suggestion.text)
                             .font(NookTheme.TextStyle.body)
                             .foregroundStyle(NookTheme.textTertiary)
                             .lineLimit(lines.upperBound)
-                        NookKeyHint(text: tr("textgen.next.tab"))
+                        NookKeyHint(text: tr("textgen.next.tab")).hidden()
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -697,6 +701,28 @@ struct SessionComposer<Controls: View>: View {
                         .truncationMode(.tail)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if typedText.isEmpty, let suggestion {
+                    // The Tab hint takes a click too: the same layout as the ghost text behind the field, with only the
+                    // hint answering the pointer, so a click elsewhere in the field still just places the caret.
+                    HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.sm) {
+                        Text(suggestion.text)
+                            .font(NookTheme.TextStyle.body)
+                            .lineLimit(lines.upperBound)
+                            .hidden()
+                            .allowsHitTesting(false)
+                        Button {
+                            focused.wrappedValue = true
+                            acceptSuggestion(suggestion)
+                        } label: {
+                            NookKeyHint(text: tr("textgen.next.tab"))
+                        }
+                        .buttonStyle(.nookPlain)
+                        .nookTip(tr("textgen.next.tab.help"))
+                        .accessibilityLabel(tr("textgen.next.tab.help"))
+                    }
                 }
             }
             .accessibilityLabel(prompt)
@@ -809,6 +835,7 @@ struct SessionComposer<Controls: View>: View {
         .padding(.trailing, NookTheme.Spacing.md)
         .padding(.top, choicesBelow ? NookTheme.Spacing.md : NookTheme.Spacing.xl)
         .padding(.bottom, NookTheme.Spacing.md)
+        .focusesFieldOnClick(focused, in: shape)
         // One quiet surface with a hairline outline and a faint light along its top edge, so it lifts off the canvas;
         // focus only brightens the outline a little, so the box does not flash while you type.
         .background(shape.fill(Self.surface))
@@ -1018,7 +1045,6 @@ struct SessionComposer<Controls: View>: View {
             .contentShape(Circle())
         }
         .buttonStyle(.nookPlain)
-        .composerTip(label)
         .accessibilityLabel(label)
     }
 }
@@ -1261,6 +1287,20 @@ struct ComposerIcon: View {
             .roundedBackground(hovering ? NookTheme.smoke : Color.clear, radius: NookTheme.Radius.control)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+    }
+}
+
+extension View {
+    /// A click anywhere in a composer's box that misses its buttons puts the keyboard in its text field: the space to the
+    /// right of the words, the padding and the gap before send work like the field itself. The catcher sits behind the
+    /// content, so the field and the buttons still take their own clicks.
+    func focusesFieldOnClick(_ focus: FocusState<Bool>.Binding, in shape: some Shape = Rectangle()) -> some View {
+        background {
+            Color.clear
+                .contentShape(shape)
+                .onTapGesture { focus.wrappedValue = true }
+                .accessibilityHidden(true)
+        }
     }
 }
 

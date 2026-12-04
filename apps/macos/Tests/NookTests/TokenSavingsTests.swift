@@ -160,7 +160,9 @@ final class TokenSavingsTests: XCTestCase {
     /// earns its bytes: raise a budget here only with a reason in the commit.
     func testBridgeBudget() throws {
         // 1_500: the ```mail block line (a mail the user sends from a card) is the one rule no tool description can carry.
-        XCTAssertLessThanOrEqual(BridgeLaunch.instructions.utf8.count, 1_500, "the bridge note")
+        // 1_550 on 2026-12-04: the same line names a draft the agent saved through a connector (`Draft: <link>`), so it
+        // shows as a card that opens that draft instead of prose, and is never sent again as a new mail.
+        XCTAssertLessThanOrEqual(BridgeLaunch.instructions.utf8.count, 1_550, "the bridge note")
         XCTAssertLessThanOrEqual(RemoteBridge.instructions.utf8.count, 700, "the note for another machine")
         let tools = try JSONSerialization.data(withJSONObject: BridgeTool.allCases.map(\.definition), options: [.sortedKeys])
         // 33,741 bytes for 43 tools on 2026-11-07. Claude Code defers them behind tool search; Codex and the ACP agents

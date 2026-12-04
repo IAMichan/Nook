@@ -298,7 +298,7 @@ struct PlanReview: View {
                         .frame(width: Self.markerWidth)
                 }
                 .buttonStyle(.nookPlain)
-                .nookTip(included(index) ? tr("chat.plan.exclude") : tr("chat.plan.include"))
+                .accessibilityLabel(included(index) ? tr("chat.plan.exclude") : tr("chat.plan.include"))
             } else {
                 Text("\(step.number)")
                     .font(NookTheme.TextStyle.caption)

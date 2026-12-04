@@ -206,7 +206,6 @@ struct TableCopyMenu: View {
                 .contentShape(Rectangle())
         }
         .nookMenuButton()
-        .nookTip(moment.copied ? tr("button.copied") : tr("table.copy"))
         .accessibilityLabel(tr("table.copy"))
     }
 }

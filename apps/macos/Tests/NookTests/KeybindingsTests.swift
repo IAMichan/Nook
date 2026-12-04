@@ -154,6 +154,34 @@ final class KeybindingsTests: XCTestCase {
         XCTAssertEqual(Set(Keybindings.commandIDs).count, Keybindings.commandIDs.count)
     }
 
+    func testTerminalCycleKeysOnlyInATerminalAndFreeOfConflicts() {
+        let pressed = KeyChord.pressed(characters: "\t", keyCode: 48, command: false, control: true, option: false, shift: false)
+        let back = KeyChord.pressed(characters: "\t", keyCode: 48, command: false, control: true, option: false, shift: true)
+        XCTAssertEqual(Keybindings.match(pressed!, context: ["terminalFocus": true], rules: Keybindings.defaults), "terminal.next")
+        XCTAssertEqual(Keybindings.match(back!, context: ["terminalFocus": true], rules: Keybindings.defaults), "terminal.previous")
+        // Outside a terminal ⌃⇥ stays with the focused view (a field's own Tab handling, the window's key loop).
+        XCTAssertNil(Keybindings.match(pressed!, context: ["composerFocus": true], rules: Keybindings.defaults))
+        // No other default claims the chords where a terminal has the keyboard.
+        let chords = Set([pressed!.resolved, back!.resolved])
+        let terminalRules = Keybindings.defaults.filter { rule in
+            guard let chord = rule.chord?.resolved, chords.contains(chord) else { return false }
+            return rule.isActive(["terminalFocus": true])
+        }
+        XCTAssertEqual(terminalRules.map(\.command).sorted(), ["terminal.next", "terminal.previous"])
+    }
+
+    func testTerminalCycleGoesRoundTheEnds() {
+        let ids = ["a", "b", "c"]
+        XCTAssertEqual(TerminalCycle.target(from: "a", in: ids, step: 1), "b")
+        XCTAssertEqual(TerminalCycle.target(from: "c", in: ids, step: 1), "a")
+        XCTAssertEqual(TerminalCycle.target(from: "a", in: ids, step: -1), "c")
+        XCTAssertEqual(TerminalCycle.target(from: "b", in: ids, step: -1), "a")
+        XCTAssertEqual(TerminalCycle.target(from: "x", in: ids, step: 1), "a", "an unknown terminal starts at the first")
+        XCTAssertEqual(TerminalCycle.target(from: nil, in: ids, step: -1), "c")
+        XCTAssertNil(TerminalCycle.target(from: "a", in: ["a"], step: 1), "one terminal has nothing to cycle to")
+        XCTAssertNil(TerminalCycle.target(from: nil, in: [String](), step: 1))
+    }
+
     func testInterruptIsUnboundByDefault() {
         XCTAssertTrue(Keybindings.commandIDs.contains("session.interrupt"))
         XCTAssertFalse(Keybindings.defaults.contains { $0.command == "session.interrupt" })

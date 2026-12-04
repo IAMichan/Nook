@@ -11,6 +11,8 @@
   import { playChoice, forgetCustomSounds, type SoundName } from "../../lib/sounds";
   import IconButton from "../../components/ui/IconButton.svelte";
   import Ico from "../../components/ui/Ico.svelte";
+  import ShortcutField from "../../components/ShortcutField.svelte";
+  import { FLOW_HOLD_KEYS, formatFlowKey, parseFlowHoldKey, type FlowHoldKey } from "../../lib/flow-keys";
   import { tr } from "../../lib/i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
 
@@ -191,6 +193,33 @@
     flow = await services.flowView();
   }
 
+  // Right-side hold modifier keys (`HoldKey` in `core/src/services/flow_hold.rs`, matching `FlowKey` on the Mac)
+  // plus a custom global shortcut option via `ShortcutField`.
+  const holdKeyLabels = $derived<Record<FlowHoldKey, string>>({
+    RightControl: tr("Rechter-Ctrl", "Right Ctrl"),
+    RightAlt: tr("Rechter-Alt", "Right Alt"),
+    RightShift: tr("Rechter-Shift", "Right Shift"),
+    RightWin: tr("Rechter-Win", "Right Win"),
+  });
+  let flowCustomKey = $state(false);
+  let confirmClearFlowHistory = $state(false);
+  const flowHoldKey = $derived(flow ? parseFlowHoldKey(flow.settings.key) : null);
+  const flowKeyChoice = $derived<FlowHoldKey | "custom">(flowCustomKey || !flowHoldKey ? "custom" : flowHoldKey);
+  const flowKeyDisplay = $derived(flow ? formatFlowKey(flow.settings.key, holdKeyLabels) : "");
+
+  async function chooseFlowKey(choice: FlowHoldKey | "custom") {
+    if (!flow) return;
+    if (choice === "custom") {
+      flowCustomKey = true;
+      if (parseFlowHoldKey(flow.settings.key)) {
+        await saveFlow({ key: "Alt+Space" });
+      }
+      return;
+    }
+    flowCustomKey = false;
+    await saveFlow({ key: choice });
+  }
+
   const engines: { id: SpeechEngine; title: string; detail: string; when?: () => boolean }[] = $derived([
     { id: "local", title: tr("Op deze computer (whisper.cpp)", "On this computer (whisper.cpp)"), detail: tr("Niets gaat naar buiten. Vraagt het programma whisper-cli en een model.", "Nothing leaves your computer. Needs the whisper-cli program and a model.") },
     { id: "windows", title: tr("Spraakherkenning van Windows", "Windows speech recognition"), detail: tr("Vrije tekst gaat via de online spraakherkenning van Microsoft. Alleen praten en Flow.", "Free text goes through Microsoft's online speech recognition. Only talking and Flow."), when: () => caps?.os === "windows" },
@@ -256,11 +285,37 @@
   <p class="section-info">{tr("Spraakherkenning in je talen tegelijk. Je klembord krijgt na het plakken terug wat erop stond.", "Speech recognition in your languages at once. Your clipboard gets back what it held after pasting.")}</p>
   <div class="group">
     <label class="row">
-      <span>{tr("Dicteren aanzetten", "Turn on dictation")}<br /><small class="faint">{tr("Houd {key} vast, praat en laat los: je woorden staan waar je typt, in elke app. Twee keer tikken is handsfree.", "Hold {key}, talk and let go: your words appear where you type, in any app. Tap twice for hands-free.", { key: flow.settings.key })}</small></span>
+      <span>{tr("Dicteren aanzetten", "Turn on dictation")}<br /><small class="faint">{tr("Houd {key} vast, praat en laat los: je woorden staan waar je typt, in elke app. Twee keer tikken is handsfree.", "Hold {key}, talk and let go: your words appear where you type, in any app. Tap twice for hands-free.", { key: flowKeyDisplay || flow.settings.key })}</small></span>
       <input type="checkbox" role="switch" checked={flow.settings.enabled} onchange={(e) => saveFlow({ enabled: e.currentTarget.checked })} />
     </label>
     {#if flow.settings.enabled}
-      <label class="row"><span>{tr("Toets", "Key")}</span><input value={flow.settings.key} onchange={(e) => saveFlow({ key: e.currentTarget.value })} /></label>
+      {#if caps?.os === "windows"}
+        <label class="row">
+          <span>{tr("Toets", "Key")}<br /><small class="faint">{tr("Houd een rechter-modificatietoets los vast, of kies een eigen sneltoets.", "Hold a right-side modifier key on its own, or pick a custom shortcut.")}</small></span>
+          <select value={flowKeyChoice} onchange={(e) => chooseFlowKey(e.currentTarget.value as FlowHoldKey | "custom")}>
+            {#each FLOW_HOLD_KEYS as holdKey (holdKey)}
+              <option value={holdKey}>{holdKeyLabels[holdKey]}</option>
+            {/each}
+            <option value="custom">{tr("Eigen sneltoets…", "Custom shortcut…")}</option>
+          </select>
+        </label>
+        {#if flowKeyChoice === "custom"}
+          <div class="row">
+            <span>{tr("Eigen sneltoets", "Custom shortcut")}</span>
+            <ShortcutField value={flowHoldKey ? "" : flow.settings.key} onchange={(key) => { flowCustomKey = true; saveFlow({ key }); }} />
+          </div>
+        {/if}
+      {:else}
+        <div class="row">
+          <span>{tr("Toets", "Key")}</span>
+          <ShortcutField value={flow.settings.key} onchange={(key) => saveFlow({ key })} />
+        </div>
+      {/if}
+    {/if}
+  </div>
+
+  {#if flow.settings.enabled}
+    <div class="group">
       {#if dictationLang}
         <label class="row">
           <span>
@@ -305,7 +360,7 @@
               {/each}
             </div>
             <div class="inline">
-              <button class="ghost" onclick={() => (showAllSpokenLanguages = !showAllSpokenLanguages)}>
+              <button type="button" class="ghost" onclick={() => (showAllSpokenLanguages = !showAllSpokenLanguages)}>
                 {showAllSpokenLanguages ? tr("Minder talen tonen", "Show fewer languages") : tr("Alle talen tonen", "Show all languages")}
               </button>
             </div>
@@ -327,10 +382,6 @@
           {#each ["Nederlands", "English", "Deutsch", "Français", "Español"] as l (l)}<option value={l}>{l}</option>{/each}
         </select>
       </label>
-      <label class="row">
-        <span>{tr("Geschiedenis bewaren", "Keep history")}<br /><small class="faint">{tr("De laatste 200 dicteringen, alleen op deze computer.", "The last 200 dictations, only on this computer.")}</small></span>
-        <input type="checkbox" role="switch" checked={flow.settings.keepHistory} onchange={(e) => saveFlow({ keepHistory: e.currentTarget.checked })} />
-      </label>
       <div class="col">
         <span>{tr("Woordenboek", "Dictionary")}</span>
         <textarea rows="4" bind:value={dictionary} onchange={() => services.saveFlowDictionary(dictionary)}></textarea>
@@ -339,6 +390,13 @@
           <small class="faint">{tr("Actieve contextwoorden (woordenboek, projecten & venster):", "Active context words (dictionary, projects & window):")} {dictationLang.contextPreview}</small>
         {/if}
       </div>
+    </div>
+
+    <div class="group">
+      <label class="row">
+        <span>{tr("Geschiedenis bewaren", "Keep history")}<br /><small class="faint">{tr("De laatste 200 dicteringen, alleen op deze computer.", "The last 200 dictations, only on this computer.")}</small></span>
+        <input type="checkbox" role="switch" checked={flow.settings.keepHistory} onchange={(e) => saveFlow({ keepHistory: e.currentTarget.checked })} />
+      </label>
       {#if flow.words > 0}
         <div class="row"><span>{tr("Gedicteerd", "Dictated")}</span><span class="faint">{tr("{n} woorden", "{n} words", { n: flow.words })} · {tr("{n} woorden per minuut", "{n} words per minute", { n: flow.wordsPerMinute })} · {tr("{n} minuten bespaard", "{n} minutes saved", { n: Math.round(flow.minutesSaved) })} · {tr("{n} dagen op rij", "{n} days in a row", { n: flow.streak })}</span></div>
       {/if}
@@ -346,13 +404,27 @@
         <div class="col">
           <span>{tr("Recent", "Recent")}</span>
           {#each flow.history as entry (entry.id)}
-            <div class="entry"><span>{entry.text}</span><button class="ghost" use:tip={tr("Kopiëren", "Copy")} onclick={() => navigator.clipboard.writeText(entry.text)}>⧉</button></div>
+            <div class="entry"><span>{entry.text}</span><button type="button" class="ghost" use:tip={tr("Kopiëren", "Copy")} onclick={() => navigator.clipboard.writeText(entry.text)}>⧉</button></div>
           {/each}
-          <button class="danger" onclick={async () => { await services.clearFlowHistory(); flow = await services.flowView(); }}>{tr("Geschiedenis wissen", "Clear history")}</button>
+          {#if confirmClearFlowHistory}
+            <div class="row">
+              <span>{tr("Dicteergeschiedenis wissen?", "Clear dictation history?")}</span>
+              <span class="inline">
+                <button
+                  type="button"
+                  class="danger"
+                  onclick={async () => { await services.clearFlowHistory(); confirmClearFlowHistory = false; flow = await services.flowView(); }}
+                >{tr("Geschiedenis wissen", "Clear history")}</button>
+                <button type="button" onclick={() => (confirmClearFlowHistory = false)}>{tr("Nee", "No")}</button>
+              </span>
+            </div>
+          {:else}
+            <button type="button" class="danger" onclick={() => (confirmClearFlowHistory = true)}>{tr("Geschiedenis wissen", "Clear history")}</button>
+          {/if}
         </div>
       {/if}
-    {/if}
-  </div>
+    </div>
+  {/if}
 {/if}
 
 {#if part === "dictation" && prefs && caps?.microphone}

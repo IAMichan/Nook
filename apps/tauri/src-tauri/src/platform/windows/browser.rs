@@ -172,6 +172,29 @@ fn inspect_window(auto: &IUIAutomation, hwnd: HWND) -> WindowInspect {
     out
 }
 
+/// Host name of the active tab in a browser window (e.g. `"mail.google.com"`), for per-website autocomplete rules
+/// (`UI-23`). Returns `None` immediately for non-browser apps so normal typing pays zero UIA cost.
+pub(super) fn focused_site(auto: &IUIAutomation, hwnd: HWND, exe: &str) -> Option<String> {
+    open_browser_tab::match_browser(exe)?;
+    unsafe {
+        let root = auto.ElementFromHandle(hwnd).ok()?;
+        if let Ok(doc_cond) = auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_DocumentControlTypeId.0)) {
+            if let Ok(doc) = root.FindFirst(TreeScope_Descendants, &doc_cond) {
+                if let Ok(pattern) = doc.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                    if let Ok(val) = pattern.CurrentValue() {
+                        let url = open_browser_tab::normalize_url(&val.to_string());
+                        if let Some(host) = nook_core::services::autocomplete::prefs::clean_site(&url) {
+                            return Some(host);
+                        }
+                    }
+                }
+            }
+        }
+        let url = read_address_bar_url(auto, &root);
+        nook_core::services::autocomplete::prefs::clean_site(&url)
+    }
+}
+
 unsafe fn read_address_bar_url(auto: &IUIAutomation, root: &IUIAutomationElement) -> String {
     let Ok(edit_cond) = auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_EditControlTypeId.0)) else {
         return String::new();

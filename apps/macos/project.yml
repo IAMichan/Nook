@@ -224,6 +224,7 @@ targets:
       - path: Core/I18n+Energy.swift
       - path: Core/I18n+SettingsTools.swift
       - path: Core/I18n+AutoModel.swift
+      - path: Core/I18n+SessionTidy.swift
       - path: Core/I18n+ThinkingPower.swift
       - path: Core/I18n+AgentAsks.swift
       - path: Core/I18n+WebSources.swift
@@ -264,6 +265,7 @@ targets:
       - path: Core/I18n+AgentLifecycle.swift
       - path: Core/I18n+WorktreeCleanup.swift
       - path: Core/I18n+WorktreeSetup.swift
+      - path: Core/I18n+ScriptTrust.swift
       - path: Core/I18n+Automation.swift
       - path: Core/I18n+ChatCompose.swift
       - path: Core/I18n+PullRequests.swift
@@ -487,6 +489,7 @@ targets:
       - path: Services/Connectors/PullRequestStack.swift
       - path: Services/Connectors/MCP/MCPOAuth.swift
       - path: Services/Workspace/WorkspaceModels.swift
+      - path: Services/Workspace/RunChangeKeys.swift
       - path: Services/Workspace/SessionProjects.swift
       - path: Services/Workspace/AgentAttention.swift
       - path: Services/Workspace/Delegation.swift
@@ -616,6 +619,7 @@ targets:
       - path: Services/Workspace/WebhookRules.swift
       - path: Services/Workspace/SettingsResolver.swift
       - path: Services/Workspace/ProjectSettings.swift
+      - path: Services/Workspace/SessionRelocation.swift
       - path: Services/Workspace/AgentReadiness.swift
       - path: Services/Workspace/AgentSignInFailure.swift
       - path: Services/Workspace/ModelComparison.swift
@@ -634,6 +638,7 @@ targets:
       - path: Services/Workspace/NookCommandLine.swift
       - path: Services/Workspace/SyntaxTokenizer.swift
       - path: Services/Workspace/Keybindings.swift
+      - path: Services/Workspace/TerminalCycle.swift
       - path: Services/Workspace/PanelReopening.swift
       - path: Services/Workspace/SubThreadBeside.swift
       - path: Services/Workspace/KeybindingEdits.swift
@@ -712,6 +717,8 @@ targets:
       - path: Services/Workspace/MachineBalance.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
+      - path: Services/Workspace/ProjectScriptTrust.swift
+      - path: Services/Workspace/ProjectScriptApprovals.swift
       - path: Services/Workspace/SettleActions.swift
       - path: Services/Workspace/ProcessTree.swift
       - path: Services/Workspace/TerminalTitle.swift
@@ -802,6 +809,7 @@ targets:
       - path: Services/DoubleTap/DoubleTapBrowserLogic.swift
       - path: Services/DoubleTap/DoubleTapSuggest.swift
       - path: Services/DoubleTap/DoubleTapEditLogic.swift
+      - path: Services/DoubleTap/DoubleTapRoute.swift
       - path: Services/DoubleTap/DoubleTapRun.swift
       - path: Brain/SettingsPanes.swift
       - path: Services/Autocomplete/GGUFReader.swift

@@ -181,7 +181,7 @@ final class ScheduledTaskStore: ObservableObject {
         // A session that ends (also while the notch is closed) ends the task run that started it.
         app.workspace.$runs
             // `runs` publishes for every streamed token; a task run only ends when a session's status changes.
-            .removeDuplicates { $0.map(\.id) == $1.map(\.id) && $0.map(\.status) == $1.map(\.status) }
+            .removeDuplicates(by: WorkspaceRun.sameStatuses)
             .sink { [weak self] runs in
                 // `$runs` publishes before the change lands; look again on the next turn of the run loop.
                 DispatchQueue.main.async { self?.checkRuns(runs) }

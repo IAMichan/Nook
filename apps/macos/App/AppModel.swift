@@ -331,7 +331,10 @@ final class AppModel: ObservableObject {
         // change in what a session asks of you (its status, an approval, a question) redraws the app.
         Publishers.CombineLatest3(workspace.$runs, workspace.$approvals, workspace.$questions)
             .map { runs, approvals, questions in
-                runs.map { "\($0.id)|\($0.status)|\($0.archived)|\(approvals[$0.id]?.count ?? 0)|\(questions[$0.id]?.count ?? 0)" }
+                // Plain values, not text: this runs for every change of the session list, and formatting a line per
+                // session was a visible part of the main thread's time with many agents at work.
+                runs.map { RunAskKey(id: $0.id, status: $0.status, archived: $0.archived,
+                                     approvals: approvals[$0.id]?.count ?? 0, questions: questions[$0.id]?.count ?? 0) }
             }
             .removeDuplicates()
             .receive(on: RunLoop.main)

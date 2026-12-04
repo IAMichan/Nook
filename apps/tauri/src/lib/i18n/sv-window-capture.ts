@@ -42,4 +42,14 @@ export const table: Table = {
     fr: "{name} ajouté à « {session} »",
     es: "{name} añadido a «{session}»",
   },
+  "Attach window": {
+    de: "Fenster anhängen",
+    fr: "Joindre une fenêtre",
+    es: "Adjuntar ventana",
+  },
+  "Open Nook, drop a file on me, or hold Alt and drag me onto a window": {
+    de: "Nook öffnen, eine Datei auf mich ziehen oder Alt gedrückt halten und mich auf ein Fenster ziehen",
+    fr: "Ouvrir Nook, déposer un fichier sur moi, ou maintenir Alt et me glisser sur une fenêtre",
+    es: "Abrir Nook, soltar un archivo sobre mí o mantener Alt y arrastrarme sobre una ventana",
+  },
 };

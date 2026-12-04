@@ -17,7 +17,8 @@ final class AgentCommandTests: XCTestCase {
         let arguments = AgentCommand.spec(claude).arguments
         guard let flag = arguments.firstIndex(of: "--disallowedTools") else { return XCTFail("no --disallowedTools") }
         XCTAssertEqual(Array(arguments[(flag + 1)...].prefix(3)), ["Agent", "Task", "Workflow"])
-        XCTAssertTrue(arguments[flag + 4].hasPrefix("--"), "the tool list ends at the next flag")
+        // Without a resume or instructions the list is the last argument; otherwise the next one is a flag.
+        XCTAssertTrue(flag + 4 == arguments.count || arguments[flag + 4].hasPrefix("--"), "the tool list ends at the next flag")
 
         var codex = input(.codex)
         codex.ownSubagentsOff = true

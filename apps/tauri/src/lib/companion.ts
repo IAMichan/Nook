@@ -880,7 +880,7 @@ export function relative(seconds: number, now = Date.now()): string {
 }
 
 /** The session actions the phone offers, in the order of the Mac's menu. */
-export const SESSION_ACTIONS = ["rename", "snoozeHour", "snoozeEvening", "snoozeTomorrow", "snoozeLimitReset", "snoozeUntil", "unsnooze", "mainThreadOn", "mainThreadOff", "end", "archive"] as const;
+export const SESSION_ACTIONS = ["rename", "snoozeHour", "snoozeEvening", "snoozeTomorrow", "snoozeLimitReset", "snoozeUntil", "snoozeUntilNeeded", "unsnooze", "mainThreadOn", "mainThreadOff", "end", "archive"] as const;
 
 export function sessionActions(session: SessionDigest): string[] {
   const offered = new Set(session.actions ?? []);
@@ -894,6 +894,7 @@ export function actionLabel(action: string): string {
     case "snoozeEvening": return tr("Sluimer tot vanavond", "Snooze until this evening");
     case "snoozeTomorrow": return tr("Sluimer tot morgenochtend", "Snooze until tomorrow morning");
     case "snoozeLimitReset": return tr("Sluimer tot de limiet terug is", "Snooze until the limit resets");
+    case "snoozeUntilNeeded": return tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me");
     case "unsnooze": return tr("Niet meer sluimeren", "Stop snoozing");
     case "mainThreadOn": return tr("Maak er een hoofdlijn van", "Make it a main thread");
     case "mainThreadOff": return tr("Geen hoofdlijn meer", "No longer a main thread");

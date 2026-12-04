@@ -118,7 +118,7 @@ are the visible differences that no item listed yet; the rest were already cover
 
 - [x] **UI-22** Instructions: saved prompts, spaces, context inspector (BR-55, BR-56) · M Done (2026-11-23): `views/settings/Instructions.svelte` now includes saved prompts, spaces, and a live context inspector.
 
-- [ ] **UI-23** Typing › Dictation under Typing as on the Mac, with the translate row and the right-key option; Typing › Apps per-website rules · M
+- [x] **UI-23** Typing › Dictation under Typing as on the Mac, with the translate row and the right-key option; Typing › Apps per-website rules · M Done (2026-12-04): `Typing › Dictation` (`views/settings/Voice.svelte`, `lib/flow-keys.ts`) now offers the right-side hold modifier picker (`Right Ctrl`, `Right Alt`, `Right Shift`, `Right Win`) plus a custom `ShortcutField`, the `Paste in` translation row, and Mac's three-group layout with confirmed history clearing; `Typing › Apps and sites` (`views/settings/Autocomplete.svelte`, `core/src/services/autocomplete/prefs.rs`, `src-tauri/src/platform/windows/browser.rs`, `src-tauri/src/services/autocomplete.rs`) now supports per-website enable toggles, per-website instructions, normalized host matching, browser UIA site detection on Windows, and quick-adding the last visited site.
 
 - [ ] **UI-24** Agents: list on the left with details on the right (#1572), own ACP agents (AG-21), Antigravity installer (AG-23), updates (AG-28), per-account options (CH-98), Codex app-server and OpenCode server switches · L Partly done (2026-11-21): list-and-detail layout, agent version checks, Antigravity installer, and Skills tab (`views/settings/Agents.svelte`, `workspace_agent_versions`, `workspace_skills_catalog`). Open: own ACP agents (AG-21), per-account options (CH-98), and Codex app-server / OpenCode server switches. Update (2026-11-21): the agents page is the Mac's one card (the list with logo, version in mono and a status dot on the left; the agent picked with its own scroll on the right: Link with Nook, How Nook talks to it for Antigravity's ACP server, Updates, and Accounts with "+ Add account" in the heading), every list a shared `ConnectionRow` (`views/settings/ConnectionRow.svelte`: switch, "…" menu, chevron that opens the row in place); Skills is now its own subject between Coding agents and Usage & costs (`views/settings/AgentsSkills.svelte`: where skills go, the skills the chosen agents read with SKILL.md, scripts and a switch, and the skill folders). Still different: the Mac's online skill search (skills.sh), collections, and installing or updating skills from GitHub have no Windows backend; Updates runs the install command in a terminal instead of detecting the installer.
 
@@ -593,6 +593,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
 
+- [ ] **AG-149** `nook.json` commands run by themselves only when allowed: a trust list per project and exact command text, a request with Run, Always allow for this project and Skip above the composer and in the panel's corner, skipping goes on without the script, commands you add yourself count as allowed, and Settings › Projects lists and revokes them (`ProjectScriptTrust`, `ProjectScriptApprovals`, `ProjectScriptApprovalStrip`, `ProjectScriptTrustSection`). The Tauri app still runs `runOnWorktreeCreate` (`manager.rs`) and settle commands without asking · M
+
 ### 4.6 Side panel per session
 
 - [ ] **AG-100** One right panel per session with Changes, Terminal, Browser, PR, Files, Outputs, Subagents tabs, and one browser per session (`SessionToolPanel`, `SessionTools`, `SidePanelTabOrder`) · L Partly done (2026-11-20): per-session `SessionSidePanel` with all 7 tabs (Plans/Outputs, Subagents, Terminal, Browser, Changes, PR, File), resizable hairline, tab strip with hover close and pinning, maximize, and empty-state launcher. Open: dedicated browser instance per session.
@@ -626,6 +628,14 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
   - Done: the bar's card is the Mac's `AgentStatusNotice`: the agent's logo with "Claude Code is done" and the folder, what the session is about as the title and the gist of the reply under it, the changed lines; the system notification has the same headline and gist, with a reply field for sessions Nook runs (AG-51).
 
 - [x] **AG-141** The one-line undo notice under the session list: "3 sessions settled · Ctrl+Z" with Undo, for five seconds (`UndoLog`) · S Done (2026-11-27): `lib/undo-log.ts` (same kind in a row merges and restarts its five seconds) in `views/agents/AgentsTab.svelte`, on top of the list's existing undo stack; the key shown is the one `session.undo` is bound to.
+
+- [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
+
+- [x] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
+
+- [x] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
+
+- [x] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
 
 ### 4.8 Git and source control
 
@@ -970,7 +980,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 ### 6.5 Autocomplete
 
-- [ ] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
+- [x] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
 
 - [ ] **SV-61** Chat context in autocomplete, reply suggestion in an empty chat field (a2de49d80, 372f2bdba; with CH-61) · M
 
@@ -987,7 +997,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 - [x] **SV-70** Capture-window shortcut: picture plus UI Automation text into a composer (`WindowCapture`, `WindowCaptureText`, b2f8b673f) · M
   - Done: `window_capture` core outline/document builder (`core/src/services/window_capture.rs`), Windows UI Automation tree walker + OCR fallback (`WindowsScreen::capture_front_window`), Linux X11 + AT-SPI outline + tesseract fallback (`LinuxScreen::capture_front_window`), global shortcut `Alt+CommandOrControl+5` + `Window captures go to` (session or Nook chat) in Settings › Shortcuts, and automatic delivery of the captured PNG and untrusted text file into the active session composer or Nook chat composer. Needs live verification on Windows (FD-01).
 
-- [ ] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+- [x] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+  - Done: Alt-dragging the orb/bar (`Bar.svelte` + `window-attach.ts`, 4px threshold, any placement) tracks the window under the pointer at ~15 fps (`ScreenReader::cursor_position`, `window_at`, `capture_window_by_id` on Windows and Linux X11), highlights it with a click-through, non-activating rainbow halo window (`WindowHalo.svelte` + `services/window_attach.rs`, static under Reduce Motion), and delivers the dropped window's screenshot + UI Automation/AT-SPI/OCR outline through the shared `window_capture` pipeline (Escape cancels). Needs live verification on Windows (FD-01).
 
 - [x] **SV-72** Nook clicks and types in apps (`UIDriver`, `AppModel+Control`; the base for BR-29 and AG-13) · L
 

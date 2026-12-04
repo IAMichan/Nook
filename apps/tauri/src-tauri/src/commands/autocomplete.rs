@@ -86,6 +86,11 @@ pub fn autocomplete_composer_cancel(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn autocomplete_composer_warm(app: AppHandle, before: String, situation: Option<autocomplete::ComposerSituation>) {
+    autocomplete::warm_composer(&app, before, situation);
+}
+
+#[tauri::command]
 pub fn autocomplete_emoji(app: AppHandle, text: String) -> Option<autocomplete::EmojiChoices> {
     autocomplete::playground_emoji(&app, &text)
 }

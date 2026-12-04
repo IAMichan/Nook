@@ -77,7 +77,6 @@ struct LineageControl: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.nookPlain)
-                .nookTip(tr("lineage.stop", node.title))
                 .accessibilityLabel(tr("lineage.stop", node.title))
             }
         }

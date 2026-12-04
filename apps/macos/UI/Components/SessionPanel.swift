@@ -274,10 +274,12 @@ struct SessionPanel: View {
     private func addProjectRow(runID: UUID, run: WorkspaceRun) -> some View {
         let attached = run.attachedProjects
         let primary = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
-        let list = SessionProjectPicker.menu(settings: workspace.settings, history: workspace.runs.map(\.projectPath))
         return ComposerDropdown(width: 300, scrolls: true) {
             SessionPanelAddProjectLabel()
         } content: {
+            // Made only while the menu is open: it asks the disk about every project, and the panel is drawn again
+            // whenever any session changes.
+            let list = SessionProjectPicker.menu(settings: workspace.settings, history: workspace.runs.map(\.projectPath))
             SessionProjectPickerContent(
                 primaryPath: primary,
                 selected: attached,
@@ -513,10 +515,12 @@ struct SessionPanel: View {
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         Task {
             do {
-                let found = try await Task.detached(priority: .userInitiated) { () throws -> [ProjectScript] in
+                let (found, project) = try await Task.detached(priority: .userInitiated) { () throws -> ([ProjectScript], String) in
                     try ProjectScripts.add(name: name, command: command, folder: folder)
-                    return ProjectScripts.load(folder: folder)
+                    return (ProjectScripts.load(folder: folder), ProjectScriptTrust.projectKey(folder: folder))
                 }.value
+                // A command you typed yourself is yours: it may run by itself in this project (`ProjectScriptTrust`).
+                ProjectScriptTrust.shared.approve([command], project: project)
                 scripts = found
                 SessionPanelMemory.shared.remember(scripts: found, for: folder)
                 error = nil
@@ -819,7 +823,6 @@ private struct PanelRow: View {
                 if let menu {
                     Menu { menu } label: { chevron.frame(width: 30, height: 34).contentShape(Rectangle()) }
                         .composerMenu()
-                        .nookTip(tr("a11y.more"))
                         .accessibilityLabel(tr("a11y.more"))
                 }
             } else if let menu {

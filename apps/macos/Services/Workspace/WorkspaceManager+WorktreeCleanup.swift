@@ -373,9 +373,15 @@ extension WorkspaceManager {
             self.refreshWorktrees()
             // The project's setup (nook.json `runOnWorktreeCreate`), as for a new worktree: one with `"async": false` is
             // waited for before the message goes; when it fails, the message stays in the conversation, unsent.
-            let setup = ProjectScripts.setup(await Task.detached(priority: .userInitiated) { ProjectScripts.load(folder: path) }.value)
+            // A command you have not allowed in this project waits for your yes first (`ProjectScriptApprovals`).
+            let found = await Task.detached(priority: .userInitiated) {
+                (ProjectScripts.load(folder: path), ProjectScriptTrust.projectKey(folder: path))
+            }.value
+            let setup = ProjectScripts.setup(found.0)
             if !setup.holdsAgent { self.sendReopened(id, message, shown: shown, early: early) }
-            let failure = await self.startSetupScripts(id, path: path, scripts: setup.scripts)
+            let allowed = await self.approvedSetupScripts(id, path: path, project: found.1, scripts: setup.scripts)
+            guard self.run(id) != nil else { return }
+            let failure = await self.startSetupScripts(id, path: path, scripts: allowed)
             guard setup.holdsAgent, self.run(id) != nil else { return }
             if let failure {
                 if early {

@@ -14,18 +14,22 @@ extension AppModel {
         }
         guard !local.isEmpty else { return }
         let open = openSessionFolders(excluding: settledIDs, settledKeys: Set(items.map(\.finishKey)))
-        let targets = local.map { (folder: $0.path, ownWorktree: $0.worktree, name: $0.title) }
+        let targets = local.map { (folder: $0.path, ownWorktree: $0.worktree, name: $0.title, key: $0.id) }
         Task { [weak self] in
             for target in targets {
                 let folder = target.folder
-                let scripts = await Task.detached(priority: .utility) { ProjectScripts.load(folder: folder) }.value
+                let found = await Task.detached(priority: .utility) {
+                    (ProjectScripts.load(folder: folder), ProjectScriptTrust.projectKey(folder: folder))
+                }.value
                 guard let self else { return }
-                self.applySettlePlan(folder: folder, ownWorktree: target.ownWorktree, scripts: scripts, openFolders: open)
+                self.applySettlePlan(folder: folder, project: found.1, sessionKey: target.key, ownWorktree: target.ownWorktree,
+                                     scripts: found.0, openFolders: open)
             }
         }
     }
 
-    private func applySettlePlan(folder: String, ownWorktree: Bool, scripts: [ProjectScript], openFolders: [String]) {
+    private func applySettlePlan(folder: String, project: String, sessionKey: String, ownWorktree: Bool,
+                                 scripts: [ProjectScript], openFolders: [String]) {
         let store = TerminalStore.shared
         let terminals = store.sessions.map {
             SettleActions.Terminal(id: $0.id, origin: $0.origin, command: $0.command, running: $0.running,
@@ -36,10 +40,19 @@ extension AppModel {
         guard !plan.isEmpty else { return }
         for id in plan.stop { store.stop(id) }
         for id in plan.close { store.close(id) }
-        for script in plan.run {
-            store.openClosingOnSuccess(in: folder, command: SettleActions.cleanupCommand(script.command), title: script.name)
+        Log.agents.info("Settle actions in \(folder, privacy: .private): closed \(plan.close.count), stopped \(plan.stop.count)")
+        guard !plan.run.isEmpty else { return }
+        // A cleanup command you have not allowed in this project waits for your yes (`ProjectScriptApprovals`); the
+        // ones you allowed run with it, or alone when you skip it.
+        let run = plan.run
+        Task {
+            let answer = await ProjectScriptApprovals.shared.allowed(run, folder: folder, project: project, purpose: .settle,
+                                                                     runID: Self.runID(sessionKey), sessionKey: sessionKey)
+            for script in answer.run {
+                store.openClosingOnSuccess(in: folder, command: SettleActions.cleanupCommand(script.command), title: script.name)
+            }
+            Log.agents.info("Settle scripts in \(folder, privacy: .private): ran \(answer.run.count), skipped \(answer.skipped.count)")
         }
-        Log.agents.info("Settle actions in \(folder, privacy: .private): closed \(plan.close.count), stopped \(plan.stop.count), ran \(plan.run.count)")
     }
 
     /// The folders of the sessions on this Mac that have not settled (nor are being settled now): their terminals are

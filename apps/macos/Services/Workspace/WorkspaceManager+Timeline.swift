@@ -9,7 +9,11 @@ extension WorkspaceManager {
         var timeline = turns[id]?.timeline ?? AgentTimeline()
         let effects = timeline.apply(signal, to: SessionTimelineSink(manager: self, id: id))
         turns[id]?.timeline = timeline
-        if composing[id] != timeline.composing { composing[id] = timeline.composing }
+        if composing[id] != timeline.composing {
+            composing[id] = timeline.composing
+            // Only this session's timeline draws it (see `composing`).
+            eventsDidChange(id)
+        }
         // A steer held while the agent changed a file goes in once the change is done.
         if heldSteers[id] != nil, !timeline.isEditing { releaseHeldSteers(id) }
         for effect in effects {

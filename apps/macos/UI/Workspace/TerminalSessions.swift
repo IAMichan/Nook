@@ -460,6 +460,21 @@ struct TerminalDeck: View {
             }
         }
         .confirmCloseTerminal($closing)
+        // ⌃⇥ / ⌃⇧⇥ in one of these terminals: the next or previous one of this deck, round the ends. A key pressed in a
+        // terminal of another deck goes on to that one.
+        .keyCommands(["terminal.next": { cycle(1) }, "terminal.previous": { cycle(-1) }])
+    }
+
+    /// Makes the terminal `step` places from the focused one active and gives it the keyboard once it is on screen (it
+    /// can be in another split). False when the focused terminal is not one of this deck's, or it is the only one.
+    private func cycle(_ step: Int) -> Bool {
+        guard let view = KeyCommandCenter.focusedTerminal(NSApp.keyWindow?.firstResponder),
+              let current = terminals.first(where: { $0.view === view }),
+              let id = TerminalCycle.target(from: current.id, in: terminals.map(\.id), step: step),
+              let next = terminals.first(where: { $0.id == id }) else { return false }
+        store.activate(id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { next.view.window?.makeFirstResponder(next.view) }
+        return true
     }
 
     /// The terminal the buttons act on: the selected one when it is among `terminals`, else the newest.
@@ -687,7 +702,6 @@ private struct TerminalActionButton: View {
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(label)
         .accessibilityLabel(label)
     }
 }
@@ -831,7 +845,6 @@ struct SessionTerminalActions: View {
                         .contentShape(Rectangle())
                 }
                 .nookMenuButton()
-                .nookTip(tr("workbench.scripts"))
                 .accessibilityLabel(tr("workbench.scripts"))
             }
             TerminalActionBar(terminals: store.sessions(in: directory)) { store.open(in: directory) }

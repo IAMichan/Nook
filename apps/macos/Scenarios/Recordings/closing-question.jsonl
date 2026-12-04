@@ -1,0 +1,2 @@
+// A turn that ends in a question with lettered options, as an agent often closes its work.
+{"replay":"text","text":"The build is done and the idle profile script is in place. Nook does not restart itself.\n\nWhat do you want me to do now?\n\n- **Measure:** start the new build and let a few agents work. Then I run `./scripts/idle-profile.sh` and compare it with the 21%.\n- **Commit and open a PR:** I first run the full `./scripts/core-tests.sh`, then make an English commit and PR.","ms":20,"chunk":40}

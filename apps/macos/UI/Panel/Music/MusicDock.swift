@@ -136,7 +136,6 @@ private struct MusicQueueButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(tr("music.section.upNext"))
         .accessibilityLabel(count > 0 ? tr("music.queue.count", count) : tr("music.section.upNext"))
         .accessibilityAddTraits(shown ? [.isSelected] : [])
     }

@@ -421,7 +421,6 @@ struct NookChatView: View {
                 .contentShape(Rectangle())
         }
         .composerMenu()
-        .nookTip(tr("chat.moreActions"))
         .accessibilityLabel(tr("chat.moreActions"))
         .confirmDelete($deleting, question: { tr("confirm.deleteChat", $0.title) }, detail: tr("confirm.deleteChat.detail"),
                        confirmTitle: tr("nooks.delete")) { chat.delete($0.id) }

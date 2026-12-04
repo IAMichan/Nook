@@ -302,7 +302,7 @@ struct AutocompleteSettingsSection: View {
                     Image(icon: "trash")
                 }
                 .buttonStyle(.nookBorderless)
-                .nookTip(file.source == .nook ? tr("autocomplete.download.delete") : tr("autocomplete.download.trash"))
+                .accessibilityLabel(file.source == .nook ? tr("autocomplete.download.delete") : tr("autocomplete.download.trash"))
             }
         }
     }
@@ -369,7 +369,7 @@ struct AutocompleteSettingsSection: View {
                         Image(icon: "trash")
                     }
                     .buttonStyle(.nookBorderless)
-                    .nookTip(tr("autocomplete.download.delete"))
+                    .accessibilityLabel(tr("autocomplete.download.delete"))
                 }
             } else {
                 Button(tr("autocomplete.download")) { start(model) }
@@ -619,7 +619,7 @@ struct AutocompleteSettingsSection: View {
             Button(tr("settings2.manage")) { editingApp = app.bundleID }
                 .controlSize(.small)
             Toggle("", isOn: enabledBinding(app.bundleID)).labelsHidden().compactSwitch()
-                .nookTip(tr("autocomplete.enable"))
+                .accessibilityLabel(tr("autocomplete.enable"))
         }
     }
 
@@ -688,7 +688,7 @@ struct AutocompleteSettingsSection: View {
                 TextField(tr("autocomplete.apps.siteAdd"), text: $newSite).onSubmit(addSite)
                 Button(tr("autocomplete.apps.add"), action: addSite).disabled(cleanedSite(newSite) == nil)
                 if let last = autocomplete.lastSite, store.prefs.sites[last] == nil {
-                    Button(last) { store.prefs.sites[last] = CompletionSiteRule() }.nookTip(tr("autocomplete.apps.addLast"))
+                    Button(last) { store.prefs.sites[last] = CompletionSiteRule() }.accessibilityHint(tr("autocomplete.apps.addLast"))
                 }
             }
         } header: {
@@ -947,7 +947,7 @@ struct CompletionKeyRecorder: View {
                 if shortcut != fallback, !recording {
                     Button { shortcut = fallback } label: { Image(icon: "arrow.uturn.backward") }
                         .buttonStyle(.nookBorderless)
-                        .nookTip(tr("shortcut.reset"))
+                        .accessibilityLabel(tr("shortcut.reset"))
                 }
             }
         }
