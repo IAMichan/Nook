@@ -742,6 +742,7 @@ targets:
       - path: Services/Workspace/TextGeneration.swift
       - path: Services/Workspace/TextGenerators.swift
       - path: Services/Workspace/GitCheckpoints.swift
+      - path: Services/Workspace/GitCaches.swift
       - path: Services/Workspace/ConversationRollback.swift
       - path: Services/Workspace/TranscriptFollow.swift
       - path: Services/Workspace/GitQuickActions.swift
