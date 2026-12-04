@@ -286,7 +286,9 @@ enum GitHubPullRequests {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
             request.setValue("Nook", forHTTPHeaderField: "User-Agent")
-            guard let (data, response) = try? await ConnectorHTTP.session.data(for: request),
+            // Polled for every session's branch: with the last answer's ETag an unchanged list is a 304, which costs
+            // GitHub's limit nothing and brings no body.
+            guard let (data, response) = try? await ConditionalFetch.data(for: request, session: ConnectorHTTP.session),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { continue }
             let iso = ISO8601DateFormatter()
