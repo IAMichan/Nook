@@ -144,17 +144,25 @@
       : d.toLocaleString(locale(), { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
-  // Runs Settle actions (`SettleActionRules`, AG-111) when one or more sessions move to Done.
+  // Runs Settle actions (`SettleActionRules`, AG-111) and `nook.json` `runOnSettle` scripts (AG-149) when one or more
+  // sessions move to Done.
   async function runSettleActionsFor(newlySettledIds: string[], nextState: InboxState) {
     if (!newlySettledIds.length) return;
     const actions = loadSettleActions();
-    if (!actions.stopDevServersOnSettle && !actions.closeIdleTerminalsOnSettle && !actions.settleCommand.trim()) return;
     const settledSet = new Set(nextState.settled);
     const otherUnsettledFolders = all.filter((i) => !settledSet.has(i.id) && i.path).map((i) => i.path);
+    const otherNormalized = new Set(otherUnsettledFolders.map((f) => f.trim().replace(/[\\/]+$/, "")));
     const handledFolders = new Set<string>();
+    const handledScriptFolders = new Set<string>();
     for (const id of newlySettledIds) {
       const item = byId.get(id);
       if (!item?.path) continue;
+      const normFolder = item.path.trim().replace(/[\\/]+$/, "");
+      if (normFolder && !otherNormalized.has(normFolder) && !handledScriptFolders.has(normFolder)) {
+        handledScriptFolders.add(normFolder);
+        workspaceApi.runSettleScripts(normFolder, item.id).catch(() => {});
+      }
+      if (!actions.stopDevServersOnSettle && !actions.closeIdleTerminalsOnSettle && !actions.settleCommand.trim()) continue;
       const plan = planSettleActions(item.path, otherUnsettledFolders, actions);
       if (!plan || handledFolders.has(plan.folder)) continue;
       handledFolders.add(plan.folder);

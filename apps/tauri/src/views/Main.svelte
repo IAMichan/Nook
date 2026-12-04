@@ -33,6 +33,7 @@
   import SplitButton from "../components/shell/SplitButton.svelte";
   import BesideHost from "../components/shell/BesideHost.svelte";
   import CloneNotices from "../components/shell/CloneNotices.svelte";
+  import ScriptApprovalNotices from "../components/shell/ScriptApprovalNotices.svelte";
   import StorageNotices from "../components/shell/StorageNotices.svelte";
   import NoticeBell from "../components/shell/NoticeBell.svelte";
   import { showChat } from "../lib/chat-arrived.svelte";
@@ -1043,7 +1044,7 @@
 {/snippet}
 
 {#if moreAnchor}<Menu sections={moreSections} anchor={moreAnchor} onclose={() => (moreAnchor = null)} />{/if}
-{#if !phoneShell}<CloneNotices /><StorageNotices />{/if}
+{#if !phoneShell}<CloneNotices /><StorageNotices /><ScriptApprovalNotices activeRoute={route} onopen={(sessionKey) => { agents.select(sessionKey); navigate(land("agents")); }} />{/if}
 {#if cheatSheetOpen}<CheatSheet onclose={() => (cheatSheetOpen = false)} onsettings={() => { cheatSheetOpen = false; openTarget({ kind: "settings", section: "shortcuts" }); }} />{/if}
 {#if paletteOpen}<CommandPalette onclose={() => (paletteOpen = false)} onnavigate={navigate} companionEnabled={companionClient} />{/if}
 
