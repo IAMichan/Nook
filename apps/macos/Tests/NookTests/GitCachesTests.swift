@@ -204,4 +204,34 @@ final class GitCachesTests: XCTestCase {
         XCTAssertNil(GitService.repositoryPath("../../out", directory: "/r/sub", toplevel: "/r", prefix: "sub/"))
         XCTAssertNil(GitService.repositoryPath("/elsewhere/z", directory: "/r/sub", toplevel: "/r", prefix: "sub/"))
     }
+
+    // MARK: Branch point
+
+    func testBranchPointIsKeptUntilARefMoves() throws {
+        try git.run(["switch", "-q", "-c", "feature"], in: repo.path)
+        try write("f.txt", "f\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "f"], in: repo.path)
+        let fork = try resolve("main")
+        _ = commands()
+
+        XCTAssertEqual(counted.branchPoint(repo.path, base: "main"), fork)
+        let first = commands().count
+        XCTAssertEqual(counted.branchPoint(repo.path, base: "main"), fork)
+        let again = commands().count
+        XCTAssertEqual(again, 2, "only HEAD and the base are looked up (worked out with \(first) processes)")
+        XCTAssertLessThan(again, first)
+
+        // The base moves: worked out again.
+        try git.run(["switch", "-q", "main"], in: repo.path)
+        try write("m.txt", "m\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "m"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "--no-edit", "feature"], in: repo.path)
+        try git.run(["switch", "-q", "feature"], in: repo.path)
+        _ = commands()
+        XCTAssertEqual(counted.branchPoint(repo.path, base: "main"), fork, "merged: still where the branch left main")
+        XCTAssertGreaterThan(commands().count, 2)
+        XCTAssertNil(counted.branchPoint(repo.path, base: "no-such-branch"))
+    }
 }

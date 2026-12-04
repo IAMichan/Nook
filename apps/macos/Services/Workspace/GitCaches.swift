@@ -78,3 +78,18 @@ enum CheckpointReuse {
         memo[key(directory: directory, remote: remote)] = nil
     }
 }
+
+/// Where a branch left its base (`GitService.branchPoint`), per the commits it was worked out from. Commits never change,
+/// so an answer stays true for as long as HEAD, MERGE_HEAD and the base point where they did; a ref that moves gives a new
+/// key. Shared by every session and panel that looks at the same branch.
+enum BranchPointCache {
+    struct Answer: Equatable, Sendable {
+        var point: String?
+    }
+
+    static let memo = LockedMemo<String, Answer>(limit: 256)
+
+    static func key(base: String, heads: [String]) -> String {
+        ([base] + heads).joined(separator: " ")
+    }
+}
