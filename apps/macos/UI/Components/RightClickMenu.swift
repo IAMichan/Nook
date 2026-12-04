@@ -84,10 +84,27 @@ extension View {
     }
 }
 
+extension View {
+    /// A right-click (or Control-click) on this view calls `open` instead of showing a system menu, with where it fell
+    /// (as a point of the view, top-left 0, bottom-right 1) and, with `copiesSelection`, Copy for words selected in its
+    /// text: for a menu of Nook's own drawn there, as the chat message menu (`ChatMessageMenu`). The same watcher as
+    /// `onRightClickMenu`, so the system's own text menu never wins.
+    func onRightClick(enabled: Bool, copiesSelection: Bool = false,
+                      _ open: @escaping (UnitPoint, NookMenuEntry?) -> Void) -> some View {
+        background {
+            if enabled {
+                RightClickReader(enabled: true, copiesSelection: copiesSelection, menu: { [] }, open: open)
+            }
+        }
+    }
+}
+
 private struct RightClickReader: NSViewRepresentable {
     let enabled: Bool
     var copiesSelection = false
     let menu: () -> [NookMenuEntry]
+    /// Set: the click goes here instead of a system menu.
+    var open: ((UnitPoint, NookMenuEntry?) -> Void)? = nil
 
     func makeNSView(context: Context) -> RightClickView {
         let view = RightClickView()
@@ -97,6 +114,7 @@ private struct RightClickReader: NSViewRepresentable {
 
     func updateNSView(_ nsView: RightClickView, context: Context) {
         nsView.entries = menu
+        nsView.open = open
         nsView.copiesSelection = copiesSelection
         nsView.enabled = enabled
     }
@@ -107,6 +125,7 @@ private struct RightClickReader: NSViewRepresentable {
 
     final class RightClickView: NSView {
         var entries: (() -> [NookMenuEntry])?
+        var open: ((UnitPoint, NookMenuEntry?) -> Void)?
         var copiesSelection = false
         private var monitor: Any?
         var enabled = false {
@@ -127,7 +146,16 @@ private struct RightClickReader: NSViewRepresentable {
             guard enabled, window != nil else { return }
             // A right-click, or a click with Control held, as everywhere on the Mac.
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
-                guard let self, self.claims(event), var entries = self.entries?() else { return event }
+                guard let self, self.claims(event) else { return event }
+                if let open = self.open {
+                    let point = self.convert(event.locationInWindow, from: nil)
+                    let size = self.bounds.size
+                    let unit = UnitPoint(x: size.width > 0 ? point.x / size.width : 0.5,
+                                         y: size.height > 0 ? (self.isFlipped ? point.y : size.height - point.y) / size.height : 0.5)
+                    open(unit, self.copiesSelection ? self.selectionCopy() : nil)
+                    return nil
+                }
+                guard var entries = self.entries?() else { return event }
                 if self.copiesSelection, let copy = self.selectionCopy() {
                     if var first = entries.first {
                         first.separated = true

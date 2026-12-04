@@ -1884,7 +1884,8 @@ private struct ChatsDetail: View, Equatable {
         }
     }
     /// The message whose deletion waits for your choice: for you, or for everyone.
-    @State private var deleting: ChatBubble?
+    /// The messages a delete was asked for: one, or an album's pictures together.
+    @State private var deleting: [ChatBubble]?
     /// Messages you deleted for yourself, which this chat no longer shows.
     @ObservedObject private var hiddenMessages = ChatHiddenMessages.shared
     @State private var bubblesMemo: ChatBubblesMemo
@@ -1899,7 +1900,7 @@ private struct ChatsDetail: View, Equatable {
     @State private var infoOpen = false
     @State private var nameHovering = false
     /// The message being forwarded and the chats it can go to, while the picker is open over the chat.
-    @State private var forwarding: (bubble: ChatBubble, forward: ChatForward, targets: [ChatForwardPicker.Target])?
+    @State private var forwarding: (bubbles: [ChatBubble], forwards: [ChatForward], targets: [ChatForwardPicker.Target])?
     /// The chats Nook writes in through the linked chat service, for what can be done in this one.
     @ObservedObject private var linked = ChatCaptureService.shared.serviceBridge
     /// Files waiting to go, the poll, place, contact or sticker panel, and the voice recorder.
@@ -2035,10 +2036,11 @@ private struct ChatsDetail: View, Equatable {
     }
 
     /// What the choice says each way does, in this chat's app.
-    private func deleteDetail(_ bubble: ChatBubble) -> String {
+    private func deleteDetail(_ bubbles: [ChatBubble]) -> String {
         var forMe: String
         forMe = abilities.deleteForMe ? tr("chat.delete.forMe.app", appName) : tr("chat.delete.forMe.local", appName)
-        if canDeleteForEveryone(bubble) { forMe += "\n\n" + tr("chat.delete.forEveryone.detail", appName) }
+        if bubbles.allSatisfy(canDeleteForEveryone) { forMe += "\n\n" + tr("chat.delete.forEveryone.detail", appName) }
+        if bubbles.count > 1 { forMe = tr("chat.album.deleteCount", bubbles.count) + "\n\n" + forMe }
         return forMe
     }
 
@@ -2099,9 +2101,9 @@ private struct ChatsDetail: View, Equatable {
         }
         .overlay {
             if let forwarding {
-                ChatForwardPicker(quote: forwarding.bubble.quote(contact: entry.name), targets: forwarding.targets,
+                ChatForwardPicker(quote: forwardQuote(forwarding.bubbles), targets: forwarding.targets,
                                   onCancel: { withAnimation(NookTheme.reveal) { self.forwarding = nil } },
-                                  onForward: { forward(forwarding.forward, to: $0) })
+                                  onForward: { forward(forwarding.forwards, to: $0) })
                     .transition(.opacity)
             }
         }
@@ -2109,18 +2111,20 @@ private struct ChatsDetail: View, Equatable {
         // own message, in an app that takes it).
         .confirmationDialog(tr("chat.delete.choose"),
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { bubble in
-            if canDeleteForEveryone(bubble) {
-                Button(tr("chat.delete"), role: .destructive) { delete(bubble) }
+                            titleVisibility: .visible, presenting: deleting) { bubbles in
+            if bubbles.allSatisfy(canDeleteForEveryone) {
+                Button(tr("chat.delete"), role: .destructive) { delete(bubbles) }
             }
             Button(tr("chat.delete.forMe"), role: .destructive) {
                 withAnimation(NookTheme.reveal) {
-                    app.deleteInChatForMe(bubble, route: route, chat: entry.id, name: entry.name)
+                    for bubble in bubbles {
+                        app.deleteInChatForMe(bubble, route: route, chat: entry.id, name: entry.name)
+                    }
                 }
             }
             Button(tr("button.cancel"), role: .cancel) {}
-        } message: { bubble in
-            Text(deleteDetail(bubble))
+        } message: { bubbles in
+            Text(deleteDetail(bubbles))
         }
         // Opened on a message (a search hit): older messages come in, a page at a time, until it is there, the same for
         // every app; then the transcript goes to it.
@@ -2230,38 +2234,54 @@ private struct ChatsDetail: View, Equatable {
     /// The field answers this message: it shows above the field until the answer goes.
     /// Opens the forward picker for a message: every chat Nook can write in, of every app, each marked by whether it
     /// takes the message's file. A file Nook does not have on this Mac cannot go, so its message is not forwarded half.
-    private func startForward(_ bubble: ChatBubble) {
-        let (file, kind): (URL?, ChatMedia.Kind?) = {
-            switch bubble.media {
-            case .photo(let url): return (url, .photo)
-            case .video(let url): return (url, .video)
-            case .gif(let url): return (url, .gif)
-            case .sticker(let url): return (url, .sticker)
-            case .audio(let url, _): return (url, .audio)
-            case .file, .photoComing: return (bubble.attachment == nil ? nil : bubble.file, nil)
+    private func startForward(_ bubbles: [ChatBubble]) {
+        var forwards: [ChatForward] = []
+        for bubble in bubbles {
+            let (file, kind): (URL?, ChatMedia.Kind?) = {
+                switch bubble.media {
+                case .photo(let url): return (url, .photo)
+                case .video(let url): return (url, .video)
+                case .gif(let url): return (url, .gif)
+                case .sticker(let url): return (url, .sticker)
+                case .audio(let url, _): return (url, .audio)
+                case .file, .photoComing: return (bubble.attachment == nil ? nil : bubble.file, nil)
+                }
+            }()
+            // A picture Nook does not have on this Mac cannot go: nothing is forwarded half.
+            guard bubble.attachment == nil || file != nil,
+                  let forward = ChatForward(text: bubble.text, file: file, kind: kind) else {
+                ToastCenter.shared.warning(tr("chat.forward.notHere"))
+                return
             }
-        }()
-        guard bubble.attachment == nil || file != nil,
-              let forward = ChatForward(text: bubble.text, file: file, kind: kind) else {
-            ToastCenter.shared.warning(tr("chat.forward.notHere"))
-            return
+            forwards.append(forward)
         }
+        guard !forwards.isEmpty else { return }
         let targets = ChatsEntry.all(capture: capture).compactMap { target -> ChatForwardPicker.Target? in
             guard let route = app.chatRoute(for: target) else { return nil }
-            return ChatForwardPicker.Target(entry: target, fits: forward.fits(app.chatSends(route)))
+            let sends = app.chatSends(route)
+            // A chat takes the album when it takes each picture of it; the first that changes form says how.
+            return ChatForwardPicker.Target(entry: target, fits: forwards.allSatisfy { $0.fits(sends) },
+                                            goesAs: forwards.lazy.compactMap { $0.goesAs(sends) }.first)
         }
-        withAnimation(NookTheme.reveal) { forwarding = (bubble, forward, targets) }
+        withAnimation(NookTheme.reveal) { forwarding = (bubbles, forwards, targets) }
     }
 
-    /// Sends the message to each chosen chat in turn, after your click on Forward; a toast says how it went.
-    private func forward(_ forward: ChatForward, to targets: [ChatsEntry]) {
+    /// What the forward picker quotes: the message, or for an album the first picture's sender with "N photos and videos".
+    private func forwardQuote(_ bubbles: [ChatBubble]) -> BubbleQuote {
+        var quote = bubbles[0].quote(contact: entry.name)
+        if bubbles.count > 1 { quote.text = String(format: tr("chat.album.label"), bubbles.count) }
+        return quote
+    }
+
+    /// Sends the messages to each chosen chat in turn, after your click on Forward; a toast says how it went.
+    private func forward(_ forwards: [ChatForward], to targets: [ChatsEntry]) {
         withAnimation(NookTheme.reveal) { forwarding = nil }
         enqueue {
             var failed: [String] = []
             var lastError: Error?
             for target in targets {
                 do {
-                    try await app.forwardChatMessage(forward, to: target)
+                    for forward in forwards { try await app.forwardChatMessage(forward, to: target) }
                 } catch {
                     failed.append(target.name)
                     lastError = error
@@ -2335,14 +2355,19 @@ private struct ChatsDetail: View, Equatable {
     }
 
     /// Your message goes for everyone in the chat, once you confirmed it.
-    private func delete(_ bubble: ChatBubble) {
+    /// Deletes for everyone, one message after the other; the first that fails says why under the field, the rest go on.
+    private func delete(_ bubbles: [ChatBubble]) {
         guard let route else { return }
         Task { @MainActor in
-            do {
-                try await app.deleteInChat(bubble, route: route, name: entry.name)
-            } catch {
-                notice = error.localizedDescription
+            var failure: String?
+            for bubble in bubbles {
+                do {
+                    try await app.deleteInChat(bubble, route: route, name: entry.name)
+                } catch {
+                    if failure == nil { failure = error.localizedDescription }
+                }
             }
+            if let failure { notice = failure }
         }
     }
 
@@ -2569,6 +2594,7 @@ private struct ChatsDetail: View, Equatable {
                                        markReadInNook: { app.markChatReadInNook(entry) },
                                        markReadInApp: { app.markChatReadInApp(entry) }))
                 : limitsLine(route: route))
+        let _ = composer.accept(sends: sends, rules: app.chatFileRules(route))
         if sends.isEmpty {
             field
         } else {
@@ -2594,9 +2620,10 @@ private struct ChatsDetail: View, Equatable {
     }
 
     /// What waits goes to the chat (to the quoted message, when one is), after your own Return or click: the files
-    /// first, the typed text as the caption of the first one that takes a caption, else as a message after them. It
-    /// leaves the field at once and shows in the chat when the app has it, with no panel in between; when it fails the
-    /// text is back in the field, the files that did not go wait again, and the quote stays. Text alone is in the chat
+    /// first (`AppModel.sendChatFiles`), the typed text as the caption of the first one that takes a caption, else as a
+    /// message after them. It leaves the field at once; while files go, a line over the field counts them. One file that
+    /// fails does not stop the rest: the ones that did not go wait again with why, and text that went nowhere is back
+    /// in the field. Text alone is in the chat
     /// the moment you send it (`ChatOutbox`), with a clock until its app took it.
     private func send(via route: ChatRoute) {
         // A pasted picture still being written goes with this message: sending now would leave it for the next one. So
@@ -2624,32 +2651,45 @@ private struct ChatsDetail: View, Equatable {
             ? outbox.add(text, quote: quoted.flatMap { id in bubbles.first { $0.id == id } }?.quote(contact: entry.name),
                          chat: chat, shown: bubbles)
             : nil
+        if !files.isEmpty { withAnimation(NookTheme.reveal) { composer.batch.add(files.count) } }
+        // Files that did not go wait again only in the chat they were meant for.
+        let generation = composer.pictureGeneration
         enqueue {
-            // The text still to go: once it went as a caption, a failure later does not put it back to go twice.
-            var caption = text
-            var waiting = files
-            do {
-                var answers = quoted
-                for var file in files {
-                    let captioned = !caption.isEmpty && [ChatMedia.Kind.photo, .video, .gif, .file].contains(file.kind)
-                    if captioned { file.caption = caption }
-                    try await app.sendChatItem(.file(file), route: route, chat: entry.name, replyTo: answers)
-                    waiting.removeFirst()
-                    answers = nil
-                    if captioned { caption = "" }
+            if files.isEmpty {
+                do {
+                    try await app.sendChatText(text, route: route, chat: entry.name, replyTo: quoted, thread: entry.id)
+                    if let shown { outbox.sent(shown, chat: chat) }
+                } catch {
+                    if let shown { outbox.failed(shown, chat: chat) }
+                    if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { reply = text }
+                    if let quoted, replyingTo == nil { replyingTo = bubbles.first { $0.id == quoted } }
+                    notice = tr("whatsapp.card.notSent", error.localizedDescription)
                 }
-                // Answering reads the chat, once for the whole send.
-                if !caption.isEmpty {
-                    try await app.sendChatText(caption, route: route, chat: entry.name, replyTo: answers, thread: entry.id)
+                return
+            }
+            // Every file goes, also after one that failed; the ones that did not go wait again, with why.
+            let outcome = await app.sendChatFiles(files, text: text, route: route, chat: entry.name, replyTo: quoted,
+                                                  thread: entry.id) { step in
+                guard composer.pictureGeneration == generation else { return }
+                if case .finished = step {
+                    withAnimation(NookTheme.reveal) { composer.batch.apply(step) }
                 } else {
-                    await app.answeredInChat(route, name: entry.name, thread: entry.id)
+                    composer.batch.apply(step)
                 }
-                if let shown { outbox.sent(shown, chat: chat) }
-            } catch {
-                if let shown { outbox.failed(shown, chat: chat) }
-                if !caption.isEmpty, reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { reply = caption }
-                composer.restore(waiting)
-                if let quoted, replyingTo == nil { replyingTo = bubbles.first { $0.id == quoted } }
+            }
+            guard composer.pictureGeneration == generation else { return }
+            if !outcome.unsentText.isEmpty, reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                reply = outcome.unsentText
+            }
+            composer.restore(outcome.failed.map(\.file))
+            if outcome.failed.count == files.count, let quoted, replyingTo == nil {
+                replyingTo = bubbles.first { $0.id == quoted }
+            }
+            if let first = outcome.failed.first {
+                notice = files.count == 1
+                    ? tr("whatsapp.card.notSent", first.error.localizedDescription)
+                    : tr("chat.compose.someNotSent", outcome.failed.count, files.count, first.error.localizedDescription)
+            } else if let error = outcome.textError {
                 notice = tr("whatsapp.card.notSent", error.localizedDescription)
             }
         }

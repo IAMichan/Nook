@@ -9,6 +9,9 @@ struct ChatForwardPicker: View {
     struct Target: Identifiable {
         let entry: ChatsEntry
         let fits: Bool
+        /// What the message's file goes as in this chat when that is not what it is (a sticker as a photo in a chat
+        /// that takes no stickers); nil when it goes as itself.
+        var goesAs: ChatMedia.Kind? = nil
         var id: String { entry.id }
     }
 
@@ -79,7 +82,8 @@ struct ChatForwardPicker: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, target in
                         if index > 0 { NookRowSeparator() }
-                        ChatForwardRow(entry: target.entry, fits: target.fits, chosen: chosen.contains(target.id)) {
+                        ChatForwardRow(entry: target.entry, fits: target.fits, goesAs: target.goesAs,
+                                       chosen: chosen.contains(target.id)) {
                             withAnimation(NookTheme.hover) {
                                 if let at = chosen.firstIndex(of: target.id) { chosen.remove(at: at) } else { chosen.append(target.id) }
                             }
@@ -96,6 +100,7 @@ struct ChatForwardPicker: View {
 private struct ChatForwardRow: View {
     let entry: ChatsEntry
     let fits: Bool
+    let goesAs: ChatMedia.Kind?
     let chosen: Bool
     let toggle: () -> Void
     @State private var hovering = false
@@ -107,6 +112,14 @@ private struct ChatForwardRow: View {
         return ContactPhotos.shared.photo(handle: entry.handle, name: entry.name)
     }
 
+    /// The app (and account), and what the file goes as there when that differs; why not when it cannot go.
+    private var detail: String {
+        guard fits else { return tr("chat.forward.cannotTake", appName) }
+        let place = entry.account.map { appName + " · " + $0 } ?? appName
+        guard let goesAs else { return place }
+        return place + " · " + tr("chat.compose.goesAs", ChatAttachmentKindMenu.title(goesAs))
+    }
+
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: NookTheme.Spacing.md) {
@@ -116,7 +129,7 @@ private struct ChatForwardRow: View {
                         .font(NookTheme.TextStyle.label)
                         .foregroundStyle(NookTheme.paper)
                         .lineLimit(1)
-                    Text(fits ? (entry.account.map { appName + " · " + $0 } ?? appName) : tr("chat.forward.cannotTake", appName))
+                    Text(detail)
                         .font(NookTheme.TextStyle.caption)
                         .foregroundStyle(NookTheme.textTertiary)
                         .lineLimit(1)

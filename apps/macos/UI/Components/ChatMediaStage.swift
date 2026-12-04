@@ -27,6 +27,8 @@ final class ChatMediaStage: ObservableObject {
 
     @Published var video: Video?
     @Published var photo: Photo?
+    /// A chat's photos and videos to go through, one big with all of them small under it (`ChatMediaGallery`).
+    @Published var gallery: ChatGallery?
     /// Whether videos play here too; where they do not, they open in `VideoWindow`.
     let playsVideos: Bool
 
@@ -35,11 +37,12 @@ final class ChatMediaStage: ObservableObject {
     }
 
     /// Whether a video or photo is on the stage.
-    var isShowing: Bool { video != nil || photo != nil }
+    var isShowing: Bool { video != nil || photo != nil || gallery != nil }
 
     func show(_ url: URL, name: String, at time: CMTime) {
         withAnimation(NookTheme.reveal) {
             photo = nil
+            gallery = nil
             video = Video(url: url, name: name, time: time)
         }
     }
@@ -47,6 +50,7 @@ final class ChatMediaStage: ObservableObject {
     func show(photo url: URL, preview: NSImage, name: String, open: @escaping () -> Void) {
         withAnimation(NookTheme.reveal) {
             video = nil
+            gallery = nil
             photo = Photo(url: url, preview: preview, name: name, open: open)
         }
     }
@@ -55,6 +59,77 @@ final class ChatMediaStage: ObservableObject {
         withAnimation(NookTheme.reveal) {
             video = nil
             photo = nil
+            gallery = nil
+        }
+    }
+
+    /// Opens a chat's photos and videos at one of them (`id`, a message's id). `owner` is the chat view that opened it:
+    /// only that one keeps the list up to date while it is open (`updateGallery`).
+    func showGallery(owner: UUID, items: [ChatGallery.Item], at id: String, time: CMTime = .zero,
+                     loadOlder: (() async -> Bool)?, open: @escaping (String) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(NookTheme.reveal) {
+            video = nil
+            photo = nil
+            gallery = ChatGallery(owner: owner, items: items, position: ChatGalleryPosition(count: items.count, index: index),
+                                  loadOlder: loadOlder, open: open, startID: id, startTime: time)
+        }
+    }
+
+    /// The chat's messages changed while its gallery is open (older ones came in, a new photo arrived): the list
+    /// follows, and the picture on view stays on view.
+    func updateGallery(owner: UUID, items: [ChatGallery.Item]) {
+        guard var gallery, gallery.owner == owner, gallery.items != items else { return }
+        let current = gallery.current?.id
+        let index = current.flatMap { id in items.firstIndex(where: { $0.id == id }) } ?? gallery.position.index
+        let added = gallery.wantsOlder ? index - gallery.position.index : 0
+        gallery.items = items
+        gallery.position = ChatGalleryPosition(count: items.count, index: index)
+        if gallery.wantsOlder {
+            gallery.wantsOlder = false
+            gallery.loadingOlder = false
+            // A step back asked for these: take it now that there is something to step to.
+            if added > 0 { gallery.position = gallery.position.stepped(-1) }
+        }
+        self.gallery = gallery
+    }
+
+    /// One step through the gallery (-1 back, +1 on). Back at the oldest picture asks the chat's app for older
+    /// messages; the step is taken once they are in.
+    func step(_ delta: Int) {
+        guard var gallery else { return }
+        if delta < 0, !gallery.position.hasPrevious {
+            olderPictures()
+            return
+        }
+        gallery.position = gallery.position.stepped(delta)
+        self.gallery = gallery
+    }
+
+    /// Goes to the picture at `index` (a click in the strip).
+    func select(_ index: Int) {
+        guard var gallery else { return }
+        gallery.position = ChatGalleryPosition(count: gallery.items.count, index: index)
+        self.gallery = gallery
+    }
+
+    /// Asks the chat's app for messages before the oldest one shown, for the pictures in them.
+    func olderPictures() {
+        guard var gallery, let loadOlder = gallery.loadOlder, !gallery.loadingOlder, !gallery.reachedStart else { return }
+        gallery.loadingOlder = true
+        gallery.wantsOlder = true
+        let owner = gallery.owner
+        self.gallery = gallery
+        Task { @MainActor [weak self] in
+            let loaded = await loadOlder()
+            // The new messages may still be on their way to the chat view; give them a moment before giving up.
+            try? await Task.sleep(for: .milliseconds(loaded ? 600 : 0))
+            guard let self, var gallery = self.gallery, gallery.owner == owner, gallery.loadingOlder else { return }
+            gallery.loadingOlder = false
+            gallery.wantsOlder = false
+            // Nothing older came, or no pictures in it: the start of the chat's media is reached.
+            gallery.reachedStart = !loaded || gallery.position.index == 0
+            self.gallery = gallery
         }
     }
 }
@@ -62,6 +137,9 @@ final class ChatMediaStage: ObservableObject {
 extension EnvironmentValues {
     /// Where a chat's video or a picture goes big: the stage of the window or the notch's panel; nil on a notch card.
     @Entry var chatMediaStage: ChatMediaStage?
+    /// Opens the chat's pictures at the one with this file, at this point of its video (a bubble's video that is
+    /// enlarged); false when the file is not one of them, or nothing opens galleries here.
+    @Entry var chatGalleryOpener: ((URL, CMTime) -> Bool)? = nil
 }
 
 extension View {
@@ -89,7 +167,10 @@ private struct ChatMediaStageOverlay: View {
 
     var body: some View {
         ZStack {
-            if let video = stage.video {
+            if stage.gallery != nil {
+                ChatMediaGallery(stage: stage)
+                    .transition(.opacity)
+            } else if let video = stage.video {
                 ChatVideoStageView(video: video, onClose: stage.close)
                     .id(video.id)
                     .transition(.opacity)
@@ -107,15 +188,18 @@ private struct ChatMediaStageOverlay: View {
 
 /// The video itself over the window or panel: the system's player with its controls, and buttons to exit full screen and to close
 /// (Escape closes too).
-private struct ChatVideoStageView: View {
+struct ChatVideoStageView: View {
     let video: ChatMediaStage.Video
     let onClose: () -> Void
+    /// ← and → step through a gallery around the video (`ChatMediaGallery`); nil on a video of its own.
+    var onStep: ((Int) -> Void)? = nil
     /// Waits for a file still coming in and says so when it cannot be played (`ChatVideoPlayback`).
     @StateObject private var playback: ChatVideoPlayback
 
-    init(video: ChatMediaStage.Video, onClose: @escaping () -> Void) {
+    init(video: ChatMediaStage.Video, onClose: @escaping () -> Void, onStep: ((Int) -> Void)? = nil) {
         self.video = video
         self.onClose = onClose
+        self.onStep = onStep
         _playback = StateObject(wrappedValue: ChatVideoPlayback(url: video.url))
     }
 
@@ -146,6 +230,14 @@ private struct ChatVideoStageView: View {
         .onAppear { playback.start(at: video.time) }
         .onDisappear {
             playback.stop()
+        }
+        .onWindowKeyDown(enabled: onStep != nil) { event in
+            guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+            switch event.keyCode {
+            case 123: onStep?(-1); return true
+            case 124: onStep?(1); return true
+            default: return false
+            }
         }
     }
 
