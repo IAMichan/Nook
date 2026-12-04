@@ -183,13 +183,11 @@ extension WorkspaceManager {
         store.appendEventAsync(id, event)
         if !worktreeSetups.isEmpty { noteSetupEvent(id, event) }
         if event.countsAsActivity(runActive: runIndex(id).map { runs[$0].status.isActive } ?? false) {
-            // Every bump republishes `runs` (and redraws what observes it) outside the 50 ms events throttle. A streaming
-            // agent appends many events a second, so in between turn boundaries the time moves on at most every 2 s.
+            // Every write of `runs` redraws what observes it. A streaming agent appends many events a second, so in
+            // between turn boundaries the time waits for the next shared write of all sessions
+            // (`WorkspaceManager+QuietRunChanges`): one redraw a second however many agents work.
             let boundary = event.kind == .user || event.kind == .result || event.kind == .error || event.kind == .approval
-            let now = Date()
-            if boundary || runIndex(id).map({ now.timeIntervalSince(runs[$0].updatedAt) >= 2 }) ?? false {
-                update(id, save: false) { $0.updatedAt = now }
-            }
+            if boundary { update(id, save: false) { $0.updatedAt = Date() } } else { noteQuietActivity(id, at: Date()) }
         }
         scheduleEventSave(id)
         if event.kind == .result { noticeCreatedPullRequest(id) }
