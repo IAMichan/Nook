@@ -645,6 +645,8 @@ struct AgentListItem: Identifiable, Equatable {
     /// Stopped by a usage limit since then, and when that limit resets (a session Nook runs).
     var limitedAt: Date? = nil
     var limitResetAt: Date? = nil
+    /// When a session a usage limit stopped goes on by itself ("Resume at reset"); nil when it waits for you.
+    var limitResumesAt: Date? = nil
     /// For the hover card: the machine it runs on, the model, and the account's name.
     var machine = ""
     /// The SSH machine it runs on (`RemoteMachine.id`); nil on this Mac. The auto-settle rules can differ per machine.
@@ -1278,7 +1280,10 @@ struct AgentListRow: View, Equatable {
         case .failed:
             AgentStatusBadge(state: .failed, markOnly: compactStatus)
         case .limited:
-            AgentStatusBadge(state: .limited, markOnly: compactStatus)
+            // Going on by itself: when, so a row of sessions that all start again at the reset is no surprise.
+            AgentStatusBadge(state: .limited,
+                             detail: item.limitResumesAt.map { tr("agents.limit.resumes", AgentFormat.upcoming(max($0, now), now: now)) },
+                             markOnly: compactStatus)
         case .idle where item.unseen:
             AgentStatusBadge(state: .ready, markOnly: compactStatus)
         case .idle, .finished:
