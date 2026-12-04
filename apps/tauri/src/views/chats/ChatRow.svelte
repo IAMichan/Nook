@@ -10,6 +10,7 @@
   import Menu from "../../components/ui/Menu.svelte";
   import ChatFace from "./ChatFace.svelte";
   import Ticks from "./Ticks.svelte";
+  import { cancelChatWarmup, scheduleChatWarmup } from "../../lib/chat-media-warmup";
   import {
     chatMenu,
     chatSnoozedUntil,
@@ -25,6 +26,12 @@
   let { entry, selected, now, onselect, onclosed }: { entry: ChatEntry; selected: boolean; now: Date; onselect: () => void; onclosed?: () => void } = $props();
   let hovering = $state(false);
   let menuAt = $state<DOMRect | null>(null);
+  $effect(() => {
+    const id = entry.app === "whatsapp" ? entry.id : null;
+    return () => {
+      if (id) cancelChatWarmup(id);
+    };
+  });
   const unread = $derived(entry.read === "unread");
   const app = $derived(appName(entry.app));
   const abilities = $derived(entryAbilities(entry));
@@ -53,7 +60,9 @@
   const label = $derived(`${app}, ${entry.name}${unread ? `, ${tr("{n} nieuw", "{n} new", { n: entry.unread })}` : entry.read === "readInNook" ? `, ${tr("Gelezen in Nook", "Read in Nook")}` : ""}: ${typing ?? entry.preview}`);
 </script>
 
-<div class="wrap" role="presentation" onmouseenter={() => (hovering = true)} onmouseleave={() => (hovering = false)}
+<div class="wrap" role="presentation"
+  onmouseenter={() => { hovering = true; if (entry.app === "whatsapp") scheduleChatWarmup(entry.id); }}
+  onmouseleave={() => { hovering = false; if (entry.app === "whatsapp") cancelChatWarmup(entry.id); }}
   oncontextmenu={(e) => { e.preventDefault(); menuAt = new DOMRect(e.clientX, e.clientY, 0, 0); }}>
   <button class="row" class:selected class:unread class:hovered={hovering} aria-current={selected ? "true" : undefined} aria-label={label} onclick={onselect}>
     <ChatFace id={entry.id} app={entry.app} name={entry.name} size={40} />
