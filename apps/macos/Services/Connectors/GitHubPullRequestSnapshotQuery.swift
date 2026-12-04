@@ -5,12 +5,17 @@ import Foundation
 /// (`GitHubSnapshotBatcher`), as t3code reads its pull requests. GraphQL has an hourly limit of its own
 /// (`ForgeRateBudget.prefersGraphQL`). Foundation only, so tests can use it.
 enum GitHubPullRequestSnapshotQuery {
-    /// What one pull request's snapshot reads, shared by the single query and the batched one.
-    static let fragment = """
+    /// What one pull request's snapshot reads, shared by the single query and the batched one. It spreads the fingerprint
+    /// fragment, so a full read leaves the fingerprint the next cheap read compares with. (The fingerprint's counts and
+    /// check counts are aliased: GraphQL refuses the same field twice with other arguments in one selection.)
+    static let fragment = snapshotFragment + "\n" + fingerprintFragment
+
+    private static let snapshotFragment = """
     fragment nookSnapshot on PullRequest {
-      title state merged isDraft mergeable mergeStateStatus baseRefName updatedAt headRefOid
+      ...nookFingerprint
+      title baseRefName
       autoMergeRequest { enabledAt }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion startedAt databaseId }
         ... on StatusContext { context state }
@@ -38,14 +43,18 @@ enum GitHubPullRequestSnapshotQuery {
         batchBody(items, fragmentName: "nookSnapshot", fragmentText: fragment, operation: "NookPullRequestSnapshots")
     }
 
-    /// What a fingerprint reads: the few scalars that move whenever anything the snapshot shows moves. `updatedAt` moves
-    /// with a new comment, review, push, title or state; the head commit and the check rollup's state cover CI; the merge
-    /// fields cover a base that moved underneath. The full fragment reads the same fields, so a full read leaves the
-    /// fingerprint the next cheap read compares with.
+    /// What a fingerprint reads: scalars and counts that move whenever anything the snapshot shows moves, as t3code's
+    /// watch fingerprint. `updatedAt` moves with a push, title or state; the comment, review and thread counts with a new
+    /// note (a reply in a thread also moves `updatedAt`); the check counts per state with every check that starts, fails or
+    /// passes, also while others still run (one rollup state would hide that); the merge fields with a base that moved
+    /// underneath. An edited comment moves none of them: every snapshot is read in full again after a while anyway.
     static let fingerprintFragment = """
     fragment nookFingerprint on PullRequest {
       state merged isDraft mergeable mergeStateStatus updatedAt headRefOid
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      commentCount: comments { totalCount } reviewCount: reviews { totalCount } threadCount: reviewThreads { totalCount }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state checkCounts: contexts {
+        checkRunCountsByState { state count } statusContextCountsByState { state count }
+      } } } } }
     }
     """
 
@@ -55,7 +64,7 @@ enum GitHubPullRequestSnapshotQuery {
         batchBody(items, fragmentName: "nookFingerprint", fragmentText: fingerprintFragment, operation: "NookPullRequestFingerprints")
     }
 
-    /// Each batched pull request's fingerprint by its place in the batch; nil where GitHub had none or its checks run.
+    /// Each batched pull request's fingerprint by its place in the batch; nil where GitHub had none.
     static func parseFingerprints(_ root: [String: Any], count: Int) -> [String?] {
         let data = root["data"] as? [String: Any]
         return (0..<count).map { index in
@@ -63,18 +72,26 @@ enum GitHubPullRequestSnapshotQuery {
         }
     }
 
-    /// One line of the fields in `fingerprintFragment`, from a fingerprint answer or a full one alike. Nil while checks
-    /// still run (a pending rollup can hide a check that just failed behind the same state, so a pull request with running
-    /// checks is always read in full) or when GitHub left out `updatedAt`.
+    /// One line of the fields in `fingerprintFragment`, from a fingerprint answer or a full one alike; nil when GitHub
+    /// left out `updatedAt` (then there is nothing safe to compare, and the pull request is read in full).
     static func fingerprint(pull: [String: Any]) -> String? {
         guard let updated = pull["updatedAt"] as? String else { return nil }
+        func total(_ key: String) -> String { "\(((pull[key] as? [String: Any])?["totalCount"] as? NSNumber)?.intValue ?? -1)" }
         let commit = (((pull["commits"] as? [String: Any])?["nodes"] as? [[String: Any]])?.last)?["commit"] as? [String: Any]
-        let rollup = ((commit?["statusCheckRollup"] as? [String: Any])?["state"] as? String) ?? ""
-        guard !["PENDING", "EXPECTED"].contains(rollup.uppercased()) else { return nil }
+        let rollup = commit?["statusCheckRollup"] as? [String: Any]
+        let contexts = rollup?["checkCounts"] as? [String: Any]
+        // Sorted, so the same counts in another order are the same fingerprint.
+        func counts(_ key: String) -> String {
+            ((contexts?[key] as? [[String: Any]]) ?? [])
+                .map { "\(($0["state"] as? String) ?? "?")=\(($0["count"] as? NSNumber)?.intValue ?? 0)" }
+                .sorted().joined(separator: ",")
+        }
         let fields: [String] = [
             updated, (pull["headRefOid"] as? String) ?? "", (pull["state"] as? String) ?? "",
             "\((pull["merged"] as? Bool) ?? false)", "\((pull["isDraft"] as? Bool) ?? false)",
-            (pull["mergeable"] as? String) ?? "", (pull["mergeStateStatus"] as? String) ?? "", rollup,
+            (pull["mergeable"] as? String) ?? "", (pull["mergeStateStatus"] as? String) ?? "",
+            total("commentCount"), total("reviewCount"), total("threadCount"),
+            (rollup?["state"] as? String) ?? "", counts("checkRunCountsByState"), counts("statusContextCountsByState"),
         ]
         return fields.joined(separator: "|")
     }

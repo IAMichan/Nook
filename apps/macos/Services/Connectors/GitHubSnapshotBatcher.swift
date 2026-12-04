@@ -6,9 +6,10 @@ import Foundation
 /// give their own.
 ///
 /// Fingerprint first, as t3code polls: when a pull request in a batch was read in full not long ago, a cheap request
-/// asks only the batch's fingerprints (`updatedAt`, head commit, check rollup and merge state), and only the ones whose
-/// fingerprint moved are read in full; the rest answer with the snapshot they had. A pull request whose checks still run
-/// has no fingerprint and is always read in full, and every snapshot is read in full again after `maxAge`.
+/// asks only the batch's fingerprints (`updatedAt`, head commit, note counts, check counts per state and merge state;
+/// `GitHubPullRequestSnapshotQuery.fingerprintFragment`), and only the ones whose fingerprint moved are read in full; the
+/// rest answer with the snapshot they had. Every snapshot is read in full again after `maxAge` (an edited comment moves
+/// no fingerprint field).
 actor GitHubSnapshotBatcher {
     /// What a read came back with.
     enum Answer: Equatable, Sendable {
