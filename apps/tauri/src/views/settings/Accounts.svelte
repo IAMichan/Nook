@@ -35,6 +35,7 @@
   import Ico from "../../components/ui/Ico.svelte";
   import SettingsTile from "./SettingsTile.svelte";
   import ConnectMethodBadge from "./ConnectMethodBadge.svelte";
+  import MusicConnectionSection from "./MusicConnectionSection.svelte";
 
   type AddGroup = "mail" | "chats" | "workCode" | "mcp" | "custom";
 
@@ -501,9 +502,17 @@
     return () => clearInterval(timer);
   });
 
+  let spotifyConnected = $state(false);
+
   async function setOnlineLyrics(on: boolean) {
     if (!prefs) return;
     prefs = { ...prefs, onlineLyrics: on };
+    prefs = await services.savePrefs($state.snapshot(prefs)).catch(() => prefs);
+  }
+
+  async function setMusicHistory(on: boolean) {
+    if (!prefs) return;
+    prefs = { ...prefs, musicHistory: on };
     prefs = await services.savePrefs($state.snapshot(prefs)).catch(() => prefs);
   }
 
@@ -542,7 +551,13 @@
 
   // On this device: WhatsApp live, and what the Mac can that this platform cannot.
   const local = $derived((overview?.local ?? []).filter((l) => shows("local", `${l.title} ${l.reason}`)));
-  const showMusic = $derived(!!prefs && shows("local", `${tr("Muziek", "Music")} ${tr("Songteksten online opzoeken", "Look up lyrics online")} lrclib.net`));
+  const showMusic = $derived(
+    !!prefs &&
+      shows(
+        "local",
+        `Spotify ${tr("Muziek", "Music")} ${tr("Luistergeschiedenis bewaren", "Keep listening history")} ${tr("Songteksten online opzoeken", "Look up lyrics online")} lrclib.net`,
+      ),
+  );
 
   // Chat-helper networks indexed by normalized app id.
   const networkByApp = $derived(new Map(chatNetworks.map((n) => [n.app.toLowerCase(), n])));
@@ -976,7 +991,7 @@
   {/if}
 
   {#if hasCatalogue}
-    {@const nothingYet = !hasYours && !query.trim() && category === null}
+    {@const nothingYet = !hasYours && !spotifyConnected && !query.trim() && category === null}
     <!-- With nothing linked, the Mac's Services card: what to do first, and the services to pick from in the same card. -->
     <div class="section-head">
       <h3>{nothingYet ? tr("Diensten", "Services") : tr("Dienst toevoegen", "Add a service")}</h3>
@@ -1058,6 +1073,7 @@
   {#if showMusic && prefs}
     <h3>{tr("Muziek", "Music")}</h3>
     <div class="group">
+      <MusicConnectionSection {prefs} onSaveMusicHistory={setMusicHistory} onSpotifyChange={(c) => (spotifyConnected = c)} />
       <label class="row">
         <span>{tr("Songteksten online opzoeken", "Look up lyrics online")}<br /><small>{tr("De muziek-tab zoekt songteksten op lrclib.net. Alleen de titel, artiest, het album en de lengte van het spelende nummer worden verstuurd.", "The Music tab finds lyrics on lrclib.net. Only the title, artist, album and length of the playing track are sent.")}</small></span>
         <input type="checkbox" role="switch" checked={!!prefs.onlineLyrics} onchange={(e) => setOnlineLyrics(e.currentTarget.checked)} />

@@ -730,6 +730,7 @@ pub fn run() {
             commands::search::music_history_stats,
             commands::search::music_outputs,
             commands::search::music_select_output,
+            commands::search::music_spotify_status,
             commands::search::music_spotify_connect,
             commands::search::music_spotify_disconnect,
             commands::search::voice_dictation_languages,

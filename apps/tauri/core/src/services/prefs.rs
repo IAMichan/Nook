@@ -46,6 +46,8 @@ pub struct ServicePrefs {
     /// Music: look up lyrics on lrclib.net (sends the title, artist, album and length of the playing track). Off until
     /// you turn it on, as on the Mac.
     pub online_lyrics: bool,
+    /// Music: keep listening history for Recent tracks and listening stats (`musicHistory` on the Mac). On by default.
+    pub music_history: bool,
 }
 
 impl Default for ServicePrefs {
@@ -61,6 +63,7 @@ impl Default for ServicePrefs {
             call_notes: true,
             recap_seen: String::new(),
             online_lyrics: false,
+            music_history: true,
         }
     }
 }
@@ -95,10 +98,11 @@ mod tests {
     fn clipboard_is_off_and_speech_stays_local_by_default() {
         let prefs: ServicePrefs = serde_json::from_str("{}").unwrap();
         assert!(!prefs.clipboard);
+        assert!(prefs.music_history, "listening history stays on by default for older files");
         assert_eq!(prefs.speech_engine, SpeechEngine::Local);
         let dir = std::env::temp_dir().join(format!("nook-prefs-{}", uuid::Uuid::new_v4()));
         let file = dir.join("services.json");
-        let prefs = ServicePrefs { clipboard: true, speech_engine: SpeechEngine::Groq, ..Default::default() };
+        let prefs = ServicePrefs { clipboard: true, music_history: false, speech_engine: SpeechEngine::Groq, ..Default::default() };
         prefs.save_to(&file).unwrap();
         assert_eq!(ServicePrefs::load_from(&file), prefs);
         let _ = std::fs::remove_dir_all(dir);

@@ -445,6 +445,9 @@ fn sync_now_playing(app: &AppHandle) -> (Option<NowPlaying>, MusicHistory) {
     let services = app.state::<Services>();
     let now_playing = services.platform.media.now_playing();
     let mut history = MusicHistory::load();
+    if !services.prefs().music_history {
+        return (now_playing, history);
+    }
     let mut dirty = false;
 
     let draft_play = now_playing.as_ref().and_then(|np| {
@@ -794,14 +797,16 @@ pub struct MusicHistoryStatsView {
 }
 
 #[tauri::command]
-pub async fn music_history_stats(period: Option<StatsPeriod>, clear: Option<bool>) -> Res<MusicHistoryStatsView> {
+pub async fn music_history_stats(app: AppHandle, period: Option<StatsPeriod>, clear: Option<bool>) -> Res<MusicHistoryStatsView> {
     let mut history = MusicHistory::load();
     if clear == Some(true) {
         history.clear();
         let _ = history.save();
-    } else if let Ok(imported) = spotify::recent_plays().await {
-        if history.merge(imported) {
-            let _ = history.save();
+    } else if app.state::<Services>().prefs().music_history {
+        if let Ok(imported) = spotify::recent_plays().await {
+            if history.merge(imported) {
+                let _ = history.save();
+            }
         }
     }
     let chosen = period.unwrap_or(StatsPeriod::Week);
@@ -843,6 +848,21 @@ pub struct SpotifyConnectStatus {
     pub authorize_url: Option<String>,
     pub user_id: Option<String>,
     pub display_name: Option<String>,
+}
+
+/// Instant local Spotify sign-in status for Settings › Services › Music without making network requests.
+#[tauri::command]
+pub fn music_spotify_status() -> SpotifyConnectStatus {
+    let cfg = SpotifyConfig::load();
+    let connected = cfg.connected();
+    SpotifyConnectStatus {
+        connected,
+        client_id: cfg.client_id,
+        redirect_uri: cfg.redirect_uri,
+        authorize_url: cfg.pending.as_ref().map(|p| p.authorize_url.clone()),
+        user_id: cfg.session.as_ref().and_then(|s| s.user_id.clone()),
+        display_name: cfg.session.as_ref().and_then(|s| s.display_name.clone()),
+    }
 }
 
 #[tauri::command]
