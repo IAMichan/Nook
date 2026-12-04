@@ -580,6 +580,8 @@ final class AppModel: ObservableObject {
         AgentProcess.beforeStop = { AgentGovernor.shared.release(agent: $0) }
         // The pull request list stays current with its panel closed: a quiet read now and then, slower when saving energy.
         PullRequestStore.shared.followInBackground { [weak self] in !(self?.demoMode ?? true) }
+        // The issues that need you, from every forge and tracker that is set up; a notice when one is assigned to you.
+        if !demoMode { setUpIssues() }
 
         // Continuously index visible screen text locally so every query has immediate visual context.
         screenContext.enabled = { [weak self] in self?.settings.liveScreen ?? false }

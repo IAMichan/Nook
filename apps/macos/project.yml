@@ -253,6 +253,7 @@ targets:
       - path: Core/I18n+Goals.swift
       - path: Core/I18n+SourceControl.swift
       - path: Core/I18n+ForgeWork.swift
+      - path: Core/I18n+Issues.swift
       - path: Core/I18n+Remote.swift
       - path: Core/I18n+NookMachines.swift
       - path: Core/I18n+ChatMedia.swift
@@ -487,6 +488,9 @@ targets:
       - path: Services/Connectors/PullRequestQuery.swift
       - path: Services/Connectors/PullRequestQuickActions.swift
       - path: Services/Connectors/PullRequestStack.swift
+      - path: Services/Issues/IssueModels.swift
+      - path: Services/Issues/IssueParsing.swift
+      - path: Services/Issues/IssueWork.swift
       - path: Services/Connectors/MCP/MCPOAuth.swift
       - path: Services/Workspace/WorkspaceModels.swift
       - path: Services/Workspace/SessionProjects.swift
