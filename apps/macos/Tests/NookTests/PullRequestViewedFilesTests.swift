@@ -60,4 +60,14 @@ final class PullRequestViewedFilesTests: XCTestCase {
         ])
         XCTAssertEqual(files.map(\.revision), ["abc", ""])
     }
+
+    func testHideViewedKeepsUnviewedAndChangedFilesInOrder() {
+        var viewed = PullRequestViewedFiles()
+        viewed.setViewed(true, file: file("a.swift", "1"), in: pr)
+        viewed.setViewed(true, file: file("c.swift", "1"), in: pr)
+        let now = [file("a.swift", "1"), file("b.swift", "1"), file("c.swift", "2"), file("d.swift", "1")]
+        // a is viewed and hides; c changed since it was viewed and stays, as b and d that were never viewed.
+        XCTAssertEqual(viewed.unviewed(now, in: pr).map(\.path), ["b.swift", "c.swift", "d.swift"])
+        XCTAssertEqual(viewed.unviewed(now, in: PullRequestViewedFiles.key(repo: "acme/other", number: 1)).count, 4)
+    }
 }
