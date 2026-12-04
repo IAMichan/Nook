@@ -62,6 +62,13 @@ final class AgentWorkflowTests: XCTestCase {
         XCTAssertNil(problem(shipIt))
     }
 
+    func testAWorkflowReadsBackFromItsJSON() throws {
+        let flow = try workflow(shipIt)
+        let again = try workflow(AgentWorkflowParser.text(flow))
+        XCTAssertEqual(again.steps, flow.steps)
+        XCTAssertEqual(again.name, flow.name)
+    }
+
     func testAProjectsWorkflowsKeepTheirIDs() {
         let data = Data(#"{"scripts": [], "workflows": [{"name": "Check", "steps": [{"shell": "make check"}]}, {"name": "Bad", "steps": []}]}"#.utf8)
         let first = AgentWorkflowParser.project(data)

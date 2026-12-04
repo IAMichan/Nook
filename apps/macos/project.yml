@@ -265,6 +265,7 @@ targets:
       - path: Core/I18n+WorktreeCleanup.swift
       - path: Core/I18n+WorktreeSetup.swift
       - path: Core/I18n+ScriptTrust.swift
+      - path: Core/I18n+Workflows.swift
       - path: Core/I18n+Automation.swift
       - path: Core/I18n+ChatCompose.swift
       - path: Core/I18n+PullRequests.swift

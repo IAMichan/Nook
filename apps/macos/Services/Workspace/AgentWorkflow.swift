@@ -240,6 +240,8 @@ enum AgentWorkflowEngine {
         case shellEnded(step: Int, exitCode: Int, output: String)
         /// Nook restarted while the command ran, and no exit code came.
         case shellInterrupted(step: Int)
+        /// You skipped the command at the trust gate.
+        case shellSkipped(step: Int)
         case cancel
     }
 
@@ -385,6 +387,11 @@ enum AgentWorkflowEngine {
             run.steps[step].status = .failed
             run.steps[step].finishedAt = now
             run.steps[step].error = "Nook restarted while the command \"\(run.workflow.steps[step].displayTitle)\" ran; it did not report how it ended."
+        case .shellSkipped(let step):
+            guard run.steps.indices.contains(step), run.steps[step].status == .running else { return [] }
+            run.steps[step].status = .failed
+            run.steps[step].finishedAt = now
+            run.steps[step].error = "The user did not allow the command \"\(run.workflow.steps[step].displayTitle)\"."
         }
         run.updatedAt = now
         return advance(&run, now: now)
@@ -565,6 +572,44 @@ enum AgentWorkflowParser {
         let workflow = AgentWorkflow(id: id, name: name.isEmpty ? "Workflow" : String(name.prefix(80)), steps: steps, origin: origin)
         if let problem = problems(workflow).first { return .failure(AgentWorkflowProblem(problem)) }
         return .success(workflow)
+    }
+
+    /// A workflow in the shape `parse` reads, for editing it as JSON (Settings › Automation › Workflows).
+    static func object(_ workflow: AgentWorkflow) -> [String: Any] {
+        let steps = workflow.steps.map { step -> [String: Any] in
+            var item: [String: Any] = ["id": step.id]
+            if !step.title.isEmpty { item["title"] = step.title }
+            switch step.kind {
+            case .agent: item["prompt"] = step.text
+            case .wait: item["wait"] = step.waitFor
+            case .question:
+                item["ask"] = step.text
+                if !step.options.isEmpty { item["options"] = step.options }
+                if !step.stopOn.isEmpty { item["stop_on"] = step.stopOn }
+            case .shell: item["shell"] = step.text
+            case .fanOut:
+                item["fan_out"] = step.items
+                if step.text != "{{item}}" { item["prompt"] = step.text }
+                if let concurrency = step.concurrency { item["concurrency"] = concurrency }
+            case .join: item["join"] = step.text
+            }
+            if let session = step.session { item["session"] = session }
+            if step.worktree { item["worktree"] = true }
+            if let agent = step.agent { item["agent"] = agent }
+            if let model = step.model { item["model"] = model }
+            if step.plan { item["plan"] = true }
+            if step.noWait { item["no_wait"] = true }
+            if let schema = step.outputSchema.flatMap(OutputSchema.schema(fromText:)) { item["output_schema"] = schema }
+            return item
+        }
+        return ["name": workflow.name, "steps": steps]
+    }
+
+    /// The same as pretty JSON text.
+    static func text(_ workflow: AgentWorkflow) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object(workflow),
+                                                     options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Every workflow in a project's nook.json (`"workflows": [...]`), the ones that do not read left out.
@@ -780,4 +825,62 @@ extension JSONEncoder {
 
 extension JSONDecoder {
     static var workflow: JSONDecoder { JSONDecoder() }
+}
+
+// MARK: Reporting
+
+/// A run in words for the agent that started it (`workflow_run`) and for its card.
+enum AgentWorkflowReport {
+    /// The tool result: the run's state, its current step, and every step with its outcome.
+    static func json(_ run: AgentWorkflowRun, waitTimedOut: Bool = false) -> String {
+        var object: [String: Any] = [
+            "runId": run.id.uuidString.lowercased(),
+            "workflow": run.workflow.name,
+            "status": run.status.rawValue,
+            "progress": "\(run.finishedSteps)/\(run.steps.count)"
+        ]
+        if waitTimedOut { object["waitTimedOut"] = true }
+        if let current = run.currentStep { object["currentStep"] = run.workflow.steps[current].id }
+        if let error = run.error { object["error"] = error }
+        object["steps"] = run.workflow.steps.indices.map { index -> [String: Any] in
+            let step = run.workflow.steps[index]
+            let state = run.steps[index]
+            var item: [String: Any] = ["id": step.id, "kind": step.kind.rawValue, "status": state.status.rawValue]
+            if let result = state.result, !result.isEmpty {
+                item["result"] = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) ?? result
+            }
+            if let error = state.error { item["error"] = error }
+            let sessions = state.tasks.compactMap { $0.sessionID?.uuidString.lowercased() }
+            if !sessions.isEmpty { item["sessions"] = sessions }
+            if step.kind == .question, state.status == .waiting {
+                item["question"] = step.text
+                item["options"] = step.options
+            }
+            return item
+        }
+        let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? run.status.rawValue
+    }
+
+    /// The message that tells the calling session the run ended: everything it needs, so it has no reason to ask again.
+    static func wakeMessage(_ run: AgentWorkflowRun) -> String {
+        "Workflow \"\(run.workflow.name)\" (\(run.id.uuidString.lowercased())) \(run.status.rawValue).\n\n" + json(run)
+    }
+
+    /// The steps as a list, for the approval card.
+    static func outline(_ workflow: AgentWorkflow) -> String {
+        workflow.steps.enumerated().map { index, step in
+            let kind: String
+            switch step.kind {
+            case .agent: kind = step.session.map { "prompt in the session of \($0)" } ?? (step.worktree ? "prompt in a new worktree" : "prompt")
+            case .wait: kind = "wait"
+            case .question: kind = "ask you"
+            case .shell: kind = "run `\(step.text)`"
+            case .fanOut: kind = "\(step.items.count) parallel prompts (\(AgentWorkflowEngine.concurrency(step)) at a time)"
+            case .join: kind = step.text.isEmpty ? "collect results" : "combine results"
+            }
+            let text = step.kind == .shell ? "" : ": " + step.displayTitle
+            return "\(index + 1). \(kind)\(text)"
+        }.joined(separator: "\n")
+    }
 }

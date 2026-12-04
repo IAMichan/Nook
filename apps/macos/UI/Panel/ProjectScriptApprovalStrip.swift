@@ -100,6 +100,8 @@ enum ProjectScriptApprovalWords {
             return request.scripts.count == 1 ? tr("ws.scriptTrust.setup.one", project) : tr("ws.scriptTrust.setup.many", project, request.scripts.count)
         case .settle:
             return request.scripts.count == 1 ? tr("ws.scriptTrust.settle.one", project) : tr("ws.scriptTrust.settle.many", project, request.scripts.count)
+        case .workflow:
+            return request.scripts.count == 1 ? tr("ws.scriptTrust.workflow.one", project) : tr("ws.scriptTrust.workflow.many", project, request.scripts.count)
         }
     }
 }

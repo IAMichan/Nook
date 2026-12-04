@@ -39,7 +39,7 @@ enum RemoteBridge {
              .renderPage, .sessionRead:
             return true
         case .sessionList, .sessionSearch, .workspaceInfo, .terminalRun, .terminalRead, .terminalList, .terminalStop, .pullRequestCreate,
-             .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel, .sessionSend, .sessionStart, .sessionWait,
+             .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel, .workflowRun, .sessionSend, .sessionStart, .sessionWait,
              .sessionSuggest,
              .sessionOrganize, .sessionQuestions, .deviceList, .deviceOpen, .deviceScreenshot, .deviceClose, .scheduleTask,
              .listScheduledTasks, .updateScheduledTask, .runScheduledTaskNow, .watchPullRequest, .getPullRequestStatus,

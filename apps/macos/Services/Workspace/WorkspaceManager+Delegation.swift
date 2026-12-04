@@ -44,7 +44,8 @@ extension WorkspaceManager {
             model: run.resolvedModel ?? (run.model.isEmpty ? nil : run.model),
             provider: run.provider.displayName,
             worktree: run.isolation == .worktree ? run.worktreePath : nil,
-            branch: run.isolation == .worktree ? run.branch : nil
+            branch: run.isolation == .worktree ? run.branch : nil,
+            contract: run.outputContract
         )
     }
 

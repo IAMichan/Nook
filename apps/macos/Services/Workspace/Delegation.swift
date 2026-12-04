@@ -179,6 +179,8 @@ enum DelegatedTask {
         /// For a task in a worktree of its own: where it works and on which branch, so the parent can merge it.
         var worktree: String? = nil
         var branch: String? = nil
+        /// The typed result, when the caller passed an output schema (`OutputSchema`).
+        var contract: OutputContract? = nil
     }
 
     static let summaryLimit = 4_000
@@ -248,8 +250,18 @@ enum DelegatedTask {
             }
         }
         object["summary"] = snapshot.summary ?? NSNull()
+        object.merge(typedFields(snapshot.contract)) { $1 }
         let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         return data.map { String(decoding: $0, as: UTF8.self) } ?? snapshot.state.rawValue
+    }
+
+    /// The typed result fields of a tool result: `result` (the parsed object) once a reply matched, `resultError` when
+    /// the retry did not match either. Nothing for a session without a schema or before its answer.
+    static func typedFields(_ contract: OutputContract?) -> [String: Any] {
+        guard let contract else { return [:] }
+        if let object = contract.resultObject { return ["result": object] }
+        if let error = contract.error { return ["resultError": "The result does not match output_schema:\n" + error] }
+        return [:]
     }
 
     /// How `task_wait` waits on several tasks: until one of them, or all of them, can go no further without the
@@ -368,7 +380,14 @@ enum DelegatedTask {
     /// Everything the parent needs is in it, so it has no reason to call `task_status` again.
     static func wakeMessage(_ snapshot: Snapshot) -> String {
         var text = "Delegated task \"\(snapshot.title)\" (\(snapshot.taskID)) \(snapshot.state.rawValue)."
-        if let summary = snapshot.summary, !summary.isEmpty { text += "\n\nResult:\n" + summary }
+        if let json = snapshot.contract?.result {
+            text += "\n\nTyped result (matches your output_schema):\n" + json
+        } else if let error = snapshot.contract?.error {
+            text += "\n\nIts result does not match your output_schema:\n" + error
+            if let summary = snapshot.summary, !summary.isEmpty { text += "\n\nIts last message:\n" + summary }
+        } else if let summary = snapshot.summary, !summary.isEmpty {
+            text += "\n\nResult:\n" + summary
+        }
         if let branch = snapshot.branch, !branch.isEmpty {
             text += "\n\nIts changes are on branch \(branch), not in your folder: review them, then merge that branch (git merge \(branch)) once it has committed."
         }

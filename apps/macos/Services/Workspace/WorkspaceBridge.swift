@@ -495,6 +495,7 @@ final class WorkspaceBridge: ObservableObject {
             case .sessionQuestions: return await sessionQuestions(arguments, caller, context)
             case .renderPage: return renderPage(arguments, caller)
             case .sessionSuggest: return suggestSession(arguments, caller)
+            case .workflowRun: return await workflowRun(arguments, caller, context)
             case .deviceList, .deviceOpen, .deviceScreenshot, .deviceClose: return try await device(tool, arguments, caller)
             case .browserSnapshot: return try await browserSnapshot(arguments, caller)
             case .browserClick, .browserType: return try await browserInteract(tool, arguments, caller, context)
@@ -1189,6 +1190,12 @@ final class WorkspaceBridge: ObservableObject {
         let wait = (arguments["wait"] as? Bool) ?? false
         let timeout = min(Self.maxWait, max(1, (arguments["timeout_seconds"] as? Int) ?? Self.defaultWait))
         let key = ((arguments["client_request_id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // A typed result: the child ends with JSON matching the schema, which Nook checks (and asks once more for).
+        let contract: OutputContract?
+        switch OutputSchema.parse(arguments["output_schema"]) {
+        case .failure(let failure): return .error(failure.message)
+        case .success(let schema): contract = schema.map { OutputContract(schema: OutputSchema.text($0)) }
+        }
 
         // A retry of the same call returns the task that is already there.
         if !key.isEmpty, let existing = workspace.delegatedChild(of: parent.id, key: key) {
@@ -1238,6 +1245,10 @@ final class WorkspaceBridge: ObservableObject {
         var config = NewRunConfig()
         config.title = ((arguments["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         config.task = DelegationPolicy.prompt(task: task, role: role)
+        if let contract {
+            config.outputContract = contract
+            config.task += "\n\n" + OutputSchema.instruction(contract.schema)
+        }
         config.provider = provider
         config.profileID = provider == parent.provider ? parent.profileID
             : (app.connectedProfiles(for: provider).first ?? app.profiles.preferredProfile(provider.kind)).id

@@ -478,6 +478,17 @@ extension AppModel {
             let terminal = TerminalStore.shared.open(in: folder, command: command, title: title)
             return { [weak terminal] in terminal?.running ?? false }
         }
+        // Workflows: their sessions run on the account the folder's composer would pick, every start, answer and command
+        // goes to the activity log, and the runs that were active before a restart go on.
+        let workflows = AgentWorkflowRunner.shared
+        workflows.profileFor = { [weak self] provider, folder in
+            guard let self else { return provider.rawValue }
+            let connected = self.connectedProfiles(for: provider).map(\.id)
+            return self.workspace.settings.composerDefaults(for: folder).profile(for: provider, connected: connected)
+                ?? self.profiles.preferredProfile(provider.kind).id
+        }
+        workflows.onAudit = { [weak self] tool, args, result in self?.store.audit(tool: tool, args: args, result: result) }
+        workflows.attach(workspace)
         // Your answer to nook.json commands that waited for you goes to the activity log, with the exact commands.
         ProjectScriptApprovals.shared.onDecision = { [weak self] request, decision in
             let commands = request.scripts.map(\.command).joined(separator: " ; ")

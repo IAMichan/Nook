@@ -136,6 +136,7 @@ extension WorkspaceManager {
         run.ultracode = config.ultracode
         run.mainThread = config.mainThread
         run.mainThreadTold = MainThread.toldAtStart(config)
+        run.outputContract = config.outputContract
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).
         if config.model == AutoModel.id {
             run.autoModel = true
