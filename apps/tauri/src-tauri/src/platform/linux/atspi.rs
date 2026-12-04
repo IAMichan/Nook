@@ -187,6 +187,55 @@ impl Atspi {
         lines.join("\n").trim().to_string()
     }
 
+    /// Structured accessibility outline of a window (SV-70), matching `WindowCapture.accessibilityTree` on the Mac.
+    pub fn outline(&self, frame: &Frame, elements: usize) -> String {
+        use nook_core::services::window_capture::{self, CHARACTER_LIMIT};
+        let mut budget = elements;
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let Some(tree) = self.outline_node(&frame.node, 0, &mut budget, deadline) else {
+            return String::new();
+        };
+        window_capture::outline(&tree, CHARACTER_LIMIT)
+    }
+
+    fn outline_node(
+        &self,
+        node: &Node,
+        depth: usize,
+        budget: &mut usize,
+        deadline: Instant,
+    ) -> Option<nook_core::services::window_capture::UiTextNode> {
+        use nook_core::services::window_capture::UiTextNode;
+        if *budget == 0 || Instant::now() >= deadline {
+            return None;
+        }
+        *budget -= 1;
+        let role = self.role(node);
+        if role == ROLE_PASSWORD || [ROLE_MENU_BAR, ROLE_MENU, ROLE_POPUP_MENU, ROLE_SCROLL_BAR].contains(&role) {
+            return Some(UiTextNode::new("Unknown"));
+        }
+        let role_name: String = self.call::<_, String>(node, ACCESSIBLE, "GetRoleName", &()).unwrap_or_else(|| "unknown".into());
+        let title = self.name(node);
+        let value = if self.interfaces(node).iter().any(|i| i == TEXT) {
+            self.call::<_, String>(node, TEXT, "GetText", &(0i32, 4000i32)).map(|t| t.replace('\u{fffc}', "")).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut built = UiTextNode { role: role_name, title, value, label: String::new(), children: Vec::new() };
+        if depth >= 40 {
+            return Some(built);
+        }
+        for child in self.children(node).into_iter().take(256) {
+            if *budget == 0 || Instant::now() >= deadline {
+                break;
+            }
+            if let Some(sub) = self.outline_node(&child, depth + 1, budget, deadline) {
+                built.children.push(sub);
+            }
+        }
+        Some(built)
+    }
+
     fn collect(
         &self,
         node: &Node,

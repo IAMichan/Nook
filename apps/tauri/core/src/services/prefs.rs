@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::paths;
+use crate::services::window_capture::WindowCaptureTarget;
 
 /// Waar spraak tekst wordt. Nooit stilletjes naar de cloud: een externe dienst kiest de gebruiker zelf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -35,6 +36,10 @@ pub struct ServicePrefs {
     pub think_along_muted: BTreeMap<String, String>,
     /// Sneltoets voor een schermdeel (⌥⌘4 op de Mac).
     pub screen_part_shortcut: String,
+    /// Shortcut for capturing the front window (⌥⌘5 on the Mac, SV-70).
+    pub window_capture_shortcut: String,
+    /// Where front-window captures go: the session you work in, or the Nook chat.
+    pub window_capture_target: WindowCaptureTarget,
     /// Sneltoets om de Notetaker te starten en te stoppen.
     pub notes_shortcut: String,
     /// Bestanden zoeken en lezen voor het brein.
@@ -56,6 +61,8 @@ impl Default for ServicePrefs {
             whisper_model: String::new(),
             think_along_muted: BTreeMap::new(),
             screen_part_shortcut: "Alt+CommandOrControl+4".into(),
+            window_capture_shortcut: "Alt+CommandOrControl+5".into(),
+            window_capture_target: WindowCaptureTarget::Session,
             notes_shortcut: "Alt+CommandOrControl+R".into(),
             files: true,
             call_notes: true,

@@ -434,6 +434,8 @@ pub fn run() {
             commands::services::screen_part_image,
             commands::services::screen_part_finish,
             commands::services::screen_part_cancel,
+            commands::services::window_capture_now,
+            commands::services::window_capture_take,
             commands::services::today_items,
             commands::services::recap_view,
             commands::services::sound_file,

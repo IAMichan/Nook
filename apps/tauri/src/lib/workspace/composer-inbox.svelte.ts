@@ -1,7 +1,7 @@
 // Items waiting for a session's composer (`ComposerInbox` on the Mac): the side panel's Explain, Ask, Fix, browser
 // picks, and PDF spots put text blocks, snippet tiles, and pictures here, and the session's composer takes them in.
 import { emit } from "@tauri-apps/api/event";
-import type { ContextRef } from "./context-refs";
+import { fileRef, type ContextRef } from "./context-refs";
 import {
   PDF_POINT_ID_PREFIX,
   pdfPointName,
@@ -87,6 +87,26 @@ class ComposerInbox {
       pictures: imagePath ? [...cur.pictures, imagePath] : cur.pictures,
     };
     toast.success(tr("{name} toegevoegd aan je bericht", "Added {name} to your message", { name: pdfPointName(point) }));
+  }
+
+  /** A captured front window (SV-70): its picture plus its untrusted accessibility/OCR text file for the session composer. */
+  addWindowCapture(
+    session: string,
+    options: { imagePath: string; textPath: string | null; name: string; sessionTitle: string },
+  ) {
+    const key = this.key(session);
+    const cur = this.waiting[key] ?? empty();
+    const snippets = options.textPath
+      ? [...cur.snippets, { ref: fileRef(options.textPath), content: "" }]
+      : cur.snippets;
+    const pictures = options.imagePath ? [...cur.pictures, options.imagePath] : cur.pictures;
+    this.waiting[key] = { texts: cur.texts, snippets, pictures };
+    toast.success(
+      tr('{name} toegevoegd aan "{session}"', '{name} added to "{session}"', {
+        name: options.name,
+        session: options.sessionTitle,
+      }),
+    );
   }
 
   /** Queues a chat handoff for the new-session composer (`@agent …`), deduplicating cross-window deliveries by id. */

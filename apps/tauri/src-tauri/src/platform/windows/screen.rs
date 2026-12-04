@@ -3,8 +3,10 @@
 //! schermafbeelding van het venster. Alles op deze computer.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
-use nook_core::platform::{Capture, MenuCommandOutcome, RunningApp, ScreenReader, SeenWindow, WindowText};
+use nook_core::platform::{Capture, CapturedWindow, MenuCommandOutcome, RunningApp, ScreenReader, SeenWindow, WindowText};
+use nook_core::services::window_capture::{self, TextSource, UiTextNode, CHARACTER_LIMIT};
 use nook_core::services::{fuzzy, screen};
 use windows::core::{BOOL, BSTR, HSTRING, PWSTR};
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
@@ -172,6 +174,40 @@ impl WindowsScreen {
         }
     }
 
+    /// Describes any visible normal top-level window (including Nook itself when Nook is in front), for front-window
+    /// capture (SV-70, matching `WindowCapture.frontWindow()` on the Mac).
+    fn describe_any(&self, hwnd: HWND) -> Option<Win> {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || cloaked(hwnd) {
+                return None;
+            }
+            if (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW.0 != 0 {
+                return None;
+            }
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect).ok()?;
+            if rect.right - rect.left <= 80 || rect.bottom - rect.top <= 60 {
+                return None;
+            }
+            let title = title(hwnd);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let path = exe_path(pid).unwrap_or_default();
+            let exe = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if ["explorer", "applicationframehost", "textinputhost", "shellexperiencehost", "searchhost", "startmenuexperiencehost"]
+                .contains(&exe.to_lowercase().as_str())
+                && (title == "Program Manager" || title.is_empty() || exe.eq_ignore_ascii_case("textinputhost"))
+            {
+                return None;
+            }
+            let name = {
+                let mut cache = self.names.lock().unwrap_or_else(|e| e.into_inner());
+                cache.entry(path.clone()).or_insert_with(|| display_name(&path).unwrap_or_else(|| exe.clone())).clone()
+            };
+            Some(Win { hwnd: hwnd.0 as isize, title, exe, name, pid, rect })
+        }
+    }
+
     fn list(&self) -> Vec<Win> {
         top_windows().into_iter().filter_map(|h| self.describe(h)).collect()
     }
@@ -196,6 +232,154 @@ impl WindowsScreen {
         // Weinig of geen tekst via UI Automation: lees de pixels.
         let ocr = capture.and_then(|(rgba, w, h)| ocr(&rgba, w, h).ok()).unwrap_or_default();
         Some((if ocr.trim().len() > text.trim().len() { ocr } else { text }, print))
+    }
+}
+
+fn uia_role_name(kind: UIA_CONTROLTYPE_ID) -> &'static str {
+    if kind == UIA_ButtonControlTypeId {
+        "Button"
+    } else if kind == UIA_HyperlinkControlTypeId {
+        "Hyperlink"
+    } else if kind == UIA_CheckBoxControlTypeId {
+        "CheckBox"
+    } else if kind == UIA_RadioButtonControlTypeId {
+        "RadioButton"
+    } else if kind == UIA_ComboBoxControlTypeId {
+        "ComboBox"
+    } else if kind == UIA_TabControlTypeId {
+        "Tab"
+    } else if kind == UIA_TabItemControlTypeId {
+        "TabItem"
+    } else if kind == UIA_ListItemControlTypeId {
+        "ListItem"
+    } else if kind == UIA_TreeItemControlTypeId {
+        "TreeItem"
+    } else if kind == UIA_HeaderControlTypeId || kind == UIA_HeaderItemControlTypeId {
+        "Heading"
+    } else if kind == UIA_WindowControlTypeId {
+        "Window"
+    } else if kind == UIA_TextControlTypeId {
+        "StaticText"
+    } else if kind == UIA_EditControlTypeId {
+        "Edit"
+    } else if kind == UIA_DocumentControlTypeId {
+        "Document"
+    } else if kind == UIA_GroupControlTypeId {
+        "Group"
+    } else if kind == UIA_PaneControlTypeId {
+        "Pane"
+    } else if kind == UIA_TableControlTypeId {
+        "Table"
+    } else if kind == UIA_DataItemControlTypeId {
+        "Row"
+    } else if kind == UIA_ImageControlTypeId {
+        "Image"
+    } else {
+        "Unknown"
+    }
+}
+
+/// Structured UI Automation outline of a window (SV-70, matching `WindowCapture.accessibilityTree` on the Mac):
+/// capped at 3,000 elements, depth 40, and 1.5s, skipping passwords and menu/scrollbar chrome.
+fn uia_outline(hwnd: HWND) -> windows::core::Result<String> {
+    const NODE_LIMIT: usize = 3_000;
+    const MAX_DEPTH: usize = 40;
+    const TIME_LIMIT: Duration = Duration::from_millis(1_500);
+
+    com();
+    unsafe {
+        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let root_el = automation.ElementFromHandle(hwnd)?;
+        let cache = automation.CreateCacheRequest()?;
+        cache.AddProperty(UIA_NamePropertyId)?;
+        cache.AddProperty(UIA_ControlTypePropertyId)?;
+        cache.AddProperty(UIA_IsPasswordPropertyId)?;
+        cache.AddProperty(UIA_HelpTextPropertyId)?;
+        let true_cond = automation.CreateTrueCondition()?;
+        struct WalkCtx<'a> {
+            budget: usize,
+            deadline: Instant,
+            cond: &'a IUIAutomationCondition,
+            cache: &'a IUIAutomationCacheRequest,
+            documents: usize,
+        }
+
+        fn walk(ctx: &mut WalkCtx<'_>, element: &IUIAutomationElement, cached: bool, depth: usize) -> Option<UiTextNode> {
+            if ctx.budget == 0 || Instant::now() >= ctx.deadline {
+                return None;
+            }
+            ctx.budget -= 1;
+            let is_password = if cached {
+                unsafe { element.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false) }
+            } else {
+                unsafe { element.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) }
+            };
+            if is_password {
+                return Some(UiTextNode::new("Unknown"));
+            }
+            let kind = if cached {
+                unsafe { element.CachedControlType().unwrap_or(UIA_CustomControlTypeId) }
+            } else {
+                unsafe { element.CurrentControlType().unwrap_or(UIA_CustomControlTypeId) }
+            };
+            let skip = [
+                UIA_MenuBarControlTypeId,
+                UIA_MenuControlTypeId,
+                UIA_MenuItemControlTypeId,
+                UIA_ScrollBarControlTypeId,
+                UIA_TitleBarControlTypeId,
+            ];
+            if skip.contains(&kind) {
+                return Some(UiTextNode::new("Unknown"));
+            }
+            let title = if cached {
+                unsafe { element.CachedName().unwrap_or_default().to_string() }
+            } else {
+                unsafe { element.CurrentName().unwrap_or_default().to_string() }
+            };
+            let label = if cached {
+                unsafe { element.CachedHelpText().unwrap_or_default().to_string() }
+            } else {
+                unsafe { element.CurrentHelpText().unwrap_or_default().to_string() }
+            };
+            let mut value = String::new();
+            if (kind == UIA_EditControlTypeId || kind == UIA_DocumentControlTypeId) && ctx.documents < 20 {
+                ctx.documents += 1;
+                if let Ok(pattern) = unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) } {
+                    if let Ok(v) = unsafe { pattern.CurrentValue() } {
+                        value = v.to_string();
+                    }
+                } else if let Ok(pattern) = unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
+                    if let Ok(text) = unsafe { pattern.DocumentRange().and_then(|r| r.GetText(4_000)) } {
+                        value = text.to_string();
+                    }
+                }
+            }
+            let mut node = UiTextNode { role: uia_role_name(kind).into(), title, value, label, children: Vec::new() };
+            if depth >= MAX_DEPTH {
+                return Some(node);
+            }
+            if let Ok(children) = unsafe { element.FindAllBuildCache(TreeScope_Children, ctx.cond, ctx.cache) } {
+                let len = unsafe { children.Length().unwrap_or(0) }.min(256);
+                for i in 0..len {
+                    if ctx.budget == 0 || Instant::now() >= ctx.deadline {
+                        break;
+                    }
+                    if let Ok(child) = unsafe { children.GetElement(i) } {
+                        if let Some(built) = walk(ctx, &child, true, depth + 1) {
+                            node.children.push(built);
+                        }
+                    }
+                }
+            }
+            Some(node)
+        }
+
+        let mut ctx = WalkCtx { budget: NODE_LIMIT, deadline: Instant::now() + TIME_LIMIT, cond: &true_cond, cache: &cache, documents: 0 };
+        let Some(tree) = walk(&mut ctx, &root_el, false, 0) else {
+            return Ok(String::new());
+        };
+        Ok(window_capture::outline(&tree, CHARACTER_LIMIT))
     }
 }
 
@@ -457,6 +641,27 @@ impl ScreenReader for WindowsScreen {
         };
         let (rgba, width, height) = grab(None, x, y, w, h).ok_or("De schermafbeelding mislukte.")?;
         Ok(Capture { png: imaging::png(&rgba, width, height)?, width, height })
+    }
+
+    fn capture_front_window(&self) -> Result<Option<CapturedWindow>, String> {
+        let win = self.front().and_then(|raw| self.describe_any(HWND(raw as *mut _))).or_else(|| self.list().into_iter().next());
+        let Some(win) = win else { return Ok(None) };
+        let (w, h) = (win.rect.right - win.rect.left, win.rect.bottom - win.rect.top);
+        let Some((rgba, width, height)) = capture_window(&win).or_else(|| grab(None, win.rect.left, win.rect.top, w, h)) else {
+            return Err(format!("Could not capture {}.", win.name));
+        };
+        let png = imaging::png(&rgba, width, height)?;
+        let (text, source) = if !screen::is_excluded(&win.exe) && !screen::is_excluded(&win.name) {
+            let outline = uia_outline(HWND(win.hwnd as *mut _)).unwrap_or_default();
+            if !outline.trim().is_empty() {
+                (outline, TextSource::Accessibility)
+            } else {
+                (ocr(&rgba, width, height).unwrap_or_default(), TextSource::Recognized)
+            }
+        } else {
+            (String::new(), TextSource::Recognized)
+        };
+        Ok(Some(CapturedWindow { app: win.name, title: win.title, png, width, height, text, source }))
     }
 
     fn idle_seconds(&self) -> f64 {

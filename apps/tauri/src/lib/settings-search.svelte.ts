@@ -61,6 +61,8 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Luister naar “Hé Nook”", "Listen for “Hey Nook”", "sound"],
   ["Overal op je computer", "Anywhere on your computer", "shortcuts"],
   ["Vraag over een deel van het scherm", "Ask about a part of the screen", "shortcuts"],
+  ["Leg het voorste venster vast", "Capture the front window", "shortcuts"],
+  ["Vastgelegde vensters gaan naar", "Window captures go to", "shortcuts"],
   ["Gesprek opnemen", "Record a call", "shortcuts"],
   ["Paneeltoetsen", "Panel keys", "shortcuts"],
   ["Gamer Mode aan", "Gamer Mode enabled", "games"],

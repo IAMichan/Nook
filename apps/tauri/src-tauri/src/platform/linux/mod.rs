@@ -335,6 +335,45 @@ impl ScreenReader for LinuxScreen {
         Ok(Capture { png: imaging::png(&rgba, width, height)?, width, height })
     }
 
+    fn capture_front_window(&self) -> Result<Option<nook_core::platform::CapturedWindow>, String> {
+        use nook_core::platform::CapturedWindow;
+        use nook_core::services::window_capture::TextSource;
+        let Some(x11) = self.x11.as_ref() else {
+            return Ok(None);
+        };
+        let names = self.names.get_or_init(apps::names_by_class);
+        let active = x11.active();
+        let all: Vec<x11::XWindow> = x11
+            .windows()
+            .into_iter()
+            .map(|mut w| {
+                if let Some(name) = names.get(&w.class.to_lowercase()) {
+                    w.class = name.clone();
+                }
+                w
+            })
+            .collect();
+        let window = active.and_then(|a| all.iter().find(|w| w.id == a)).or_else(|| all.first()).cloned();
+        let Some(window) = window else {
+            return Ok(None);
+        };
+        let (rgba, width, height) = x11.capture_window(&window)?;
+        let png = imaging::png(&rgba, width, height)?;
+        let (text, source) = if !screen::is_excluded(&window.class) {
+            let frames = self.frames();
+            let outline = self.frame_for(&window, &frames).and_then(|f| self.with_atspi(|a| a.outline(&f, 3_000))).unwrap_or_default();
+            if !outline.trim().is_empty() {
+                (outline, TextSource::Accessibility)
+            } else {
+                let ocr = self.ocr.as_deref().and_then(|langs| imaging::ocr(&png, langs).ok()).unwrap_or_default();
+                (ocr, TextSource::Recognized)
+            }
+        } else {
+            (String::new(), TextSource::Recognized)
+        };
+        Ok(Some(CapturedWindow { app: window.class, title: window.title, png, width, height, text, source }))
+    }
+
     fn idle_seconds(&self) -> f64 {
         self.x11.as_ref().and_then(|x| x.idle_ms()).map(|ms| ms as f64 / 1000.0).unwrap_or(0.0)
     }
