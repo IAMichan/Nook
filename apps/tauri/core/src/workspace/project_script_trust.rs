@@ -232,6 +232,27 @@ impl ProjectScriptTrust {
         out
     }
 
+    /// Returns `(project_folder_name, count)` pairs for all projects with trusted commands, sorted by path.
+    pub fn project_counts(&self) -> Vec<(String, usize)> {
+        let guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for entry in guard.iter() {
+            *counts.entry(entry.project.as_str()).or_insert(0) += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(project, count)| {
+                let name = std::path::Path::new(project)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(project)
+                    .to_string();
+                (name, count)
+            })
+            .collect()
+    }
+
     /// Revokes one command for `project`.
     pub fn revoke(&self, project: &str, command: &str) {
         let project = project.trim();

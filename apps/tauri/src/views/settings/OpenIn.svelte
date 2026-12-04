@@ -92,6 +92,15 @@
         <option value="system">{tr("Je eigen browser", "Your own browser")}</option>
       </select>
     </label>
+    {#if s}
+      <label class="row"><span>{tr("Browser-aanmeldingen", "Browser sign-ins")}</span>
+        <select value={s.browserSignInPolicy ?? "ask"} onchange={(e) => { s!.browserSignInPolicy = e.currentTarget.value as NonNullable<WorkspaceSettings["browserSignInPolicy"]>; saveEditor(); }}>
+          <option value="ask">{tr("Vragen", "Ask")}</option>
+          <option value="keep">{tr("Bewaren", "Keep")}</option>
+          <option value="forget">{tr("Vergeten", "Forget")}</option>
+        </select>
+      </label>
+    {/if}
     <label class="row">
       <span>
         {tr("Bezochte pagina's onthouden", "Remember visited pages")}<br />
