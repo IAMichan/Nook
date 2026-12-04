@@ -58,6 +58,7 @@ pub struct Overview {
     settings: WorkspaceSettings,
     worktree_setups: std::collections::HashMap<Uuid, nook_core::workspace::worktree_setup::WorktreeSetupProgress>,
     connector_sign_ins: std::collections::HashMap<Uuid, Vec<nook_core::workspace::connector_sign_in::ConnectorSignIn>>,
+    script_approvals: Vec<nook_core::workspace::project_script_trust::ProjectScriptRequest>,
 }
 
 /// Connects `Manager` to Nook's live OpenTelemetry settings and keychain headers (AG-33 / SV-05).
@@ -113,6 +114,7 @@ pub fn workspace_overview(app: AppHandle, state: State<'_, WorkspaceState>) -> O
         settings: lock(&state.settings).clone(),
         worktree_setups: m.visible_setups(),
         connector_sign_ins: m.connector_sign_ins(),
+        script_approvals: m.pending_script_approvals(),
     }
 }
 
@@ -1197,6 +1199,117 @@ pub async fn workspace_start_branch(app: AppHandle, state: State<'_, WorkspaceSt
     }
     let _ = app.emit("workspace-pr-sync-changed", ());
     Ok(started)
+}
+
+// MARK: nook.json script trust & approvals (AG-149)
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptTrustView {
+    pub project_key: String,
+    pub entries: Vec<nook_core::workspace::project_script_trust::TrustedProjectCommand>,
+}
+
+/// Resolves a pending `nook.json` script approval request (`Run`, `Always`, or `Skip`).
+#[tauri::command]
+pub fn workspace_decide_script_approval(
+    state: State<'_, WorkspaceState>,
+    id: String,
+    decision: nook_core::workspace::project_script_trust::ScriptApprovalDecision,
+) -> Res<bool> {
+    let req_id = Uuid::parse_str(id.trim()).map_err(|e| e.to_string())?;
+    Ok(state.manager.script_approvals().decide(req_id, decision))
+}
+
+/// Lists all allowed `nook.json` commands for `folder`'s repository (newest first).
+#[tauri::command]
+pub async fn workspace_script_trust_list(state: State<'_, WorkspaceState>, folder: String) -> Res<ScriptTrustView> {
+    let trust = state.manager.script_trust().clone();
+    blocking(move || {
+        let key = nook_core::workspace::project_script_trust::project_key(&folder);
+        let entries = trust.entries(&key);
+        ScriptTrustView { project_key: key, entries }
+    })
+    .await
+}
+
+/// Revokes one allowed `nook.json` command for `project`.
+#[tauri::command]
+pub async fn workspace_script_trust_revoke(state: State<'_, WorkspaceState>, project: String, command: String) -> Res<()> {
+    let trust = state.manager.script_trust().clone();
+    blocking(move || trust.revoke(&project, &command)).await
+}
+
+/// Revokes all allowed `nook.json` commands for `project`.
+#[tauri::command]
+pub async fn workspace_script_trust_revoke_all(state: State<'_, WorkspaceState>, project: String) -> Res<()> {
+    let trust = state.manager.script_trust().clone();
+    blocking(move || trust.revoke_all(&project)).await
+}
+
+/// Appends a user-authored script to the project's `nook.json` and marks its exact command as trusted for this project.
+#[tauri::command]
+pub async fn workspace_add_project_script(
+    state: State<'_, WorkspaceState>,
+    folder: String,
+    name: String,
+    command: String,
+    run_on_worktree_create: bool,
+    run_on_settle: bool,
+) -> Res<nook_core::workspace::terminal::ProjectScript> {
+    let trust = state.manager.script_trust().clone();
+    blocking(move || {
+        let script = nook_core::workspace::terminal::add_project_script(&folder, &name, &command, run_on_worktree_create, run_on_settle)?;
+        let key = nook_core::workspace::project_script_trust::project_key(&folder);
+        trust.approve(&[script.command.as_str()], &key);
+        Ok(script)
+    })
+    .await?
+}
+
+/// Runs `runOnSettle` scripts from `folder`'s `nook.json`, gating untrusted commands through `ProjectScriptApprovals`.
+#[tauri::command]
+pub async fn workspace_run_settle_scripts(
+    app: AppHandle,
+    state: State<'_, WorkspaceState>,
+    folder: String,
+    session_key: Option<String>,
+) -> Res<()> {
+    let folder_load = folder.clone();
+    let (settle, project) = blocking(move || {
+        let scripts = nook_core::workspace::terminal::load_scripts(&folder_load);
+        let settle = nook_core::workspace::terminal::settle_scripts(&scripts);
+        let project = nook_core::workspace::project_script_trust::project_key(&folder_load);
+        (settle, project)
+    })
+    .await?;
+    if settle.is_empty() {
+        return Ok(());
+    }
+    let approvals = state.manager.script_approvals().clone();
+    let run_id = session_key.as_deref().and_then(|k| k.strip_prefix("run:")).and_then(|s| Uuid::parse_str(s).ok());
+    tauri::async_runtime::spawn(async move {
+        let outcome = approvals
+            .allowed(
+                &settle,
+                &folder,
+                &project,
+                nook_core::workspace::project_script_trust::ScriptApprovalPurpose::Settle,
+                run_id,
+                session_key,
+            )
+            .await;
+        #[cfg(desktop)]
+        if let Some(ws) = app.try_state::<WorkspaceState>() {
+            for script in outcome.run {
+                let cmd = nook_core::workspace::terminal::cleanup_command(&script.command, cfg!(windows));
+                let _ = ws.terminals.open(&app, &folder, Some(&cmd), Some(&script.name), None);
+            }
+        }
+        #[cfg(not(desktop))]
+        let _ = (&app, outcome);
+    });
+    Ok(())
 }
 
 #[tauri::command]

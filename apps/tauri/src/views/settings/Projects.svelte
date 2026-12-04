@@ -32,6 +32,7 @@
   import Ico from "../../components/ui/Ico.svelte";
   import ProjectIconView from "../../components/ui/ProjectIconView.svelte";
   import { tip } from "../../components/ui/tip";
+  import ProjectScriptTrustSection from "./ProjectScriptTrustSection.svelte";
   import PublishRepositoryModal from "./PublishRepositoryModal.svelte";
 
   type SubmodulesMode = "recursive" | "topLevel" | "skip";
@@ -502,6 +503,10 @@
   </div>
 </div>
 {#if error}<p class="note err">{error}</p>{/if}
+
+{#if shown}
+  <ProjectScriptTrustSection folder={shown} />
+{/if}
 
 {#if archived.length}
   <h3>{tr("Gearchiveerde projecten", "Archived projects")}</h3>

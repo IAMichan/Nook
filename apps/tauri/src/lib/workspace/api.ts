@@ -333,6 +333,30 @@ export interface PublishPlan {
   needsFirstCommit: boolean;
 }
 
+export type ScriptApprovalPurpose = "setup" | "settle";
+export type ScriptApprovalDecision = "run" | "always" | "skip";
+
+export interface ProjectScriptRequest {
+  id: string;
+  project: string;
+  folder: string;
+  scripts: ProjectScript[];
+  purpose: ScriptApprovalPurpose;
+  runId: string | null;
+  sessionKey: string | null;
+}
+
+export interface TrustedProjectCommand {
+  project: string;
+  command: string;
+  approvedAt: string;
+}
+
+export interface ScriptTrustView {
+  projectKey: string;
+  entries: TrustedProjectCommand[];
+}
+
 export interface WorkspaceOverview {
   runs: WorkspaceRun[];
   running: string[];
@@ -341,6 +365,7 @@ export interface WorkspaceOverview {
   settings: WorkspaceSettings;
   worktreeSetups?: Record<string, WorktreeSetupProgress>;
   connectorSignIns?: Record<string, ConnectorSignIn[]>;
+  scriptApprovals?: ProjectScriptRequest[];
 }
 
 export type PathVerdict = "ok" | "missing" | "notDirectory" | "unreadable" | "forbidden";
@@ -596,6 +621,22 @@ export const workspaceApi = {
     invoke<void>("workspace_mcp_app_send_message", { run: run(id), text }),
   mcpAppSaveFile: (name: string, dataBase64: string) =>
     invoke<boolean>("workspace_mcp_app_save_file", { name, dataBase64 }),
+  /** Resolves a pending `nook.json` script approval request (AG-149). */
+  decideScriptApproval: (id: string, decision: ScriptApprovalDecision) =>
+    invoke<boolean>("workspace_decide_script_approval", { id, decision }),
+  /** Lists allowed `nook.json` commands for `folder`'s project (AG-149). */
+  scriptTrustList: (folder: string) => invoke<ScriptTrustView>("workspace_script_trust_list", { folder }),
+  /** Revokes one allowed `nook.json` command for `project` (AG-149). */
+  scriptTrustRevoke: (project: string, command: string) =>
+    invoke<void>("workspace_script_trust_revoke", { project, command }),
+  /** Revokes all allowed `nook.json` commands for `project` (AG-149). */
+  scriptTrustRevokeAll: (project: string) => invoke<void>("workspace_script_trust_revoke_all", { project }),
+  /** Adds a script to the project's `nook.json` and trusts its exact command (AG-149). */
+  addProjectScript: (folder: string, name: string, command: string, runOnWorktreeCreate = false, runOnSettle = false) =>
+    invoke<ProjectScript>("workspace_add_project_script", { folder, name, command, runOnWorktreeCreate, runOnSettle }),
+  /** Runs `runOnSettle` scripts from `folder`'s `nook.json`, asking first for any untrusted command (AG-149). */
+  runSettleScripts: (folder: string, sessionKey?: string | null) =>
+    invoke<void>("workspace_run_settle_scripts", { folder, sessionKey: sessionKey ?? null }),
 };
 
 export interface McpAppCsp {

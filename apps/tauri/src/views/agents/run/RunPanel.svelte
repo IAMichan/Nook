@@ -24,6 +24,7 @@
   import ConnectorSignInGroup from "./ConnectorSignInGroup.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import GuestStrip from "./GuestStrip.svelte";
+  import ProjectScriptApprovalStrip from "./ProjectScriptApprovalStrip.svelte";
   import ResourceWaitStrip from "./ResourceWaitStrip.svelte";
   import TaskChecklist from "../../../components/TaskChecklist.svelte";
   import RunComposer from "./RunComposer.svelte";
@@ -73,6 +74,7 @@
   const events = $derived(workspace.timelines[runId] ?? []);
   const sideChats = $derived(sideChatsByRun[runId] ?? []);
   const connectorSignIns = $derived(workspace.connectorSignIns(runId));
+  const scriptApproval = $derived(workspace.scriptApprovalForRun(runId));
   const panel = $derived(sidePanel.forRun(runId));
 
   /** Runs a quick `/btw` or `/side` side question with session context without interrupting the main agent (AG-61). */
@@ -666,6 +668,9 @@
             <SideChatStrip items={sideChats} ondismiss={dismissSideChat} />
             {#if connectorSignIns.length > 0}
               <ConnectorSignInBanner runId={run.id} connectors={connectorSignIns} dismissed={workspace.dismissedConnectorSignIns} />
+            {/if}
+            {#if scriptApproval}
+              <ProjectScriptApprovalStrip request={scriptApproval} />
             {/if}
             <GuestStrip runId={run.id} />
             <RunComposer bind:this={composer} {run} onsidechat={askSideChat} />

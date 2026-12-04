@@ -290,6 +290,92 @@ pub fn exit_status(bytes: Option<&[u8]>) -> Option<i32> {
     String::from_utf8_lossy(data).trim().parse::<i32>().ok()
 }
 
+/// The `runOnSettle` scripts of a project (`SettleActions` on macOS).
+pub fn settle_scripts(scripts: &[ProjectScript]) -> Vec<ProjectScript> {
+    scripts.iter().filter(|s| s.run_on_settle).cloned().collect()
+}
+
+/// Wraps a settle cleanup command so its terminal closes cleanly when the command exits 0 (while staying open on
+/// failure so the user can see the error). Matches macOS `SettleActions.cleanupCommand`.
+pub fn cleanup_command(command: &str, windows: bool) -> String {
+    if windows {
+        return format!(
+            "& {{ $global:LASTEXITCODE = 0; try {{ {command}; if (($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0) -and $?) {{ exit 0 }} }} catch {{ Write-Error $_ }} }}"
+        );
+    }
+    format!("/bin/sh -c {} && exit 0", quote(command))
+}
+
+/// Locates the project's `nook.json` (walking up to `.git`), or `<folder>/nook.json` when none exists yet.
+fn script_file_path(folder: &str) -> std::path::PathBuf {
+    let mut dir = Path::new(folder).to_path_buf();
+    for _ in 0..12 {
+        let candidate = dir.join(SCRIPT_FILE);
+        if candidate.is_file() {
+            return candidate;
+        }
+        if dir.join(".git").exists() {
+            return dir.join(SCRIPT_FILE);
+        }
+        let Some(parent) = dir.parent() else { break };
+        dir = parent.to_path_buf();
+    }
+    Path::new(folder).join(SCRIPT_FILE)
+}
+
+/// Appends a user-authored script to the project's `nook.json`, preserving all existing keys and scripts.
+pub fn add_project_script(
+    folder: &str,
+    name: &str,
+    command: &str,
+    run_on_worktree_create: bool,
+    run_on_settle: bool,
+) -> Result<ProjectScript, String> {
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Err(crate::i18n::tr("Geen map opgegeven.", "No folder was given.").into());
+    }
+    let command = command.trim();
+    if command.is_empty() {
+        return Err(crate::i18n::tr("Er is geen commando opgegeven.", "No command was given.").into());
+    }
+    let name = name.trim();
+    let display_name = if name.is_empty() { command } else { name };
+    let file = script_file_path(folder);
+    let mut root: Value = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(|v: &Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = root.as_object_mut() else {
+        return Err(crate::i18n::tr("nook.json heeft geen geldig object.", "nook.json is not a valid JSON object.").into());
+    };
+    let scripts_val = obj.entry("scripts").or_insert_with(|| Value::Array(Vec::new()));
+    if !scripts_val.is_array() {
+        *scripts_val = Value::Array(Vec::new());
+    }
+    let mut entry = serde_json::Map::new();
+    entry.insert("name".into(), Value::String(display_name.to_string()));
+    entry.insert("command".into(), Value::String(command.to_string()));
+    if run_on_worktree_create {
+        entry.insert("runOnWorktreeCreate".into(), Value::Bool(true));
+    }
+    if run_on_settle {
+        entry.insert("runOnSettle".into(), Value::Bool(true));
+    }
+    if let Some(arr) = scripts_val.as_array_mut() {
+        arr.push(Value::Object(entry));
+    }
+    let serialized = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(&file, format!("{serialized}\n")).map_err(|e| e.to_string())?;
+    let parsed = parse_scripts(serialized.as_bytes());
+    parsed
+        .into_iter()
+        .rev()
+        .find(|s| s.command == command && s.name == display_name)
+        .ok_or_else(|| crate::i18n::tr("Kon het script niet opslaan.", "Couldn't save the script.").into())
+}
+
 // MARK: Dev-servers
 
 /// Een lokale server die een sessie startte: een proces in de map van de sessie dat op een TCP-poort luistert.

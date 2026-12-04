@@ -4,6 +4,7 @@ import {
   workspaceEvents,
   type ConnectorSignIn,
   type MessageQueue,
+  type ProjectScriptRequest,
   type RunEvent,
   type WorkspaceOverview,
   type WorkspaceRun,
@@ -26,6 +27,7 @@ class WorkspaceStore {
   providers = $derived(this.overview?.providers ?? []);
   settings = $derived(this.overview?.settings ?? null);
   dismissedConnectorSignIns = $derived(this.overview?.settings?.dismissedConnectorSignIns ?? []);
+  scriptApprovals = $derived<ProjectScriptRequest[]>(this.overview?.scriptApprovals ?? []);
 
   async start() {
     if (this.started) return;
@@ -78,6 +80,11 @@ class WorkspaceStore {
   connectorSignIns(id: string): ConnectorSignIn[] {
     const key = id.replace(/^run:/, "");
     return this.overview?.connectorSignIns?.[key] ?? [];
+  }
+
+  scriptApprovalForRun(id: string): ProjectScriptRequest | undefined {
+    const key = id.replace(/^run:/, "");
+    return this.scriptApprovals.find((r) => r.runId === key);
   }
 
   isRunning(id: string): boolean {
