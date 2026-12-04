@@ -674,6 +674,8 @@ struct AgentListItem: Identifiable, Equatable {
     var subThreadsWorking = 0
     /// The names of the other projects it changed files in (`SessionProjects`): the row says "Nook + monorepo".
     var otherProjects: [String] = []
+    /// "Regenerate title" is writing a new title for it (a session Nook runs): its title shimmers meanwhile.
+    var retitling = false
 
     /// Busy or waiting for you: it cannot be marked as finished yet.
     var isBusy: Bool { status == .working || status == .waiting || status == .input }
@@ -990,8 +992,19 @@ struct AgentListRow: View, Equatable {
         project == nil && InboxProject.key(folder: item.folder, path: item.path) == InboxProject.none
     }
 
+    @ViewBuilder
     private var title: some View {
-        AgentRowTitle(title: item.title, receded: receded, dimmed: dimmed)
+        if item.retitling {
+            // A new title is being written: the old one shimmers until it comes (`ShimmerText`, run by Core Animation).
+            ShimmerText(text: item.title)
+                .font(receded ? NookTheme.TextStyle.body : NookTheme.TextStyle.strong)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .nookTip(tr("ws.title.regenerating"))
+                .accessibilityLabel(tr("ws.title.regenerating.accessibility", item.title))
+        } else {
+            AgentRowTitle(title: item.title, receded: receded, dimmed: dimmed)
+        }
     }
 
     private func logo(size: CGFloat) -> some View {

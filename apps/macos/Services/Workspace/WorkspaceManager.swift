@@ -179,8 +179,8 @@ final class WorkspaceManager: ObservableObject {
     /// Connectors (MCP servers) each session's agent has but cannot use until you sign in (see ConnectorSignIn).
     @Published var connectorSignIns: [UUID: [ConnectorSignIn]] = [:]
     /// Sessions whose title is being written again on request (`regenerateTitle`): a second request waits for the first.
-    /// Not published: nothing draws it.
-    var regeneratingTitles: Set<UUID> = []
+    /// Published: the row and the header show the title shimmering meanwhile. It changes only on that request.
+    @Published var regeneratingTitles: Set<UUID> = []
     /// The message you will likely send next, per session, shown as ghost text in its empty composer
     /// (`NextPromptSuggestion`, WorkspaceManager+NextPrompt).
     @Published var nextPrompts: [UUID: NextPromptState] = [:]

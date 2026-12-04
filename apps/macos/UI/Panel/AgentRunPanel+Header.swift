@@ -101,6 +101,14 @@ extension AgentRunPanel {
                 .onExitCommand { renaming = false }
                 .focused($titleFocused)
                 .focusOnAppear($titleFocused)
+        } else if workspace.regeneratingTitles.contains(runID) {
+            // "Regenerate title" is writing a new one: the old title shimmers until it is there.
+            ShimmerText(text: run.title)
+                .font(NookTheme.TextStyle.strong)
+                .lineLimit(1)
+                .nookTip(tr("ws.title.regenerating"))
+                .accessibilityLabel(tr("ws.title.regenerating.accessibility", run.title))
+            sessionMenu(run)
         } else {
             Text(run.title)
                 .font(NookTheme.TextStyle.strong)
