@@ -411,6 +411,8 @@ struct PanelApprovalBar: View {
     @ObservedObject private var bridge = WorkspaceBridge.shared
     @ObservedObject private var storage = StorageNotices.shared
     @ObservedObject private var scripts = ProjectScriptApprovals.shared
+    /// The nook.json request whose commands are all shown (Show all), if any.
+    @State private var expandedScriptRequest: UUID?
     @EnvironmentObject private var app: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -516,14 +518,24 @@ struct PanelApprovalBar: View {
     /// screen: the commands themselves, Run, Skip and "Always allow for this project", and View for the session.
     private func scriptBar(_ request: ProjectScriptRequest) -> some View {
         let commands = request.scripts.map(\.command).joined(separator: "\n")
+        // A long list shows its first lines; Show all opens every command right here, so you never approve what you
+        // could not read.
+        let folds = ProjectScriptPreview.folds(request.scripts)
+        let expanded = expandedScriptRequest == request.id
+        let toggle = NookNoticeAction(tr(expanded ? "ws.scriptTrust.showLess" : "ws.scriptTrust.showAll")) {
+            expandedScriptRequest = expanded ? nil : request.id
+        }
         let view = request.sessionKey.map { key in
             NookNoticeAction(tr("button.view")) {
                 viewModel.selectedAgentID = key
                 viewModel.show(.panel(.agents))
             }
         }
-        return PanelNoticeBar(title: ProjectScriptApprovalWords.title(request), detail: commands,
-                              symbol: "exclamationmark.shield.fill", tone: NookTheme.amber, help: commands, floating: true) {
+        return PanelNoticeBar(title: ProjectScriptApprovalWords.title(request),
+                              detail: ProjectScriptPreview.text(request.scripts, expanded: expanded || !folds),
+                              symbol: "exclamationmark.shield.fill", tone: NookTheme.amber, help: commands,
+                              actions: folds ? [toggle] : [], floating: true,
+                              detailLines: expanded || !folds ? nil : ProjectScriptPreview.limit) {
             ProjectScriptApprovalActions(request: request, more: view.map { [$0] } ?? [])
                 .fixedSize()
         }

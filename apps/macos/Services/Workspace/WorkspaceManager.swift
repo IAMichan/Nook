@@ -1490,6 +1490,8 @@ final class WorkspaceManager: ObservableObject {
         if archived {
             WorkspaceBridge.shared.forgetSecrets(run: id)
             store.compactSettled(id)
+            // A nook.json command still waiting for your yes is skipped: nobody answers for an archived session.
+            ProjectScriptApprovals.shared.expire(runID: id)
         }
     }
 
@@ -1538,6 +1540,7 @@ final class WorkspaceManager: ObservableObject {
         runs.removeAll { $0.id == id }
         SessionBrowsers.shared.discard(run: id)
         WorkspaceBridge.shared.forgetSecrets(run: id)
+        ProjectScriptApprovals.shared.expire(runID: id)
         forgetSessionState(id)
         store.deleteEventsAsync(id)
         if selectedRunID == id { selectedRunID = runs.first { !$0.archived }?.id }
@@ -1656,6 +1659,7 @@ final class WorkspaceManager: ObservableObject {
         for index in runs.indices where !runs[index].archived && !runs[index].status.isActive && runs[index].updatedAt < cutoff {
             runs[index].archived = true
             store.compactSettled(runs[index].id)
+            ProjectScriptApprovals.shared.expire(runID: runs[index].id)
             changed = true
         }
         if changed { scheduleSave() }

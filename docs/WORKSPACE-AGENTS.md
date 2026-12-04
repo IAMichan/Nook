@@ -249,7 +249,12 @@ before (`ProjectScriptTrust`):
 - A command that is not allowed yet waits for you in a request above the session's composer
   (`ProjectScriptApprovalStrip`), and in the panel's top-right corner while that session is not on screen
   (`PanelApprovalBar`). It shows the exact commands with **Run** (this once), **Always allow for this project** (remember
-  these exact commands) and **Skip** (`ProjectScriptApprovals`).
+  these exact commands) and **Skip** (`ProjectScriptApprovals`). In the corner a list longer than four lines (or one
+  long enough to wrap past them) shows its first lines and **Show all**, which opens every command in place
+  (`ProjectScriptPreview`), so you never approve a command you could not read.
+- A cleanup request (`runOnSettle`) nobody answers does not wait forever: it counts as **Skip** (and is logged as one)
+  when its session is archived (by you or auto-archive) or deleted, and after a day in any case. A setup request holds
+  the session you start and ends with it.
 - Waiting never holds more than the scripts asked for: commands you allowed run at once, and the agent starts as
   before. Only a script with `"async": false` keeps the first turn waiting, now until you answered and the script ended.
   **Skip** goes on without the skipped scripts (the conversation names them), and stopping the session skips too.

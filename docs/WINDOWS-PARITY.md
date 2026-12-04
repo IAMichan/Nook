@@ -595,6 +595,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-149** `nook.json` commands run by themselves only when allowed: a trust list per project and exact command text, a request with Run, Always allow for this project and Skip above the composer and in the panel's corner, skipping goes on without the script, commands you add yourself count as allowed, and Settings › Projects lists and revokes them (`ProjectScriptTrust`, `ProjectScriptApprovals`, `ProjectScriptApprovalStrip`, `ProjectScriptTrustSection`). The Tauri app still runs `runOnWorktreeCreate` (`manager.rs`) and settle commands without asking · M
 
+- [ ] **AG-182** With AG-149: the corner request folds a command list after four lines with Show all / Show less (`ProjectScriptPreview`), and an unanswered cleanup request counts as Skip when its session is archived or deleted, or after a day (`ProjectScriptApprovals.expire`, `settleLifetime`) · S
+
 ### 4.6 Side panel per session
 
 - [ ] **AG-100** One right panel per session with Changes, Terminal, Browser, PR, Files, Outputs, Subagents tabs, and one browser per session (`SessionToolPanel`, `SessionTools`, `SidePanelTabOrder`) · L Partly done (2026-11-20): per-session `SessionSidePanel` with all 7 tabs (Plans/Outputs, Subagents, Terminal, Browser, Changes, PR, File), resizable hairline, tab strip with hover close and pinning, maximize, and empty-state launcher. Open: dedicated browser instance per session.
