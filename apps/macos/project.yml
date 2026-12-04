@@ -233,6 +233,7 @@ targets:
       - path: Core/I18n+Toast.swift
       - path: Core/I18n+WorkflowParity.swift
       - path: Core/I18n+Confirm.swift
+      - path: Core/I18n+SessionMCP.swift
       - path: Core/I18n+Buddy.swift
       - path: Core/I18n+Quiet.swift
       - path: Core/I18n+Sounds.swift
@@ -634,6 +635,8 @@ targets:
       - path: Services/Workspace/RemoteMCPTunnel.swift
       - path: Services/Workspace/AndroidDevices.swift
       - path: Services/Workspace/RemoteBridge.swift
+      - path: Services/Workspace/SessionMCP.swift
+      - path: Services/Workspace/NookEvents.swift
       - path: Services/Workspace/NookCommandLine.swift
       - path: Services/Workspace/SyntaxTokenizer.swift
       - path: Services/Workspace/Keybindings.swift

@@ -326,7 +326,8 @@ enum AcpRPC {
 
     /// `session/new` or, to continue a conversation, `session/load` (or `session/fork` to copy it), with Nook's MCP bridge
     /// as a stdio server.
-    static func sessionParams(cwd: String, bridge: (command: String, args: [String], env: [String: String])?, loadID: String?) -> [String: Any] {
+    static func sessionParams(cwd: String, bridge: (command: String, args: [String], env: [String: String])?, loadID: String?,
+                              sessionServers: [[String: Any]] = []) -> [String: Any] {
         var servers: [[String: Any]] = []
         if let bridge {
             servers.append([
@@ -336,6 +337,8 @@ enum AcpRPC {
                 "env": bridge.env.sorted { $0.key < $1.key }.map { ["name": $0.key, "value": $0.value] }
             ])
         }
+        // The MCP servers chosen for the session (`SessionMCP.acpServers`), after Nook's own.
+        servers += sessionServers
         var params: [String: Any] = ["cwd": cwd, "mcpServers": servers]
         if let loadID { params["sessionId"] = loadID }
         return params
@@ -590,6 +593,8 @@ struct AcpSessionCapabilities: Equatable, Sendable {
     /// A session can be copied into a new one that goes on apart from it (`session/fork`): Nook's Fork keeps the
     /// conversation instead of starting from a summary.
     var fork = false
+    /// The agent takes an https MCP server in `session/new` (`mcpCapabilities.http`); every agent takes a program.
+    var mcpHTTP = false
 
     init(load: Bool = false, list: Bool = false, resume: Bool = false, images: Bool = false, delete: Bool = false, close: Bool = false,
          fork: Bool = false) {
@@ -613,6 +618,7 @@ struct AcpSessionCapabilities: Equatable, Sendable {
         close = session["close"] is [String: Any]
         fork = session["fork"] is [String: Any]
         images = ((agent["promptCapabilities"] as? [String: Any])?["image"] as? Bool) ?? false
+        mcpHTTP = ((agent["mcpCapabilities"] as? [String: Any])?["http"] as? Bool) ?? false
     }
 
     /// An earlier conversation can be continued: resumed, or loaded again.

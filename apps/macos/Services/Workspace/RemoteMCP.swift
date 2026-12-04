@@ -7,7 +7,9 @@ import Foundation
 // Foundation only, tested on its own.
 
 /// How much of Nook an assistant may use. A level never offers a tool that needs a project folder or this Mac's screen
-/// (terminal, browser, simulators, pages, secrets, taking over the screen, pull requests): those stay with agents in Nook.
+/// (terminal, browser, simulators, pages, secrets, taking over the screen, opening a pull request): those stay with agents
+/// in Nook. A pull request named by its address is on its forge, so its CI logs are a read, and re-running its checks or
+/// changing it are actions that ask you (merging or closing always).
 enum RemoteAccessLevel: String, CaseIterable, Codable, Sendable {
     /// Look at sessions, pull requests and Nook's chats; change nothing.
     case readOnly
@@ -18,13 +20,13 @@ enum RemoteAccessLevel: String, CaseIterable, Codable, Sendable {
 
     static let reads: Set<BridgeTool> = [
         .workspaceInfo, .sessionList, .sessionRead, .sessionSearch, .listScheduledTasks, .getPullRequestStatus, .taskStatus,
-        .orchestratorCapabilities, .nookChatList, .nookChatRead, .sessionWait,
+        .orchestratorCapabilities, .nookChatList, .nookChatRead, .sessionWait, .pullRequestCILogs,
     ]
     static let steering: Set<BridgeTool> = [.sessionSend, .sessionStart, .sessionQuestions, .sessionOrganize]
     /// The user's chat apps sit here, reads included: they hold other people's messages, not Nook's own.
     static let apps: Set<BridgeTool> = [
         .nookTools, .nookUse, .nookChatSend, .chatList, .chatRead, .chatSend, .scheduleTask, .updateScheduledTask,
-        .runScheduledTaskNow, .watchPullRequest,
+        .runScheduledTaskNow, .watchPullRequest, .pullRequestRerunChecks, .pullRequestUpdate,
     ]
 
     var tools: Set<BridgeTool> {

@@ -47,7 +47,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
                                         additionalDirectories: .launchFlag("--add-dir"),
-                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]))
+                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
+                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeDisallowedTools, exclusiveMCP: .claudeStrict)
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -58,7 +59,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
-                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature)
+                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
+                                        sessionMCP: .codexConfig)
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
@@ -66,7 +68,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         reportsCost: false, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
                                         effort: .sessionOption, idleConnection: .acpSession,
-                                        additionalDirectories: .launchListFlag("--include-directories"))
+                                        additionalDirectories: .launchListFlag("--include-directories"),
+                                        exclusiveMCP: .geminiAllowList)
         case .antigravity:
             // ACP, with its conversations on disk in ~/.gemini/antigravity. It restarts its agent session to switch models,
             // which ends a running prompt, so its settings wait for the next message. Its connection is not opened ahead
@@ -88,7 +91,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: false,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], steering: true, echoesSteers: true,
-                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none)
+                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none,
+                                        sessionMCP: .none)
         case .opencode:
             // OpenCode 2.0.18 and newer over its own server (`opencode serve`, `OpenCodeServe`): a denial carries your
             // reason in its answer, questions come as forms, and the model's variants are its effort levels. An older
@@ -212,6 +216,12 @@ struct ProviderCapabilities: Equatable, Sendable {
     var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
     /// How the agent's own subagent tools are switched off while its session is the main thread (`MainThread`).
     var ownSubagentsOff: OwnSubagentsOff = .instructionOnly
+    /// How the MCP servers chosen for a session reach the agent (`SessionMCP`); every ACP agent takes them in `session/new`.
+    var sessionMCP: SessionMCPDelivery = .acpSession
+    /// How skills turned off for a session are kept from the agent (`SessionMCP.skillsNote`).
+    var skillsOff: SkillsOffDelivery = .instructionOnly
+    /// How "only these servers" leaves the agent's own MCP servers out, if it can.
+    var exclusiveMCP: ExclusiveMCPDelivery = .none
 }
 
 /// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a
@@ -653,6 +663,9 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var extraProjects: [String]? = nil
     /// The `extraProjects` list last communicated to the agent in `<nook_context>`. Reset on fresh conversations.
     var extraProjectsTold: [String]? = nil
+    /// Nook's MCP servers and the skills chosen for this session (`SessionMCP`); nil: none of Nook's servers, every skill.
+    /// A change counts from the agent's next start or resume.
+    var sessionMCP: SessionMCPSelection? = nil
     /// Every additional project folder explicitly attached to this session.
     var attachedProjects: [String] { extraProjects ?? [] }
     /// Explicitly attached projects followed by any other projects auto-detected from file edits, without duplicates.
@@ -1227,6 +1240,8 @@ struct NewRunConfig: Equatable, Sendable {
     var projectPath = ""
     /// Additional local project folders to attach alongside `projectPath` when starting the session.
     var extraProjects: [String] = []
+    /// Nook's MCP servers and skills for the session (`SessionMCP`); nil takes the project's defaults.
+    var sessionMCP: SessionMCPSelection? = nil
     var baseBranch = ""
     var branchName = ""
     var worktreeRoot = ""

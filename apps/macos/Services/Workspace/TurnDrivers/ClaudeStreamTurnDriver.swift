@@ -62,7 +62,7 @@ extension WorkspaceManager {
             toolSearch: claudeToolSearch(run), tuning: appliedTuning(run),
             effort: run.effort, speedTier: speedTier(run), ultracode: ultracode(run),
             additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
-            ownSubagentsOff: locksOwnSubagents(run))), for: run)
+            ownSubagentsOff: locksOwnSubagents(run), sessionMCP: sessionMCPLaunch(run))), for: run)
         spec.initialInput = []
         let process = AgentProcess(spec: spec)
         process.onLines = { [weak self, weak process] lines in

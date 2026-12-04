@@ -19,7 +19,9 @@ extension WorkspaceBridge {
     /// Whether the pull request's head is the branch the caller's folder is on.
     private func isOwn(_ detail: PullRequestDetail, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
-        let branch = await Task.detached(priority: .userInitiated) { GitService.shared?.currentBranch(directory) }.value
+        let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
+        let read = await Task.detached(priority: .userInitiated) { local ? GitService.shared?.currentBranch(directory) : nil }.value
+        let branch = read ?? remoteSessionBranch(caller)
         return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch)
     }
 

@@ -490,6 +490,7 @@ struct WorkspaceSettingsSection: View {
             bridge
             SecretProvidersSection()
             RemoteMCPSettingsSection(ws: ws)
+            OutgoingWebhooksSection()
         case .worktrees:
             worktreeCreation
             worktreeCleanup
@@ -716,6 +717,21 @@ struct WorkspaceSettingsSection: View {
                           prompt: Text(tr("settings.ws.agentInstructions.placeholder")).foregroundStyle(NookTheme.textTertiary), axis: .vertical)
                     .lineLimit(2...8)
             }
+        }
+        // Nook's MCP servers and the skills this project's sessions start with (`SessionMCP`); the composer can change
+        // them for one session.
+        LabeledContent {
+            SessionMCPMenu(choice: SessionMCPChoice(
+                servers: SessionMCPChoice.servers(MCPServerStore.shared.servers),
+                selection: ws.sessionMCPDefaults(for: path), serversOffered: true, exclusiveOffered: true,
+                loadSkills: {
+                    let roots = SkillIndex.defaultRoots(home: FileManager.default.homeDirectoryForCurrentUser,
+                                                        project: URL(fileURLWithPath: path, isDirectory: true))
+                    return SkillIndex.scan(roots: roots).map(\.name)
+                },
+                change: { ws.setSessionMCPDefaults($0, for: path) }))
+        } label: {
+            SettingInfoLabel(tr("sessionMCP.projectDefaults"), info: tr("sessionMCP.projectDefaults.help"))
         }
         inheritable(.submodules, path) {
             Picker(selection: Binding(

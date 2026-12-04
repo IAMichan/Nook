@@ -71,7 +71,7 @@ extension WorkspaceManager {
 
         let instructions = AgentCredits.launchInstructions(launchInstructions(run), bridgeNote: bridge(for: id)?.note)
         let thread = CodexRPC.threadParams(cwd: run.workingDirectory, model: run.model,
-                                           mcpServers: bridge(for: id)?.codexMCPServers(runID: id),
+                                           mcpServers: codexThreadServers(id, run),
                                            resumeID: run.providerSessionID, instructions: instructions.isEmpty ? nil : instructions,
                                            ownSubagentsOff: locksOwnSubagents(run))
         let method = run.providerSessionID == nil ? "thread/start" : "thread/resume"

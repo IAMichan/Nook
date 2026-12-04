@@ -164,6 +164,8 @@ extension WorkspaceManager {
         run.mainThreadTold = MainThread.toldAtStart(config)
         run.extraProjects = extraProjects.isEmpty ? nil : extraProjects
         run.extraProjectsTold = (hasTask && !extraProjects.isEmpty) ? extraProjects : nil
+        // What the composer chose, or else what the project's sessions start with (Settings › Projects).
+        run.sessionMCP = (config.sessionMCP ?? settings.sessionMCPDefaults(for: repoRoot ?? projectPath)).stored
         run.lineage = config.lineage
         run.starter = config.starter
         // "Auto": the model is picked for each turn as it starts (see `applyAutoModel`).

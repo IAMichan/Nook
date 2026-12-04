@@ -46,6 +46,19 @@ final class RemoteMCPTests: XCTestCase {
         for level in RemoteAccessLevel.allCases { for tool in never { XCTAssertFalse(level.allows(tool), "\(level) \(tool)") } }
     }
 
+    /// A pull request named by its address: its CI logs are a read; re-running checks and changing it are actions that
+    /// ask (merging or closing always), so they come with the level that uses Nook's apps.
+    func testPullRequestToolsFollowTheLevels() {
+        XCTAssertTrue(RemoteAccessLevel.readOnly.allows(.pullRequestCILogs))
+        XCTAssertFalse(RemoteAccessLevel.sessions.allows(.pullRequestUpdate))
+        XCTAssertTrue(RemoteAccessLevel.full.allows(.pullRequestUpdate))
+        XCTAssertTrue(RemoteAccessLevel.full.allows(.pullRequestRerunChecks))
+        let assistant = BridgeCaller(kind: .external, agent: "Claude", title: "", directory: "", mode: nil, permission: nil)
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestRerunChecks, caller: assistant), .ask(.outward))
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: assistant, destructive: true), .ask(.outward))
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestCILogs, caller: assistant), .allow)
+    }
+
     func testReadOnlyHasOnlyReads() {
         for tool in RemoteAccessLevel.readOnly.tools { XCTAssertEqual(tool.effect, .read, tool.rawValue) }
     }

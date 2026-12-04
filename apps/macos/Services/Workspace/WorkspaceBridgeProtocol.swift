@@ -958,10 +958,19 @@ enum BridgeRPC {
         }
     }
 
+    /// Resources a caller may read besides the tools (the remote MCP's `nook://events`, `NookEventsResource`). No
+    /// subscriptions: the relay carries one answer per request and no stream, so a reader reads again with its cursor.
+    struct Resources {
+        var list: [[String: Any]]
+        var templates: [[String: Any]] = []
+        /// The JSON text of a resource; nil for an address it does not know.
+        var read: (String) async -> String?
+    }
+
     /// The answer to one message, or nil for a notification (no id), which gets none.
     /// `offered`: the tools this caller may list and call; an assistant outside Nook gets fewer (`RemoteAccessLevel`).
     static func response(to message: [String: Any], instructions: String? = BridgeLaunch.instructions,
-                         offered: [BridgeTool] = BridgeTool.allCases,
+                         offered: [BridgeTool] = BridgeTool.allCases, resources: Resources? = nil,
                          call: (BridgeTool, [String: Any]) async -> ToolResult) async -> [String: Any]? {
         guard let id = message["id"], !(id is NSNull) else { return nil }
         let method = (message["method"] as? String) ?? ""
@@ -973,9 +982,11 @@ enum BridgeRPC {
         switch method {
         case "initialize":
             let requested = (params["protocolVersion"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? protocolVersion
+            var capabilities: [String: Any] = ["tools": ["listChanged": false]]
+            if resources != nil { capabilities["resources"] = ["subscribe": false, "listChanged": false] }
             var answer: [String: Any] = [
                 "protocolVersion": requested,
-                "capabilities": ["tools": ["listChanged": false]],
+                "capabilities": capabilities,
                 "serverInfo": ["name": BridgeTool.serverName, "title": "Nook workspace", "version": "1"]
             ]
             if let instructions, !instructions.isEmpty { answer["instructions"] = instructions }
@@ -984,6 +995,14 @@ enum BridgeRPC {
             return result([:])
         case "tools/list":
             return result(["tools": offered.map(\.definition)])
+        case "resources/list" where resources != nil:
+            return result(["resources": resources?.list ?? []])
+        case "resources/templates/list" where resources != nil:
+            return result(["resourceTemplates": resources?.templates ?? []])
+        case "resources/read" where resources != nil:
+            let uri = (params["uri"] as? String) ?? ""
+            guard let read = resources?.read, let text = await read(uri) else { return failure(-32002, "Resource not found: \(uri)") }
+            return result(["contents": [["uri": uri, "mimeType": "application/json", "text": text]]])
         case "tools/call":
             guard let name = params["name"] as? String, let tool = BridgeTool.named(name), offered.contains(tool) else {
                 return failure(-32602, "Unknown tool: \((params["name"] as? String) ?? "")")
