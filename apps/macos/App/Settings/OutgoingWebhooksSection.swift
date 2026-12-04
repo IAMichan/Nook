@@ -128,15 +128,15 @@ private struct OutgoingWebhookRow: View {
     private func summary(_ last: OutgoingDeliveryRecord?) -> String {
         guard hook.enabled else { return tr("webhooks.off") }
         guard let last else { return tr("webhooks.events", hook.events.count) }
-        return last.delivered ? tr("webhooks.lastDelivered", last.at.formatted(date: .omitted, time: .shortened))
-            : tr("webhooks.lastFailed", last.at.formatted(date: .omitted, time: .shortened))
+        return last.delivered ? tr("webhooks.lastDelivered", NookDates.clockOrDay(last.at))
+            : tr("webhooks.lastFailed", NookDates.clockOrDay(last.at))
     }
 
     private func line(_ record: OutgoingDeliveryRecord) -> String {
-        let time = record.at.formatted(date: .abbreviated, time: .shortened)
+        let time = NookDates.dayAndClock(record.at)
         let outcome = record.delivered ? tr("webhooks.log.delivered", record.status ?? 200)
             : record.error ?? tr("webhooks.log.failed")
-        let retry = record.retryAt.map { tr("webhooks.log.retry", $0.formatted(date: .omitted, time: .shortened)) } ?? ""
+        let retry = record.retryAt.map { tr("webhooks.log.retry", NookDates.clock($0)) } ?? ""
         return [time, record.kind.rawValue, tr("webhooks.log.attempt", record.attempt), outcome, retry]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
