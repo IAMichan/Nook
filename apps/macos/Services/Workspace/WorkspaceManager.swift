@@ -1285,13 +1285,14 @@ final class WorkspaceManager: ObservableObject {
         if !looked, let notice = next.pullRequest, let fetch = pullRequestSnapshot, let url = URL(string: notice.url) {
             guard queueLooks.insert(id).inserted else { return }
             Task { [weak self] in
+                let started = Date()
                 let snapshot = await fetch(url)
                 guard let self else { return }
                 self.queueLooks.remove(id)
                 if let snapshot {
                     if let watch = self.run(id)?.prWatches.first(where: { $0.url == notice.url }) {
                         // Through the watch, so that it remembers this look and a next failure still counts as news.
-                        self.pullRequestChanged(id, old: watch, new: snapshot)
+                        self.pullRequestChanged(id, old: watch, new: snapshot, readAt: started)
                     } else {
                         self.settleQueuedNews(id, url: notice.url, with: snapshot)
                     }

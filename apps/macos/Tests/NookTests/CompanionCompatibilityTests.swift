@@ -88,6 +88,17 @@ final class CompanionCompatibilityTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(HomeDigest.self, from: Data(offer.utf8)).update,
                        UpdateOffer(version: "0.2.0", state: "available", changes: 3))
     }
+
+    /// A "For you" row names the session or chat it is about, so a tap on the phone opens it; an older Mac's row names
+    /// neither and still decodes.
+    func testAHomeRowNamesWhatItOpens() throws {
+        let old = #"{"id":"agent-1","title":"Claude waits","subtitle":"nook","icon":"agent:Claude Code","tone":"amber"}"#
+        let line = try JSONDecoder().decode(HomeDigest.Line.self, from: Data(old.utf8))
+        XCTAssertNil(line.session)
+        XCTAssertNil(line.chat)
+        let new = #"{"id":"run-1","title":"Claude waits","subtitle":"nook","icon":"agent:Claude Code","tone":"amber","session":"1"}"#
+        XCTAssertEqual(try JSONDecoder().decode(HomeDigest.Line.self, from: Data(new.utf8)).session, "1")
+    }
 }
 
 /// The gentle notice when both work together but one speaks an older protocol (`CompanionCompatibility.notice`).

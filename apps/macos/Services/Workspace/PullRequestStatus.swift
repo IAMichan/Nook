@@ -321,15 +321,26 @@ final class PullRequestStatusStore: ObservableObject {
     // MARK: Recording reads
 
     /// `checks`, `merge` or `title` nil: this read does not know them, so the last known ones stay.
+    ///
+    /// The state and the checks each keep their own newest read. The branch sync (state only) runs every few seconds and
+    /// starts after a checks read that is still under way; were the whole status ordered by one date, that checks read
+    /// would be thrown away when it lands, and the tray above the composer would keep saying the checks run long after
+    /// they finished. So a read older than the last state still brings its checks when they are the newest known.
     func record(key: String?, glyph: PullRequestBadge.Glyph, checks: String?, merge: PullRequestMergeFacts? = nil,
                 title: String? = nil, at date: Date = Date()) {
         guard let rawKey = key, glyph != .stack else { return }
         let key = canonicalKey(rawKey)
-        guard date >= readAt[key] ?? .distantPast else { return }
-        readAt[key] = date
-        if checks != nil { checksReadAt[key] = date }
-        let title = title.flatMap { $0.isEmpty ? nil : $0 } ?? statuses[key]?.title
-        let next = PullRequestStatus(glyph: glyph, checks: checks ?? statuses[key]?.checks, merge: merge ?? statuses[key]?.merge, title: title)
+        let stateNewer = date >= readAt[key] ?? .distantPast
+        let checksNewer = checks != nil && date >= checksReadAt[key] ?? .distantPast
+        guard stateNewer || checksNewer else { return }
+        let known = statuses[key]
+        if stateNewer { readAt[key] = date }
+        if checksNewer { checksReadAt[key] = date }
+        let shownTitle = stateNewer ? title.flatMap { $0.isEmpty ? nil : $0 } ?? known?.title : known?.title ?? title
+        let next = PullRequestStatus(glyph: stateNewer ? glyph : known?.glyph ?? glyph,
+                                     checks: checksNewer ? checks : known?.checks,
+                                     merge: checksNewer || (stateNewer && checks == nil) ? merge ?? known?.merge : known?.merge ?? merge,
+                                     title: shownTitle)
         if statuses[key] != next { statuses[key] = next }
     }
 
@@ -424,6 +435,16 @@ final class PullRequestStatusStore: ObservableObject {
 }
 
 extension PullRequestStatus {
+    /// Whether this says something a pull request page does not show: other checks, or a state that settled (merged or
+    /// closed) on one side only. A conflict or draft the page and the status disagree on is left to the page's own poll.
+    func differs(from detail: PullRequestDetail) -> Bool {
+        if let checks, checks != Self.checks(detail.checks) { return true }
+        let state = PullRequestState(rawValue: detail.state.rawValue) ?? .open
+        let shown = Self.glyph(state: state, conflicted: detail.conflicted)
+        let settled: (PullRequestBadge.Glyph) -> Bool = { $0 == .merged || $0 == .closed }
+        return glyph != shown && (settled(glyph) || settled(shown))
+    }
+
     /// About to change by itself: checks are running, or GitHub has not yet said whether it merges (just after a push).
     var isChanging: Bool {
         guard glyph != .merged, glyph != .closed else { return false }
