@@ -238,7 +238,11 @@ export interface WorkspaceSettings {
   idleCompaction?: boolean;
   /// Summarize a session once its context crosses this size in tokens (`ws.autoCompactTokens`, 0 = off, AG-32).
   autoCompactTokens?: number;
+  /// Global browser sign-in retention policy (`ws.browserSignIns`: "ask" | "keep" | "forget").
+  browserSignInPolicy?: BrowserSignInPolicy;
 }
+
+export type BrowserSignInPolicy = "ask" | "keep" | "forget";
 
 export type CommitStyle = "standard" | "conventional" | "repository" | "custom";
 
@@ -266,6 +270,8 @@ export interface ProjectOverride {
   permission?: PermissionPolicy | null;
   isolation?: IsolationMode | null;
   branchPrefix?: string | null;
+  worktreeCleanup?: boolean | null;
+  browserSignIns?: BrowserSignInPolicy | null;
   titleInstructions?: string | null;
   agentInstructions?: string | null;
   autoPull?: boolean | null;
@@ -282,6 +288,8 @@ export interface ProjectDefaults {
   permission: PermissionPolicy;
   isolation: IsolationMode;
   branchPrefix: string;
+  worktreeCleanup: boolean;
+  browserSignIns: BrowserSignInPolicy;
   titleInstructions: string;
   agentInstructions: string;
   autoPull: boolean;

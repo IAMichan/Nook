@@ -164,10 +164,87 @@ pub fn add_watched(text: &str, current: &[String]) -> Vec<String> {
     result
 }
 
+const USER_PREFIX: &str = "user:";
+
+/// The entry for the repositories an account owns itself (`"user:ada"`): `org:` finds nothing for a personal account,
+/// so without it someone else's pull request on one of your own repositories never showed.
+pub fn own_repositories(login: &str) -> Option<String> {
+    let owner = normalize_watch(login)?;
+    if owner.contains('/') {
+        return None;
+    }
+    Some(format!("{USER_PREFIX}{owner}"))
+}
+
+/// The typed entries, then the organizations you belong to that none of them names yet (case-insensitive), up to
+/// `WATCH_LIMIT` in all, plus the account's own repositories when `owner` is valid.
+pub fn including_organizations(organizations: &[String], list: &[String], owner: Option<&str>) -> Vec<String> {
+    let mut result = list.to_vec();
+    for organization in organizations {
+        if result.len() >= WATCH_LIMIT {
+            break;
+        }
+        let Some(normalized) = normalize_watch(organization) else { continue };
+        if normalized != *organization || normalized.contains('/') {
+            continue;
+        }
+        if !result.iter().any(|e| e.eq_ignore_ascii_case(&normalized)) {
+            result.push(normalized);
+        }
+    }
+    if let Some(own) = owner.and_then(own_repositories) {
+        result.push(own);
+    }
+    result
+}
+
 /// The search for one entry's open or closed pull requests.
 pub fn watch_search(entry: &str, closed: bool) -> String {
-    let scope = if entry.contains('/') { format!("repo:{entry}") } else { format!("org:{entry}") };
+    let scope = if entry.starts_with(USER_PREFIX) {
+        entry.to_string()
+    } else if entry.contains('/') {
+        format!("repo:{entry}")
+    } else {
+        format!("org:{entry}")
+    };
     format!("is:pr {} archived:false {scope} sort:updated-desc", if closed { "is:closed" } else { "is:open" })
+}
+
+/// The organizations you belong to, as two requests: your memberships (needs `read:org`) and the owners of the
+/// organization repositories you can reach (needs only `repo`). Matches macOS `PullRequestGraphQL.organizationBodies`.
+pub fn organization_bodies() -> [Value; 2] {
+    [
+        json!({"query": "query NookOrganizations { viewer { login organizations(first: 100) { nodes { login } } } }"}),
+        json!({"query": "query NookOrganizationRepositories { viewer { login repositories(first: 100, affiliations: [ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { owner { login } } } } }"}),
+    ]
+}
+
+/// The organization logins in one of those answers, in order, each once and never your own login. Empty when refused.
+pub fn parse_organizations(root: &Value) -> Vec<String> {
+    let Some(viewer) = root.get("data").and_then(|d| d.get("viewer")).filter(|v| v.is_object()) else {
+        return vec![];
+    };
+    let me = viewer["login"].as_str().unwrap_or("").to_ascii_lowercase();
+    let mut seen: HashSet<String> = HashSet::new();
+    if !me.is_empty() {
+        seen.insert(me);
+    }
+    let mut out = Vec::new();
+    for node in list(&viewer["organizations"]["nodes"]) {
+        if let Some(login) = node["login"].as_str().filter(|s| !s.is_empty()) {
+            if seen.insert(login.to_ascii_lowercase()) {
+                out.push(login.to_string());
+            }
+        }
+    }
+    for node in list(&viewer["repositories"]["nodes"]) {
+        if let Some(login) = node["owner"]["login"].as_str().filter(|s| !s.is_empty()) {
+            if seen.insert(login.to_ascii_lowercase()) {
+                out.push(login.to_string());
+            }
+        }
+    }
+    out
 }
 
 // GraphQL
@@ -409,24 +486,63 @@ pub struct Target {
     pub token: String,
 }
 
-async fn load_account(env: &Env, target: &Target, watching: &[String]) -> AccountPullRequests {
-    let (list, watched) = futures_util::join!(
-        async { parse_graphql(&post_graphql(env, &target.token, &graphql_body()).await?) },
-        fetch_watched(env, &target.token, watching)
-    );
+/// Best-effort discovery of the organizations this account belongs to; a refused query never blocks the PR list.
+async fn fetch_organizations(env: &Env, token: &str) -> Vec<String> {
+    let bodies = organization_bodies();
+    let answers = join_all(bodies.iter().map(|body| async move {
+        match post_graphql(env, token, body).await {
+            Ok(root) => parse_organizations(&root),
+            Err(_) => vec![],
+        }
+    }))
+    .await;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for orgs in answers {
+        for org in orgs {
+            if seen.insert(org.to_ascii_lowercase()) {
+                out.push(org);
+            }
+        }
+    }
+    out
+}
+
+async fn load_account(env: &Env, target: &Target, watching: &[String], include_organizations: bool) -> AccountPullRequests {
+    let list_fut = async { parse_graphql(&post_graphql(env, &target.token, &graphql_body()).await?) };
+    let orgs_fut = async {
+        if include_organizations {
+            fetch_organizations(env, &target.token).await
+        } else {
+            vec![]
+        }
+    };
+    let (list, organizations) = futures_util::join!(list_fut, orgs_fut);
     match list {
-        Ok((login, mine, reviews, issues)) => AccountPullRequests {
-            id: target.id.clone(),
-            name: target.name.clone(),
-            login: if login.is_empty() { target.login.clone() } else { login },
-            mine,
-            reviews,
-            issues,
-            error: None,
-            error_kind: None,
-            watched: watched.0,
-            unreadable: watched.1,
-        },
+        Ok((login, mine, reviews, issues)) => {
+            let effective_login = if login.is_empty() { target.login.clone() } else { login };
+            let entries = if include_organizations {
+                let owner = (!effective_login.is_empty()).then_some(effective_login.as_str());
+                including_organizations(&organizations, watching, owner)
+            } else {
+                watching.to_vec()
+            };
+            let (watched, raw_unreadable) = fetch_watched(env, &target.token, &entries).await;
+            // Only typed entries are worth noting; an auto-discovered organization that cannot be searched stays quiet.
+            let unreadable = raw_unreadable.into_iter().filter(|e| watching.iter().any(|w| w.eq_ignore_ascii_case(e))).collect();
+            AccountPullRequests {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                login: effective_login,
+                mine,
+                reviews,
+                issues,
+                error: None,
+                error_kind: None,
+                watched,
+                unreadable,
+            }
+        }
         Err(e) => AccountPullRequests {
             id: target.id.clone(),
             name: target.name.clone(),
@@ -444,7 +560,17 @@ async fn load_account(env: &Env, target: &Target, watching: &[String]) -> Accoun
 
 /// All accounts at once, in the order given. One failing account does not hide the others.
 pub async fn load(env: &Env, targets: &[Target], watching: &[String]) -> Vec<AccountPullRequests> {
-    let loaded = join_all(targets.iter().map(|t| load_account(env, t, watching))).await;
+    load_with_options(env, targets, watching, false).await
+}
+
+/// All accounts at once, optionally discovering and searching each account's member organizations as well.
+pub async fn load_with_options(
+    env: &Env,
+    targets: &[Target],
+    watching: &[String],
+    include_organizations: bool,
+) -> Vec<AccountPullRequests> {
+    let loaded = join_all(targets.iter().map(|t| load_account(env, t, watching, include_organizations))).await;
     dedupe_watched(loaded)
 }
 
@@ -2012,5 +2138,37 @@ mod tests {
         assert_eq!(failing.failing_checks(), vec!["template"]);
 
         assert!(snapshot_batch_body(&[("a/b", 1), ("c/d", 2)]).is_some());
+    }
+
+    #[test]
+    fn organization_discovery_and_watch_merging() {
+        let bodies = organization_bodies();
+        assert!(bodies[0]["query"].as_str().unwrap().contains("organizations(first: 100)"));
+        assert!(bodies[1]["query"].as_str().unwrap().contains("ORGANIZATION_MEMBER"));
+
+        let memberships = json!({
+            "data": { "viewer": { "login": "ada", "organizations": { "nodes": [
+                { "login": "acme" }, { "login": "Globex" }, { "login": "ACME" }, { "login": "ada" }
+            ] } } }
+        });
+        assert_eq!(parse_organizations(&memberships), vec!["acme", "Globex"]);
+
+        let owners = json!({
+            "data": { "viewer": { "login": "ada", "repositories": { "nodes": [
+                { "owner": { "login": "ada" } },
+                { "owner": { "login": "acme" } },
+                { "owner": { "login": "initech" } },
+                { "owner": { "login": "acme" } }
+            ] } } }
+        });
+        assert_eq!(parse_organizations(&owners), vec!["acme", "initech"]);
+
+        let refused = json!({ "errors": [{ "message": "Resource not accessible" }] });
+        assert!(parse_organizations(&refused).is_empty());
+
+        let merged = including_organizations(&["acme".into(), "Globex".into(), "bad/org".into()], &["ACME".into()], Some("ada"));
+        assert_eq!(merged, vec!["ACME", "Globex", "user:ada"]);
+        assert_eq!(watch_search("user:ada", false), "is:pr is:open archived:false user:ada sort:updated-desc");
+        assert_eq!(watch_search("Globex", true), "is:pr is:closed archived:false org:Globex sort:updated-desc");
     }
 }
