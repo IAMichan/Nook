@@ -132,6 +132,15 @@ extension WorkspaceManager {
     func setMainThread(_ id: UUID, _ on: Bool) {
         guard let run = run(id), (run.mainThread ?? false) != on else { return }
         update(id) { $0.mainThread = on ? true : nil }
+        // The agent's own subagent tools go off or on at launch: an idle session's waiting process starts again with it,
+        // and a running turn keeps what it had (as Ultracode).
+        if run.status.isActive { claudeChangedDuringTurn.insert(id) } else { refreshWarmSession(id) }
+    }
+
+    /// Whether the session's agent runs with its own subagent tools off: a main thread whose agent may delegate, so its
+    /// sub-agents are delegated tasks you see under it in the Agents list instead of hidden ones inside it.
+    func locksOwnSubagents(_ run: WorkspaceRun) -> Bool {
+        run.mainThread == true && MainThread.offered(provider: run.provider, access: settings.bridgeAccess)
     }
 
     /// Your message, with the main-thread note when the agent does not know the current state yet.

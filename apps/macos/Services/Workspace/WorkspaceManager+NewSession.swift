@@ -557,7 +557,9 @@ extension WorkspaceManager {
             closeClaudeProcess(id)
             prewarm(id)
         case .codex:
-            break
+            // Its thread opened with other subagent settings: the next message resumes it in a new process.
+            guard let client = codexServers[id], (client.ownSubagentsOff ?? false) != locksOwnSubagents(run) else { return }
+            closeCodexServer(id)
         case .pi:
             break
         case .gemini, .opencode, .cursor, .grok, .antigravity, .acp:

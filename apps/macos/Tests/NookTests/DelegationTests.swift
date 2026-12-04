@@ -80,6 +80,13 @@ final class DelegationTests: XCTestCase {
         XCTAssertEqual(MainThread.pending(on: nil, told: true), MainThread.offNote)
     }
 
+    /// An agent's own subagents or workflows run hidden inside its session; only delegate_task shows a sub-thread under
+    /// the main thread in the agent list, so the note steers the agent away from them and names the running limit.
+    func testMainThreadNoteSteersAwayFromHiddenSubagents() {
+        XCTAssertTrue(MainThread.note.contains("never your own built-in subagent, task, or workflow tools"))
+        XCTAssertTrue(MainThread.note.contains("At most \(DelegationPolicy.maxActiveChildren) tasks run at once"))
+    }
+
     func testMainThreadNoteStaysOutOfYourBubble() {
         let plain = MainThread.attach(MainThread.note, to: "Build the login page")
         XCTAssertEqual(ContextRefs.visible(plain), "Build the login page")

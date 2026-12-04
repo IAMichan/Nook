@@ -199,6 +199,9 @@ enum CodexRPC {
 
     // MARK: Requests
 
+    /// Codex's switch for its own subagents (`spawn_agent` and the rest).
+    static let multiAgentFeature = "features.multi_agent"
+
     static func initializeParams(version: String = "1") -> [String: Any] {
         [
             "clientInfo": ["name": clientName, "title": "Nook", "version": version],
@@ -208,10 +211,12 @@ enum CodexRPC {
     }
 
     /// `thread/start` and `thread/resume`: the folder, the model, and the thread config (Nook's MCP bridge when on).
+    /// `ownSubagentsOff`: the session is the main thread, so Codex's own subagents are off (`OwnSubagentsOff.codexFeature`).
     static func threadParams(cwd: String, model: String, mcpServers: [String: Any]?, resumeID: String?,
-                             instructions: String? = nil) -> [String: Any] {
+                             instructions: String? = nil, ownSubagentsOff: Bool = false) -> [String: Any] {
         var config: [String: Any] = ["tools.update_plan.enabled": true, "mcp_optional_startup_grace_ms": 10_000]
         if let mcpServers { config["mcp_servers"] = mcpServers }
+        if ownSubagentsOff { config[multiAgentFeature] = false }
         var params: [String: Any] = ["cwd": cwd, "config": config]
         if !model.isEmpty { params["model"] = model }
         // Your session instructions (and the bridge note) as developer instructions, not mixed into the first prompt.
@@ -644,6 +649,9 @@ final class CodexAppServerClient: @unchecked Sendable {
     var onMessage: (@Sendable (CodexRPCMessage, [CodexStreamEvent]) -> Void)?
     /// The process ended: exit code and the last lines of stderr. Open requests have failed by then.
     var onExit: (@Sendable (Int32, String) -> Void)?
+
+    /// Its thread was opened with Codex's own subagents off (a main thread); nil for one Nook took over from a keeper.
+    var ownSubagentsOff: Bool?
 
     /// The thread this session talks in, once started or resumed, and the turn that is running.
     var threadID: String? {

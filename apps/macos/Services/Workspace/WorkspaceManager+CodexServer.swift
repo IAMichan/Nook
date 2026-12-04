@@ -22,6 +22,10 @@ extension WorkspaceManager {
         replace(run)
         recap?.prompt(session: "run-" + id.uuidString, project: run.projectName, agent: run.provider.displayName)
 
+        // Main thread switched since its thread opened: its config changes, so the thread is resumed in a new process.
+        if let client = codexServers[id], client.isRunning, (client.ownSubagentsOff ?? false) != locksOwnSubagents(run) {
+            closeCodexServer(id)
+        }
         if let client = codexServers[id], client.isRunning {
             // Warmed up already: the turn starts at once, or as soon as the thread is open.
             if client.threadID != nil { startCodexTurn(id, client, prompt: prompt) } else { warmPrompts[id] = prompt }
@@ -40,6 +44,7 @@ extension WorkspaceManager {
         let spec = placed(LaunchSpec(executable: executable, arguments: ["app-server"], extraEnvironment: environment,
                                      workingDirectory: run.workingDirectory, initialInput: [], keepsInputOpen: true), for: run)
         let client = CodexAppServerClient(spec: spec)
+        client.ownSubagentsOff = locksOwnSubagents(run)
         client.onMessage = { [weak self] message, events in
             let start = client.process.batchStart
             let end = client.process.consumed
@@ -67,7 +72,8 @@ extension WorkspaceManager {
         let instructions = AgentCredits.launchInstructions(launchInstructions(run), bridgeNote: bridge(for: id)?.note)
         let thread = CodexRPC.threadParams(cwd: run.workingDirectory, model: run.model,
                                            mcpServers: bridge(for: id)?.codexMCPServers(runID: id),
-                                           resumeID: run.providerSessionID, instructions: instructions.isEmpty ? nil : instructions)
+                                           resumeID: run.providerSessionID, instructions: instructions.isEmpty ? nil : instructions,
+                                           ownSubagentsOff: locksOwnSubagents(run))
         let method = run.providerSessionID == nil ? "thread/start" : "thread/resume"
         client.request("initialize", CodexRPC.initializeParams(), timeout: RPCDeadline.initialize) { [weak self] result in
             Task { @MainActor in
