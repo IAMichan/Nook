@@ -195,7 +195,7 @@ extension AppModel {
             // A count per project: the commands themselves stay in Settings › Projects.
             let projects = Dictionary(grouping: ProjectScriptTrust.shared.entries, by: \.project)
             guard !projects.isEmpty else { return "(none)" }
-            return projects.keys.sorted().map { "\(URL(fileURLWithPath: $0).lastPathComponent): \(projects[$0]!.count)" }
+            return projects.keys.sorted().map { "\(($0 as NSString).lastPathComponent): \(projects[$0]!.count)" }
                 .joined(separator: ", ")
         default: return ""
         }
