@@ -153,7 +153,7 @@ extension WorkspaceBridge {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestUpdate, title: tr("bridge.approval.prUpdate", caller.agent),
-                                    detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + action.summary,
+                                    detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + Self.approvalLine(action),
                                     note: reader.url.absoluteString, danger: action.isDestructive, connection: context.connection)
             guard allowed else {
                 audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "niet toegestaan")
@@ -175,6 +175,21 @@ extension WorkspaceBridge {
         }
         audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "ok")
         return BridgeRPC.ToolResult(text: "Done on \(target): \(action.summary).")
+    }
+
+    /// The change as the approval card says it, in the user's language (`action.summary` is the English one for the
+    /// agent and the action log).
+    private static func approvalLine(_ action: BridgePullRequestUpdate.Action) -> String {
+        switch action {
+        case .addLabels(let labels): return tr("bridge.approval.prUpdate.addLabels", labels.joined(separator: ", "))
+        case .removeLabels(let labels): return tr("bridge.approval.prUpdate.removeLabels", labels.joined(separator: ", "))
+        case .ready: return tr("bridge.approval.prUpdate.ready")
+        case .draft: return tr("bridge.approval.prUpdate.draft")
+        case .requestReviewers(let people): return tr("bridge.approval.prUpdate.requestReviewers", people.map { "@" + $0 }.joined(separator: ", "))
+        case .merge(nil): return tr("bridge.approval.prUpdate.merge")
+        case .merge(let method?): return tr("bridge.approval.prUpdate.mergeWith", method.rawValue)
+        case .close: return tr("bridge.approval.prUpdate.close")
+        }
     }
 
     /// The labels `pull_request_create` was given, added once the pull request exists; approved with it. Returns a

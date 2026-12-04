@@ -23,7 +23,8 @@ enum BridgePullRequestUpdate {
             }
         }
 
-        /// For the approval card and the action log.
+        /// In English, for the agent's answer and the action log; the approval card says it in the user's language
+        /// (`WorkspaceBridge.approvalLine`).
         var summary: String {
             switch self {
             case .addLabels(let labels): return "add labels: " + labels.joined(separator: ", ")
