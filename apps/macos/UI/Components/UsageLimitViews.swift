@@ -1103,10 +1103,13 @@ private struct LimitSegmentDetails: View {
                     RedactedText(value: email)
                 }
             }
-            if let plan = details?.plan {
-                group { row(tr("limits.row.plan"), plan) }
-            }
-            group {
+            // One grid for every row, so the label column is as wide as its longest label in any language.
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: NookTheme.Spacing.lg, verticalSpacing: NookTheme.Spacing.xs) {
+                if let plan = details?.plan {
+                    divider(first: true)
+                    row(tr("limits.row.plan"), plan)
+                }
+                divider(first: details?.plan == nil)
                 row(tr("limits.row.used"), "\(member.used ?? 0)%")
                 if let at = member.limit?.resetsAt {
                     row(tr("limits.row.resets"), at > now
@@ -1131,24 +1134,28 @@ private struct LimitSegmentDetails: View {
         .frame(width: 288, alignment: .leading)
     }
 
-    /// A block of rows under a hairline.
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
+    /// The hairline above a block of rows, spanning both columns. A later block keeps the gap the blocks had between them.
+    private func divider(first: Bool) -> some View {
+        GridRow {
             NookDivider()
+                .gridCellColumns(2)
+                .gridCellUnsizedAxes(.horizontal)
+                .padding(.top, first ? 0 : NookTheme.Spacing.md + NookTheme.Spacing.xxs - NookTheme.Spacing.xs)
                 .padding(.bottom, NookTheme.Spacing.sm)
-            content()
         }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.lg) {
+        GridRow {
             Text(label)
                 .foregroundStyle(NookTheme.textSecondary)
-                .frame(width: 72, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize()
             Text(value)
                 .foregroundStyle(NookTheme.paper)
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
