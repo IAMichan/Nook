@@ -4,6 +4,7 @@
   import { services, serviceEvents, type Nudge, type VoiceEvent } from "../../lib/services";
   import { tr } from "../../lib/i18n.svelte";
   import Orb from "../../components/Orb.svelte";
+  import NoticeOk from "../../components/NoticeOk.svelte";
 
   let nudge = $state<Nudge | null>(null);
   let flow = $state<VoiceEvent | null>(null);
@@ -71,7 +72,10 @@
       <div class="pill">
         <Orb size={18} mood="seen" />
         <span class="line">{nudge.line}</span>
-        <button class="ghost x" title={tr("Later", "Later")} onclick={() => answer("later")}>✕</button>
+        {#if !open}
+          <button type="button" class="view-btn" onclick={() => expand(true)}>{tr("Bekijk", "View")}</button>
+        {/if}
+        <NoticeOk compact onclick={() => answer("later")} />
       </div>
       {#if open}
         <div class="detail">
@@ -99,6 +103,8 @@
   .pill { display: flex; align-items: center; gap: 8px; background: var(--notch); border-radius: 999px; padding: 8px 10px 8px 12px; height: 38px; border: 1px solid var(--line2); }
   .line { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .x { padding: 2px 6px; font: var(--text-label); }
+  .view-btn { height: 26px; padding: 0 var(--space-10); border-radius: 999px; border: 1px solid var(--line2); background: var(--graphite); color: var(--paper); font: var(--text-detail); font-weight: 500; cursor: pointer; flex: none; }
+  .view-btn:hover { background: var(--smoke); }
   .card.open .pill { border-radius: var(--radius-conversation-card) var(--radius-conversation-card) 0 0; border-bottom-color: transparent; }
   .detail { background: var(--notch); border: 1px solid var(--line2); border-top: none; border-radius: 0 0 var(--radius-conversation-card) var(--radius-conversation-card); padding: 4px 14px 14px; max-height: 250px; overflow-y: auto; }
   .context { font: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }

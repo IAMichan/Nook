@@ -36,10 +36,12 @@
   import ChatArrivedCard from "../components/ChatArrivedCard.svelte";
   import BarCard from "../components/shell/BarCard.svelte";
   import BarAgentCard from "../components/shell/BarAgentCard.svelte";
+  import BarNudgeCard from "../components/shell/BarNudgeCard.svelte";
   import { arrivedChat, showChat } from "../lib/chat-arrived.svelte";
   import { recordAttention } from "../lib/attention-rank";
   import Home from "./home/Home.svelte";
   import { buddy } from "../lib/buddy.svelte"; // Nook as a buddy (SV-19): his moments as a strip in the bar.
+  import { nudgeBar, momentClickOutcome, type NudgeAnswer } from "../lib/nudge-bar.svelte"; // Proposal sentence in the bar (UI-46).
   import type { Target } from "../lib/inbox";
 
   type Tab = "home" | "nook" | "chats" | "agents" | "workspace" | "music" | "commands";
@@ -63,10 +65,11 @@
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let inside = $state(false);
   let openedAt = 0;
-  // Agent notices and clicked chat chips: a compact notice widens the closed bar (`strip`), while a detailed notice or
-  // chat card turns the closed bar into a compact notch card (`BarAgentCard` / `BarCard`) sized to `cardHeight` instead
-  // of opening the whole tabbed panel. `noticeLeft` is what is left of the notice countdown, for the ring on OK.
-  type CardKind = "agent" | "chat";
+  // Agent notices, Think Along proposals and clicked chat chips: a compact notice/proposal widens the closed bar
+  // (`strip` / `nudgeStrip`), while a detailed notice, proposal or chat card turns the closed bar into a compact notch
+  // card (`BarAgentCard` / `BarNudgeCard` / `BarCard`) sized to `cardHeight` instead of opening the whole tabbed panel.
+  // `noticeLeft` is what is left of the notice countdown, for the ring on OK.
+  type CardKind = "agent" | "chat" | "nudge";
   let strip = $state(false);
   let cardKind = $state<CardKind | null>(null);
   let cardHeight = $state(0);
@@ -253,10 +256,52 @@
   // Open on hover (`scheduleHoverOpen` on the Mac): the pointer has to rest on the closed bar a moment (shorter while an
   // agent works), so sweeping across the top edge opens nothing; a move starts the wait again, leaving cancels it. The
   // panel it opens closes again when the pointer leaves, as a hover-opened notch does.
+  // --- Think Along proposal sentence in the bar (UI-46, `nudgeStrip` on the Mac) ---
+  // A proposal from Think Along ("Shall I add this to your calendar?") widens the closed bar into one line with View
+  // and OK (countdown ring, paused on hover); View or a click on the line expands it into `BarNudgeCard`.
+  const nudgeStrip = $derived(!expanded && !strip && !cardOpen && !!nudgeBar.nudge && !nudgeBar.viewing && !quiet.silent);
+  $effect(() => {
+    nudgeBar.start();
+  });
+  $effect(() => {
+    nudgeBar.hovering = inside;
+  });
+  let nudgeSized = false;
+  $effect(() => {
+    const want = nudgeStrip;
+    untrack(() => {
+      if (want && !nudgeSized) {
+        nudgeSized = true;
+        api.barExpand(false, true);
+      } else if (!want && nudgeSized) {
+        nudgeSized = false;
+        if (!expanded && !strip && !cardOpen && !momentStrip) api.barExpand(false, false, chipVisible);
+      }
+    });
+  });
+  $effect(() => {
+    if (cardKind === "nudge" && !nudgeBar.nudge) {
+      untrack(() => void exitCard());
+    }
+  });
+  function viewNudge() {
+    if (!nudgeBar.nudge) return;
+    nudgeBar.openCard();
+    void enterCard("nudge");
+  }
+  async function answerNudge(kind: NudgeAnswer) {
+    await nudgeBar.answer(kind);
+    if (cardKind === "nudge") void exitCard();
+  }
+  function dismissNudge() {
+    void answerNudge("later");
+  }
+  // --- end proposal ---
+
   // --- Nook as a buddy (SV-19, `momentStrip` on the Mac) ---
   // A moment of his own (or breathing along) widens the closed bar into one line, as a compact agent notice does; an
-  // agent notice, a card or the open panel go first. Hovering holds it. Window size follows it in and out.
-  const momentStrip = $derived(!expanded && !strip && !cardOpen && !!buddy.moment);
+  // agent notice, a proposal, a card or the open panel go first. Hovering holds it. Window size follows it in and out.
+  const momentStrip = $derived(!expanded && !strip && !cardOpen && !nudgeStrip && !!buddy.moment);
   $effect(() => {
     buddy.start();
   });
@@ -272,7 +317,7 @@
         api.barExpand(false, true);
       } else if (!want && momentSized) {
         momentSized = false;
-        if (!expanded && !strip && !cardOpen) api.barExpand(false, false, chipVisible);
+        if (!expanded && !strip && !cardOpen && !nudgeStrip) api.barExpand(false, false, chipVisible);
       }
     });
   });
@@ -283,15 +328,21 @@
     if (action === "agents") void open("agents");
     else if (action === "today") { pickSide("today"); void open(); }
   }
+  function clickMomentLine() {
+    const outcome = momentClickOutcome(buddy.moment);
+    if (outcome === "ignore") return;
+    if (outcome === "dismiss") return buddy.dismiss();
+    momentAction();
+  }
   // --- end buddy ---
 
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   function hoverWait() {
     clearTimeout(hoverTimer);
-    if (nook.settings?.openOnHover === false || expanded || strip || momentStrip || cardKind !== null) return;
+    if (nook.settings?.openOnHover === false || expanded || strip || nudgeStrip || momentStrip || cardKind !== null) return;
     const working = nook.nooks.some((n) => n.status === "working") || agents.sessions.some((x) => x.status === "running");
     hoverTimer = setTimeout(() => {
-      if (inside && !expanded && !strip && cardKind === null) open();
+      if (inside && !expanded && !strip && !nudgeStrip && !momentStrip && cardKind === null) open();
     }, working ? 140 : 260);
   }
   function enter() {
@@ -642,11 +693,11 @@
     });
     return () => clearTimeout(timer);
   });
-  const chipVisible = $derived(!expanded && !strip && !cardOpen && (!!chipName || !!trackStrip) && !quiet.silent);
+  const chipVisible = $derived(!expanded && !strip && !cardOpen && !nudgeStrip && !momentStrip && (!!chipName || !!trackStrip) && !quiet.silent);
   // "Hide Nook when idle" (Settings › General › Bar & windows): closed, without a notice, card or chip and with nothing
   // working or waiting, the bar hides; anything new shows it again, as do a shortcut and the tray.
   // "Nook on the bar" off (`showBar`): closed, he is out of sight altogether until a shortcut or the tray opens him.
-  const idleHidden = $derived(!expanded && (nook.settings?.showBar === false || (!!nook.settings?.hideWhenIdle && !strip && !momentStrip && !cardOpen && !chipVisible && mood === "idle")));
+  const idleHidden = $derived(!expanded && (nook.settings?.showBar === false || (!!nook.settings?.hideWhenIdle && !strip && !nudgeStrip && !momentStrip && !cardOpen && !chipVisible && mood === "idle")));
   $effect(() => {
     api.barVisible(!idleHidden).catch(() => {});
   });
@@ -660,18 +711,20 @@
         api.barExpand(false, false, true);
       } else if (!want && chipSized) {
         chipSized = false;
-        if (!expanded && !strip && !cardOpen) api.barExpand(false);
+        if (!expanded && !strip && !cardOpen && !nudgeStrip && !momentStrip) api.barExpand(false);
       }
     });
   });
 
-  // Escape first shrinks an enlarged photo, then closes a chat card, then an agent notice card, then the bar.
+  // Escape first shrinks an enlarged photo, then closes a chat card, proposal card, agent notice card, then the bar.
   function escape() {
     if (whatsapp.enlarged) whatsapp.enlarged = null;
     else if (whatsapp.chat) whatsapp.dismiss();
     else if (arrivedChat.thread) arrivedChat.dismiss();
+    else if (cardKind === "nudge" && nudgeBar.nudge) dismissNudge();
     else if (cardKind === "agent" && agents.attention) dismissNotice();
     else if (cardOpen) void exitCard();
+    else if (nudgeStrip) dismissNudge();
     else {
       if (agents.attention) dismissNotice();
       close(true);
@@ -722,6 +775,15 @@
         ondismiss={dismissNotice}
       />
     </div>
+  {:else if cardOpen && cardKind === "nudge" && nudgeBar.nudge}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="card-shell" onmousedown={drag}>
+      <BarNudgeCard
+        nudge={nudgeBar.nudge}
+        bind:height={cardHeight}
+        onanswer={answerNudge}
+      />
+    </div>
   {:else if cardOpen && cardKind === "chat" && (whatsapp.chat || arrivedChat.thread)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="card-shell chat-card" onmousedown={drag}>
@@ -741,15 +803,37 @@
         </div>
       </BarCard>
     </div>
+  {:else if nudgeStrip && nudgeBar.nudge}
+    <!-- Proposal sentence in the bar (UI-46, `nudgeStrip` on the Mac): View or click opens the full proposal card; OK dismisses. -->
+    {@const proposal = nudgeBar.nudge}
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div
+      class="pill strip clickable"
+      aria-live="polite"
+      aria-label={tr("Voorstel van Nook: {line}", "Proposal from Nook: {line}", { line: proposal.line })}
+      onmousedown={drag}
+      onclick={viewNudge}
+    >
+      <span class="strip-mark"><Orb size={18} mood="seen" /></span>
+      <span class="strip-spark" aria-hidden="true"><Ico name="sparkles" size={13} /></span>
+      <span class="message">{proposal.line}</span>
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <span class="stripbuttons" onmousedown={(e) => e.stopPropagation()} onclick={(e) => e.stopPropagation()}>
+        <span class="strip-action-bar">
+          <button class="strip-action" onclick={viewNudge}>{tr("Bekijk", "View")}</button>
+        </span>
+        <NoticeOk compact left={nudgeBar.left} onclick={dismissNudge} />
+      </span>
+    </div>
   {:else if momentStrip && buddy.moment}
     <!-- Nook as a buddy (SV-19): his moment in one line, the agent strip's look. -->
     {@const moment = buddy.moment}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="pill strip" aria-live="polite" onmousedown={drag}>
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div class="pill strip" class:clickable={moment.action !== "breathe"} aria-live="polite" onmousedown={drag} onclick={clickMomentLine}>
       <span class="strip-mark"><Orb size={18} mood={moment.mood} /></span>
       <span class="message">{buddy.line}</span>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <span class="stripbuttons" onmousedown={(e) => e.stopPropagation()}>
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <span class="stripbuttons" onmousedown={(e) => e.stopPropagation()} onclick={(e) => e.stopPropagation()}>
         {#if moment.action && moment.actionTitle}
           <span class="strip-action-bar"><button class="strip-action" onclick={momentAction}>{moment.actionTitle}</button></span>
         {/if}
@@ -1012,7 +1096,9 @@
   /* A compact agent notice in the bar's own row (`inlineDoneStrip` + `NookNoticeEnd`): agent logo and message on the
      left, dark action pill and countdown OK on the right. */
   .pill.strip { justify-content: flex-start; gap: var(--space-8); padding: 0 var(--space-8) 0 var(--space-12); }
+  .pill.strip.clickable { cursor: pointer; }
   .strip-mark { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+  .strip-spark { flex: none; display: inline-flex; align-items: center; color: var(--iris); }
   .strip-badge { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 999px; border: 1.5px solid var(--notch); background: var(--mint); }
   .strip-badge.waiting { background: var(--amber); }
   .strip-badge.failed { background: var(--coral); }
