@@ -136,13 +136,15 @@ final class BrainCompleter: CompletionEngine, @unchecked Sendable {
         }
     }
 
-    func alternatives(prompt: CompletionPrompt, excluding: String, count: Int) async -> [String] {
+    func alternatives(prompt: CompletionPrompt, excluding: String, followedBy: String, count: Int) async -> [String] {
         let id = begin()
         guard let container = try? await EmbeddedModel.shared.completionContainer(modelID), !superseded(id) else { return [] }
         let owner = ObjectIdentifier(container)
         return await container.perform { context -> [String] in
             self.work.withLock {
-                self.rankedWords(context: context, owner: owner, prompt: prompt, excluding: excluding, count: count) { self.superseded(id) }
+                self.rankedWords(context: context, owner: owner, prompt: prompt, excluding: excluding, followedBy: followedBy, count: count) {
+                    self.superseded(id)
+                }
             }
         }
     }
@@ -441,8 +443,9 @@ final class BrainCompleter: CompletionEngine, @unchecked Sendable {
         return MLXArray(values)
     }
 
-    private func rankedWords(context: ModelContext, owner: ObjectIdentifier, prompt: CompletionPrompt, excluding: String, count: Int,
-                             isCancelled: () -> Bool) -> [String] {
+    /// With `followedBy`, ranked by how well that text goes on after each word, as `LlamaCompleter.rankedWords` does.
+    private func rankedWords(context: ModelContext, owner: ObjectIdentifier, prompt: CompletionPrompt, excluding: String,
+                             followedBy: String, count: Int, isCancelled: () -> Bool) -> [String] {
         var text = prompt
         while text.text.last == " " { text.text.removeLast() }
         do {
@@ -455,8 +458,11 @@ final class BrainCompleter: CompletionEngine, @unchecked Sendable {
                                   processor: nil, sampler: first, prefillStepSize: 512, maxTokens: 1)
             let start = layers.map { $0.copy() }
             let stopIDs = stopIDs(context, [])
+            let following = followedBy.isEmpty ? []
+                : Array(context.tokenizer.encode(text: followedBy, addSpecialTokens: false).prefix(CompletionWords.fitTokens))
             var results: [String] = []
-            for candidate in first.candidates {
+            var scores: [Float] = []
+            for (rank, candidate) in first.candidates.enumerated() {
                 if isCancelled() || results.count == count { break }
                 if stopIDs.contains(candidate) { continue }
                 var pieces = [candidate]
@@ -469,15 +475,37 @@ final class BrainCompleter: CompletionEngine, @unchecked Sendable {
                     guard let character = piece.first, character.isLetter || character == "'" else { break }
                     pieces.append(next)
                 }
-                if let entry = CompletionWords.acceptable(decode(context.tokenizer, pieces, after: all.last), excluding: excluding, among: results) {
-                    results.append(entry)
+                guard let entry = CompletionWords.acceptable(decode(context.tokenizer, pieces, after: all.last), excluding: excluding,
+                                                             among: results) else { continue }
+                if !following.isEmpty {
+                    // How well the rest of the sentence goes on after this word: a filler ("very", "please") that fits what
+                    // comes before but not what comes after ranks low.
+                    let fit = try fit(context, of: following, after: pieces, from: start)
+                    scores.append(first.candidateLogProbabilities[rank] + fit)
                 }
+                results.append(entry)
             }
-            return results
+            guard !following.isEmpty else { return results }
+            return results.indices.sorted { (scores[$0], -$0) > (scores[$1], -$1) }.map { results[$0] }
         } catch {
             checkpoint = nil
             return []
         }
+    }
+}
+
+extension BrainCompleter {
+    /// The summed log probability of the word's pieces after its first and of `following` after the word, read as one batch
+    /// from a copy of `start` (the cache at the end of the prompt).
+    fileprivate func fit(_ context: ModelContext, of following: [Int], after pieces: [Int], from start: [KVCache]) throws -> Float {
+        let read = pieces + following.dropLast()
+        let targets = Array(pieces.dropFirst()) + following
+        let input = MLXArray(read.map(Int32.init)).reshaped([1, read.count])
+        let output = context.model(LMInput.Text(tokens: input), cache: start.map { $0.copy() }, state: nil)
+        // Row i holds the logits after read[i], so it scores targets[i].
+        let rows = output.logits[0].asType(.float32)
+        let picked = rows[MLXArray((0 ..< targets.count).map(Int32.init)), MLXArray(targets.map(Int32.init))]
+        return (picked.sum() - logSumExp(rows, axis: -1).sum()).item(Float.self)
     }
 }
 
@@ -489,6 +517,8 @@ private final class ConfidenceSampler: LogitSampler {
     private(set) var biasArray: MLXArray?
     private(set) var probabilities: [Float] = []
     private(set) var candidates: [Int] = []
+    /// The log probability of each of `candidates` (before the bonus).
+    private(set) var candidateLogProbabilities: [Float] = []
     /// Per token: it only spelled the word already typed.
     private(set) var spelling: [Bool] = []
     /// No likely token spells the word already typed: there is no suggestion.
@@ -534,6 +564,8 @@ private final class ConfidenceSampler: LogitSampler {
         if wanted > 0, candidates.isEmpty {
             let order = argSort(-scores, axis: -1)[0, 0 ..< wanted]
             candidates = order.asType(.int32).asArray(Int32.self).map(Int.init)
+            let logs = raw[0] - logSumExp(raw[0], axis: -1)
+            candidateLogProbabilities = logs[order].asArray(Float.self)
         }
         return token
     }

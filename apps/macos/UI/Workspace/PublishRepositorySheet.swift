@@ -43,6 +43,8 @@ struct PublishRepositorySheet: View {
             .disabled(working || !RepositoryPublish.isValidName(name))
         }
         .onAppear { if name.isEmpty { name = plan.name } }
+        // A click beside the sheet cancels it, like Cancel; not while it is publishing.
+        .closesOnClickBeside(enabled: !working) { done(nil) }
     }
 
     /// What Nook will do, one line each, in the last step.

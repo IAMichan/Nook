@@ -26,6 +26,7 @@ use super::limits;
 use super::models::*;
 use super::parsers::{self, ClaudeEvent, CodexEvent, GeminiEvent, TokenCounts};
 use super::paths::{self, Verdict};
+use super::project_script_trust::{self, ProjectScriptApprovals, ProjectScriptRequest, ProjectScriptTrust, ScriptApprovalPurpose};
 use super::queue::MessageQueue;
 use super::rollback::{self, ConversationLog, ConversationMark, Plan};
 use super::store::{RunStore, UsageFilter, UsageReport, EVENT_LIMIT};
@@ -78,6 +79,9 @@ pub struct GitSnapshot {
     pub behind: Option<u32>,
     pub error: Option<String>,
     pub loading: bool,
+    /// True when the local session's working folder no longer exists on disk (moved or renamed, AG-145).
+    #[serde(default)]
+    pub folder_gone: bool,
 }
 
 /// Eén rij in het overzicht van worktrees.
@@ -328,6 +332,10 @@ pub struct Manager {
     before_stop: Mutex<Option<BeforeStop>>,
     /// Optional predicate for `ws.openCodeServer` (defaults to `true`, AG-22).
     open_code_server: Mutex<Option<OpenCodeServerEnabled>>,
+    /// Persistent trust list of allowed `nook.json` commands per project (AG-149).
+    script_trust: Arc<ProjectScriptTrust>,
+    /// Live queue of pending `nook.json` command approval requests (AG-149).
+    script_approvals: Arc<ProjectScriptApprovals>,
 }
 
 #[path = "manager_remote.rs"]
@@ -350,6 +358,9 @@ impl Manager {
         runtime: tokio::runtime::Handle,
         notify: impl Fn(ManagerEvent) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        let trust_file = directory.join("trusted-project-commands.json");
+        let script_trust = Arc::new(ProjectScriptTrust::load_from(trust_file));
+        let script_approvals = Arc::new(ProjectScriptApprovals::new(Arc::clone(&script_trust)));
         let store = RunStore::new(directory);
         let mut inner = Inner { runs: store.load_runs(Utc::now()), queues: store.load_queues(), ..Default::default() };
         inner.dirty_runs = inner.runs.iter().any(|r| r.status_detail.as_deref() == Some("interrupted"));
@@ -367,6 +378,14 @@ impl Manager {
             account_arguments: Mutex::new(None),
             before_stop: Mutex::new(None),
             open_code_server: Mutex::new(None),
+            script_trust,
+            script_approvals,
+        });
+        let notify_mgr = Arc::downgrade(&manager);
+        manager.script_approvals.set_on_change(move || {
+            if let Some(m) = notify_mgr.upgrade() {
+                m.emit(Out(vec![ManagerEvent::Changed]));
+            }
         });
         manager.restore_waiting();
         // Na een herstart: wat op de reset van een limiet wachtte, wacht weer.
@@ -375,6 +394,21 @@ impl Manager {
             manager.arm_limit_resume(id);
         }
         manager
+    }
+
+    /// Persistent trust list of allowed `nook.json` commands per project (AG-149).
+    pub fn script_trust(&self) -> &Arc<ProjectScriptTrust> {
+        &self.script_trust
+    }
+
+    /// Live queue of pending `nook.json` script approval requests (AG-149).
+    pub fn script_approvals(&self) -> &Arc<ProjectScriptApprovals> {
+        &self.script_approvals
+    }
+
+    /// Pending `nook.json` script approval requests awaiting user decision (AG-149).
+    pub fn pending_script_approvals(&self) -> Vec<ProjectScriptRequest> {
+        self.script_approvals.pending()
     }
 
     /// Registers a callback invoked right before an agent process is interrupted (`AgentGovernor`, AG-76).
@@ -1162,7 +1196,11 @@ impl Manager {
             }
 
             let path_scripts = path.clone();
-            let loaded = tokio::task::spawn_blocking(move || terminal::load_scripts(&path_scripts)).await.unwrap_or_default();
+            let (loaded, project) = tokio::task::spawn_blocking(move || {
+                (terminal::load_scripts(&path_scripts), project_script_trust::project_key(&path_scripts))
+            })
+            .await
+            .unwrap_or_default();
             let (scripts, holds_agent) = terminal::setup_scripts(&loaded);
 
             if !manager.run(id).is_some_and(|r| r.status == RunStatus::Preparing) {
@@ -1170,6 +1208,7 @@ impl Manager {
             }
 
             let holds = holds_agent && !prompt.trim().is_empty();
+            let asking = manager.script_trust.untrusted(&scripts, &project);
             manager.setup_step(id, |p| {
                 if scripts.is_empty() {
                     p.skip(SetupStep::RunSetup);
@@ -1179,6 +1218,9 @@ impl Manager {
                     for script in &scripts {
                         p.note_script(&script.name, script.async_run);
                     }
+                    if !asking.is_empty() {
+                        p.note_script_approval();
+                    }
                 }
             });
 
@@ -1187,27 +1229,38 @@ impl Manager {
                 manager.start_first_turn(id, prompt.clone(), executable.clone());
             }
 
-            // Capture the initial checkpoint at HEAD before the agent modifies files.
-            let cp_ref = git::checkpoint_ref(&id.to_string(), 0);
-            let git_cp = Clone::clone(&git);
-            let path_cp = path.clone();
-            let cp_ref_run = cp_ref.clone();
-            let made_cp = tokio::task::spawn_blocking(move || git_cp.checkpoint_head(&path_cp, &cp_ref_run).is_ok()).await.unwrap_or(false);
-            if made_cp {
-                let mut s = manager.lock();
-                Self::update(&mut s, id, |r| {
-                    if !r.checkpoints.iter().any(|c| c.r#ref == cp_ref) {
-                        r.checkpoints
-                            .insert(0, RunCheckpoint { r#ref: cp_ref, date: Utc::now(), conversation: Some(ConversationMark::empty()) });
+            // Capture the initial checkpoint at HEAD while any untrusted setup scripts wait for approval.
+            // Recording happens immediately inside the checkpoint future so it never blocks on the user's answer.
+            let approval_fut = manager.approved_setup_scripts(id, &path, &project, &scripts);
+            let checkpoint_fut = {
+                let manager_cp = Arc::clone(&manager);
+                let git_cp = Clone::clone(&git);
+                let path_cp = path.clone();
+                let cp_ref = git::checkpoint_ref(&id.to_string(), 0);
+                async move {
+                    let cp_ref_run = cp_ref.clone();
+                    let made_cp =
+                        tokio::task::spawn_blocking(move || git_cp.checkpoint_head(&path_cp, &cp_ref_run).is_ok()).await.unwrap_or(false);
+                    if made_cp {
+                        let mut s = manager_cp.lock();
+                        Self::update(&mut s, id, |r| {
+                            if !r.checkpoints.iter().any(|c| c.r#ref == cp_ref) {
+                                r.checkpoints.insert(
+                                    0,
+                                    RunCheckpoint { r#ref: cp_ref, date: Utc::now(), conversation: Some(ConversationMark::empty()) },
+                                );
+                            }
+                        });
                     }
-                });
-            }
+                }
+            };
+            let (allowed, ()) = tokio::join!(approval_fut, checkpoint_fut);
 
             if manager.run(id).is_none() {
                 return;
             }
 
-            let failure = manager.start_setup_scripts(id, &path, &scripts).await;
+            let failure = manager.start_setup_scripts(id, &path, &allowed).await;
             manager.setup_step(id, |p| {
                 if !p.is_running(SetupStep::RunSetup) {
                     return;
@@ -1242,6 +1295,35 @@ impl Manager {
         if let Some(prev) = s.prepare_tasks.insert(id, handle.abort_handle()) {
             prev.abort();
         }
+    }
+
+    /// Gates setup scripts through [`ProjectScriptApprovals`]: already-trusted scripts run right away, untrusted ones
+    /// wait for user approval, and any skipped script is logged in the session timeline without failing the session.
+    async fn approved_setup_scripts(&self, id: Uuid, path: &str, project: &str, scripts: &[ProjectScript]) -> Vec<ProjectScript> {
+        if scripts.is_empty() {
+            return Vec::new();
+        }
+        let outcome =
+            self.script_approvals.allowed(scripts, path, project, ScriptApprovalPurpose::Setup, Some(id), Some(format!("run:{id}"))).await;
+        if !outcome.skipped.is_empty() {
+            let mut out = Out::default();
+            {
+                let mut s = self.lock();
+                for script in &outcome.skipped {
+                    Self::append(
+                        &mut s,
+                        id,
+                        RunEvent::new(
+                            EventKind::System,
+                            trf("Setup-script overgeslagen: {name}", "Setup script skipped: {name}", &[("name", &script.name)]),
+                        ),
+                        &mut out,
+                    );
+                }
+            }
+            self.emit(out);
+        }
+        outcome.run
     }
 
     fn start_first_turn(self: &Arc<Self>, id: Uuid, prompt: String, executable: String) {
@@ -1548,14 +1630,22 @@ impl Manager {
             trf("{agent} staat niet op deze computer.", "{agent} is not on this computer.", &[("agent", &run.provider.display_name())])
         })?;
         // A folder on another machine is not on this computer; the agent there finds it, or says it is gone.
-        if run.remote.is_none() && paths::verdict(&run.working_directory) != Verdict::Ok {
+        let folder_verdict = if run.remote.is_none() { paths::verdict(&run.working_directory) } else { Verdict::Ok };
+        if folder_verdict != Verdict::Ok {
             let message = trf(
                 "De werkmap bestaat niet meer: {dir}",
                 "The working folder no longer exists: {dir}",
                 &[("dir", &run.working_directory)],
             );
             let mut out = Out::default();
-            Self::append(&mut self.lock(), id, RunEvent::new(EventKind::Error, message.clone()), &mut out);
+            {
+                let mut s = self.lock();
+                Self::append(&mut s, id, RunEvent::new(EventKind::Error, message.clone()), &mut out);
+                if folder_verdict == Verdict::Missing {
+                    s.git.insert(id, GitSnapshot { error: Some(message.clone()), folder_gone: true, ..Default::default() });
+                    out.push(ManagerEvent::Changed);
+                }
+            }
             self.emit(out);
             return Err(message);
         }
@@ -1674,6 +1764,88 @@ impl Manager {
         } else {
             self.add_extra_project(id, path)
         }
+    }
+
+    /// Lists a local session under another project (`WorkspaceManager+Relocation.moveSession`, AG-145).
+    /// The agent keeps working in its own folder (or worktree), so a running session can move too.
+    /// Returns the cleaned destination project path when the session moved.
+    pub fn move_session(self: &Arc<Self>, id: Uuid, to_project: &str) -> Option<String> {
+        let moved_path = {
+            let mut s = self.lock();
+            let run = s.runs.iter().find(|r| r.id == id)?.clone();
+            let moved = super::session_relocation::moved_run(&run, to_project)?;
+            let dest = moved.project_path.clone();
+            Self::update(&mut s, id, |r| {
+                r.project_path = dest.clone();
+            });
+            dest
+        };
+        self.emit(Out(vec![ManagerEvent::Changed]));
+        Some(moved_path)
+    }
+
+    /// True when the local, non-worktree session's working folder is gone from disk (moved or renamed),
+    /// so its menus offer "Locate folder…" (`WorkspaceManager+Relocation.folderGone`, AG-145).
+    pub fn folder_gone(&self, id: Uuid) -> bool {
+        let s = self.lock();
+        let Some(run) = s.runs.iter().find(|r| r.id == id) else { return false };
+        if run.remote.is_some() || run.worktree_path.is_some() {
+            return false;
+        }
+        s.git.get(&id).is_some_and(|g| g.folder_gone) || paths::verdict(&run.working_directory) == Verdict::Missing
+    }
+
+    /// IDs of local, non-worktree sessions whose working folder is currently gone from disk.
+    pub fn folder_gone_runs(&self) -> Vec<Uuid> {
+        let candidates: Vec<(Uuid, String, bool)> = {
+            let s = self.lock();
+            s.runs
+                .iter()
+                .filter(|r| r.remote.is_none() && r.worktree_path.is_none())
+                .map(|r| (r.id, r.working_directory.clone(), s.git.get(&r.id).is_some_and(|g| g.folder_gone)))
+                .collect()
+        };
+        candidates
+            .into_iter()
+            .filter(|(_, dir, flagged)| *flagged || paths::verdict(dir) == Verdict::Missing)
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+
+    /// "Locate folder…": points every idle local session whose folders lie in `old` at `new`,
+    /// clears stale git snapshots, and triggers a fresh git read for each moved session (`relinkProject`, AG-145).
+    /// Returns how many sessions moved along.
+    pub fn relink_project(self: &Arc<Self>, old: &str, new: &str) -> usize {
+        let moved: Vec<Uuid> = {
+            let mut s = self.lock();
+            let updates: Vec<(Uuid, WorkspaceRun)> = s
+                .runs
+                .iter()
+                .filter(|r| !r.status.is_active())
+                .filter_map(|r| super::session_relocation::relinked_run(r, old, new).map(|next| (r.id, next)))
+                .collect();
+            let mut ids = Vec::with_capacity(updates.len());
+            for (id, relinked) in updates {
+                Self::update(&mut s, id, |r| {
+                    r.project_path = relinked.project_path;
+                    r.working_directory = relinked.working_directory;
+                    r.repo_root = relinked.repo_root;
+                    r.worktree_path = relinked.worktree_path;
+                    r.extra_projects = relinked.extra_projects;
+                    r.other_projects = relinked.other_projects;
+                });
+                s.git.remove(&id);
+                ids.push(id);
+            }
+            ids
+        };
+        if !moved.is_empty() {
+            self.emit(Out(vec![ManagerEvent::Changed]));
+        }
+        for id in &moved {
+            self.refresh_git(*id);
+        }
+        moved.len()
     }
 
     fn with_extra_projects_note(&self, id: Uuid, text: &str) -> String {
@@ -3361,6 +3533,7 @@ impl Manager {
 
     /// Stopt de lopende beurt. Claude Code krijgt eerst een nette vraag om te onderbreken, daarna SIGINT.
     pub fn stop(self: &Arc<Self>, id: Uuid) {
+        self.script_approvals.cancel_for_run(id);
         if self.cancel_waiting_turn(id) {
             return;
         }
@@ -3973,6 +4146,7 @@ impl Manager {
             s.dirty_queues = true;
             run
         };
+        self.script_approvals.cancel_for_run(id);
         self.close_opencode_session(id);
         self.store.delete_events(id);
         if let (Some(root), Some(git)) = (&run.repo_root, self.git_for(&run)) {
@@ -4020,7 +4194,7 @@ impl Manager {
         self.runtime.spawn_blocking(move || {
             let dir = run.working_directory.clone();
             let mut snap = GitSnapshot::default();
-            if Path::new(&dir).exists() {
+            if run.remote.is_some() || Path::new(&dir).exists() {
                 match git.status(&dir) {
                     Ok(st) => snap.status = Some(st),
                     Err(e) => snap.error = Some(e.0),
@@ -4032,6 +4206,7 @@ impl Manager {
                     }
                 }
             } else {
+                snap.folder_gone = true;
                 snap.error =
                     Some(trf("De werkmap bestaat niet meer: {dir}", "The working folder no longer exists: {dir}", &[("dir", &dir)]));
             }
@@ -5710,6 +5885,7 @@ impl Manager {
             }
             cut
         };
+        self.script_approvals.cancel_all();
         self.shutdown_opencode_hosts();
         let running = self.lock().processes.len();
         let alive = || !self.lock().processes.is_empty();
@@ -6540,6 +6716,141 @@ read rest
         };
         let err = rt.block_on(manager.start_setup_scripts(id, &root.to_string_lossy(), &[blocking_script]));
         assert!(err.is_some(), "closing a blocking setup script terminal before exit code must fail setup");
+
+        manager.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn approved_setup_scripts_gate_and_log_skipped() {
+        let root = std::env::temp_dir().join(format!("nook-script-trust-mgr-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let hooks = Hooks {
+            executable: Box::new(|_| Some("/nonexistent-agent".into())),
+            account_environment: Box::new(|_| BTreeMap::new()),
+            bridge: Box::new(|| None),
+            worktree_root: Box::new({
+                let wt = root.join("wt");
+                move || wt.to_string_lossy().into_owned()
+            }),
+            auto_resume_limited: Box::new(|| false),
+        };
+        let manager = Manager::new(root.join("ws"), hooks, rt.handle().clone(), |_| {});
+        let id = Uuid::new_v4();
+        let t0 = Utc::now();
+        {
+            let mut s = manager.lock();
+            s.runs.push(WorkspaceRun {
+                id,
+                title: "Test".into(),
+                task: "Do work".into(),
+                provider: RunProvider::Claude,
+                profile_id: String::new(),
+                model: String::new(),
+                resolved_model: None,
+                mode: ExecutionMode::Agent,
+                permission: PermissionPolicy::AcceptEdits,
+                isolation: IsolationMode::Worktree,
+                project_path: root.to_string_lossy().into_owned(),
+                working_directory: root.to_string_lossy().into_owned(),
+                repo_root: None,
+                branch: None,
+                base_branch: None,
+                worktree_path: None,
+                instructions: String::new(),
+                status: RunStatus::Preparing,
+                status_detail: None,
+                provider_session_id: None,
+                created_at: t0,
+                updated_at: t0,
+                archived: false,
+                usage: RunUsage::default(),
+                turn_started_at: None,
+                reviewed_at: None,
+                last_change_at: None,
+                changed_files: None,
+                lines_added: None,
+                lines_removed: None,
+                checkpoints: Vec::new(),
+                limited_at: None,
+                limit_reset_at: None,
+                auto_resume: false,
+                effort: None,
+                pending_handoff: None,
+                conversation: None,
+                pending_rollback: None,
+                goal: None,
+                compacting: false,
+                tasks: None,
+                restart: Default::default(),
+                prompt_cache: None,
+                extra_projects: Vec::new(),
+                extra_projects_told: None,
+                other_projects: Vec::new(),
+                remote: None,
+            });
+            s.events.insert(id, Vec::new());
+        }
+        let project = root.to_string_lossy().into_owned();
+        let scripts = vec![ProjectScript {
+            id: "install".into(),
+            name: "Install deps".into(),
+            command: "npm ci".into(),
+            run_on_worktree_create: true,
+            preview_url: None,
+            auto_open_preview: false,
+            stop_on_settle: false,
+            run_on_settle: false,
+            async_run: true,
+        }];
+
+        // Skip: logs skipped event and returns empty list.
+        let m1 = Arc::clone(&manager);
+        let p1 = project.clone();
+        let s1 = scripts.clone();
+        let skipped_out = rt.block_on(async move {
+            let task = tokio::spawn({
+                let m = Arc::clone(&m1);
+                async move { m.approved_setup_scripts(id, &p1, &p1, &s1).await }
+            });
+            for _ in 0..100 {
+                if !m1.pending_script_approvals().is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let req = m1.pending_script_approvals().pop().expect("request must be queued");
+            assert_eq!(req.run_id, Some(id));
+            assert!(m1.script_approvals().decide(req.id, super::project_script_trust::ScriptApprovalDecision::Skip));
+            task.await.unwrap()
+        });
+        assert!(skipped_out.is_empty());
+        assert!(manager.timeline(id).iter().any(|e| e.kind == EventKind::System && e.text.contains("Install deps")));
+
+        // Always allow: remembers command and subsequent call runs immediately without asking.
+        let m2 = Arc::clone(&manager);
+        let p2 = project.clone();
+        let s2 = scripts.clone();
+        let always_out = rt.block_on(async move {
+            let task = tokio::spawn({
+                let m = Arc::clone(&m2);
+                async move { m.approved_setup_scripts(id, &p2, &p2, &s2).await }
+            });
+            for _ in 0..100 {
+                if !m2.pending_script_approvals().is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let req = m2.pending_script_approvals().pop().expect("request must be queued");
+            assert!(m2.script_approvals().decide(req.id, super::project_script_trust::ScriptApprovalDecision::Always));
+            task.await.unwrap()
+        });
+        assert_eq!(always_out.len(), 1);
+        let instant = rt.block_on(manager.approved_setup_scripts(id, &project, &project, &scripts));
+        assert_eq!(instant.len(), 1);
+        assert!(manager.pending_script_approvals().is_empty());
 
         manager.shutdown();
         let _ = std::fs::remove_dir_all(root);

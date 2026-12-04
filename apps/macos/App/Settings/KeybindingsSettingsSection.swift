@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 
 /// Settings › Shortcuts › Panel keys: the keys of the panel (send, find, the command palette…) as the key monitor uses
-/// them, with a search, a Record button per command that takes the next key you press and writes it to
+/// them, grouped as the ⌘/ cheat sheet groups them (`ShortcutCheatSheet.Group`), with a search, a Record button per
+/// command (shown under the pointer, so the list reads as keys rather than a column of buttons) that takes the next key you press and writes it to
 /// `~/.nook/keybindings.json` (`KeybindingEdits`), Reset for the ones you changed, the keys that claim the same chord,
 /// and what your file could not use.
 struct KeybindingsSettingsSection: View {
@@ -14,21 +15,43 @@ struct KeybindingsSettingsSection: View {
     @State private var monitor: Any?
     /// What the last recording said, under its row.
     @State private var recordNote: (command: String, text: String, tone: SettingNote.Tone)?
+    /// The row under the pointer: only it shows Record and Reset.
+    @State private var hovered: String?
 
     var body: some View {
         Group {
             Section {
                 NookSearchField(prompt: tr("keys.search"), text: $search, style: .inline)
-                let shown = shownCommands
-                if shown.isEmpty {
+                if shownCommands.isEmpty {
                     SettingNote(tr("keys.search.none"))
                 }
-                ForEach(shown, id: \.self) { command in row(command) }
             } header: {
                 SettingsSectionTitle(tr("keys.title"), info: tr("keys.detail"))
             }
             .onAppear { center.reload() }
             .onDisappear { stopRecording() }
+            // One card per group (writing, finding, sessions, panels), so a long list reads in parts. The eighteen
+            // ⌘1–⌘9 keys (a session, a model by number) are folded away at the end until you search for one.
+            let shown = shownCommands
+            let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
+            ForEach(ShortcutCheatSheet.Group.allCases, id: \.self) { group in
+                let commands = shown.filter {
+                    ShortcutCheatSheet.group(of: $0) == group && (searching || !Self.isNumbered($0))
+                }
+                if !commands.isEmpty {
+                    Section {
+                        ForEach(commands, id: \.self) { command in row(command) }
+                    } header: {
+                        SettingsSectionTitle(tr("cheatsheet.group." + group.rawValue))
+                    }
+                }
+            }
+            if !searching {
+                SettingsFold(tr("keys.numbered.title"), summary: tr("keys.numbered.summary"),
+                             keys: ["keys.numbered.title"]) {
+                    ForEach(shown.filter(Self.isNumbered), id: \.self) { command in row(command) }
+                }
+            }
             // Editing the file by hand is rarely needed: folded away; what the file has to say shows outside the fold.
             SettingsFold(tr("keys.file.title"), summary: Self.displayPath, keys: ["keys.file.title"]) {
                 LabeledContent(tr("keys.file")) {
@@ -62,23 +85,28 @@ struct KeybindingsSettingsSection: View {
     private func row(_ command: String) -> some View {
         let chords = Keybindings.chords(for: command, rules: center.rules)
         let customized = KeybindingEdits.isCustomized(command, user: center.file.rules)
+        let showsActions = hovered == command || recording == command
         return VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
             LabeledContent {
                 HStack(spacing: NookTheme.Spacing.xs) {
+                    // Record and Reset before the keys, shown under the pointer: the keys stay lined up on the right.
+                    HStack(spacing: NookTheme.Spacing.xs) {
+                        if customized && recording != command {
+                            Button(tr("keys.reset")) { reset(command) }
+                        }
+                        if recording == command {
+                            Button(tr("button.cancel")) { stopRecording() }
+                        } else {
+                            Button(tr("keys.record")) { beginRecording(command) }
+                        }
+                    }
+                    .revealOnHover(showsActions)
                     if recording == command {
                         Text(tr("keys.record.waiting")).foregroundStyle(NookTheme.iris)
                     } else if chords.isEmpty {
                         Text(tr("keys.unbound")).foregroundStyle(NookTheme.textTertiary)
                     } else {
                         ForEach(chords, id: \.self) { Keycap(label: $0.symbols) }
-                    }
-                    if recording == command {
-                        Button(tr("button.cancel")) { stopRecording() }
-                    } else {
-                        Button(tr("keys.record")) { beginRecording(command) }
-                    }
-                    if customized && recording != command {
-                        Button(tr("keys.reset")) { reset(command) }
                     }
                 }
                 .controlSize(.small)
@@ -88,6 +116,10 @@ struct KeybindingsSettingsSection: View {
             if let recordNote, recordNote.command == command {
                 SettingNote(recordNote.text, tone: recordNote.tone)
             }
+        }
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hovered = command } else if hovered == command { hovered = nil }
         }
     }
 
@@ -204,6 +236,11 @@ struct KeybindingsSettingsSection: View {
                            Self.title(center.rules[conflict.winner].command)), .warning))
         }
         return out
+    }
+
+    /// One of the ⌘1–⌘9 keys: jump to a session, or pick a model in the model picker, by number.
+    private static func isNumbered(_ command: String) -> Bool {
+        SessionJump.number(of: command) != nil || ModelPickerKeys.number(of: command) != nil
     }
 
     /// The command's name in the user's language; a command Nook does not know keeps its id. ⌘1–⌘9 share one text.

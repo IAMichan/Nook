@@ -126,18 +126,21 @@ final class SnapchatBridge: ChatHistoryBridge {
         lines[row.id] = nil
     }
 
-    /// What Snapchat for Web takes from Nook besides text: a picture, handed to the website as you would choose one.
-    var sends: Set<ChatOutgoing.Kind> { [.photo, .sticker] }
+    /// What Snapchat for Web takes from Nook besides text: a photo, GIF, sticker or video, handed to the website as you
+    /// would choose one, and a poll, a place or a contact as text. Snapchat for Web takes no documents, sound files or
+    /// voice notes.
+    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.snapchat }
 
-    /// A picture (with its caption) in the chat `name`, after your own click; the chat is read again right after.
+    /// A picture or video (with its caption), or a poll, a place or a contact as text, in the chat `name`, after your
+    /// own click; the chat is read again right after.
     func send(_ outgoing: ChatOutgoing, to name: String) async throws {
-        guard case .file(let file) = outgoing, sends.contains(ChatOutgoing.Kind(file.kind)) else {
-            throw NookError(tr("chat.compose.unsupported"))
-        }
+        guard case .file(let file) = outgoing else { return try await send(text: outgoing.text, to: name) }
+        guard sends.contains(ChatOutgoing.Kind(file.kind)) else { throw NookError(tr("chat.compose.unsupported")) }
         guard let row = rows[name] else { throw SnapchatWebSession.Problem.notFound(name) }
+        guard !file.tooLarge else { throw NookError(tr("chat.compose.tooLarge", file.name)) }
         let url = file.url
         guard let data = await Task.detached(priority: .userInitiated, operation: { try? Data(contentsOf: url) }).value,
-              data.count <= SnapchatWebData.maxPictureBytes else { throw NookError(tr("chat.compose.unsupported")) }
+              data.count <= SnapchatWebData.maxMediaBytes else { throw NookError(tr("chat.compose.tooLarge", file.name)) }
         try await session.sendPicture(data, name: file.name, type: file.mimeType, caption: file.caption, to: row)
         if kept[row.id] == nil { kept[row.id] = [] }
         lines[row.id] = nil

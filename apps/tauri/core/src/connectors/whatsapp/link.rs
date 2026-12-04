@@ -1260,12 +1260,13 @@ impl WhatsAppLink {
         let target = jid::normalized(chat);
         let id = provider.send_file(&target, file, reply_to).await.map_err(|e| ConnectorError::new(wa_text(&e)))?;
         let me = self.with(|i| i.me.clone()).unwrap_or_default();
-        let caption = if file.kind == FileKind::Audio || file.kind == FileKind::Voice { "" } else { file.caption.trim() };
+        let caption = if matches!(file.kind, FileKind::Audio | FileKind::Voice | FileKind::Sticker) { "" } else { file.caption.trim() };
         let mut mine =
             Message::new(&id.unwrap_or_else(|| format!("nook-{}", uuid::Uuid::new_v4())), &target, &me, "", caption, Utc::now(), true);
         mine.media = match file.kind {
             FileKind::Photo => super::Media::Image,
-            FileKind::Video => super::Media::Video,
+            FileKind::Video | FileKind::Gif => super::Media::Video,
+            FileKind::Sticker => super::Media::Sticker,
             FileKind::Audio => super::Media::Audio,
             FileKind::Voice => super::Media::Voice,
             FileKind::File => super::Media::Document { name: Some(file.name.to_string()) },

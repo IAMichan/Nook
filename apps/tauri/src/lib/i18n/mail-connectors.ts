@@ -2,6 +2,16 @@
 import type { Table } from "./catalog";
 
 export const table: Table = {
+  "Saved draft": {
+    de: "Gespeicherter Entwurf",
+    fr: "Brouillon enregistré",
+    es: "Borrador guardado",
+  },
+  "Open draft": {
+    de: "Entwurf öffnen",
+    fr: "Ouvrir le brouillon",
+    es: "Abrir borrador",
+  },
   "Disconnect {name}?": {
     de: "{name} trennen?",
     fr: "Déconnecter {name} ?",

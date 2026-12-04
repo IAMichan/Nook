@@ -121,7 +121,6 @@ struct StackedDiffToolbar: View {
             DropdownRow(symbol: "arrow.turn.down.left", title: tr("agents.diff.wrap"), chosen: wrap, staysOpen: true) { wrap.toggle() }
             DropdownRow(symbol: "rectangle.split.2x1", title: tr("agents.diff.split"), chosen: split, staysOpen: true) { split.toggle() }
         }
-        .nookTip(tr("agents.diff.options"))
         .accessibilityLabel(tr("agents.diff.options"))
     }
 

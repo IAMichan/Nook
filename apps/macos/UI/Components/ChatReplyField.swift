@@ -487,6 +487,7 @@ struct ChatReplyField: View {
         .padding(.leading, leadingAccessory == nil ? NookTheme.Spacing.lg : NookTheme.Spacing.sm)
         .padding(.trailing, NookTheme.Spacing.sm)
         .padding(.vertical, NookTheme.Spacing.sm)
+        .focusesFieldOnClick(focus, in: NookTheme.shape(NookTheme.Radius.composer))
         // A soft, round field that stands out a little from the panel, and a little more while you type in it; Nook's
         // draft gives it Nook's color, so it is clear whose words are about to go out.
         .roundedBackground(focus.wrappedValue ? NookTheme.composer : NookTheme.composerTray, radius: NookTheme.Radius.composer)
@@ -1342,7 +1343,6 @@ private struct ChatSendButton: View {
         .disabled(!ready)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: ready)
-        .composerTip(label)
         .accessibilityLabel(label)
     }
 }

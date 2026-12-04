@@ -1112,7 +1112,7 @@ struct AgentInboxList: View {
                         .buttonStyle(.nookPlain)
                         .font(NookTheme.TextStyle.label)
                         .foregroundStyle(NookTheme.iris)
-                        .nookTip(tr("inbox.undo"))
+                        .accessibilityLabel(tr("inbox.undo"))
                         .layoutPriority(1)
                         // ⌘Z, while no text field has the keyboard (there it undoes typing).
                         .keyCommand("session.undo") { store.undo() }
@@ -1601,7 +1601,6 @@ private struct InboxViewMenu: View {
             toggle("folder", tr("inbox.view.groupByProject"), on: store.groupByProject) { store.groupByProject.toggle() }
             toggle("bolt", tr("inbox.view.showWorking"), on: store.showWorking) { store.showWorking.toggle() }
         }
-        .nookTip(tr("inbox.view"))
         .accessibilityLabel(tr("inbox.view"))
     }
 

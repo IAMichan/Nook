@@ -269,7 +269,7 @@ describe("the Chats list", () => {
     expect(outgoingKindOfMedia({ kind: "video" })).toBe("video");
     expect(outgoingKindOfMedia({ kind: "voice" })).toBe("voice");
     expect(outgoingKindOfMedia({ kind: "document", name: "report.pdf" })).toBe("file");
-    expect(outgoingKindOfMedia({ kind: "sticker" })).toBeNull();
+    expect(outgoingKindOfMedia({ kind: "sticker" })).toBe("sticker");
     expect(outgoingKindOfMedia({ kind: "none" })).toBeNull();
 
     const writable = entry("w", at(0));

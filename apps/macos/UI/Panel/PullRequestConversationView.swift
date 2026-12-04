@@ -509,7 +509,6 @@ struct PullRequestReactionPicker: View {
                 }
             }
         }
-        .nookTip(tr("agents.pr.comment.react"))
         .accessibilityLabel(tr("agents.pr.comment.react"))
     }
 }

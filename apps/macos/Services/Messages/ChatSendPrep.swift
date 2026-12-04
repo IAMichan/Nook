@@ -4,11 +4,15 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Makes a file fit what WhatsApp takes before it goes, as WhatsApp's own apps do: a photo as JPEG (an iPhone's HEIC is
-/// not taken), a video as MP4, a GIF as the short looping MP4 WhatsApp itself sends for one, a sticker as PNG when it is
-/// no PNG, JPEG, WebP or GIF yet. Telegram and Nook's chat helper take files as they are. Converted files and pasted pictures land in
-/// Nook's temporary folder, never next to the original.
+/// Makes a file fit what its chat app takes before it goes (`ChatFileRules`), as each app's own apps do: a photo as
+/// JPEG where the app takes no HEIC (or the photo is too large), a video as MP4, a GIF as the short looping MP4 WhatsApp
+/// itself sends for one, a sticker as PNG when the app takes it in no other type. Converted files and pasted pictures
+/// land in Nook's temporary folder, never next to the original.
 enum ChatSendPrep {
+    /// Hears how far a video is made an MP4, from 0 to 1, for the composer's line over the field; set around a send
+    /// (`AppModel.sendChatFiles`), so it also reaches the conversion WhatsApp's link does itself.
+    @TaskLocal static var progress: (@Sendable (Double) -> Void)?
+
     /// Where files made for sending go: one folder each, under the Mac's temporary folder.
     static var folder: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("Nook Sending", isDirectory: true)
@@ -24,18 +28,33 @@ enum ChatSendPrep {
 
     /// The file as WhatsApp takes it; the same file when it already fits. Throws with a sentence you can act on.
     static func forWhatsApp(_ file: ChatAttachment) async throws -> ChatAttachment {
-        let ext = file.fileExtension
+        try await prepare(file, rules: .whatsApp)
+    }
+
+    /// What goes to a chat app with `rules` (nil: the app takes every file as it is): a file made to fit, the rest as it
+    /// is. Throws with a sentence you can act on.
+    static func prepare(_ outgoing: ChatOutgoing, rules: ChatFileRules?) async throws -> ChatOutgoing {
+        guard case .file(let file) = outgoing, let rules else { return outgoing }
+        return .file(try await prepare(file, rules: rules))
+    }
+
+    /// The file as an app with `rules` takes it; the same file when it already fits. Throws with a sentence you can act on.
+    static func prepare(_ file: ChatAttachment, rules: ChatFileRules) async throws -> ChatAttachment {
+        guard FileManager.default.isReadableFile(atPath: file.path) else {
+            throw NookError(tr("chat.compose.notAFile", file.name))
+        }
         do {
-            switch file.kind {
-            case .photo where !["image/jpeg", "image/png"].contains(file.mimeType):
-                return try picture(file, as: .jpeg, ext: "jpg", side: 2560)
-            case .sticker where !["image/jpeg", "image/png", "image/webp", "image/gif"].contains(file.mimeType):
-                return try picture(file, as: .png, ext: "png", side: 512)
-            case .gif where ext == "gif":
+            switch rules.conversion(for: file) {
+            case .jpeg:
+                let side = rules.photoSide
+                return try await Task.detached(priority: .userInitiated) { try picture(file, as: .jpeg, ext: "jpg", side: side) }.value
+            case .png:
+                return try await Task.detached(priority: .userInitiated) { try picture(file, as: .png, ext: "png", side: 512) }.value
+            case .gifVideo:
                 return try await gifVideo(file)
-            case .video, .gif:
-                return file.mimeType == "video/mp4" ? file : try await mp4(file)
-            default:
+            case .mp4:
+                return try await mp4(file)
+            case nil:
                 return file
             }
         } catch let error as NookError {
@@ -73,6 +92,14 @@ enum ChatSendPrep {
         }
         let out = try destination(name: renamed(file.name, ext: "mp4"))
         session.shouldOptimizeForNetworkUse = true
+        let watch = progress.map { report in
+            Task {
+                for await state in session.states(updateInterval: 0.25) {
+                    if case .exporting(let made) = state { report(made.fractionCompleted) }
+                }
+            }
+        }
+        defer { watch?.cancel() }
         try await session.export(to: out, as: .mp4)
         return converted(file, to: out)
     }

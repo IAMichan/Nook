@@ -8,7 +8,7 @@ struct MusicConnectionSection: View {
     @EnvironmentObject private var app: AppModel
 
     /// Spotify first, in the one connection row (opening it shows its steps, or its account once linked; signing out is
-    /// last in its "…" menu), then what Nook keeps of what you listen to.
+    /// last in its "…" menu), then what Nook keeps of what you listen to and whether it may look up lyrics online.
     var body: some View {
         Section {
             ConnectionRow(title: "Spotify", status: spotify.isSignedIn ? .connected : .notLinked,
@@ -21,19 +21,18 @@ struct MusicConnectionSection: View {
             } expanded: {
                 MusicConnectionForm()
             }
-            Toggle(isOn: $settings.musicHistory) {
-                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                    Text(tr("music.history.keep"))
-                    Text(tr("music.history.keepDetail"))
-                        .font(NookTheme.TextStyle.detail)
-                        .foregroundStyle(NookTheme.textSecondary)
+            SettingToggle(tr("music.history.keep"), detail: tr("music.history.keepDetail"), isOn: $settings.musicHistory)
+            if settings.musicHistory {
+                HStack {
+                    Text(tr("music.history.clearTitle"))
+                    Spacer()
+                    ConfirmedButton(tr("music.history.clear"), question: tr("music.history.clearQuestion")) { app.nowPlaying.clearHistory() }
                 }
+                .settingsDependent()
             }
-            HStack {
-                Text(tr("music.history.clearTitle"))
-                Spacer()
-                ConfirmedButton(tr("music.history.clear"), question: tr("music.history.clearQuestion")) { app.nowPlaying.clearHistory() }
-            }
+            // In the same card as the rest of the music: a card of one switch of its own read as a stray.
+            SettingToggle(tr("settings.privacy.onlineLyrics"), detail: tr("settings.privacy.onlineLyricsDetail"),
+                          isOn: $settings.onlineLyrics)
         } header: {
             Text(tr("music.connect.title"))
         }

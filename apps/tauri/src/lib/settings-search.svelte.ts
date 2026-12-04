@@ -41,6 +41,7 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Blosjes", "Blush", "appearance"],
   ["Nook als maatje", "Nook as a buddy", "appearance"],
   ["Kleine momenten", "Little moments", "appearance"],
+  ["Je verjaardag", "Your birthday", "appearance"],
   ["Thema", "Theme", "appearance"],
   ["Weergave", "Appearance", "appearance"],
   ["Tekst en indeling", "Text and layout", "appearance"],
@@ -51,6 +52,7 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Eigen kleuren", "Custom colors", "appearance"],
   ["Je look delen", "Share your look", "appearance"],
   ["Hoe meldingen verschijnen", "How notifications show", "notifications"],
+  ["Stil terwijl je meekijkt", "Quiet while you're watching", "notifications"],
   ["Stille uren", "Quiet hours", "notifications"],
   ["Agents", "Agents", "notificationApps"],
   ["Geluiden", "Sounds", "sound"],
@@ -107,8 +109,11 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Zinnen aanvullen terwijl je typt", "Complete sentences as you type", "autocomplete"],
   ["Woorden van vandaag in de tooltip van het systeemvak", "Words today in the tray tooltip", "autocomplete"],
   ["In de composers van Nook", "In Nook's composers", "autocomplete"],
+  ["Volgende prompt voorstellen", "Suggest the next prompt", "autocomplete"],
   ["Acties voorstellen uit gesprekken", "Suggest actions from conversations", "autocomplete"],
   ["Model voor voorstellen", "Model for suggestions", "autocomplete"],
+  ["Voorstellen hoe je bericht verdergaat", "Suggest how your message goes on", "autocomplete"],
+  ["Model voor composers", "Model for composers", "autocomplete"],
   ["Voorstellen", "Suggestions", "autocomplete"],
   ["Hoe gretig", "How eager", "autocomplete"],
   ["Midden in een regel", "In the middle of a line", "autocomplete"],
@@ -118,6 +123,7 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Volgende woord", "Next word", "autocomplete"],
   ["Alles", "Everything", "autocomplete"],
   ["Apps", "Apps", "autocompleteApps"],
+  ["Websites", "Websites", "autocompleteApps"],
   ["Tab aan de app laten", "Leave Tab to the app", "autocompleteApps"],
   ["Wat het model weet", "What the model knows", "autocompleteStyle"],
   ["Jouw stijl", "Your style", "autocompleteStyle"],
@@ -133,6 +139,7 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Waar je het meest aanvult", "Where you complete the most", "autocompleteStats"],
   ["Overal dicteren", "Dictate anywhere", "dictation"],
   ["Dicteren aanzetten", "Turn on dictation", "dictation"],
+  ["Toets", "Key", "dictation"],
   ["Netjes maken door Nook", "Tidy up by Nook", "dictation"],
   ["Promptmodus", "Prompt mode", "dictation"],
   ["Plakken in", "Paste in", "dictation"],
@@ -178,6 +185,7 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["De browser van Nook", "Nook's browser", "openIn"],
   ["Zoekmachine in de browser", "Browser search engine", "openIn"],
   ["Links in een gesprek openen in", "Open links in a conversation in", "openIn"],
+  ["Browser-aanmeldingen", "Browser sign-ins", "openIn"],
   ["Bezochte pagina's onthouden", "Remember visited pages", "openIn"],
   ["Sessies", "Sessions", "archive"],
   ["Nook-gesprekken", "Nook conversations", "archive"],
@@ -284,4 +292,26 @@ export function lightSetting(root: HTMLElement, title: string): boolean {
   target.classList.add("setting-lit");
   setTimeout(() => target.classList.remove("setting-lit"), 1600);
   return true;
+}
+
+/** Splits a `settings:<section>[#<encoded-title>]` route into its section id and optional English row title. */
+export function parseSettingsRoute(route: string): { section: string; highlight: string | null } {
+  const rest = route.startsWith("settings:") ? route.slice(9) : route;
+  const hash = rest.indexOf("#");
+  if (hash < 0) return { section: rest, highlight: null };
+  const raw = rest.slice(hash + 1);
+  let highlight: string | null = raw || null;
+  if (raw) {
+    try { highlight = decodeURIComponent(raw); } catch { highlight = raw; }
+  }
+  return { section: rest.slice(0, hash), highlight };
+}
+
+/** Maps an English row title from `open_settings` to the current UI language using `SETTINGS_INDEX`. */
+export function resolveHighlightTitle(enTitle: string, section?: string): string {
+  const exact = section
+    ? SETTINGS_INDEX.find(([, en, sec]) => en === enTitle && sec === section)
+    : undefined;
+  const match = exact ?? SETTINGS_INDEX.find(([, en]) => en === enTitle);
+  return match ? tr(match[0], match[1]) : enTitle;
 }

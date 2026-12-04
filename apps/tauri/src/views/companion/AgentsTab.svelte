@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The Agents tab of the iPhone app (`SessionListView`): the header with Pull requests and New session, a card per
-  // session that needs you, then the shelves Working, Done (finished since you last looked) and Recent (the first eight,
-  // then Show more), a search once there are more than eight. A row swipes as the Mac's row buttons (settle, pin,
+  // The Agents tab of the iPhone app (`SessionListView`): the header with Pull requests and New session, then the
+  // shelves Working, Waiting on you (a card per session that needs you), Done (finished and not settled yet, each row
+  // with its own Settle check and Settle all over the shelf) and, from an older Mac, Recent (the first eight, then Show
+  // more), a search once there are more than eight. A row swipes as the Mac's row buttons (settle, pin,
   // snooze to the left, read or unread to the right); touch and hold it for everything else.
   import {
     companion, has, matchesSession, may, needsYouState, sortSessions, Feature,
@@ -109,7 +110,6 @@
   const waiting = $derived(sortSessions(shelves.needsYou));
   const working = $derived(shelves.working);
   const done = $derived(shelves.done);
-  const settles = $derived(done.filter((s) => (s.actions ?? []).includes("settle")));
   const recent = $derived(shelves.active);
   const shownRecent = $derived(more || query.trim() ? recent : recent.slice(0, SHOWN));
 
@@ -129,6 +129,9 @@
 
   // A row's swipes (`sessionSwipesLeft`, `sessionSwipeRight`), as the iPhone's `SessionSwipes`.
   const offeredOf = (s: SessionDigest) => (has(view, Feature.manage) && may(view, "operate") ? (s.actions ?? []) : []);
+  /** The Mac lists Settle for the session and this phone may manage sessions. */
+  const canSettle = (s: SessionDigest) => offeredOf(s).includes("settle");
+  const settles = $derived(done.filter(canSettle));
   function swipe(s: SessionDigest, action: string): RowSwipe {
     const run = () => void manage(s, action);
     switch (action) {
@@ -147,9 +150,9 @@
   const leftOf = (s: SessionDigest) => sessionSwipesLeft(offeredOf(s)).map((a) => swipe(s, a));
   const rightOf = (s: SessionDigest) => { const a = sessionSwipeRight(offeredOf(s)); return a ? swipe(s, a) : null; };
   const fullOf = (s: SessionDigest) => fullSwipes(sessionSwipesLeft(offeredOf(s))[0]);
-  async function settleAll() {
+  async function settleEvery(list: SessionDigest[]) {
     haptic();
-    for (const s of settles) await manage(s, "settle");
+    for (const s of list) await manage(s, "settle");
   }
 
   // The Mac's row menu, in its order (`ROW_MENU`).
@@ -166,8 +169,8 @@
   });
 </script>
 
-{#snippet row(s: SessionDigest)}
-  <div style:padding-left="{(s.place?.depth ?? 0) * 16}px"><AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} left={leftOf(s)} right={rightOf(s)} full={fullOf(s)} /></div>
+{#snippet row(s: SessionDigest, settles = false)}
+  <div style:padding-left="{(s.place?.depth ?? 0) * 16}px"><AgentRow session={s} onopen={() => onopen(s.id)} onhold={(r) => (menu = { session: s, anchor: r })} left={leftOf(s)} right={rightOf(s)} full={fullOf(s)} onsettle={settles && canSettle(s) ? () => void manage(s, "settle") : undefined} settleLabel={tr("Afronden", "Settle")} /></div>
 {/snippet}
 
 <div class="tab">
@@ -193,17 +196,43 @@
       {/each}
     </div>
     {#if mac}
-      {#each mac.pinned as s (s.id)}{@render row(s)}{/each}
-      {#if mac.pinned.length && mac.active.length}<div class="rule"></div>{/if}
-      {#if mac.grouped}
-        {#each projectGroups(mac.active) as g (g.folder)}
-          <ShelfHeader title={g.folder || tr("Geen map", "No folder")} count={g.sessions.length} open={open["p:" + g.folder] ?? true} ontoggle={() => toggle("p:" + g.folder)} />
-          {#if open["p:" + g.folder] ?? true}{#each g.sessions as s (s.id)}{@render row(s)}{/each}{/if}
-        {/each}
-      {:else}
-        {#each mac.active as s (s.id)}{@render row(s)}{/each}
+      {#if !mac.working.length && !mac.waiting.length && (mac.active.length || mac.pinned.length) && !query.trim()}
+        <p class="calm"><span class="tick" aria-hidden="true">✓</span>{tr("Alles rustig. Er hoeft nu niets van je.", "All calm. Nothing needs you right now.")}</p>
       {/if}
-      {#each [["working", tr("Aan het werk", "Working"), mac.working], ["snoozed", tr("Gesnoozed", "Snoozed"), mac.snoozed], ["settled", tr("Afgerond", "Settled"), mac.settled]] as [key, title, list] (key)}
+      {#if mac.working.length}
+        <ShelfHeader title={tr("Aan het werk", "Working")} count={mac.working.length} open={open.working ?? true} ontoggle={() => toggle("working")} />
+        {#if open.working ?? true}{#each mac.working as s (s.id)}{@render row(s)}{/each}{/if}
+      {/if}
+      {#if mac.waiting.length}
+        <h3 class="older on">{tr("Wacht op jou", "Waiting on you")}<span class="badge">{mac.waiting.length}</span></h3>
+        <div class="top">
+          {#each mac.waiting as s (s.id)}<SessionNotice {view} session={s} onopen={() => onopen(s.id)} {act} />{/each}
+        </div>
+      {/if}
+      {#if mac.pinned.length}
+        <ShelfHeader title={tr("Vastgezet", "Pinned")} count={mac.pinned.length} open={open.pinned ?? true} ontoggle={() => toggle("pinned")} />
+        {#if open.pinned ?? true}{#each mac.pinned as s (s.id)}{@render row(s)}{/each}{/if}
+      {/if}
+      {#if mac.active.length}
+        {@const macSettles = mac.active.filter(canSettle)}
+        <div class="shelf">
+          <div class="grow"><ShelfHeader title={tr("Klaar", "Done")} count={mac.active.length} open={open.done ?? true} ontoggle={() => toggle("done")} /></div>
+          {#if (open.done ?? true) && macSettles.length > 1}
+            <button class="all press" onclick={() => settleEvery(macSettles)}>{tr("Alles afronden", "Settle all")}</button>
+          {/if}
+        </div>
+        {#if open.done ?? true}
+          {#if mac.grouped}
+            {#each projectGroups(mac.active) as g (g.folder)}
+              <ShelfHeader title={g.folder || tr("Geen map", "No folder")} count={g.sessions.length} open={open["p:" + g.folder] ?? true} ontoggle={() => toggle("p:" + g.folder)} />
+              {#if open["p:" + g.folder] ?? true}{#each g.sessions as s (s.id)}{@render row(s, true)}{/each}{/if}
+            {/each}
+          {:else}
+            {#each mac.active as s (s.id)}{@render row(s, true)}{/each}
+          {/if}
+        {/if}
+      {/if}
+      {#each [["snoozed", tr("Gesnoozed", "Snoozed"), mac.snoozed], ["settled", tr("Afgerond", "Settled"), mac.settled]] as [key, title, list] (key)}
         {@const items = list as SessionDigest[]}
         {#if items.length}
           <ShelfHeader title={title as string} count={items.length} open={open[key as string] ?? key !== "settled"} ontoggle={() => { haptic(); open[key as string] = !(open[key as string] ?? key !== "settled"); try { localStorage.setItem("companion.shelves", JSON.stringify(open)); } catch { /* remembered for this visit */ } }} />
@@ -231,12 +260,12 @@
     {#if done.length}
       <div class="shelf">
         <div class="grow"><ShelfHeader title={tr("Klaar", "Done")} count={done.length} open={open.done ?? true} ontoggle={() => toggle("done")} /></div>
-        {#if (open.done ?? true) && settles.length > 1 && has(view, Feature.manage) && may(view, "operate")}
-          <button class="all press" onclick={settleAll}>{tr("Alles afronden", "Settle all")}</button>
+        {#if (open.done ?? true) && settles.length > 1}
+          <button class="all press" onclick={() => settleEvery(settles)}>{tr("Alles afronden", "Settle all")}</button>
         {/if}
       </div>
       {#if open.done ?? true}
-        {#each done as s (s.id)}{@render row(s)}{/each}
+        {#each done as s (s.id)}{@render row(s, true)}{/each}
       {/if}
     {/if}
     {#if shelves.pinned.length}
@@ -335,5 +364,4 @@
   .alert { width: 270px; background: rgba(37, 37, 37, 0.96); border-radius: 14px; overflow: hidden; text-align: center; }
   .alert p { margin: 0; padding: 20px 16px; font: var(--pt-control); }
   .alert button { width: 100%; height: 44px; border-top: 0.5px solid rgba(255, 255, 255, 0.12) !important; color: var(--blue) !important; font: 600 17px var(--font) !important; }
-  .rule { height: 0.5px; background: var(--hairline); margin: 6px 16px; }
 </style>

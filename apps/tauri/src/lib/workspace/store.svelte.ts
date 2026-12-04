@@ -4,6 +4,7 @@ import {
   workspaceEvents,
   type ConnectorSignIn,
   type MessageQueue,
+  type ProjectScriptRequest,
   type RunEvent,
   type WorkspaceOverview,
   type WorkspaceRun,
@@ -15,6 +16,8 @@ class WorkspaceStore {
   /// Tijdlijnen en wachtrijen van sessies die open staan.
   timelines = $state<Record<string, RunEvent[]>>({});
   queues = $state<Record<string, MessageQueue>>({});
+  /// Sessions whose title is currently being regenerated (`WorkspaceManager.regeneratingTitles` on macOS).
+  regeneratingTitles = $state<string[]>([]);
   error = $state<string | null>(null);
   private started = false;
   private refreshing: Promise<void> | null = null;
@@ -24,6 +27,7 @@ class WorkspaceStore {
   providers = $derived(this.overview?.providers ?? []);
   settings = $derived(this.overview?.settings ?? null);
   dismissedConnectorSignIns = $derived(this.overview?.settings?.dismissedConnectorSignIns ?? []);
+  scriptApprovals = $derived<ProjectScriptRequest[]>(this.overview?.scriptApprovals ?? []);
 
   async start() {
     if (this.started) return;
@@ -78,8 +82,18 @@ class WorkspaceStore {
     return this.overview?.connectorSignIns?.[key] ?? [];
   }
 
+  scriptApprovalForRun(id: string): ProjectScriptRequest | undefined {
+    const key = id.replace(/^run:/, "");
+    return this.scriptApprovals.find((r) => r.runId === key);
+  }
+
   isRunning(id: string): boolean {
     return this.overview?.running.includes(id.replace(/^run:/, "")) ?? false;
+  }
+
+  /** True when this local, non-worktree session's folder no longer exists on disk (`folderGone`, AG-145). */
+  isFolderGone(id: string): boolean {
+    return this.overview?.folderGone?.includes(id.replace(/^run:/, "")) ?? false;
   }
 
   provider(p: string) {
@@ -110,6 +124,26 @@ class WorkspaceStore {
       this.queues[key] = await workspaceApi.queue(key);
     } catch {
       delete this.queues[key];
+    }
+  }
+
+  isRegeneratingTitle(id: string): boolean {
+    return this.regeneratingTitles.includes(id.replace(/^run:/, ""));
+  }
+
+  /// Regenerates a session's title and keeps it marked in `regeneratingTitles` until done so header & list shimmer.
+  async regenerateTitle(id: string): Promise<string> {
+    const key = id.replace(/^run:/, "");
+    if (!this.regeneratingTitles.includes(key)) {
+      this.regeneratingTitles = [...this.regeneratingTitles, key];
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const title = await invoke<string>("workspace_regenerate_title", { run: key });
+      await this.refresh();
+      return title;
+    } finally {
+      this.regeneratingTitles = this.regeneratingTitles.filter((x) => x !== key);
     }
   }
 

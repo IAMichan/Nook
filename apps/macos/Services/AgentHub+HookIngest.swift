@@ -108,6 +108,7 @@ extension AgentHub {
 
         if kind == "SessionEnd" {
             records[key] = nil
+            lastToolCall[key] = nil
             sessionGrants[key] = nil
             for (id, pending) in pendingApprovals where pending.request.sessionKey == key {
                 closeApproval(id, response: nil, status: nil, step: nil)
@@ -127,7 +128,8 @@ extension AgentHub {
 
         // The app's prompt was answered in the app (the tool went on), or the turn moved past it: its card goes.
         let finishedTool = (event["tool_name"] as? String) ?? (event["toolName"] as? String) ?? ""
-        let promptTool = (kind == "PostToolUse" || kind == "PostToolUseFailure") && ScreenAction(tool: finishedTool)?.asksYou == true
+        let promptTool = (kind == "PostToolUse" || kind == "PostToolUseFailure")
+            && (ScreenAction(tool: finishedTool)?.asksYou == true || hasAppPrompt(key: key, tool: finishedTool))
         if promptTool || ["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"].contains(kind) {
             closeAppPrompts(key: key, step: (.running, "answered in \(name)"))
         }
@@ -289,6 +291,7 @@ extension AgentHub {
             // The prompt was missed (Nook started mid-turn): this turn is at least this old.
             if record.turnStarted == nil { record.turnStarted = Date() }
             recap?.toolUse(tool)
+            lastToolCall[key] = (tool, input)
             // The agent's app is about to ask you in its own window (Claude's "Allow Claude to use …?"): ask here too.
             let hosts = AppPrompt.hostBundleIDs(agentID: agentID, hostBundleID: record.hostBundleID, tool: tool)
             if !hosts.isEmpty {
@@ -316,7 +319,15 @@ extension AgentHub {
             let asking = isAsking(key)
             // "Claude is waiting for your input" is Claude Code's idle message after finishing a turn: not a prompt to you.
             let idle = message.lowercased().contains("waiting for your input")
-            if idle && !asking {
+            // The Claude app asks for a tool's permission in its own window and only tells the hooks in this notice:
+            // ask here too, and Nook presses the app's button for your answer.
+            let hosts = AppPrompt.hostBundleIDs(agentID: agentID, hostBundleID: record.hostBundleID)
+            if !asking, !hosts.isEmpty, let asked = AppPrompt.askedTool(in: message) {
+                // The tool call it is about, for the command or file the card shows; the notice names only the tool.
+                let call = lastToolCall[key].flatMap { asked.isEmpty || $0.tool == asked || $0.tool.hasSuffix("__" + asked) ? $0 : nil }
+                requestApproval(key: key, record: &record, tool: call?.tool ?? asked, input: call?.input ?? [:],
+                                kind: .appPrompt(bundleIDs: hosts), connection: nil)
+            } else if idle && !asking {
                 if record.status != .done { record.status = .done }
                 record.turnStarted = nil
                 Self.push(&record, .done, "done, waiting for your next prompt")

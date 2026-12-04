@@ -3,10 +3,12 @@
   // een map naar keuze, en de terminal zelf. Met `folder` alleen de terminals van die map (een sessie), met de scripts
   // van het project (nook.json) en de dev-servers die daar luisteren.
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { onCommands } from "../../lib/commands";
   import { ask } from "../../lib/confirm.svelte";
   import { tr } from "../../lib/i18n.svelte";
   import { nook } from "../../lib/state.svelte";
-  import { toolEvents, toolsApi, type DevServer, type ProjectScript, type TerminalInfo } from "../../lib/workspace/api";
+  import { terminalCycleTarget } from "../../lib/terminal-cycle";
+  import { toolEvents, toolsApi, workspaceApi, type DevServer, type ProjectScript, type TerminalInfo } from "../../lib/workspace/api";
   import TerminalView from "./TerminalView.svelte";
   import Ico from "../../components/ui/Ico.svelte";
   import EmptyState from "../agents/EmptyState.svelte";
@@ -14,12 +16,19 @@
 
   /** `page`: the Agents area's "All terminals" page (the Mac's `TerminalsView`), a title and the terminals in a card. */
   let { folder = null, focusId = null, page = false }: { folder?: string | null; focusId?: string | null; page?: boolean } = $props();
+  let containerEl = $state<HTMLDivElement>();
   let terminals = $state<TerminalInfo[]>([]);
   let selected = $state<string | null>(null);
   let scripts = $state<ProjectScript[]>([]);
   let servers = $state<DevServer[]>([]);
   let error = $state<string | null>(null);
   let scriptsOpen = $state(false);
+  let addingScript = $state(false);
+  let newScriptName = $state("");
+  let newScriptCommand = $state("");
+  let newScriptOnCreate = $state(false);
+  let newScriptOnSettle = $state(false);
+  let savingScript = $state(false);
   let started = false;
 
   $effect(() => {
@@ -33,6 +42,21 @@
   };
   const mine = $derived(folder ? terminals.filter((t) => within(t.origin, folder!)) : terminals);
   const shown = $derived(mine.find((t) => t.id === selected) ?? mine[mine.length - 1] ?? null);
+
+  /// Ctrl+Tab / Ctrl+Shift+Tab in one of this deck's terminals: switch to the next or previous terminal, wrapping
+  /// round the ends. Returns false when focus is in another deck or this deck has only one terminal.
+  function cycle(step: number): boolean {
+    if (!containerEl?.contains(document.activeElement)) return false;
+    const next = terminalCycleTarget(shown?.id ?? null, mine.map((t) => t.id), step);
+    if (!next) return false;
+    selected = next;
+    return true;
+  }
+
+  $effect(() => onCommands({
+    "terminal.next": () => cycle(1),
+    "terminal.previous": () => cycle(-1),
+  }));
 
   async function load() {
     try {
@@ -119,6 +143,32 @@
     await open(folder, s.command, s.name);
     if (s.autoOpenPreview && s.previewUrl) setTimeout(() => toolsApi.go(s.previewUrl!).catch(() => {}), 4000);
   }
+
+  /// Saves a user-authored script to `nook.json` and marks it allowed for this project (`ProjectScriptTrust`, AG-149).
+  async function saveScript() {
+    if (!folder || !newScriptCommand.trim() || savingScript) return;
+    savingScript = true;
+    error = null;
+    try {
+      await workspaceApi.addProjectScript(
+        folder,
+        newScriptName.trim(),
+        newScriptCommand.trim(),
+        newScriptOnCreate,
+        newScriptOnSettle,
+      );
+      newScriptName = "";
+      newScriptCommand = "";
+      newScriptOnCreate = false;
+      newScriptOnSettle = false;
+      addingScript = false;
+      await loadFolder();
+    } catch (e) {
+      error = String(e);
+    } finally {
+      savingScript = false;
+    }
+  }
 </script>
 
 {#if !available}
@@ -127,7 +177,7 @@
   </div>
 {:else}
   {#if page}<PageHeader title={tr("Alle terminals", "All terminals")} />{/if}
-  <div class="terminals" class:page>
+  <div class="terminals" class:page bind:this={containerEl}>
     <div class="bar">
       {#if page && !folder}
         <!-- The card's toolbar (`TerminalsView`): a new terminal in a folder on the left, the terminal's buttons on the right. -->
@@ -145,12 +195,15 @@
           </div>
         {/each}
       </div>
-      {#if folder && scripts.length}
+      {#if folder}
         <span class="pop">
           <button class="ghost" title={tr("Scripts van dit project (nook.json)", "Scripts of this project (nook.json)")} onclick={(e) => { e.stopPropagation(); scriptsOpen = !scriptsOpen; }}>▶</button>
           {#if scriptsOpen}
             <div class="menu">
               {#each scripts as s (s.id)}<button title={s.command} onclick={() => run(s)}>{s.name}</button>{/each}
+              <button class="add-script" onclick={(e) => { e.stopPropagation(); scriptsOpen = false; addingScript = true; }}>
+                + {tr("Script toevoegen…", "Add script…")}
+              </button>
             </div>
           {/if}
         </span>
@@ -177,10 +230,37 @@
         {/each}
       </div>
     {/if}
+    {#if addingScript && folder}
+      <form class="add-form" onsubmit={(e) => { e.preventDefault(); saveScript(); }}>
+        <div class="add-row">
+          <input
+            type="text"
+            placeholder={tr("Naam", "Name")}
+            aria-label={tr("Naam", "Name")}
+            bind:value={newScriptName}
+          />
+          <input
+            class="cmd"
+            type="text"
+            placeholder={tr("Commando", "Command")}
+            aria-label={tr("Commando", "Command")}
+            bind:value={newScriptCommand}
+            required
+          />
+        </div>
+        <div class="add-opts">
+          <label><input type="checkbox" bind:checked={newScriptOnCreate} /> {tr("Draai bij nieuwe worktree", "Run on new worktree")}</label>
+          <label><input type="checkbox" bind:checked={newScriptOnSettle} /> {tr("Draai bij afronden", "Run when settled")}</label>
+          <span class="add-spacer"></span>
+          <button type="button" class="ghost" onclick={() => (addingScript = false)}>{tr("Annuleer", "Cancel")}</button>
+          <button type="submit" class="primary" disabled={savingScript || !newScriptCommand.trim()}>{tr("Script opslaan", "Save script")}</button>
+        </div>
+      </form>
+    {/if}
     {#if serverNote}<p class="faint note">{serverNote}</p>{/if}
     {#if error}<p class="err">{error}</p>{/if}
     {#if shown}
-      {#key shown.id}<TerminalView id={shown.id} />{/key}
+      {#key shown.id}<TerminalView id={shown.id} canCycle={mine.length > 1} />{/key}
     {:else if page}
       <EmptyState symbol="terminal" title={tr("Nog geen terminal open", "No terminal open yet")}
         message={tr("Open een terminal in een map, of kies bij een agentsessie Open terminal. Inloggen bij een agent gebeurt hier ook.", "Open a terminal in a folder, or choose Open terminal on an agent session. Signing in to an agent happens here too.")}
@@ -209,6 +289,14 @@
   .menu { position: absolute; top: 30px; right: 0; z-index: 20; background: var(--graphite); border: 1px solid var(--line2); border-radius: 10px; padding: 4px; display: flex; flex-direction: column; min-width: 180px; }
   .menu button { background: none; border: none; text-align: left; padding: 6px 8px; font-size: 12.5px; }
   .menu button:hover { background: var(--smoke); }
+  .menu button.add-script { border-top: 1px solid var(--line); margin-top: var(--space-2); padding-top: var(--space-6); color: var(--text2); }
+  .add-form { display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-8); border-radius: var(--radius-control); border: 1px solid var(--line2); background: var(--surface); }
+  .add-row { display: flex; gap: var(--space-6); flex-wrap: wrap; }
+  .add-row input { flex: 1 1 120px; }
+  .add-row input.cmd { flex: 2 1 200px; font-family: var(--mono); }
+  .add-opts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); font: var(--text-detail); color: var(--text2); }
+  .add-opts label { display: inline-flex; align-items: center; gap: var(--space-4); }
+  .add-spacer { flex: 1; }
   .servers { display: flex; gap: 6px; flex-wrap: wrap; }
   .server { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; }
   .server-chip { display: inline-flex; align-items: center; gap: var(--space-2); }

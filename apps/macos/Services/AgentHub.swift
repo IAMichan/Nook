@@ -204,6 +204,9 @@ final class AgentHub {
     var answering: Set<String> = []
     /// What you allowed "always" for a session in a gated agent (`PreToolGate.grant`), by session key.
     @ObservationIgnored var sessionGrants: [String: Set<String>] = [:]
+    /// The last tool call each session started (`PreToolUse`), by session key: what a permission notice from the
+    /// agent's app is about (`AppPrompt.askedTool`).
+    @ObservationIgnored var lastToolCall: [String: (tool: String, input: [String: Any])] = [:]
     static let questionTimeout: UInt64 = 120
 
     func start() {

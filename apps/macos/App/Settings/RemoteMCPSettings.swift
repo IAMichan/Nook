@@ -13,7 +13,7 @@ struct RemoteMCPSettingsSection: View {
         Section {
             SettingToggle(tr("remotemcp.enable"), detail: tr("remotemcp.enable.help"), isOn: $ws.remoteMCPEnabled)
                 .onChange(of: ws.remoteMCPEnabled) { _, on in server.set(wanted: on) }
-            if ws.remoteMCPEnabled { rows }
+            if ws.remoteMCPEnabled { Group { rows }.settingsDependent() }
         } header: {
             SettingsSectionTitle(tr("remotemcp.title"), info: tr("remotemcp.footer"))
         }

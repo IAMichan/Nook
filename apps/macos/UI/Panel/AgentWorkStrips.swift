@@ -66,6 +66,30 @@ struct FreshConversationStrip: View {
     }
 }
 
+/// A chat you continued in Nook, shown again because its own app still waits for you there (a question, a permission):
+/// what you type belongs in the Nook session, so this stands where the composer was, with the way there.
+struct ContinuedInNookStrip: View {
+    let agent: String
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: NookTheme.Spacing.md) {
+            Image(icon: "arrow.turn.down.right").font(NookTheme.font(11, .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tr("agents.continued.title")).foregroundStyle(NookTheme.paper.opacity(0.85))
+                Text(tr("agents.continued.detail", agent)).foregroundStyle(NookTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Button(tr("agents.continued.open"), action: open)
+                .buttonStyle(.nookPlain)
+                .foregroundStyle(NookTheme.iris)
+        }
+        .font(NookTheme.TextStyle.detail)
+        .foregroundStyle(NookTheme.textSecondary)
+    }
+}
+
 /// The commands this agent runs wait for the Mac to have room again (`AgentGovernor`): what you need to know, and a way to
 /// let them go on anyway. Shown only while they wait.
 struct ResourceWaitStrip: View {
@@ -472,7 +496,7 @@ struct PullRequestWatchStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("ws.prwatch.open"))
+            .accessibilityLabel(tr("ws.prwatch.open"))
             // In a list of branches or pull requests the states share one column, so the titles after them line up.
             .frame(minWidth: branch == nil && !columns ? nil : Self.stateColumn, alignment: .leading)
             identity

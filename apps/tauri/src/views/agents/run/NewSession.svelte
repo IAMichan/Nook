@@ -860,6 +860,7 @@
         onkeydown={keydown}
         onkeyup={() => assist.onSelectionChange()}
         onclick={() => assist.onSelectionChange()}
+        onfocus={() => assist.onFocus()}
         onblur={() => assist.onBlur()}
         onscroll={syncMirrorScroll}
         oninput={listInput}></textarea>

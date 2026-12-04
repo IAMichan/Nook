@@ -659,9 +659,12 @@ extension AppModel {
         let runID = run.id
         // A session Nook runs says what it replied last in its timeline; the lines it changed are not counted per turn.
         let reply = workspace.timeline(runID).last { $0.kind == .assistant }?.text ?? ""
+        // A usage limit: when it goes on (by itself or not) and that you can go on now with another model, instead of the
+        // agent's own error text, so it never goes on by itself without you knowing you could choose.
+        let limitStep = workspace.limitNextStep(workspace.run(runID) ?? run)
         let notice = AgentStatusNotice(agent: run.provider.displayName, project: (run.projectPath as NSString).lastPathComponent,
                                  topic: run.title,
-                                 summary: failed ? (run.statusDetail ?? "") : AgentHub.oneLine(reply),
+                                 summary: failed ? (limitStep ?? run.statusDetail ?? "") : AgentHub.oneLine(reply),
                                  state: failed ? .failed : .done,
                                  session: "run:" + runID.uuidString)
         deliverAgentNotice(notice, app: run.provider.rawValue, target: .run(runID),

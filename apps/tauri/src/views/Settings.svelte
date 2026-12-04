@@ -21,7 +21,7 @@
   import { LOOK_PRESETS } from "../lib/types";
   import { loadAgentsView, onAgentsView, saveAgentsView } from "../lib/agents-view";
   import { attention } from "./settings/attention.svelte";
-  import { lightSetting, settingHits, settingsHighlight } from "../lib/settings-search.svelte";
+  import { lightSetting, parseSettingsRoute, resolveHighlightTitle, settingHits, settingsHighlight } from "../lib/settings-search.svelte";
   import { pageSubtitle, sectionSubtitle, sectionInfo } from "./settings/intro";
   import "./settings/settings.css";
   import SettingsPartTabs from "./settings/SettingsPartTabs.svelte";
@@ -113,12 +113,31 @@
   $effect(() => {
     try { localStorage.setItem("settings.section", section); } catch { /* remembering the page is a convenience */ }
   });
-  // A button elsewhere (the chat, the welcome, a notice) picks a subject through localStorage and a navigate event.
+  // A button elsewhere (the chat, the welcome, a notice, or an agent's `open_settings`) picks a subject through
+  // localStorage and a navigate event, with an optional `#<title>` fragment to light a row.
   $effect(() => {
-    const un = events.onNavigate((r) => (section = settingsSection(r.startsWith("settings:") ? r.slice(9) : stored() ?? section)));
+    const un = events.onNavigate((r) => {
+      if (r.startsWith("settings:")) {
+        const target = parseSettingsRoute(r);
+        section = settingsSection(target.section);
+        if (target.highlight) {
+          const title = resolveHighlightTitle(target.highlight, target.section);
+          settingsHighlight.title = title;
+          void flashHighlight(title);
+        }
+      } else {
+        section = settingsSection(stored() ?? section);
+      }
+    });
     return () => {
       un.then((f) => f());
     };
+  });
+
+  // When Settings mounts after Main.svelte applied a `settings:<section>#<title>` route, light the requested row.
+  $effect(() => {
+    const title = settingsHighlight.title;
+    if (title && pane) void flashHighlight(title);
   });
 
   /** The subject on screen: the chosen one, else the first its page shows here, else the Overview. */
@@ -155,17 +174,21 @@
     pane?.scrollTo({ top: 0 });
   }
 
-  /** Opens a search hit; a setting is lit once its page has drawn it (pages load their data first, so look a few times). */
-  async function openHit(hit: Hit) {
-    if (!hit.setting) return open(hit.section);
-    settingsHighlight.title = hit.title;
-    await open(hit.section);
-    const title = hit.title;
+  /** Lights a setting row once its page has drawn it (pages load their data first, so look a few times). */
+  async function flashHighlight(title: string) {
     for (let tries = 0; tries < 10 && settingsHighlight.title === title; tries++) {
       await new Promise((r) => setTimeout(r, 150));
       if (pane && lightSetting(pane, title)) break;
     }
     if (settingsHighlight.title === title) settingsHighlight.title = null;
+  }
+
+  /** Opens a search hit; a setting is lit once its page has drawn it. */
+  async function openHit(hit: Hit) {
+    if (!hit.setting) return open(hit.section);
+    settingsHighlight.title = hit.title;
+    await open(hit.section);
+    await flashHighlight(hit.title);
   }
 
   function searchKeys(e: KeyboardEvent) {

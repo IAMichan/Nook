@@ -635,6 +635,11 @@ final class TelegramBridge: ObservableObject, ChatHistoryBridge, ChatSearchBridg
         case "messages":
             // A chat's history: "history:<id>" the first ask, "history2:<id>" the one before it.
             guard let extra = object["@extra"] as? String else { return }
+            // TDLib took an album Nook sent: nothing to ask again.
+            if extra.hasPrefix("send:") {
+                sending[extra.hasSuffix(":legacy") ? String(extra.dropLast(":legacy".count)) : extra] = nil
+                return
+            }
             if extra.hasPrefix("older:") {
                 answerOlder(extra, object["messages"] as? [[String: Any]] ?? [])
                 return
@@ -924,6 +929,27 @@ final class TelegramBridge: ObservableObject, ChatHistoryBridge, ChatSearchBridg
         let legacy = TelegramData.content(outgoing, legacy: true)
         try request(content, legacy: NSDictionary(dictionary: legacy).isEqual(to: content) ? nil : legacy, chat: chat,
                     replyTo: replyTo)
+    }
+
+    /// Several files as one album (`ChatGrouping.telegram`: photos and videos, or documents, or audio), as an answer to
+    /// `replyTo` when set. The caption of the first file is the album's.
+    func sendAlbum(_ files: [ChatAttachment], to chat: Int64, replyTo: String? = nil) throws {
+        guard files.count > 1 else {
+            if let file = files.first { try send(.file(file), to: chat, replyTo: replyTo) }
+            return
+        }
+        if let large = files.first(where: \.tooLarge) { throw NookError(tr("chat.compose.tooLarge", large.name)) }
+        guard isReady, chats[chat] != nil else { throw NookError(tr("chat.compose.telegramOff")) }
+        let contents = files.map { TelegramData.content(.file($0)) }
+        let legacy = files.map { TelegramData.content(.file($0), legacy: true) }
+        sendCount += 1
+        let extra = "send:\(sendCount)"
+        let answered = replyTo.flatMap(TelegramData.ids).flatMap { $0.chat == chat ? $0.message : nil }
+        if !NSArray(array: legacy).isEqual(to: contents) {
+            sending[extra] = (TelegramData.sendAlbum(chat: chat, contents: legacy, replyTo: answered, extra: extra + ":legacy"), nil)
+        }
+        send(TelegramData.sendAlbum(chat: chat, contents: contents, replyTo: answered, extra: extra))
+        shown.insert(chat)
     }
 
     private func request(_ content: [String: Any], legacy: [String: Any]?, chat: Int64, replyTo: String?) throws {

@@ -10,6 +10,8 @@
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { sessionFileName, sessionMarkdown } from "../../../lib/workspace/session-export";
   import { isActive, isScratch, projectName, toolsApi, workspaceApi, type RunEvent } from "../../../lib/workspace/api";
+  import { openFolderInTerminal } from "../../../lib/workspace/open-in";
+  import { locateFolderForRun } from "../../../lib/workspace/relocation-actions";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { oneLine } from "../../../lib/workspace/timeline";
   import Ico from "../../../components/ui/Ico.svelte";
@@ -24,6 +26,7 @@
   import ConnectorSignInGroup from "./ConnectorSignInGroup.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import GuestStrip from "./GuestStrip.svelte";
+  import ProjectScriptApprovalStrip from "./ProjectScriptApprovalStrip.svelte";
   import ResourceWaitStrip from "./ResourceWaitStrip.svelte";
   import TaskChecklist from "../../../components/TaskChecklist.svelte";
   import RunComposer from "./RunComposer.svelte";
@@ -41,7 +44,19 @@
   import SessionAnnouncer from "../../../components/SessionAnnouncer.svelte";
   import { live as liveStep } from "../../../lib/workspace/timeline";
 
-  let { runId, ongone }: { runId: string; ongone: () => void } = $props();
+  let {
+    runId,
+    snoozedUntil = null,
+    onsnoozeuntilneeded,
+    onwake,
+    ongone,
+  }: {
+    runId: string;
+    snoozedUntil?: number | null;
+    onsnoozeuntilneeded?: () => void;
+    onwake?: () => void;
+    ongone: () => void;
+  } = $props();
 
   let renaming = $state(false);
   let titleDraft = $state("");
@@ -61,6 +76,7 @@
   const events = $derived(workspace.timelines[runId] ?? []);
   const sideChats = $derived(sideChatsByRun[runId] ?? []);
   const connectorSignIns = $derived(workspace.connectorSignIns(runId));
+  const scriptApproval = $derived(workspace.scriptApprovalForRun(runId));
   const panel = $derived(sidePanel.forRun(runId));
 
   /** Runs a quick `/btw` or `/side` side question with session context without interrupting the main agent (AG-61). */
@@ -246,18 +262,14 @@
     if (titleDraft.trim()) await workspace.act(() => workspaceApi.rename(runId, titleDraft.trim()));
   }
 
-  let regeneratingTitle = $state(false);
+  const regeneratingTitle = $derived(workspace.isRegeneratingTitle(runId));
   async function regenerateTitle() {
     if (regeneratingTitle) return;
-    regeneratingTitle = true;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await workspace.act(() => invoke<string>("workspace_regenerate_title", { run: runId }));
+      await workspace.regenerateTitle(runId);
       toast.success(tr("Titel bijgewerkt", "Title updated"));
     } catch (e) {
       toast.error(tr("Kon de titel niet opnieuw genereren", "Could not regenerate title"), e);
-    } finally {
-      regeneratingTitle = false;
     }
   }
 
@@ -487,7 +499,15 @@
         <input class="title-input" bind:value={titleDraft} placeholder={tr("Naam van de sessie", "Session name")} autofocus
           onkeydown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") renaming = false; }} onblur={rename} />
       {:else}
-        <span class="title" role="button" tabindex="-1" title={tr("Dubbelklik om de naam te wijzigen", "Double-click to rename")} ondblclick={() => { titleDraft = run.title; renaming = true; }}>{run.title}</span>
+        {#if regeneratingTitle}
+          <span
+            class="title regenerating"
+            title={tr("Nieuwe titel schrijven…", "Writing a new title…")}
+            aria-label={tr("{title}, nieuwe titel wordt geschreven", "{title}, writing a new title", { title: run.title })}
+          >{run.title}</span>
+        {:else}
+          <span class="title" role="button" tabindex="-1" title={tr("Dubbelklik om de naam te wijzigen", "Double-click to rename")} ondblclick={() => { titleDraft = run.title; renaming = true; }}>{run.title}</span>
+        {/if}
         <Dropdown width={264} below label={tr("Meer", "More")}>
           {#snippet trigger({ toggle, open })}
             <button class="head-chev" class:lit={open} onclick={toggle} aria-expanded={open} title={tr("Meer", "More")} aria-label={tr("Meer", "More")}><Ico name="chevron-down" size={11} stroke={2.6} /></button>
@@ -509,7 +529,15 @@
             {/if}
             <DropdownRow symbol="git-branch" title={tr("Vork maken", "Fork")} disabledReason={busy} onclick={() => { close(); fork(); }} />
             <DropdownRow symbol="pencil" title={tr("Wijzig naam", "Rename")} onclick={() => { close(); titleDraft = run.title; renaming = true; }} />
+            {#if workspace.isFolderGone(run.id)}
+              <DropdownRow symbol="folder-search" title={tr("Map zoeken…", "Locate folder…")} onclick={() => { close(); void locateFolderForRun(run); }} />
+            {/if}
             <DropdownRow symbol="sparkles" title={tr("Titel opnieuw genereren", "Regenerate title")} disabledReason={regeneratingTitle ? tr("Bezig…", "Working…") : undefined} onclick={() => { close(); regenerateTitle(); }} />
+            {#if snoozedUntil && onwake}
+              <DropdownRow symbol="alarm-clock" title={tr("Niet meer sluimeren", "Stop snoozing")} onclick={() => { close(); onwake(); }} />
+            {:else if !approvals.length && !question && onsnoozeuntilneeded}
+              <DropdownRow symbol="bell" title={tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")} onclick={() => { close(); onsnoozeuntilneeded(); }} />
+            {/if}
             {#if guestShares.isShared(runId)}
               <DropdownRow symbol="user-x" title={tr("Stop met delen", "Stop sharing")} onclick={() => { close(); guestShares.stop(runId); }} />
             {:else if guestShares.canShare && !run.archived}
@@ -522,6 +550,9 @@
             {/if}
             {#if run.repoRoot}<DropdownRow symbol="diff" title={tr("Wijzigingen bekijken", "View changes")} onclick={() => { close(); openChanges(); }} />{/if}
             <DropdownRow symbol="external-link" title={tr("Open in editor", "Open in editor")} onclick={() => { close(); workspaceApi.openIn(run.workingDirectory).catch((e) => toast.error(tr("Kon de map niet openen", "Could not open the folder"), e)); }} />
+            {#if !run.remote && run.workingDirectory}
+              <DropdownRow symbol="terminal" title={tr("Open in terminal", "Open in terminal")} onclick={() => { close(); openFolderInTerminal(run.workingDirectory, (terminalId) => sidePanel.openTool(runId, "terminal", { terminalId })).catch((e) => toast.error(tr("Kon terminal niet openen", "Could not open terminal"), e)); }} />
+            {/if}
             <DropdownRow symbol="link" title={tr("Kopieer sessielink", "Copy session link")} onclick={() => { close(); copySessionLink(); }} />
             <DropdownRow symbol="copy" title={tr("Kopieer als Markdown", "Copy as Markdown")} onclick={() => { close(); copyMarkdown(); }} />
             <DropdownRow symbol="download" title={tr("Exporteer…", "Export…")} onclick={() => { close(); exportMarkdown(); }} />
@@ -646,6 +677,9 @@
             {#if connectorSignIns.length > 0}
               <ConnectorSignInBanner runId={run.id} connectors={connectorSignIns} dismissed={workspace.dismissedConnectorSignIns} />
             {/if}
+            {#if scriptApproval}
+              <ProjectScriptApprovalStrip request={scriptApproval} />
+            {/if}
             <GuestStrip runId={run.id} />
             <RunComposer bind:this={composer} {run} onsidechat={askSideChat} />
           {/if}
@@ -672,6 +706,9 @@
   .crumb:hover { background: none; color: var(--paper); }
   .slash { color: var(--text3); }
   .title { font: var(--text-emphasis); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .title.regenerating { background: linear-gradient(90deg, var(--text3) 0%, var(--paper) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: title-shimmer 1.8s linear infinite; }
+  @keyframes title-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .title.regenerating { animation: none; background: none; color: var(--text2); } }
   .head-chev { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; margin: 0; border: 0; border-radius: var(--radius-chip); background: none; color: var(--text3); }
   .head-chev:hover, .head-chev.lit { color: var(--paper); background: none; }
   .resources { font: var(--text-label); font-variant-numeric: tabular-nums; color: var(--text3); white-space: nowrap; }

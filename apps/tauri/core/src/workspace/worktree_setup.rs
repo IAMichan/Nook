@@ -225,6 +225,13 @@ impl WorktreeSetupProgress {
         }
     }
 
+    pub fn note_script_approval(&mut self) {
+        self.note(
+            SetupStep::RunSetup,
+            tr("Een commando uit nook.json wacht op je goedkeuring", "A command from nook.json waits for your approval"),
+        );
+    }
+
     /// Formats a step duration the way macOS `WorktreeSetupProgress.duration(_:)` does:
     /// `"774ms"`, `"1.4s"`, `"2m 05s"`.
     pub fn format_duration(seconds: f64) -> String {

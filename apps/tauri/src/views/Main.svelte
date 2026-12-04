@@ -33,6 +33,8 @@
   import SplitButton from "../components/shell/SplitButton.svelte";
   import BesideHost from "../components/shell/BesideHost.svelte";
   import CloneNotices from "../components/shell/CloneNotices.svelte";
+  import { parseSettingsRoute, resolveHighlightTitle, settingsHighlight } from "../lib/settings-search.svelte";
+  import ScriptApprovalNotices from "../components/shell/ScriptApprovalNotices.svelte";
   import StorageNotices from "../components/shell/StorageNotices.svelte";
   import NoticeBell from "../components/shell/NoticeBell.svelte";
   import { showChat } from "../lib/chat-arrived.svelte";
@@ -472,9 +474,11 @@
   }
 
   function applyRoute(r: string) {
-    // "settings:<subject>": Settings at that subject (`open_settings` from the chat).
+    // "settings:<subject>[#<highlight>]": Settings at that subject (`open_settings` from the chat or an agent).
     if (r.startsWith("settings:")) {
-      try { localStorage.setItem("settings.section", r.slice(9)); } catch { /* opens on the last page instead */ }
+      const target = parseSettingsRoute(r);
+      try { localStorage.setItem("settings.section", target.section); } catch { /* opens on the last page instead */ }
+      if (target.highlight) settingsHighlight.title = resolveHighlightTitle(target.highlight, target.section);
       route = "settings";
       return;
     }
@@ -1043,7 +1047,7 @@
 {/snippet}
 
 {#if moreAnchor}<Menu sections={moreSections} anchor={moreAnchor} onclose={() => (moreAnchor = null)} />{/if}
-{#if !phoneShell}<CloneNotices /><StorageNotices />{/if}
+{#if !phoneShell}<CloneNotices /><StorageNotices /><ScriptApprovalNotices activeRoute={route} onopen={(sessionKey) => { agents.select(sessionKey); navigate(land("agents")); }} />{/if}
 {#if cheatSheetOpen}<CheatSheet onclose={() => (cheatSheetOpen = false)} onsettings={() => { cheatSheetOpen = false; openTarget({ kind: "settings", section: "shortcuts" }); }} />{/if}
 {#if paletteOpen}<CommandPalette onclose={() => (paletteOpen = false)} onnavigate={navigate} companionEnabled={companionClient} />{/if}
 

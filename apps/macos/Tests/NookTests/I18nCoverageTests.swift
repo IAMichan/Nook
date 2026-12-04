@@ -4,7 +4,7 @@ import XCTest
 /// text can never crash or show a wrong value. The tables are read from the source files (Core/I18n*.swift), so the test
 /// needs nothing of the app itself.
 final class I18nCoverageTests: XCTestCase {
-    private static let files = ["I18n+Goals.swift", "I18n+Mail.swift", "I18n+Actions.swift", "I18n+ChatTimeline.swift", "I18n+Limits.swift", "I18n+RelayPush.swift", "I18n+Releases.swift", "I18n+Bridge.swift", "I18n+AgentLifecycle.swift", "I18n.swift", "I18n+Agents.swift", "I18n+Workspace.swift", "I18n+Redesign.swift", "I18n+Complete.swift", "I18n+Connect.swift", "I18n+Memory.swift", "I18n+Autocomplete.swift", "I18n+Languages.swift", "I18n+Music.swift", "I18n+MusicControls.swift", "I18n+AgentWork.swift", "I18n+Permissions.swift", "I18n+Home.swift", "I18n+Selection.swift", "I18n+SettingsLayout.swift", "I18n+SettingsHub.swift", "I18n+Look.swift", "I18n+Control.swift", "I18n+Buddy.swift", "I18n+Quiet.swift", "I18n+Update.swift", "I18n+Energy.swift", "I18n+Toast.swift", "I18n+Confirm.swift", "I18n+Privacy.swift", "I18n+Notices.swift", "I18n+DoubleTap.swift", "I18n+Takeover.swift", "I18n+ChatMedia.swift", "I18n+ChatCompose.swift", "I18n+PullRequests.swift", "I18n+Harness.swift", "I18n+Keybindings.swift", "I18n+BeeperImport.swift", "I18n+Companion.swift", "I18n+Snapchat.swift", "I18n+MailSend.swift", "I18n+WhatsAppAccounts.swift", "I18n+AgentTools.swift", "I18n+ForgeWork.swift", "I18n+Safeguards.swift", "I18n+Telemetry.swift"]
+    private static let files = ["I18n+Goals.swift", "I18n+Mail.swift", "I18n+Actions.swift", "I18n+ChatTimeline.swift", "I18n+Limits.swift", "I18n+RelayPush.swift", "I18n+Releases.swift", "I18n+Bridge.swift", "I18n+AgentLifecycle.swift", "I18n.swift", "I18n+Agents.swift", "I18n+Workspace.swift", "I18n+Redesign.swift", "I18n+Complete.swift", "I18n+Connect.swift", "I18n+Memory.swift", "I18n+Autocomplete.swift", "I18n+Languages.swift", "I18n+Music.swift", "I18n+MusicControls.swift", "I18n+AgentWork.swift", "I18n+Permissions.swift", "I18n+Home.swift", "I18n+Selection.swift", "I18n+SettingsLayout.swift", "I18n+SettingsHub.swift", "I18n+Look.swift", "I18n+Control.swift", "I18n+Buddy.swift", "I18n+Quiet.swift", "I18n+Update.swift", "I18n+Energy.swift", "I18n+Toast.swift", "I18n+Confirm.swift", "I18n+Privacy.swift", "I18n+Notices.swift", "I18n+DoubleTap.swift", "I18n+Takeover.swift", "I18n+ChatMedia.swift", "I18n+ChatCompose.swift", "I18n+PullRequests.swift", "I18n+Harness.swift", "I18n+Keybindings.swift", "I18n+BeeperImport.swift", "I18n+Companion.swift", "I18n+Snapchat.swift", "I18n+MailSend.swift", "I18n+WhatsAppAccounts.swift", "I18n+AgentTools.swift", "I18n+ForgeWork.swift", "I18n+Safeguards.swift", "I18n+Telemetry.swift", "I18n+SettingsTools.swift"]
 
     /// language → key → text, merged over all table files.
     private static let tables: [String: [String: String]] = {
@@ -82,5 +82,21 @@ final class I18nCoverageTests: XCTestCase {
         I18n.shared.language = .en
         XCTAssertEqual(tr("button.send"), I18n.lookup("button.send", for: .en))
         XCTAssertEqual(tr("nonexistent.key.xyz"), "nonexistent.key.xyz")
+    }
+
+    /// The approval card for `change_setting` names the setting and its new value in the user's language: each key is in
+    /// that language's own tables, not found through the English fallback.
+    func testEveryChangeableSettingHasANameAndValueLabels() {
+        func has(_ key: String, _ language: AppLanguage) -> Bool { I18n.tables.contains { $0[language]?[key] != nil } }
+        for language in AppLanguage.allCases {
+            for entry in SettingsCatalog.entries {
+                XCTAssertTrue(has("settings.tool.name.\(entry.id)", language), "name of \(entry.id) in \(language)")
+                guard case .choice(let options) = entry.kind else { continue }
+                for option in options {
+                    guard let key = SettingsCatalog.valueKey(option, for: entry) else { continue }
+                    XCTAssertTrue(has(key, language), "\(entry.id) = \(option) in \(language): \(key)")
+                }
+            }
+        }
     }
 }

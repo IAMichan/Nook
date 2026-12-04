@@ -252,7 +252,6 @@ struct DropdownRow: View {
             }
             .buttonStyle(.nookPlain)
             .padding(.trailing, NookTheme.Spacing.xs)
-            .nookTip(tr(starred ? "compose.favoriteRemove" : "compose.favoriteAdd"))
             .accessibilityLabel(tr(starred ? "compose.favoriteRemove" : "compose.favoriteAdd"))
         }
     }
@@ -572,7 +571,7 @@ struct AgentModelPicker: View {
                     above: { picked in thinkingPower(picked) }, footer: footer, trailing: trailing,
                     headerAccessory: { thinkingToggle($0) }, list: { picked, query in
             if let local, picked.id == local.place.id { return local.list(query) }
-            if picked == Self.autoPlace { return ModelPickerList(models: [autoRow()]) }
+            if picked == Self.autoPlace { return ModelPickerList(models: [autoRow()], actions: [autoSettingsRow()]) }
             return shown.first { $0.id == picked.id }.map { models(of: $0, query: query) } ?? ModelPickerList(models: [])
         })
         // The picker's content only exists while it is open: opening it looks for newer models.
@@ -728,6 +727,14 @@ struct AgentModelPicker: View {
                                detail: reach.models > 0 ? tr("auto.model.detail", reach.models, reach.agents) : tr("auto.model.none"),
                                chosen: model == AutoModel.id) {
             choose(provider, nil, AutoModel.id)
+        }
+    }
+
+    /// Under "Auto": Settings opened on the fold where you pick which agents, accounts and models Auto may use.
+    private func autoSettingsRow() -> ModelPickerItem {
+        ModelPickerItem(id: "auto.settings", title: tr("auto.model.choose"), symbol: "gearshape",
+                        detail: tr("auto.model.chooseDetail")) {
+            app.openSettings(section: .sessions, highlight: "settings.ws.autoModels")
         }
     }
 

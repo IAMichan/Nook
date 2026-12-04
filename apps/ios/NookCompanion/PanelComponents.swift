@@ -395,15 +395,17 @@ struct SheetTitle: View {
     let title: String
     var subtitle: String? = nil
     var buttons = 1
+    /// Beside the back button instead of in the middle (`barLeadingTitleFrame`), as a messaging app's chat header.
+    var leading = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: leading ? .leading : .center, spacing: 0) {
             Text(title).font(Theme.TextStyle.strong).foregroundStyle(Theme.paper).lineLimit(1)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle).font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary).lineLimit(1).truncationMode(.middle)
             }
         }
-        .barTitleFrame(buttons: buttons)
+        .modifier(BarTitleSized(buttons: buttons, leading: leading))
     }
 }
 
@@ -426,6 +428,13 @@ enum BarTitle {
         let side = margins + button * CGFloat(max(buttons, 1))
         return max(88, min(widest, bar - 2 * side))
     }
+
+    /// How wide a title beside the back button may be: the screen less the back button and `buttons` buttons on the
+    /// right.
+    static func leadingWidth(bar: CGFloat, buttons: Int) -> CGFloat {
+        guard bar > 0 else { return 180 }
+        return max(88, bar - 2 * margins - button * CGFloat(1 + max(buttons, 1)))
+    }
 }
 
 /// Lays a bar title out at most `maxWidth` wide, also when the bar asks for its ideal size (a nil proposal, which a
@@ -433,10 +442,14 @@ enum BarTitle {
 /// "…".
 struct BarTitleFrame: Layout {
     let maxWidth: CGFloat
+    /// Takes the room it needs up to `maxWidth`, whatever the bar offers: a bar item beside the back button is offered
+    /// only a sliver, and a title there read as its first letter.
+    var ownWidth = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
-        let width = min(proposal.width ?? child.sizeThatFits(.unspecified).width, maxWidth)
+        let offered = ownWidth ? nil : proposal.width
+        let width = min(offered ?? child.sizeThatFits(.unspecified).width, maxWidth)
         return child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
     }
 
@@ -450,15 +463,22 @@ struct BarTitleFrame: Layout {
 private struct BarTitleSized: ViewModifier {
     @Environment(\.barWidth) private var barWidth
     let buttons: Int
+    var leading = false
 
     func body(content: Content) -> some View {
-        BarTitleFrame(maxWidth: BarTitle.width(bar: barWidth, buttons: buttons)) { content }
+        BarTitleFrame(maxWidth: leading ? BarTitle.leadingWidth(bar: barWidth, buttons: buttons)
+                                        : BarTitle.width(bar: barWidth, buttons: buttons),
+                      ownWidth: leading) { content }
     }
 }
 
 extension View {
     /// A title in the middle of the navigation bar, kept clear of `buttons` buttons on its busier side.
     func barTitleFrame(buttons: Int = 1) -> some View { modifier(BarTitleSized(buttons: buttons)) }
+
+    /// A title beside the back button (`ToolbarItem(placement: .topBarLeading)`), kept clear of the `buttons` buttons
+    /// on the right.
+    func barLeadingTitleFrame(buttons: Int = 1) -> some View { modifier(BarTitleSized(buttons: buttons, leading: true)) }
 }
 
 // MARK: Buttons

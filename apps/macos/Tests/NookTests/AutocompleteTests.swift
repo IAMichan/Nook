@@ -348,6 +348,16 @@ final class AutocompleteTests: XCTestCase {
         XCTAssertEqual(prompt.text, "Ik kom")
     }
 
+    func testSelectedWordGoesInTheContextOnlyWhenReplacing() {
+        var input = CompletionContext(before: "Ik ben echt ")
+        input.after = " dat je er was."
+        XCTAssertFalse(PromptBuilder().build(input).context.contains("“blij”"))
+        input.replacing = "blij"
+        let prompt = PromptBuilder().build(input)
+        XCTAssertTrue(prompt.context.contains("“blij”"), "the model is told which word to find another word for")
+        XCTAssertEqual(prompt.text, "Ik ben echt")
+    }
+
     func testClockTimesLeaveTheLine() {
         XCTAssertNil(CompletionScreenColumn.withoutTime("14:32"))
         XCTAssertNil(CompletionScreenColumn.withoutTime("2:05 PM"))

@@ -24,12 +24,16 @@ struct AutoSettleRulesRows: View {
             Group {
                 Toggle(tr("settings.ws.autoSettle"), isOn: rule(\.enabled))
                 if rules.enabled {
-                    Toggle(tr("settings.ws.autoSettleMerged"), isOn: rule(\.settleOnMergedPullRequest))
-                    Toggle(tr("settings.ws.autoSettleClosed"), isOn: rule(\.settleOnClosedPullRequest))
-                    Stepper(tr("settings.ws.autoSettleDays", rules.inactivityDays), value: rule(\.inactivityDays), in: 1...30)
-                    Toggle(isOn: rule(\.keepWithOpenPullRequest)) {
-                        SettingInfoLabel(tr("settings.ws.autoSettleKeepOpenPR"), info: tr("settings.ws.autoSettleKeepOpenPR.help"))
+                    // What "settle old sessions" looks at, set in under it.
+                    Group {
+                        Toggle(tr("settings.ws.autoSettleMerged"), isOn: rule(\.settleOnMergedPullRequest))
+                        Toggle(tr("settings.ws.autoSettleClosed"), isOn: rule(\.settleOnClosedPullRequest))
+                        Stepper(tr("settings.ws.autoSettleDays", rules.inactivityDays), value: rule(\.inactivityDays), in: 1...30)
+                        Toggle(isOn: rule(\.keepWithOpenPullRequest)) {
+                            SettingInfoLabel(tr("settings.ws.autoSettleKeepOpenPR"), info: tr("settings.ws.autoSettleKeepOpenPR.help"))
+                        }
                     }
+                    .settingsDependent()
                 }
             }
             .disabled(followsAll)

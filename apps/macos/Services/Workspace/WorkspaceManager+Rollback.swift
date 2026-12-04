@@ -8,7 +8,10 @@ extension WorkspaceManager {
 
     /// Where the conversation stands now, for a checkpoint.
     func conversationMark(_ run: WorkspaceRun) -> ConversationMark {
-        run.conversation?.mark ?? ConversationMark(session: run.providerSessionID, provider: run.provider)
+        var mark = run.conversation?.mark ?? ConversationMark(session: run.providerSessionID, provider: run.provider)
+        // A head that still waits for the next shared write of `runs` (`noteQuietHead`) is where it stands now.
+        if let head = quietChanges.heads[run.id] { mark.head = head }
+        return mark
     }
 
     func noteConversationSession(_ id: UUID, _ session: String, keepsHistory: Bool) {
@@ -83,13 +86,10 @@ extension WorkspaceManager {
     }
 
     func noteConversationHead(_ id: UUID, _ uuid: String) {
-        guard run(id)?.conversation?.head != uuid else { return }
-        // Moves with every message of a turn: the turn's end (a change of status) saves it, and so does quitting.
-        update(id, save: false) { run in
-            var log = run.conversation ?? ConversationLog(session: run.providerSessionID, provider: run.provider)
-            log.noteHead(uuid)
-            run.conversation = log
-        }
+        guard conversationHead(id) != uuid else { return }
+        // Moves with every message of a turn and nothing shows it: it waits for the next shared write of the session
+        // list (`WorkspaceManager+QuietRunChanges`). The turn's end (a change of status) saves it, and so does quitting.
+        noteQuietHead(id, uuid)
     }
 
     /// A turn Nook could not follow (Codex over `codex exec`): later rollbacks of this conversation are files only.
@@ -142,6 +142,8 @@ extension WorkspaceManager {
     /// After the files went back to `checkpoint` (at `index`): the conversation follows, the timeline shows what was undone,
     /// and the checkpoints past that point go. True when the conversation was rolled back too.
     func rollBackConversation(_ id: UUID, to checkpoint: RunCheckpoint, index: Int) -> Bool {
+        // The plan reads the conversation as it stands now, a head that still waits included.
+        if quietChanges.waits(id) { update(id, save: false) { _ in } }
         guard let run = run(id) else { return false }
         let plan = canRollbackConversation(id)
             ? ConversationRollback.plan(provider: run.provider, mark: checkpoint.conversation, log: run.conversation,

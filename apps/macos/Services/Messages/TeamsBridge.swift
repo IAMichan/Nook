@@ -699,34 +699,46 @@ final class TeamsBridge: ObservableObject, ChatHistoryBridge {
     // MARK: Sending
 
     /// What Teams takes from Nook besides text: a picture (a photo, a GIF, a sticker), pasted in the message as the
-    /// website does, and a place or a contact as text. Other files live in SharePoint or OneDrive, which Nook does not
-    /// reach, and Teams has no polls Nook can make.
-    var sends: Set<ChatOutgoing.Kind> { [.photo, .gif, .sticker, .location, .contact] }
+    /// website does, and a poll, a place or a contact as text. Other files (videos, sound, documents) live in SharePoint
+    /// or OneDrive, which Nook does not reach, and Teams has no polls Nook can make (Forms).
+    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.teams }
 
-    /// A picture (with its caption) or a place or contact as text, to the chat Nook shows as `name`. Throws with a
+    /// A picture (with its caption) or a poll, a place or contact as text, to the chat Nook shows as `name`. Throws with a
     /// sentence you can act on.
     func send(_ outgoing: ChatOutgoing, to name: String, replyTo: String? = nil) async throws {
         guard case .file(let file) = outgoing else {
             return try await send(text: outgoing.text, to: name, replyTo: replyTo)
         }
-        guard [.photo, .gif, .sticker].contains(file.kind) else { throw NookError(tr("chat.compose.unsupported")) }
+        try await sendPictures([file], to: name)
+    }
+
+    /// Several pictures in one message (`ChatGrouping.pictures`), each uploaded to Teams' media service and pasted in
+    /// as the website pastes a drop of several; the first one's caption goes under them all.
+    func sendPictures(_ files: [ChatAttachment], to name: String) async throws {
+        guard let first = files.first else { return }
+        guard files.allSatisfy({ [.photo, .gif, .sticker].contains($0.kind) }) else { throw NookError(tr("chat.compose.unsupported")) }
         let (account, chat) = try await webChat(name)
-        let url = file.url
-        let read = await Task.detached(priority: .userInitiated) { () -> (Data, CGSize?)? in
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            var pixels: CGSize?
-            if let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-               let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-               let height = properties[kCGImagePropertyPixelHeight] as? CGFloat {
-                pixels = CGSize(width: width, height: height)
-            }
-            return (data, pixels)
-        }.value
-        guard let (data, pixels) = read else { throw NookError(tr("chat.compose.unsupported")) }
-        let (host, object) = try await upload(data, name: file.name, chat: chat.id, account: account)
-        let format = file.kind == .gif ? "gif" : (["png", "jpeg", "jpg", "webp", "heic"].first { $0 == file.fileExtension } ?? "jpeg")
-        let html = TeamsWebData.imageHTML(host: host, object: object, pixels: pixels, format: format, caption: file.caption)
+        var html = ""
+        for file in files {
+            let url = file.url
+            let read = await Task.detached(priority: .userInitiated) { () -> (Data, CGSize?)? in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                var pixels: CGSize?
+                if let source = CGImageSourceCreateWithData(data as CFData, nil),
+                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                   let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+                   let height = properties[kCGImagePropertyPixelHeight] as? CGFloat {
+                    pixels = CGSize(width: width, height: height)
+                }
+                return (data, pixels)
+            }.value
+            guard let (data, pixels) = read else { throw NookError(tr("chat.compose.unsupported")) }
+            let (host, object) = try await upload(data, name: file.name, chat: chat.id, account: account)
+            let format = file.kind == .gif ? "gif" : (["png", "jpeg", "jpg", "webp", "heic"].first { $0 == file.fileExtension } ?? "jpeg")
+            html += TeamsWebData.imageHTML(host: host, object: object, pixels: pixels, format: format, caption: "")
+        }
+        let caption = first.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !caption.isEmpty { html += TeamsWebData.html(caption) }
         let clientID = String(UInt64.random(in: 1_000_000_000_000_000...9_999_999_999_999_999))
         let json = TeamsWebData.outgoing(html: html, name: account.session.name, clientMessageID: clientID)
         try await webAct("POST", account: account, path: "/v1/users/ME/conversations/" + ChatJSON.segment(chat.id) + "/messages",

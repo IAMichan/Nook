@@ -26,9 +26,13 @@ extension AgentHub {
         case .preToolUse(let grant):
             canAlways = grant != nil
         case .appPrompt:
-            summary = AppPrompt.summary(input: input)
-            title = AppPrompt.title(tool: tool, agent: record.agent)
-            assessment = CommandAssessment(level: .review, title: "", note: tr("ws.approval.appPromptNote", record.agent))
+            // The computer-use prompt names apps and a reason; a tool's permission prompt reads as any approval.
+            if let screen = AppPrompt.title(tool: tool, agent: record.agent) {
+                summary = AppPrompt.summary(input: input)
+                title = screen
+                assessment = CommandAssessment(level: .review, title: "", note: "")
+            }
+            assessment.note = tr("ws.approval.appPromptNote", record.agent)
             timeout = Self.appPromptTimeout
         }
 
@@ -99,6 +103,14 @@ extension AgentHub {
     }
 
     /// Closes the app-prompt cards of a session.
+    /// The session shows a card for its app's prompt about this tool.
+    func hasAppPrompt(key: String, tool: String) -> Bool {
+        pendingApprovals.values.contains { pending in
+            guard case .appPrompt = pending.kind else { return false }
+            return pending.request.sessionKey == key && pending.request.tool == tool
+        }
+    }
+
     func closeAppPrompts(key: String, step: (AgentStep.Mark, String)?) {
         for (id, pending) in pendingApprovals where pending.request.sessionKey == key {
             guard case .appPrompt = pending.kind else { continue }

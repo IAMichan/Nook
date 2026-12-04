@@ -89,12 +89,17 @@ describe("the list as the Mac's sidebar", () => {
       session("first", { place: { shelf: "active", rank: 1 } }),
       session("work", { place: { shelf: "working", rank: 3 } }),
       session("nap", { place: { shelf: "snoozed", rank: 4 } }),
+      // In the Mac's Active or Pinned while it works or asks: lifted onto Working and Waiting on you.
+      session("busy", { attention: "working", place: { shelf: "active", rank: 6 } }),
+      session("asks", { attention: "approval", place: { shelf: "active", rank: 7 } }),
+      session("pinnedBusy", { attention: "working", place: { shelf: "pinned", rank: 8 } }),
       session("bridge", { attention: "approval" }),
       session("loose"),
     ]);
     expect(lanes?.pinned.map((s) => s.id)).toEqual(["pin"]);
-    expect(lanes?.active.map((s) => s.id)).toEqual(["bridge", "first", "second", "loose"]);
-    expect(lanes?.working.map((s) => s.id)).toEqual(["work"]);
+    expect(lanes?.waiting.map((s) => s.id)).toEqual(["asks", "bridge"]);
+    expect(lanes?.active.map((s) => s.id)).toEqual(["first", "second", "loose"]);
+    expect(lanes?.working.map((s) => s.id)).toEqual(["work", "busy", "pinnedBusy"]);
     expect(lanes?.snoozed.map((s) => s.id)).toEqual(["nap"]);
     expect(lanes?.settled.map((s) => s.id)).toEqual(["settled"]);
     expect(lanes?.grouped).toBe(true);

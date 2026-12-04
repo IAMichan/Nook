@@ -17,8 +17,8 @@ final class ChatContractTests: XCTestCase {
         }
         let textOnly = ChatAbilities(send: true)
         XCTAssertNil(ChatAction.send.refusal(textOnly, text: "hi"))
-        XCTAssertEqual(ChatAction.sendItem(.photo).refusal(textOnly), .unsupported, "Snapchat and Teams take text only")
-        let noPolls = ChatAbilities(send: true, sends: ChatOutgoing.Kind.noPolls)
+        XCTAssertEqual(ChatAction.sendItem(.photo).refusal(textOnly), .unsupported, "a chat that takes text only takes no photo")
+        let noPolls = ChatAbilities(send: true, sends: ChatOutgoing.Kind.everything.subtracting([.poll]))
         XCTAssertNil(ChatAction.sendItem(.file).refusal(noPolls))
         XCTAssertEqual(ChatAction.sendItem(.poll).refusal(noPolls), .unsupported)
         XCTAssertEqual(ChatAction.sendItem(.photo).refusal(ChatAbilities(sends: [.photo])), .unsupported,

@@ -36,7 +36,6 @@ struct ConnectionsPage: View {
     @ObservedObject private var serviceBridge = ChatCaptureService.shared.serviceBridge
     @ObservedObject private var whatsApp = WhatsAppAccounts.shared
     @ObservedObject private var beeper = BeeperImporter.shared
-    @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var route = ConnectionsRoute.shared
     @ObservedObject private var spotify = SpotifySignIn.shared
     @State private var query = ""
@@ -108,10 +107,6 @@ struct ConnectionsPage: View {
     @ViewBuilder
     private var musicSection: some View {
         MusicConnectionSection()
-        Section {
-            SettingToggle(tr("settings.privacy.onlineLyrics"), detail: tr("settings.privacy.onlineLyricsDetail"),
-                          isOn: $settings.onlineLyrics)
-        }
     }
 
     /// The online services that are linked, each kind in its own row view.

@@ -87,7 +87,6 @@ struct ConnectionRow<Icon: View, Menu: View, Detail: View>: View {
                     Toggle("", isOn: isOn)
                         .labelsHidden()
                         .compactSwitch()
-                        .nookTip(isOn.wrappedValue ? tr("connection.switchOff") : tr("connection.switchOn"))
                         .accessibilityLabel(tr("connection.use", title))
                 }
                 moreMenu
@@ -153,7 +152,6 @@ struct ConnectionRow<Icon: View, Menu: View, Detail: View>: View {
                     .contentShape(Rectangle())
             }
             .nookMenuButton()
-            .nookTip(tr("connection.more"))
             .accessibilityLabel(tr("connection.more"))
         } else {
             // The menu's place kept empty, so every row's switch lines up with the rows above and below it.
@@ -241,9 +239,14 @@ struct ConnectionListAddLabel: View {
     let symbol: String
 
     var body: some View {
-        Label(title, icon: symbol)
-            .font(NookTheme.TextStyle.control)
-            .foregroundStyle(NookTheme.textStrong)
+        // Icon and title drawn side by side rather than as a `Label`: a menu's button shows only a Label's title, so
+        // "+ Add code host" would lose its "+" beside "+ Add machine".
+        HStack(spacing: NookTheme.Spacing.xs) {
+            Image(icon: symbol).accessibilityHidden(true)
+            Text(title)
+        }
+        .font(NookTheme.TextStyle.control)
+        .foregroundStyle(NookTheme.textStrong)
     }
 }
 

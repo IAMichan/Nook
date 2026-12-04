@@ -5,14 +5,16 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use nook_core::platform::{Capture, CapturedWindow, MenuCommandOutcome, RunningApp, ScreenReader, SeenWindow, WindowText};
+use nook_core::platform::{
+    Capture, CapturedWindow, MenuCommandOutcome, RunningApp, ScreenReader, ScreenRect, SeenWindow, WindowTarget, WindowText,
+};
 use nook_core::services::window_capture::{self, TextSource, UiTextNode, CHARACTER_LIMIT};
 use nook_core::services::{fuzzy, screen};
 use windows::core::{BOOL, BSTR, HSTRING, PWSTR};
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Security::Cryptography::CryptographicBuffer;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO,
@@ -26,7 +28,7 @@ use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW,
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    EnumWindows, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
     SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW,
 };
@@ -232,6 +234,25 @@ impl WindowsScreen {
         // Weinig of geen tekst via UI Automation: lees de pixels.
         let ocr = capture.and_then(|(rgba, w, h)| ocr(&rgba, w, h).ok()).unwrap_or_default();
         Some((if ocr.trim().len() > text.trim().len() { ocr } else { text }, print))
+    }
+
+    fn capture_win(&self, win: &Win) -> Result<CapturedWindow, String> {
+        let (w, h) = (win.rect.right - win.rect.left, win.rect.bottom - win.rect.top);
+        let Some((rgba, width, height)) = capture_window(win).or_else(|| grab(None, win.rect.left, win.rect.top, w, h)) else {
+            return Err(format!("Could not capture {}.", win.name));
+        };
+        let png = imaging::png(&rgba, width, height)?;
+        let (text, source) = if !screen::is_excluded(&win.exe) && !screen::is_excluded(&win.name) {
+            let outline = uia_outline(HWND(win.hwnd as *mut _)).unwrap_or_default();
+            if !outline.trim().is_empty() {
+                (outline, TextSource::Accessibility)
+            } else {
+                (ocr(&rgba, width, height).unwrap_or_default(), TextSource::Recognized)
+            }
+        } else {
+            (String::new(), TextSource::Recognized)
+        };
+        Ok(CapturedWindow { app: win.name.clone(), title: win.title.clone(), png, width, height, text, source })
     }
 }
 
@@ -646,22 +667,48 @@ impl ScreenReader for WindowsScreen {
     fn capture_front_window(&self) -> Result<Option<CapturedWindow>, String> {
         let win = self.front().and_then(|raw| self.describe_any(HWND(raw as *mut _))).or_else(|| self.list().into_iter().next());
         let Some(win) = win else { return Ok(None) };
-        let (w, h) = (win.rect.right - win.rect.left, win.rect.bottom - win.rect.top);
-        let Some((rgba, width, height)) = capture_window(&win).or_else(|| grab(None, win.rect.left, win.rect.top, w, h)) else {
-            return Err(format!("Could not capture {}.", win.name));
-        };
-        let png = imaging::png(&rgba, width, height)?;
-        let (text, source) = if !screen::is_excluded(&win.exe) && !screen::is_excluded(&win.name) {
-            let outline = uia_outline(HWND(win.hwnd as *mut _)).unwrap_or_default();
-            if !outline.trim().is_empty() {
-                (outline, TextSource::Accessibility)
-            } else {
-                (ocr(&rgba, width, height).unwrap_or_default(), TextSource::Recognized)
+        self.capture_win(&win).map(Some)
+    }
+
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        unsafe {
+            let mut pt = POINT::default();
+            GetCursorPos(&mut pt).ok()?;
+            Some((pt.x as f64, pt.y as f64))
+        }
+    }
+
+    fn window_at(&self, x: f64, y: f64) -> Option<WindowTarget> {
+        let own = std::process::id();
+        for hwnd in top_windows() {
+            let Some(win) = self.describe_any(hwnd) else { continue };
+            if win.pid == own {
+                continue;
             }
-        } else {
-            (String::new(), TextSource::Recognized)
+            let bounds = ScreenRect {
+                x: win.rect.left as f64,
+                y: win.rect.top as f64,
+                width: (win.rect.right - win.rect.left) as f64,
+                height: (win.rect.bottom - win.rect.top) as f64,
+            };
+            if window_capture::contains_point(&bounds, x, y) {
+                return Some(WindowTarget { id: format!("hwnd:{}", win.hwnd), app: win.name, title: win.title, bounds });
+            }
+        }
+        None
+    }
+
+    fn capture_window_by_id(&self, id: &str) -> Result<Option<CapturedWindow>, String> {
+        let Some(raw) = id.strip_prefix("hwnd:").and_then(|s| s.parse::<isize>().ok()) else {
+            return Ok(None);
         };
-        Ok(Some(CapturedWindow { app: win.name, title: win.title, png, width, height, text, source }))
+        let Some(win) = self.describe_any(HWND(raw as *mut _)) else {
+            return Ok(None);
+        };
+        if win.pid == std::process::id() {
+            return Ok(None);
+        }
+        self.capture_win(&win).map(Some)
     }
 
     fn idle_seconds(&self) -> f64 {

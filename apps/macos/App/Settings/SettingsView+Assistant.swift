@@ -67,14 +67,17 @@ extension SettingsView {
                 }
             }
             .disabled(!doubleTap.enabled)
+            .settingsDependent()
             Toggle(isOn: $doubleTap.taskOnTap) {
                 SettingInfoLabel(tr("takeover.settings.onTap"), info: tr("takeover.settings.onTapDetail", doubleTap.key.symbol))
             }
                 .disabled(!doubleTap.enabled)
+                .settingsDependent()
             Toggle(isOn: $doubleTap.suggests) {
                 SettingInfoLabel(tr("doubletap.settings.suggest"), info: tr("doubletap.settings.suggestDetail"))
             }
                 .disabled(!doubleTap.enabled)
+                .settingsDependent()
         } header: {
             SettingText("doubletap.settings.title")
         } footer: {

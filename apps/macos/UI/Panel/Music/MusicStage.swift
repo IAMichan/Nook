@@ -609,7 +609,6 @@ private struct MusicBestMatch: View {
                     .background(Circle().fill(NookTheme.paper))
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("music.play"))
             .accessibilityLabel(tr("music.play"))
             .padding(.trailing, NookTheme.Spacing.md)
         }

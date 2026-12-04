@@ -53,6 +53,16 @@ extension AppModel {
         nookProvider(for: AgentKind(agentName: session.name)) != nil && !session.cwd.isEmpty && conversationID(for: session) != nil
     }
 
+    /// The Nook session that continues this session's conversation (as it was, or as a copy). The lists hide such a
+    /// session, unless its own app still waits for you there (`AgentSessionRegistry.isContinuedInNook`).
+    func continuingRun(for session: AgentSession) -> WorkspaceRun? {
+        guard let conversation = session.ownConversationID, !conversation.isEmpty else { return nil }
+        let family = AgentSessionRecord.family(session.name)
+        return workspace.runs.first { run in
+            !run.archived && AgentSessionRecord.family(run.provider.displayName) == family && run.isConversation(conversation)
+        }
+    }
+
     /// Can Nook send a reply or follow-up message to this session (either directly or by adopting it)?
     func canReply(to session: AgentSession) -> Bool {
         if canTakeOver(session) { return true }

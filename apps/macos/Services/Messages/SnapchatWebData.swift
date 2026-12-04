@@ -301,10 +301,10 @@ enum SnapchatWebData {
         return Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...]))
     }
 
-    /// The largest picture Nook hands to the website to send.
-    static let maxPictureBytes = 10_000_000
+    /// The largest picture or video Nook hands to the website to send: the most Nook sends anywhere.
+    static let maxMediaBytes = ChatAttachment.maxBytes
 
-    /// Sends a picture in the open chat as you would on the website: chosen with its own file button when the page has
+    /// Sends a picture or a video in the open chat as you would on the website: chosen with its own file button when the page has
     /// one, else pasted into the field, else dropped on it; then its send button (or Return). Sent once the chat shows
     /// one more picture than before. Runs with `callAsyncJavaScript`: `data` (base64), `name`, `type` and `caption` come
     /// in as arguments and are never part of the script.

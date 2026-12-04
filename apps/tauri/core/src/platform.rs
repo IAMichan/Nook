@@ -52,6 +52,17 @@ pub struct CapturedWindow {
     pub source: crate::services::window_capture::TextSource,
 }
 
+/// A visible non-Nook window under a screen point (SV-71, `WindowAttach.Target` on the Mac).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowTarget {
+    pub id: String,
+    pub app: String,
+    pub title: String,
+    /// Window bounds in physical screen pixels (top-left origin).
+    pub bounds: ScreenRect,
+}
+
 /// Outcome of invoking a menu command in another app (`app_menu_command`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommandOutcome {
@@ -150,6 +161,18 @@ pub trait ScreenReader: Send + Sync {
     }
     /// Captures the front window: its picture plus its structured accessibility outline (or OCR fallback).
     fn capture_front_window(&self) -> Result<Option<CapturedWindow>, String> {
+        Ok(None)
+    }
+    /// Current screen cursor coordinates in physical screen pixels, when the platform exposes them.
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        None
+    }
+    /// Front-most normal non-Nook window under `(x, y)` in physical screen pixels (SV-71).
+    fn window_at(&self, _x: f64, _y: f64) -> Option<WindowTarget> {
+        None
+    }
+    /// Captures a specific window previously returned by [`window_at`](Self::window_at) (SV-71).
+    fn capture_window_by_id(&self, _id: &str) -> Result<Option<CapturedWindow>, String> {
         Ok(None)
     }
     /// Seconden sinds de laatste muis- of toetsenbordinvoer.
@@ -319,6 +342,8 @@ pub struct FocusedField {
     /// The name the user knows ("Outlook").
     pub app_name: String,
     pub window_title: String,
+    /// The website host when typing in a browser (e.g. "mail.google.com"), without "www.".
+    pub site: Option<String>,
     /// Text before the cursor (the end of it, a few thousand characters at most).
     pub before: String,
     /// The rest of the line after the cursor.

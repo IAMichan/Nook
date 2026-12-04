@@ -42,6 +42,7 @@
   import Home from "./home/Home.svelte";
   import { buddy } from "../lib/buddy.svelte"; // Nook as a buddy (SV-19): his moments as a strip in the bar.
   import { nudgeBar, momentClickOutcome, type NudgeAnswer } from "../lib/nudge-bar.svelte"; // Proposal sentence in the bar (UI-46).
+  import { exceededAttachThreshold, isAttachIgnoredTarget, shouldStartAttachDrag } from "../lib/window-attach"; // Drag-the-orb window attach (SV-71).
   import type { Target } from "../lib/inbox";
 
   type Tab = "home" | "nook" | "chats" | "agents" | "workspace" | "music" | "commands";
@@ -358,7 +359,7 @@
     hoverTimer = undefined;
     inside = false;
     // A notice closes the bar itself, once its countdown has run out with the pointer off the bar.
-    if (resizing || pinnedOpen || nook.busy || agents.pending || agents.attention || whatsapp.chat || arrivedChat.thread) return;
+    if (resizing || attaching || pinnedOpen || nook.busy || agents.pending || agents.attention || whatsapp.chat || arrivedChat.thread) return;
     // Both the pointer and a notice that ran out call this; a second timer must not orphan the first.
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => close(), 450);
@@ -366,6 +367,7 @@
 
   // The closed bar only opens on a click; it then stays open until Esc, a click elsewhere or the window loses focus.
   async function openByClick() {
+    if (Date.now() < suppressClickUntil) return;
     pinnedOpen = true;
     await open();
   }
@@ -498,10 +500,10 @@
     return () => void off.then((f) => f());
   });
   function blurClose() {
-    if (barDraft.picking || resizing || Date.now() - openedAt <= 600) return;
+    if (barDraft.picking || resizing || attaching || Date.now() - openedAt <= 600) return;
     const blurredAt = Date.now();
     setTimeout(() => {
-      if (resizing || lastResize >= blurredAt - 100 || document.hasFocus()) return;
+      if (resizing || attaching || lastResize >= blurredAt - 100 || document.hasFocus()) return;
       if (cardKind === "chat" && !whatsapp.enlarged) {
         whatsapp.dismiss();
         arrivedChat.dismiss();
@@ -556,9 +558,94 @@
   }
 
   async function drag(e: MouseEvent) {
-    if (!floating || e.button !== 0) return;
+    if (!floating || e.button !== 0 || e.altKey) return;
     await getCurrentWindow().startDragging();
     await api.barMoved();
+  }
+
+  // Hold Alt and drag Nook onto any window (`WindowAttach` on the Mac, SV-71): captures the pointer so moves outside
+  // the bar window keep updating the floating halo, then attaches that window on release.
+  let attaching = $state(false);
+  let cancelAttachDrag: (() => void) | null = null;
+  let suppressClickUntil = 0;
+
+  function attachDrag(e: PointerEvent) {
+    if (!shouldStartAttachDrag(e) || isAttachIgnoredTarget(e.target)) return;
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    try {
+      handle.setPointerCapture(e.pointerId);
+    } catch {
+      // Some webviews ignore capture on non-primary or synthetic pointers; listeners on window still catch release.
+    }
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const scale = window.devicePixelRatio || 1;
+    let started = false;
+    let inFlight = false;
+    let queued: { x: number; y: number } | null = null;
+
+    const flush = async () => {
+      if (inFlight || !queued) return;
+      inFlight = true;
+      const point = queued;
+      queued = null;
+      try {
+        await services.windowAttachMove(point.x, point.y);
+      } catch {
+        // Ignore transient lookup errors while moving across desktop windows.
+      } finally {
+        inFlight = false;
+        if (queued && attaching) void flush();
+      }
+    };
+
+    const move = (m: PointerEvent) => {
+      if (!started) {
+        if (!exceededAttachThreshold(startX, startY, m.screenX, m.screenY)) return;
+        started = true;
+        attaching = true;
+      }
+      queued = { x: m.screenX * scale, y: m.screenY * scale };
+      void flush();
+    };
+
+    const cleanup = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", cancel);
+      try {
+        if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture was already released.
+      }
+      queued = null;
+      attaching = false;
+      cancelAttachDrag = null;
+    };
+
+    const end = (u: PointerEvent) => {
+      cleanup();
+      if (!started) return;
+      suppressClickUntil = Date.now() + 250;
+      void services.windowAttachEnd(u.screenX * scale, u.screenY * scale);
+    };
+
+    const cancel = () => {
+      cleanup();
+      if (!started) return;
+      suppressClickUntil = Date.now() + 250;
+      void services.windowAttachCancel();
+    };
+
+    cancelAttachDrag = cancel;
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", cancel);
   }
 
   // Agents: geluiden in de balk, en het kaartje "klaar" klapt hem even open (tot je ernaar wijst).
@@ -716,8 +803,12 @@
     });
   });
 
-  // Escape first shrinks an enlarged photo, then closes a chat card, proposal card, agent notice card, then the bar.
+  // Escape first cancels an active window-attach drag, then shrinks an enlarged photo, then closes cards and the bar.
   function escape() {
+    if (cancelAttachDrag) {
+      cancelAttachDrag();
+      return;
+    }
     if (whatsapp.enlarged) whatsapp.enlarged = null;
     else if (whatsapp.chat) whatsapp.dismiss();
     else if (arrivedChat.thread) arrivedChat.dismiss();
@@ -746,7 +837,7 @@
   {#if !expanded && strip && agents.attention}
     {@const card = agents.attention}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="pill strip" onmousedown={drag}>
+    <div class="pill strip" onmousedown={drag} onpointerdown={attachDrag}>
       <span class="strip-mark">
         {#if card.name}
           <AgentMark agent={card.name} size={16} />
@@ -766,7 +857,7 @@
     </div>
   {:else if cardOpen && cardKind === "agent" && agents.attention}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="card-shell" onmousedown={drag}>
+    <div class="card-shell" onmousedown={drag} onpointerdown={attachDrag}>
       <BarAgentCard
         card={agents.attention}
         left={noticeLeft}
@@ -777,7 +868,7 @@
     </div>
   {:else if cardOpen && cardKind === "nudge" && nudgeBar.nudge}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="card-shell" onmousedown={drag}>
+    <div class="card-shell" onmousedown={drag} onpointerdown={attachDrag}>
       <BarNudgeCard
         nudge={nudgeBar.nudge}
         bind:height={cardHeight}
@@ -786,7 +877,7 @@
     </div>
   {:else if cardOpen && cardKind === "chat" && (whatsapp.chat || arrivedChat.thread)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="card-shell chat-card" onmousedown={drag}>
+    <div class="card-shell chat-card" onmousedown={drag} onpointerdown={attachDrag}>
       <BarCard
         mood="waiting"
         tint="var(--amber)"
@@ -812,6 +903,7 @@
       aria-live="polite"
       aria-label={tr("Voorstel van Nook: {line}", "Proposal from Nook: {line}", { line: proposal.line })}
       onmousedown={drag}
+      onpointerdown={attachDrag}
       onclick={viewNudge}
     >
       <span class="strip-mark"><Orb size={18} mood="seen" /></span>
@@ -829,7 +921,7 @@
     <!-- Nook as a buddy (SV-19): his moment in one line, the agent strip's look. -->
     {@const moment = buddy.moment}
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-    <div class="pill strip" class:clickable={moment.action !== "breathe"} aria-live="polite" onmousedown={drag} onclick={clickMomentLine}>
+    <div class="pill strip" class:clickable={moment.action !== "breathe"} aria-live="polite" onmousedown={drag} onpointerdown={attachDrag} onclick={clickMomentLine}>
       <span class="strip-mark"><Orb size={18} mood={moment.mood} /></span>
       <span class="message">{buddy.line}</span>
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -845,11 +937,15 @@
     <div
       class="pill round"
       class:dropping
+      class:attaching
       class:swallowed
       role="button"
       tabindex="0"
-      title={barDraft.files ? tr("Open Nook (er wachten bestanden)", "Open Nook (files waiting)") : tr("Open Nook, of sleep een bestand op mij", "Open Nook, or drop a file on me")}
+      title={barDraft.files
+        ? tr("Open Nook (er wachten bestanden)", "Open Nook (files waiting)")
+        : tr("Open Nook, sleep een bestand op mij, of houd Alt vast en sleep mij op een venster", "Open Nook, drop a file on me, or hold Alt and drag me onto a window")}
       onmousedown={drag}
+      onpointerdown={attachDrag}
       onclick={openByClick}
       onkeydown={(e) => (e.key === "Enter" || e.key === " ") && openByClick()}
       ondragenter={dragEnter}
@@ -857,7 +953,7 @@
       ondragleave={dragLeave}
       ondrop={drop}
     >
-      <span class="orbwrap"><Orb size={26} mood={dropping ? "seen" : mood} /></span>
+      <span class="orbwrap"><Orb size={26} mood={dropping || attaching ? "seen" : mood} /></span>
       {#if barDraft.files}<span class="badge">{barDraft.files}</span>{/if}
       {#if nook.working}<span class="dot working corner"></span>{/if}
       {#if nook.waiting}<span class="dot waiting corner"></span>{/if}
@@ -881,10 +977,10 @@
   {:else}
     <div class="panel">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <header onmousedown={drag}>
+      <header onmousedown={drag} onpointerdown={attachDrag}>
         <div class="header-left">
-          <button class="orb-home" title={tr("Naar Nook", "Go to Nook")} aria-label={tr("Naar Nook", "Go to Nook")} onclick={() => select("nook")}>
-            <Orb size={30} mood={tabMood} {ring} onpiece={(id) => { select("nook"); nook.select(id); }} />
+          <button class="orb-home" title={tr("Naar Nook", "Go to Nook")} aria-label={tr("Naar Nook", "Go to Nook")} onclick={() => { if (Date.now() >= suppressClickUntil) select("nook"); }}>
+            <Orb size={30} mood={attaching ? "seen" : tabMood} {ring} onpiece={(id) => { select("nook"); nook.select(id); }} />
           </button>
         </div>
         <div class="header-capsule" onmousedown={(e) => e.stopPropagation()}>
@@ -1049,9 +1145,10 @@
     100% { transform: translateY(0) scale(1.06); }
   }
   @media (prefers-reduced-motion: reduce) { .pill.round:hover .orbwrap { animation: none; } }
-  /* A file over Nook: the rim lights up, a dashed ring turns around him and he leans in. */
-  .pill.round.dropping { box-shadow: 0 0 0 3px var(--iris), 0 0 18px color-mix(in srgb, var(--iris) 60%, transparent); }
-  .pill.round.dropping::after {
+  /* A file over Nook or Alt-dragging to attach a window: the rim lights up and a dashed ring turns around him. */
+  .pill.round.dropping, .pill.round.attaching { box-shadow: 0 0 0 3px var(--iris), 0 0 18px color-mix(in srgb, var(--iris) 60%, transparent); }
+  .pill.round.attaching { cursor: crosshair; }
+  .pill.round.dropping::after, .pill.round.attaching::after {
     content: "";
     position: absolute;
     inset: 2px;
@@ -1089,7 +1186,7 @@
     pointer-events: none;
   }
   @media (prefers-reduced-motion: reduce) {
-    .pill.round.dropping::after, .pill.round.swallowed .orbwrap { animation: none; }
+    .pill.round.dropping::after, .pill.round.attaching::after, .pill.round.swallowed .orbwrap { animation: none; }
   }
   .dot.corner { position: absolute; top: 3px; right: 3px; }
 

@@ -9,7 +9,6 @@ struct AddProjectButton: View {
     var body: some View {
         Button { viewModel.requestAddProject() } label: { PanelHeaderIcon(symbol: "folder.badge.plus", active: viewModel.addsProject) }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("inbox.project.add"))
             .accessibilityLabel(tr("inbox.project.add"))
     }
 }

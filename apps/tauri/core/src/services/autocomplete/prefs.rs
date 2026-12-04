@@ -153,6 +153,12 @@ pub struct AutocompleteSettings {
     pub accept_all: String,
     /// Show today's completed word count in the tray tooltip (`menuBarCount` on the Mac).
     pub menu_bar_count: bool,
+
+    /// Complete sentences inside Nook's own composers (agents, chats, Nook Chat), even when autocomplete is off in other apps.
+    pub composer_suggestions: bool,
+    /// Model for Nook's own composers (`ComposerCompletion.Choice` on the Mac):
+    /// `""` (same as autocomplete), `"local:<model>"`, `"brain"`, or `"api:<provider>:<model>"`.
+    pub composer_model: String,
 }
 
 impl Default for AutocompleteSettings {
@@ -188,6 +194,57 @@ impl Default for AutocompleteSettings {
             accept_word: "Tab".into(),
             accept_all: "Shift+Tab".into(),
             menu_bar_count: false,
+            composer_suggestions: true,
+            composer_model: String::new(),
+        }
+    }
+}
+
+/// Which model writes inline completions in Nook's own composers (`ComposerCompletion.Choice` on the Mac).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComposerModelChoice {
+    /// Autocomplete's own model (including automatic selection).
+    SameAsAutocomplete,
+    /// A specific model on the local server (Ollama or LM Studio).
+    Local(String),
+    /// The brain chosen in Settings › Brain.
+    Brain,
+    /// A specific brain API provider and optional model name (empty = provider's default).
+    Api { provider: String, model: String },
+}
+
+impl ComposerModelChoice {
+    /// Parses `""`, `"local:<model>"`, `"brain"`, or `"api:<provider>:<model>"`.
+    pub fn parse(stored: &str) -> Self {
+        let trimmed = stored.trim();
+        if trimmed == "brain" {
+            return Self::Brain;
+        }
+        if let Some(model) = trimmed.strip_prefix("local:") {
+            let model = model.trim();
+            if !model.is_empty() {
+                return Self::Local(model.to_string());
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix("api:") {
+            let (provider, model) = match rest.split_once(':') {
+                Some((p, m)) => (p.trim(), m.trim()),
+                None => (rest.trim(), ""),
+            };
+            if !provider.is_empty() {
+                return Self::Api { provider: provider.to_string(), model: model.to_string() };
+            }
+        }
+        Self::SameAsAutocomplete
+    }
+
+    /// Serialized form kept in `AutocompleteSettings::composer_model`.
+    pub fn as_stored(&self) -> String {
+        match self {
+            Self::SameAsAutocomplete => String::new(),
+            Self::Local(model) => format!("local:{model}"),
+            Self::Brain => "brain".to_string(),
+            Self::Api { provider, model } => format!("api:{provider}:{model}"),
         }
     }
 }
@@ -243,6 +300,37 @@ pub fn is_off_by_default(app: &str) -> bool {
     })
 }
 
+/// Normalizes a typed host or URL ("https://www.Mail.Google.com/mail/u/0" -> "mail.google.com"),
+/// matching `AutocompleteSettingsSection.cleanedSite` on the Mac. Returns `None` if it is not a domain host.
+pub fn clean_site(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let after_scheme = match trimmed.find("://") {
+        Some(pos) => &trimmed[pos + 3..],
+        None => trimmed,
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        return None;
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let lower = host.trim_end_matches('.').to_lowercase();
+    let bare = lower.strip_prefix("www.").unwrap_or(&lower);
+    if !bare.contains('.')
+        || bare.starts_with('.')
+        || bare.ends_with('.')
+        || bare.contains("..")
+        || !bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return None;
+    }
+    Some(bare.to_string())
+}
+
 impl AutocompleteSettings {
     /// The rule for an app, whatever spelling its id has in the map.
     pub fn app(&self, app: &str) -> AppRule {
@@ -270,8 +358,16 @@ impl AutocompleteSettings {
         rule.enabled.resolved(self.enabled_by_default && !is_off_by_default(app))
     }
 
+    /// The rule for a website, ignoring case, scheme, path or leading "www.".
+    pub fn site(&self, host: &str) -> Option<&SiteRule> {
+        let wanted = clean_site(host)?;
+        self.sites
+            .get(&wanted)
+            .or_else(|| self.sites.iter().find(|(k, _)| clean_site(k).as_deref() == Some(wanted.as_str())).map(|(_, r)| r))
+    }
+
     pub fn is_enabled_on_site(&self, host: Option<&str>) -> bool {
-        host.and_then(|h| self.sites.get(h)).map(|r| r.enabled.resolved(true)).unwrap_or(true)
+        host.and_then(|h| self.site(h)).map(|r| r.enabled.resolved(true)).unwrap_or(true)
     }
 
     pub fn mid_line_in_app(&self, app: &str) -> bool {
@@ -283,7 +379,7 @@ impl AutocompleteSettings {
         vec![
             self.instructions.clone(),
             app.map(|a| self.app(a).instructions).unwrap_or_default(),
-            site.and_then(|s| self.sites.get(s)).map(|r| r.instructions.clone()).unwrap_or_default(),
+            site.and_then(|s| self.site(s)).map(|r| r.instructions.clone()).unwrap_or_default(),
         ]
     }
 
@@ -414,6 +510,23 @@ mod tests {
     }
 
     #[test]
+    fn site_rules_and_clean_site() {
+        assert_eq!(clean_site("https://www.Mail.Google.com/mail/u/0?tab=rm"), Some("mail.google.com".into()));
+        assert_eq!(clean_site("www.github.com:443/IAMichan/Nook"), Some("github.com".into()));
+        assert_eq!(clean_site("  docs.rs  "), Some("docs.rs".into()));
+        assert_eq!(clean_site("localhost"), None);
+        assert_eq!(clean_site("not a site.com"), None);
+        assert_eq!(clean_site(""), None);
+
+        let mut s = AutocompleteSettings::default();
+        s.sites.insert("mail.google.com".into(), SiteRule { enabled: TriState::Off, instructions: "Formal".into() });
+        assert!(!s.is_enabled_on_site(Some("www.MAIL.GOOGLE.com")));
+        assert!(!s.is_enabled_on_site(Some("https://mail.google.com/mail")));
+        assert!(s.is_enabled_on_site(Some("docs.google.com")));
+        assert_eq!(s.instructions_for(None, Some("www.mail.google.com")), vec!["", "", "Formal"]);
+    }
+
+    #[test]
     fn chords() {
         assert_eq!(KeyChord::parse("Tab"), Some(KeyChord { key: ChordKey::Tab, shift: false, control: false, alt: false }));
         assert_eq!(KeyChord::parse("Shift+Tab").map(|c| c.shift), Some(true));
@@ -423,5 +536,38 @@ mod tests {
         assert_eq!(KeyChord::parse("Shift"), None);
         assert_eq!(KeyChord::parse("Ctrl+Q"), None);
         assert!(ACCEPT_KEYS.iter().all(|k| KeyChord::parse(k).is_some()));
+    }
+
+    #[test]
+    fn composer_defaults_and_choice_roundtrip() {
+        let s = AutocompleteSettings::default();
+        assert!(s.composer_suggestions);
+        assert!(s.composer_model.is_empty());
+
+        // Old files without composer fields keep composer autocomplete enabled.
+        let loaded: AutocompleteSettings = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(loaded.composer_suggestions);
+        assert!(loaded.composer_model.is_empty());
+
+        assert_eq!(ComposerModelChoice::parse(""), ComposerModelChoice::SameAsAutocomplete);
+        assert_eq!(ComposerModelChoice::parse("local:"), ComposerModelChoice::SameAsAutocomplete);
+        assert_eq!(ComposerModelChoice::parse("local:qwen3:4b"), ComposerModelChoice::Local("qwen3:4b".into()));
+        assert_eq!(ComposerModelChoice::parse("brain"), ComposerModelChoice::Brain);
+        assert_eq!(
+            ComposerModelChoice::parse("api:openai:gpt-4.1-mini"),
+            ComposerModelChoice::Api { provider: "openai".into(), model: "gpt-4.1-mini".into() }
+        );
+        assert_eq!(ComposerModelChoice::parse("api:claude:"), ComposerModelChoice::Api { provider: "claude".into(), model: String::new() });
+        assert_eq!(ComposerModelChoice::parse("api:"), ComposerModelChoice::SameAsAutocomplete);
+
+        for choice in [
+            ComposerModelChoice::SameAsAutocomplete,
+            ComposerModelChoice::Local("gemma3:4b".into()),
+            ComposerModelChoice::Brain,
+            ComposerModelChoice::Api { provider: "openai".into(), model: "gpt-4.1-nano".into() },
+            ComposerModelChoice::Api { provider: "anthropic".into(), model: String::new() },
+        ] {
+            assert_eq!(ComposerModelChoice::parse(&choice.as_stored()), choice);
+        }
     }
 }

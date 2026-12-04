@@ -40,7 +40,7 @@ struct ProjectSourceControlRows: View {
         Toggle(tr("sc.archive.toggle"), isOn: Binding(get: { ws.isArchivedProject(path) },
                                                       set: { ws.setArchived($0, project: path) }))
             .nookTip(tr("sc.archive.help"))
-        Color.clear.frame(height: 0)
+            // On the last row itself: an empty view of its own would be an empty row in the Settings card.
             .task(id: path) { publishPlan = await app.workspace.publishPlan(folder: path) }
             .sheet(item: $publishing) { plan in
                 PublishRepositorySheet(plan: plan) { page in

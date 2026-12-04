@@ -26,7 +26,8 @@ struct ChatOptionsSection: View {
                 // only the apps Nook knows by their notifications alone.
                 let overview = Set(ChatAppStates.all().map(\.id))
                 ForEach(capture.sources.apps.filter { !overview.contains($0.id) }) { source in
-                    row(source)
+                    // Each app is part of collecting: set in under its switch.
+                    row(source).settingsDependent()
                 }
                 addRow
             } header: {
@@ -38,6 +39,7 @@ struct ChatOptionsSection: View {
                 if readOnOpen {
                     SettingToggle(tr("chats.settings.readInAppOnOpen"), detail: tr("chats.settings.readInAppOnOpenDetail"),
                                   isOn: $readInAppOnOpen)
+                        .settingsDependent()
                 }
             } header: {
                 Text(tr("chats.settings.reading"))

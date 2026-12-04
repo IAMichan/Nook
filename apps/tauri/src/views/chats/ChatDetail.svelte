@@ -14,7 +14,7 @@
   import { listen as listenEvent } from "@tauri-apps/api/event";
   import { chatsApi, connectorEvents, connectorsApi, type ChatThread } from "../../lib/connectors";
   import { noticeText } from "../../lib/chat-notice";
-  import { appName, bubbleOfInbox, callDetail, callOf, callTitle, canForwardTo, dayAndClock, entryAbilities, fillReceipts, firstLink, bubbleOfWhatsApp, dayLabel, insertTag, outgoingKindOfMedia, personTint, QUICK_REACTIONS, readReceiptSummary, typingLine, typingTag, usedEmoji, type Bubble, type ChatEntry } from "../../lib/chats-list";
+  import { appName, bubbleOfInbox, callDetail, callOf, callTitle, canForwardTo, dayAndClock, entryAbilities, fillReceipts, firstLink, bubbleOfWhatsApp, dayLabel, insertTag, outgoingKindOfMedia, personTint, QUICK_REACTIONS, readReceiptSummary, typingLine, typingTag, usedEmoji, type Bubble, type ChatEntry, type OutgoingKind } from "../../lib/chats-list";
   import Dialog from "../../components/ui/Dialog.svelte";
   import EmojiBrowser from "../../components/ui/EmojiBrowser.svelte";
   import TimelineEarlierRow from "../../components/ui/TimelineEarlierRow.svelte";
@@ -42,7 +42,7 @@
   import { chatOptions } from "../../lib/chat-options.svelte";
   import { chatFocus } from "../../lib/chat-focus.svelte";
   import { shouldPageOlderForReveal } from "../../lib/search-reveal";
-  import { autocomplete } from "../../lib/autocomplete";
+  import { autocomplete, composerCompletionDelay, type ComposerSituation } from "../../lib/autocomplete";
   import { acceptChatGhost, advanceChatGhost, shouldRequestChatCompletion } from "../../lib/chat-ghost";
   import { nook as appState } from "../../lib/state.svelte";
   import ChatGifShelf from "./ChatGifShelf.svelte";
@@ -333,8 +333,9 @@
   let replying = $state<Bubble | null>(null);
   /// Your own message whose words the field changes (`chat.editing`).
   let editing = $state<Bubble | null>(null);
-  /// Files chosen with "+", dropped or pasted: they go with the next send, the text as the first one's caption.
-  let files = $state<File[]>([]);
+  /// Files chosen with "+", dropped or pasted: they go with the next send, the text as the first captioned one's caption.
+  type PendingAttachment = { file: File; kind?: OutgoingKind };
+  let files = $state<PendingAttachment[]>([]);
 
   // "@agent …" (CH-105): open the new-session composer with this chat attached as context; never sends to the chat.
   let agentScope = $state<AgentHandoffScope>(loadAgentScope());
@@ -422,7 +423,29 @@
     clearTimeout(ghostTimer);
     ghostSeq += 1;
     typingGhost = "";
-    if (cancelRemote) autocomplete.cancelPlayground().catch(() => {});
+    if (cancelRemote) autocomplete.cancelComposer().catch(() => {});
+  }
+
+  function composerSituation(): ComposerSituation {
+    let lastAnswer: string | null = null;
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i];
+      if (!b.deleted && b.text?.trim()) {
+        lastAnswer = b.text;
+        break;
+      }
+    }
+    return {
+      recipient: entry.name,
+      lastAnswer,
+      hint: tr("Bericht aan {name}", "Message {name}", { name: entry.name }),
+    };
+  }
+
+  function warmChatComposer(before = draft) {
+    if (appState.settings?.autocomplete?.composerSuggestions === false) return;
+    if (editing || writing || recording) return;
+    autocomplete.warmComposer(before, composerSituation()).catch(() => {});
   }
 
   $effect(() => {
@@ -445,6 +468,10 @@
 
   function scheduleTypingGhost(continuing = false) {
     clearTimeout(ghostTimer);
+    if (appState.settings?.autocomplete?.composerSuggestions === false) {
+      typingGhost = "";
+      return;
+    }
     const snapshot = draft;
     const eligible = shouldRequestChatCompletion({
       draft: snapshot,
@@ -458,17 +485,19 @@
       typingGhost = "";
       return;
     }
+    const delay = composerCompletionDelay(appState.settings?.autocomplete, !!appState.info?.brainLocal, continuing);
+    const situation = composerSituation();
     const seq = ++ghostSeq;
     ghostTimer = setTimeout(async () => {
       try {
-        const result = await autocomplete.playground(snapshot, continuing);
+        const result = await autocomplete.composer(snapshot, continuing, situation);
         if (seq === ghostSeq && draft === snapshot && caret === snapshot.length) {
           typingGhost = result?.shown ?? "";
         }
       } catch {
         if (seq === ghostSeq) typingGhost = "";
       }
-    }, continuing ? 90 : 180);
+    }, delay);
   }
 
   function handleDraftInput() {
@@ -481,7 +510,7 @@
       return;
     }
     typingGhost = "";
-    autocomplete.cancelPlayground().catch(() => {});
+    autocomplete.cancelComposer().catch(() => {});
     scheduleTypingGhost(false);
   }
 
@@ -510,6 +539,7 @@
       whatsapp.version++;
       if (isWhatsApp) await whatsapp.reload();
       else await loadThread();
+      warmChatComposer("");
     } catch (e) {
       notice = tr("Niet verstuurd: {error}", "Not sent: {error}", { error: String(e) });
       if (!draft.trim()) draft = text;
@@ -603,14 +633,29 @@
     let caption = draft.trim();
     try {
       while (waiting.length) {
-        const file = waiting[0];
+        const item = waiting[0];
+        const { file, kind } = item;
+        const isSticker = kind === "sticker";
         const data = new Uint8Array(await file.arrayBuffer());
         let binary = "";
         for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
-        await chatsApi.sendFile(entry.key, file.name || "file", file.type, btoa(binary), caption, replying?.id ?? null);
+        await chatsApi.sendFile(
+          entry.key,
+          file.name || "file",
+          file.type,
+          btoa(binary),
+          isSticker ? "" : caption,
+          replying?.id ?? null,
+          false,
+          kind ?? null,
+        );
         replying = null;
         waiting.shift();
-        caption = "";
+        if (!isSticker) caption = "";
+      }
+      if (caption) {
+        await chatsApi.send(entry.key, caption, replying?.id ?? null);
+        replying = null;
       }
       draft = "";
       whatsapp.version++;
@@ -639,13 +684,23 @@
     emojiOpen = false;
     panel = panel === kind ? null : kind;
   }
-  /// A GIF picked in the shelf goes at once, as WhatsApp sends one, with what is typed as its caption.
-  async function sendGif(name: string, mime: string, base64: string) {
+  /// A GIF or sticker picked in the shelf goes at once (stickers uncaptioned; GIFs with the typed caption).
+  async function sendGif(name: string, mime: string, base64: string, kind: "gif" | "sticker" = "gif") {
     sending = true;
     notice = "";
+    const isSticker = kind === "sticker";
     try {
-      await chatsApi.sendFile(entry.key, name, mime, base64, draft.trim(), replying?.id ?? null);
-      draft = "";
+      await chatsApi.sendFile(
+        entry.key,
+        name,
+        mime,
+        base64,
+        isSticker ? "" : draft.trim(),
+        replying?.id ?? null,
+        false,
+        kind,
+      );
+      if (!isSticker) draft = "";
       replying = null;
       whatsapp.version++;
       await loadThread();
@@ -679,12 +734,13 @@
   }
   let editingFileIndex = $state<number | null>(null);
   let filePreviews = $state<Record<number, string>>({});
-  function addFiles(list: FileList | File[] | null | undefined) {
+  function addFiles(list: FileList | File[] | null | undefined, kind?: OutgoingKind) {
     if (!list || !takesFiles) return;
-    files = [...files, ...Array.from(list)].slice(0, 10);
+    const added: PendingAttachment[] = Array.from(list).map((file) => (kind ? { file, kind } : { file }));
+    files = [...files, ...added].slice(0, 10);
   }
   function updateEditedFile(index: number, edited: File, previewUrl: string) {
-    files = files.map((f, idx) => (idx === index ? edited : f));
+    files = files.map((item, idx) => (idx === index ? { ...item, file: edited } : item));
     filePreviews = { ...filePreviews, [index]: previewUrl };
     editingFileIndex = null;
   }
@@ -1176,12 +1232,16 @@
     {#if files.length}
       <!-- What waits to go with the next send (`ChatAttachmentReview` / `ChatAttachmentStage`, CH-50). -->
       <div class="files">
-        {#each files as f, i (i)}
+        {#each files as item, i (i)}
+          {@const f = item.file}
           <span class="chip">
             {#if filePreviews[i]}
               <img class="chip-thumb" src={filePreviews[i]} alt={f.name} />
             {:else}
               <Ico name={f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") ? "play" : "file"} size={12} />
+            {/if}
+            {#if item.kind === "sticker" || item.kind === "gif"}
+              <span class="chip-kind">{item.kind === "sticker" ? tr("Sticker", "Sticker") : tr("GIF", "GIF")}</span>
             {/if}
             <span class="chip-name">{f.name}</span>
             {#if f.type.startsWith("image/")}
@@ -1257,7 +1317,7 @@
       </div>
     {/if}
     {#if panel === "gifs" || panel === "stickers"}
-      <ChatGifShelf kind={panel} onsend={sendGif} onfile={addFiles} onclose={() => (panel = null)} onsettings={openChatOptions} />
+      <ChatGifShelf kind={panel} chatKey={entry.key} sends={abilities.sends ?? []} onsend={sendGif} onfile={addFiles} onclose={() => (panel = null)} onsettings={openChatOptions} />
     {:else if panel === "poll"}
       <ChatPollForm onsend={sendPoll} onclose={() => (panel = null)} />
     {/if}
@@ -1313,6 +1373,8 @@
           </div>
         {/if}
         <textarea bind:this={field} rows="1" bind:value={draft} onkeydown={keydown} onpaste={paste}
+          onfocus={() => warmChatComposer()}
+          onblur={() => clearTypingGhost(true)}
           onkeyup={() => (caret = field?.selectionStart ?? draft.length)}
           onclick={() => (caret = field?.selectionStart ?? draft.length)}
           oninput={handleDraftInput}
@@ -1336,7 +1398,7 @@
 
 {#if editingFileIndex !== null && files[editingFileIndex]}
   <ChatImageEditor
-    file={files[editingFileIndex]}
+    file={files[editingFileIndex].file}
     onsave={(edited, previewUrl) => updateEditedFile(editingFileIndex!, edited, previewUrl)}
     onclose={() => (editingFileIndex = null)}
   />
@@ -1552,6 +1614,7 @@
   .files { display: flex; flex-wrap: wrap; gap: var(--space-6); }
   .chip { display: inline-flex; align-items: center; gap: var(--space-4); max-width: 240px; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-8); border-radius: var(--radius-chip); background: var(--smoke); font: var(--text-label); color: var(--text-strong); }
   .chip-thumb { width: 20px; height: 20px; border-radius: var(--radius-chip); object-fit: cover; flex: none; }
+  .chip-kind { flex: none; padding: 0 var(--space-4); border-radius: var(--radius-chip); background: var(--row-hover); color: var(--text2); font: var(--text-caption); }
   .chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip-edit { display: inline-flex; align-items: center; gap: var(--space-4); height: 20px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-chip); background: var(--row-hover); color: var(--text2); font: var(--text-caption); white-space: nowrap; }
   .chip-edit:hover:not(:disabled) { background: var(--separator); border: 0; color: var(--paper); }

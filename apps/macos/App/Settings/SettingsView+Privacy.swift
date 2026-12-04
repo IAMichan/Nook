@@ -129,22 +129,31 @@ extension SettingsView {
     }
 
     /// `turnOff` opens the place a granted permission is taken back: macOS lets only the user do that, in System Settings.
+    @ViewBuilder
     func permissionRow(_ title: String, detail: String, granted: Bool, turnOff: (() -> Void)? = nil,
                        request: @escaping @MainActor () async -> Void) -> some View {
-        // Once granted, the row is just its name and a check; why Nook asks only shows while it still has to.
-        StatusRow(title: title, detail: granted ? "" : detail, state: granted ? .done : .todo) {
-            // Granted needs no word: the check in front of the row says it.
-            if granted, let turnOff {
+        if granted, let turnOff {
+            // Once granted, the row is just its name and a check; taking it back shows under the pointer, so a page of
+            // granted permissions reads calm instead of as a column of Revoke buttons.
+            HoverActionsRow {
+                StatusRow(title: title, detail: "", state: .done) { EmptyView() }
+            } idle: {
+                EmptyView()
+            } actions: {
                 SettingsInfoButton(text: tr("access.permission.turnOffDetail"))
                 Button(tr("access.permission.turnOff"), action: turnOff)
                     .controlSize(.small)
             }
-            if !granted {
-                Button(tr("button.allow")) {
-                    app.requestPermission { await request(); refreshTick += 1 }
+        } else {
+            // Why Nook asks only shows while it still has to.
+            StatusRow(title: title, detail: granted ? "" : detail, state: granted ? .done : .todo) {
+                if !granted {
+                    Button(tr("button.allow")) {
+                        app.requestPermission { await request(); refreshTick += 1 }
+                    }
+                        .buttonStyle(.nookProminent)
+                        .controlSize(.small)
                 }
-                    .buttonStyle(.nookProminent)
-                    .controlSize(.small)
             }
         }
     }

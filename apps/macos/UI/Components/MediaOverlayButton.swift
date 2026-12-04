@@ -79,7 +79,6 @@ struct MediaOverlayButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(label)
         .accessibilityLabel(detail.map { "\(label): \($0)" } ?? label)
     }
 }

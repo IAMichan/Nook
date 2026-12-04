@@ -222,6 +222,7 @@ targets:
       - path: Core/I18n+SettingsHub.swift
       - path: Core/I18n+Workspace.swift
       - path: Core/I18n+Energy.swift
+      - path: Core/I18n+SettingsTools.swift
       - path: Core/I18n+AutoModel.swift
       - path: Core/I18n+SessionTidy.swift
       - path: Core/I18n+ThinkingPower.swift
@@ -342,6 +343,7 @@ targets:
       - path: Services/EmbeddedApps/EmbeddedAppCatalog.swift
       - path: Services/EmbeddedApps/WhatsAppWeb.swift
       - path: Services/Messages/ChatInbox.swift
+      - path: Services/Messages/ChatAlbums.swift
       - path: Services/Messages/ChatAgentHandoff.swift
       - path: Services/Messages/ChatActionSuggestion.swift
       - path: Services/Messages/ChatHistorySearch.swift
@@ -438,6 +440,7 @@ targets:
       - path: Services/Attention/AttentionContext.swift
       - path: Services/Attention/AppCatalog.swift
       - path: Core/TextKit.swift
+      - path: Core/SettingsInfoText.swift
       - path: Services/AgentStatusNotice.swift
       - path: Core/NookError.swift
       - path: Core/MemoryPressure.swift
@@ -489,6 +492,7 @@ targets:
       - path: Services/Connectors/PullRequestStack.swift
       - path: Services/Connectors/MCP/MCPOAuth.swift
       - path: Services/Workspace/WorkspaceModels.swift
+      - path: Services/Workspace/RunChangeKeys.swift
       - path: Services/Workspace/SessionProjects.swift
       - path: Services/Workspace/AgentAttention.swift
       - path: Services/Workspace/Delegation.swift
@@ -811,6 +815,7 @@ targets:
       - path: Services/DoubleTap/DoubleTapBrowserLogic.swift
       - path: Services/DoubleTap/DoubleTapSuggest.swift
       - path: Services/DoubleTap/DoubleTapEditLogic.swift
+      - path: Services/DoubleTap/DoubleTapRoute.swift
       - path: Services/DoubleTap/DoubleTapRun.swift
       - path: Brain/SettingsPanes.swift
       - path: Services/Autocomplete/GGUFReader.swift

@@ -20,7 +20,17 @@ final class AppPromptTests: XCTestCase {
         let input: [String: Any] = ["apps": ["Nook"], "reason": "Scroll the chat list while profiling it."]
         XCTAssertEqual(AppPrompt.summary(input: input), "Nook\nScroll the chat list while profiling it.")
         XCTAssertEqual(AppPrompt.appNames([["displayName": "Nook", "bundleId": "app.nook"], ["name": "Safari"]]), ["Nook", "Safari"])
-        XCTAssertFalse(AppPrompt.title(tool: "mcp__computer-use__request_access", agent: "Claude").isEmpty)
+        XCTAssertFalse(AppPrompt.title(tool: "mcp__computer-use__request_access", agent: "Claude")?.isEmpty ?? true)
+        XCTAssertNil(AppPrompt.title(tool: "Bash", agent: "Claude"), "a tool's permission prompt reads as any approval")
+    }
+
+    func testThePermissionNoticeOfTheClaudeAppNamesItsTool() {
+        XCTAssertEqual(AppPrompt.askedTool(in: "Claude needs your permission to use Bash"), "Bash")
+        XCTAssertEqual(AppPrompt.askedTool(in: "Claude needs your permission to use Write."), "Write")
+        XCTAssertNil(AppPrompt.askedTool(in: "Claude is waiting for your input"))
+        XCTAssertEqual(AppPrompt.hostBundleIDs(agentID: "claude-desktop", hostBundleID: ""), ["com.anthropic.claudefordesktop"])
+        XCTAssertTrue(AppPrompt.hostBundleIDs(agentID: "claude-code", hostBundleID: "com.apple.Terminal").isEmpty,
+                      "a terminal session gets its card from the PermissionRequest hook")
     }
 
     func testPressesTheButtonOfTheAnswer() {

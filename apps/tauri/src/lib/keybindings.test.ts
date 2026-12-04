@@ -3,6 +3,7 @@ import { DEFAULT_RULES, chordLabel, chordsFor, conflicts, effectiveRules, evalua
 import { shellShortcut } from "./shell-shortcuts";
 import { onCommand, runCommand } from "./commands";
 import { commandName } from "./command-names";
+import { terminalCycleTarget } from "./terminal-cycle";
 
 const key = (k: string, more: Partial<KeyboardEvent> = {}) => ({ key: k, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...more });
 
@@ -25,6 +26,10 @@ describe("chords", () => {
   it("labels keys for Windows and a Mac keyboard", () => {
     expect(chordLabel(parseChord("mod+shift+k")!)).toBe("Ctrl+Shift+K");
     expect(chordLabel(parseChord("mod+shift+k")!, true)).toBe("⇧⌘K");
+    expect(chordLabel(parseChord("ctrl+tab")!)).toBe("Ctrl+Tab");
+    expect(chordLabel(parseChord("ctrl+shift+tab")!)).toBe("Ctrl+Shift+Tab");
+    expect(chordLabel(parseChord("ctrl+tab")!, true)).toBe("⌃Tab");
+    expect(chordLabel(parseChord("ctrl+shift+tab")!, true)).toBe("⌃⇧Tab");
   });
 });
 
@@ -72,5 +77,39 @@ describe("rules", () => {
     expect(ran).toBe(1);
     off(); off2();
     expect(runCommand("session.pin")).toBe(false);
+  });
+
+  it("binds Ctrl+Tab and Ctrl+Shift+Tab to terminal cycling only in a terminal", () => {
+    const forward = key("Tab", { ctrlKey: true });
+    const backward = key("Tab", { ctrlKey: true, shiftKey: true });
+    expect(resolve(forward, { terminalFocus: true }, DEFAULT_RULES)).toBe("terminal.next");
+    expect(resolve(backward, { terminalFocus: true }, DEFAULT_RULES)).toBe("terminal.previous");
+    // Outside a terminal, Ctrl+Tab stays with the focused view.
+    expect(resolve(forward, { composerFocus: true }, DEFAULT_RULES)).toBeNull();
+    expect(resolve(backward, { composerFocus: true }, DEFAULT_RULES)).toBeNull();
+    // Meta+Tab must not match a ctrl+tab rule.
+    expect(resolve(key("Tab", { metaKey: true }), { terminalFocus: true }, DEFAULT_RULES)).toBeNull();
+    // Shell routing emits cmd:terminal.next / cmd:terminal.previous when terminal focus is active.
+    const termCtx = { paletteOpen: false, modalOpen: false, editing: true, chat: false, terminal: true };
+    expect(shellShortcut({ ...forward, repeat: false, isComposing: false, defaultPrevented: false }, termCtx)).toBe("cmd:terminal.next");
+    expect(shellShortcut({ ...backward, repeat: false, isComposing: false, defaultPrevented: false }, termCtx)).toBe("cmd:terminal.previous");
+    expect(shellShortcut({ ...forward, repeat: false, isComposing: false, defaultPrevented: false }, { ...termCtx, terminal: false })).toBeNull();
+    // Default rules stay conflict-free.
+    expect(conflicts(DEFAULT_RULES)).toEqual([]);
+  });
+});
+
+describe("terminalCycleTarget", () => {
+  it("cycles forward and backward round the ends", () => {
+    const ids = ["a", "b", "c"];
+    expect(terminalCycleTarget("a", ids, 1)).toBe("b");
+    expect(terminalCycleTarget("c", ids, 1)).toBe("a");
+    expect(terminalCycleTarget("a", ids, -1)).toBe("c");
+    expect(terminalCycleTarget("b", ids, -1)).toBe("a");
+    expect(terminalCycleTarget("x", ids, 1)).toBe("a");
+    expect(terminalCycleTarget(null, ids, -1)).toBe("c");
+    expect(terminalCycleTarget("a", ["a"], 1)).toBeNull();
+    expect(terminalCycleTarget(null, [], 1)).toBeNull();
+    expect(terminalCycleTarget("a", ids, 0)).toBeNull();
   });
 });

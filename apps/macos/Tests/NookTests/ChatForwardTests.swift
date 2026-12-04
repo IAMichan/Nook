@@ -58,4 +58,22 @@ final class ChatForwardTests: XCTestCase {
         let forward = try XCTUnwrap(ChatForward(text: "", file: folder.appendingPathComponent("gone.jpg"), kind: .photo))
         XCTAssertFalse(forward.fits(ChatOutgoing.Kind.everything))
     }
+
+    func testAKindTheChatDoesNotTakeGoesAsTheNearestItDoes() throws {
+        let sticker = try XCTUnwrap(ChatForward(text: "Ha", file: try file("s.webp"), kind: .sticker))
+        let parts = try XCTUnwrap(sticker.parts(sends: [.photo, .file]))
+        XCTAssertEqual(parts.attachment?.kind, .photo, "a sticker goes as a photo where stickers do not")
+        XCTAssertEqual(parts.attachment?.caption, "Ha", "and then carries the text as its caption")
+        XCTAssertEqual(parts.text, "")
+        XCTAssertEqual(sticker.goesAs([.photo]), .photo)
+        XCTAssertNil(sticker.goesAs(ChatOutgoing.Kind.everything))
+
+        let voice = try XCTUnwrap(ChatForward(text: "", file: try file("note.m4a"), kind: .voice))
+        XCTAssertEqual(voice.goesAs([.audio, .file]), .audio)
+        XCTAssertEqual(voice.goesAs([.file]), .file)
+
+        let video = try XCTUnwrap(ChatForward(text: "", file: try file("clip.mp4"), kind: .video))
+        XCTAssertFalse(video.fits(ChatOutgoing.Kind.teams), "Teams takes no video and no document from Nook")
+        XCTAssertEqual(video.goesAs([.photo, .file]), .file)
+    }
 }

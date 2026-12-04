@@ -132,23 +132,21 @@ extension CompanionServer {
         guard let saved = CompanionImages.save(request.images), let files = CompanionFiles.save(request.attachments, images: request.images) else {
             throw NookError(tr(ChatAction.Refusal.unsupported.rawValue))
         }
-        let sends = app.chatSends(route)
         var attachments: [ChatAttachment] = []
         for url in saved { if let attachment = ChatAttachment(url: url, as: .photo) { attachments.append(attachment) } }
         for url in files { if let attachment = ChatAttachment(url: url) { attachments.append(attachment) } }
-        guard !attachments.isEmpty, attachments.allSatisfy({ sends.contains(ChatOutgoing.Kind($0.kind)) }) else {
+        // Each goes as the nearest kind the chat's app takes (a sticker as a photo, anything as a document); only a file
+        // it takes in no way at all stops the message before anything of it goes.
+        let sends = app.chatSends(route)
+        guard !attachments.isEmpty, attachments.allSatisfy({ $0.fitting(sends) != nil }) else {
             throw NookError(tr(ChatAction.Refusal.unsupported.rawValue))
         }
-        var caption = text
-        for (index, var attachment) in attachments.enumerated() {
-            if !caption.isEmpty, ChatForward.captioned.contains(attachment.kind) {
-                attachment.caption = caption
-                caption = ""
-            }
-            try await app.sendChatItem(.file(attachment), route: route, chat: entry.name, replyTo: index == 0 ? replyTo : nil,
-                                       thread: entry.id)
+        let outcome = await app.sendChatFiles(attachments, text: text, route: route, chat: entry.name, replyTo: replyTo,
+                                              thread: entry.id)
+        if let first = outcome.failed.first {
+            throw NookError(tr("chat.compose.someNotSent", outcome.failed.count, attachments.count, first.error.localizedDescription))
         }
-        if !caption.isEmpty { try await app.sendChatText(caption, route: route, chat: entry.name, thread: entry.id) }
+        if let error = outcome.textError { throw error }
     }
 
     /// Read or unread by hand, as on the Mac: read is passed on to the chat's app where Nook can tell it (so the sender

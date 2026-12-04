@@ -19,8 +19,14 @@ final class ChatComposerModel: ObservableObject {
     /// Files waiting to go, in the order they were added.
     @Published var files: [ChatAttachment] = []
     @Published var panel: Panel?
-    /// Why the last file could not be added (too large, not a file).
+    /// Why the last file could not be added (too large, not a file, not for this chat).
     @Published var problem: String?
+    /// The files on their way to the chat, one after another ("Sending 2 of 5").
+    @Published var batch = ChatSendBatch()
+    /// What the open chat takes besides text, and which files its app takes as they are; set by the chat as it shows.
+    /// A file it does not take as what it is waits as the nearest it does, or is not added (`add`).
+    var sends: Set<ChatOutgoing.Kind>?
+    var rules: ChatFileRules?
 
     @Published var poll = ChatPollDraft()
     @Published var placeQuery = ""
@@ -53,6 +59,12 @@ final class ChatComposerModel: ObservableObject {
             .store(in: &bag)
     }
 
+    /// The open chat's app as it shows (`sends`, `rules`); held without publishing, as it is read only when files come.
+    func accept(sends: Set<ChatOutgoing.Kind>, rules: ChatFileRules?) {
+        self.sends = sends
+        self.rules = rules
+    }
+
     /// At most this many files wait at once, as in WhatsApp's own picker.
     static let maxFiles = 10
 
@@ -63,8 +75,13 @@ final class ChatComposerModel: ObservableObject {
         problem = nil
         for url in urls {
             guard files.count < Self.maxFiles else { problem = tr("chat.compose.tooMany", Self.maxFiles); break }
-            guard let file = ChatAttachment(url: url, as: kind) else { problem = tr("chat.compose.notAFile", url.lastPathComponent); continue }
-            guard !file.tooLarge else { problem = tr("chat.compose.tooLarge", file.name); continue }
+            guard let found = ChatAttachment(url: url, as: kind) else { problem = tr("chat.compose.notAFile", url.lastPathComponent); continue }
+            guard !found.tooLarge else { problem = tr("chat.compose.tooLarge", found.name); continue }
+            // A kind the chat does not take waits as the nearest it does (a sticker as a photo, a video as a document).
+            guard let file = sends.map(found.fitting) ?? found else {
+                problem = tr("chat.compose.cannotTake", found.name)
+                continue
+            }
             files.append(file)
             edits.select(file.id)
         }
@@ -186,6 +203,7 @@ final class ChatComposerModel: ObservableObject {
     /// The chat changed: nothing waiting for the old one goes to the new one.
     func reset() {
         discardFiles()
+        batch = ChatSendBatch()
         panel = nil
         problem = nil
         poll = ChatPollDraft()
@@ -561,7 +579,6 @@ struct ChatAttachMenu: View {
         } content: {
             ChatAttachPanel(model: model, sends: sends)
         }
-        .composerTip(tr("chat.compose.attach"))
         .accessibilityLabel(tr("chat.compose.attach"))
     }
 }
@@ -696,7 +713,7 @@ struct ChatEmojiButton: View {
     }
 
     var body: some View {
-        ToolbarIconButton("face.smiling", tr("chat.compose.emoji"), height: 26, width: 26, inComposer: true) {
+        ToolbarIconButton("face.smiling", tr("chat.compose.emoji"), height: 26, width: 26) {
             let editor = NSApp.keyWindow?.firstResponder as? NSTextView
             anchor.editor = editor
             anchor.range = editor?.selectedRange() ?? NSRange(location: NSNotFound, length: 0)
@@ -727,7 +744,7 @@ struct ChatMicButton: View {
     let failed: (Error) -> Void
 
     var body: some View {
-        NookIconButton(systemName: "mic.fill", label: tr("chat.compose.voice"), size: ChatReplyField.buttonSide, inComposer: true) {
+        NookIconButton(systemName: "mic.fill", label: tr("chat.compose.voice"), size: ChatReplyField.buttonSide) {
             Task { @MainActor in
                 do { try await recorder.start() } catch { failed(error) }
             }
@@ -810,6 +827,10 @@ struct ChatComposerPanels: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            if model.batch.isActive {
+                ChatSendBatchLine(batch: model.batch)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             if let problem = model.problem {
                 Text(problem)
                     .font(NookTheme.TextStyle.detail)
@@ -831,8 +852,46 @@ struct ChatComposerPanels: View {
             }
         }
         .animation(NookTheme.reveal, value: model.panel)
+        .animation(NookTheme.reveal, value: model.batch)
         .animation(NookTheme.reveal, value: model.files)
         .animation(NookTheme.reveal, value: model.drop)
+    }
+}
+
+/// Files on their way, one after another: how many of how many, the one going now, and a bar that fills as they go.
+private struct ChatSendBatchLine: View {
+    let batch: ChatSendBatch
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+            HStack(spacing: NookTheme.Spacing.xs) {
+                ProgressView().controlSize(.mini)
+                Text(tr("chat.compose.sending", min(batch.done + 1, batch.total), batch.total))
+                    .font(NookTheme.TextStyle.caption)
+                    .foregroundStyle(NookTheme.textSecondary)
+                    .monospacedDigit()
+                if let converting = batch.converting {
+                    Text(tr("chat.compose.converting", Int((converting * 100).rounded())))
+                        .font(NookTheme.TextStyle.caption)
+                        .foregroundStyle(NookTheme.textTertiary)
+                        .monospacedDigit()
+                } else if let current = batch.current {
+                    Text(current)
+                        .font(NookTheme.TextStyle.caption)
+                        .foregroundStyle(NookTheme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            ProgressView(value: batch.fraction)
+                .progressViewStyle(.linear)
+                .tint(NookTheme.iris)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, NookTheme.Spacing.xs)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tr("chat.compose.sending", min(batch.done + 1, batch.total), batch.total))
     }
 }
 
@@ -917,7 +976,7 @@ private struct ChatAttachmentThumb: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: bin)
-        .nookTip(bin ? tr("chat.compose.remove") : file.name)
+        .nookTip(file.name, enabled: !bin)
         .contextMenu { Button(tr("chat.compose.remove"), role: .destructive, action: remove) }
         .accessibilityLabel(file.name)
         .accessibilityAddTraits(shown ? .isSelected : [])

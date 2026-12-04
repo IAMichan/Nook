@@ -557,6 +557,15 @@ enum TelegramData {
         return request
     }
 
+    /// Several photos and videos, documents or audio files as one album, as Telegram's own apps send them
+    /// (`ChatGrouping.telegram`).
+    static func sendAlbum(chat: Int64, contents: [[String: Any]], replyTo: Int64?, extra: String) -> [String: Any] {
+        var request: [String: Any] = ["@type": "sendMessageAlbum", "chat_id": chat, "input_message_contents": contents,
+                                      "@extra": extra]
+        if let replyTo { request["reply_to"] = ["@type": "inputMessageReplyToMessage", "message_id": replyTo] as [String: Any] }
+        return request
+    }
+
     /// Typed text as a message.
     static func textContent(_ text: String, tags: [ChatTagPerson] = []) -> [String: Any] {
         ["@type": "inputMessageText", "text": formatted(text, tags: tags), "clear_draft": true]

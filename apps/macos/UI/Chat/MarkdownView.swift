@@ -161,11 +161,11 @@ private struct MarkdownSegment {
 
     static let proseLimit = 8
 
-    /// Groups headings, paragraphs, and lists that follow each other; `kept` is a block that stays on its own.
-    static func split(_ blocks: [MarkdownBlock], keeping kept: Int?) -> [MarkdownSegment] {
+    /// Groups headings, paragraphs, and lists that follow each other; blocks in `kept` stay on their own.
+    static func split(_ blocks: [MarkdownBlock], keeping kept: Set<Int> = []) -> [MarkdownSegment] {
         var segments: [MarkdownSegment] = []
         for (offset, block) in blocks.enumerated() {
-            let prose = offset != kept && SelectableProse.joins(block)
+            let prose = !kept.contains(offset) && SelectableProse.joins(block)
             // At most `proseLimit` blocks per run: a streaming answer sets only its newest run again, and a finished run
             // keeps the exact blocks it had, so it stays equal.
             if prose, let last = segments.last, last.prose, last.blocks.count < proseLimit {
@@ -341,10 +341,14 @@ struct MarkdownView: View, Equatable {
         .environment(\.openURL, openURL)
     }
 
-    private func segments(_ blocks: [MarkdownBlock], choices: (index: Int, options: [String])?) -> some View {
-        ForEach(MarkdownSegment.split(blocks, keeping: choices?.index), id: \.offset) { segment in
-            if let choices, choices.index == segment.offset {
-                ChoiceList(options: choices.options, size: size) { onChoose?($0) }
+    private func segments(_ blocks: [MarkdownBlock], choices: (index: Int, question: String, options: [String])?) -> some View {
+        // The asking paragraph and its options are one card: the paragraph's block draws it, the list's block nothing.
+        let kept: Set<Int> = choices.map { [$0.index - 1, $0.index] } ?? []
+        return ForEach(MarkdownSegment.split(blocks, keeping: kept), id: \.offset) { segment in
+            if let choices, choices.index - 1 == segment.offset {
+                QuestionCard(question: choices.question, options: choices.options, size: size) { onChoose?($0) }
+            } else if let choices, choices.index == segment.offset {
+                EmptyView()
             } else if segment.prose {
                 // Segments are keyed by their first block, which a streaming answer never moves; equal blocks
                 // skip the text view's update, so only the segment still being written is set again.
@@ -380,11 +384,11 @@ struct MarkdownView: View, Equatable {
         case .chart(let chart):
             ChatChartView(chart: chart)
         case .question(let text, let options):
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
-                paragraph(text)
-                if onChoose != nil {
-                    ChoiceList(options: options, size: size) { onChoose?($0) }
-                } else {
+            if onChoose != nil {
+                QuestionCard(question: text, options: options, size: size) { onChoose?($0) }
+            } else {
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
+                    paragraph(text)
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.md) {
                             Text("•").foregroundStyle(NookTheme.textSecondary)
@@ -703,14 +707,45 @@ enum CodeBlockStyle {
 
 // MARK: Questions
 
-/// The options of a question as cards to tap: the tap is the answer.
+/// A question at the end of an answer with its options, as one card that reads as a question: a header that says so,
+/// the question, the options to click, and a line that you may also write your own answer. The same card as an agent's
+/// own question (`RunQuestionPanel`), so a question looks like one wherever it is asked.
+struct QuestionCard: View {
+    @Environment(\.fileLinkBase) private var fileLinkBase
+    let question: String
+    let options: [String]
+    let size: CGFloat
+    let choose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.lg) {
+            HStack(spacing: NookTheme.Spacing.md) {
+                Image(icon: "questionmark.bubble.fill").foregroundStyle(NookTheme.amber)
+                Text(tr("chat.choices.title"))
+                    .font(NookTheme.TextStyle.strong)
+                    .foregroundStyle(NookTheme.textSecondary)
+            }
+            Text(MarkdownBlock.inline(question, size: size, files: fileLinkBase != nil))
+                .font(NookTheme.font(size, .medium))
+                .foregroundStyle(NookTheme.paper)
+                .fixedSize(horizontal: false, vertical: true)
+            ChoiceList(options: options, size: size, choose: choose)
+            Text(tr("chat.choices.hint"))
+                .font(NookTheme.TextStyle.detail)
+                .foregroundStyle(NookTheme.textTertiary)
+        }
+        .conversationCard()
+    }
+}
+
+/// The options of a question as rows to click: the click is the answer.
 struct ChoiceList: View {
     let options: [String]
     let size: CGFloat
     let choose: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 ChoiceRow(letter: String(UnicodeScalar(UInt8(65 + min(index, 25)))), option: option, size: size) {
                     choose(Self.plain(option))
@@ -725,7 +760,8 @@ struct ChoiceList: View {
     }
 }
 
-/// One option of a question: its letter, the option, and an arrow that shows under the pointer.
+/// One option of a question: its letter as a keycap, the option's title with its explanation under it, and an arrow
+/// that shows under the pointer.
 private struct ChoiceRow: View {
     let letter: String
     let option: String
@@ -734,25 +770,36 @@ private struct ChoiceRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let parts = MarkdownBlock.choiceParts(option)
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.md) {
+            HStack(alignment: .top, spacing: NookTheme.Spacing.md) {
                 Text(letter)
-                    .font(NookTheme.rounded(size - 2.5, .semibold))
-                    .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textSecondary)
+                    .font(NookTheme.rounded(size - 3, .semibold))
+                    .foregroundStyle(hovering ? NookTheme.onPrimary : NookTheme.textSecondary)
                     .frame(width: 20, height: 20)
-                    .background(Circle().fill(NookTheme.smoke))
-                Text(MarkdownBlock.inline(option, size: size))
-                    .font(NookTheme.font(size))
-                    .foregroundStyle(NookTheme.paper)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                    .background(NookTheme.shape(NookTheme.Radius.chip).fill(hovering ? NookTheme.primary : NookTheme.smoke))
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+                    Text(MarkdownBlock.inline(parts.title, size: size))
+                        .font(NookTheme.font(size, .semibold))
+                        .foregroundStyle(NookTheme.paper)
+                    if let detail = parts.detail {
+                        Text(MarkdownBlock.inline(detail, size: size - 1))
+                            .font(NookTheme.font(size - 1))
+                            .foregroundStyle(hovering ? NookTheme.paper.opacity(0.8) : NookTheme.textSecondary)
+                            .lineSpacing(2)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 1)
                 HoverGlyph("arrow.up.right", shown: hovering)
+                    .padding(.top, NookTheme.Spacing.xxs)
             }
-            .padding(.horizontal, NookTheme.Spacing.lg)
-            .padding(.vertical, NookTheme.Spacing.md + NookTheme.Spacing.xxs)
-            .roundedBackground(hovering ? NookTheme.graphite : NookTheme.field, radius: NookTheme.Radius.panel)
-            .roundedHitShape(NookTheme.Radius.panel)
+            .padding(.horizontal, NookTheme.Spacing.md)
+            .padding(.vertical, NookTheme.Spacing.md)
+            .roundedBackground(hovering ? NookTheme.graphite : NookTheme.well, radius: NookTheme.Radius.card)
+            .roundedHitShape(NookTheme.Radius.card)
         }
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }

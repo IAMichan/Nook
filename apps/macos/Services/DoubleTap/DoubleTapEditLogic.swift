@@ -125,7 +125,12 @@ extension DoubleTapLogic {
 
     /// The question for an edit. `cursor`: the selection in the document (UTF-16 offsets).
     static func editPrompt(request: String, app: String, window: String, document: String, cursor: NSRange, clipboard: String,
-                           facts: [String], screen: String, documentLimit: Int = documentLimit, screenLimit: Int = 3_000) -> String {
+                           facts: [String], screen: String, documentLimit: Int = documentLimit, screenLimit: Int = 3_000,
+                           budget: Int = unlimited) -> String {
+        // On a small brain the document takes half of what fits; what Nook knows and the screen share what is left.
+        let documentLimit = min(documentLimit, max(800, budget / 2))
+        let pieceLimit = min(4_000, max(200, budget / 8))
+        let facts = budget >= unlimited ? facts : fittedFacts(facts, limit: budget / 8)
         var lines: [String] = []
         lines.append("The user's request: \(String(request.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1_000)))")
         lines.append("")
@@ -148,7 +153,7 @@ extension DoubleTapLogic {
         let picked = text.substring(with: NSRange(location: location, length: length)).trimmingCharacters(in: .whitespacesAndNewlines)
         if !picked.isEmpty {
             lines.append("Selected text:")
-            lines.append(String(picked.prefix(4_000)))
+            lines.append(String(picked.prefix(pieceLimit)))
         } else {
             let head = text.substring(to: location).suffix(200)
             lines.append("Text just before the cursor:")
@@ -158,7 +163,7 @@ extension DoubleTapLogic {
         if !copied.isEmpty {
             lines.append("")
             lines.append("Clipboard:")
-            lines.append(String(copied.prefix(4_000)))
+            lines.append(String(copied.prefix(pieceLimit)))
         }
         lines.append("")
         lines.append("What Nook knows about the user:")
@@ -167,12 +172,7 @@ extension DoubleTapLogic {
         } else {
             lines.append(contentsOf: facts.map { "- \($0)" })
         }
-        let shown = screen.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !shown.isEmpty {
-            lines.append("")
-            lines.append("Text on screen:")
-            lines.append(String(shown.prefix(screenLimit)))
-        }
+        appendScreen(screen, to: &lines, budget: budget, cap: screenLimit)
         return lines.joined(separator: "\n")
     }
 

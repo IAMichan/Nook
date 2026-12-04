@@ -9,6 +9,9 @@
   import { ask } from "../../lib/confirm.svelte";
   import { tr, locale } from "../../lib/i18n.svelte";
   import { isActive, isScratch, projectName, workspaceApi, type WorkspaceRun } from "../../lib/workspace/api";
+  import { openFolderInTerminal } from "../../lib/workspace/open-in";
+  import { moveTargets, projectDisplayName } from "../../lib/workspace/relocation";
+  import { locateFolderForRun, moveSessionToProject } from "../../lib/workspace/relocation-actions";
   import { composerInbox } from "../../lib/workspace/composer-inbox.svelte";
   import { workspace } from "../../lib/workspace/store.svelte";
   import Browser from "../workspace/Browser.svelte";
@@ -142,17 +145,25 @@
       : d.toLocaleString(locale(), { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
-  // Runs Settle actions (`SettleActionRules`, AG-111) when one or more sessions move to Done.
+  // Runs Settle actions (`SettleActionRules`, AG-111) and `nook.json` `runOnSettle` scripts (AG-149) when one or more
+  // sessions move to Done.
   async function runSettleActionsFor(newlySettledIds: string[], nextState: InboxState) {
     if (!newlySettledIds.length) return;
     const actions = loadSettleActions();
-    if (!actions.stopDevServersOnSettle && !actions.closeIdleTerminalsOnSettle && !actions.settleCommand.trim()) return;
     const settledSet = new Set(nextState.settled);
     const otherUnsettledFolders = all.filter((i) => !settledSet.has(i.id) && i.path).map((i) => i.path);
+    const otherNormalized = new Set(otherUnsettledFolders.map((f) => f.trim().replace(/[\\/]+$/, "")));
     const handledFolders = new Set<string>();
+    const handledScriptFolders = new Set<string>();
     for (const id of newlySettledIds) {
       const item = byId.get(id);
       if (!item?.path) continue;
+      const normFolder = item.path.trim().replace(/[\\/]+$/, "");
+      if (normFolder && !otherNormalized.has(normFolder) && !handledScriptFolders.has(normFolder)) {
+        handledScriptFolders.add(normFolder);
+        workspaceApi.runSettleScripts(normFolder, item.id).catch(() => {});
+      }
+      if (!actions.stopDevServersOnSettle && !actions.closeIdleTerminalsOnSettle && !actions.settleCommand.trim()) continue;
       const plan = planSettleActions(item.path, otherUnsettledFolders, actions);
       if (!plan || handledFolders.has(plan.folder)) continue;
       handledFolders.add(plan.folder);
@@ -227,12 +238,23 @@
     }
   }
 
-  // Listen for `"nook-agents-snooze"` dispatched by `Timeline.svelte`'s "Snooze until reset" button (AG-80).
+  // Listen for `"nook-agents-snooze"` dispatched by `Timeline.svelte`'s "Snooze until reset" button (AG-80),
+  // `CommandPalette.svelte`, and session header actions (AG-146).
   $effect(() => {
     const onSnooze = (e: Event) => {
-      const detail = (e as CustomEvent<{ id: string; until: number }>).detail;
-      if (!detail?.id || !(detail.until > Date.now())) return;
-      update(inbox.snooze(inboxState, detail.id, detail.until));
+      const detail = (e as CustomEvent<{ id?: string; until?: number; untilNeeded?: boolean; wake?: boolean }>).detail;
+      if (!detail?.id) return;
+      if (detail.wake) {
+        update(inbox.wake(inboxState, detail.id));
+        return;
+      }
+      if (detail.untilNeeded) {
+        update(inbox.snoozeUntilNeeded(inboxState, detail.id, Date.now()));
+        return;
+      }
+      if (detail.until && detail.until > Date.now()) {
+        update(inbox.snooze(inboxState, detail.id, detail.until, Date.now()));
+      }
     };
     window.addEventListener("nook-agents-snooze", onSnooze);
     return () => window.removeEventListener("nook-agents-snooze", onSnooze);
@@ -299,6 +321,10 @@
     root: string;
     /** Other repository roots edited during this session (`SessionProjects`, #1549). */
     otherProjects: string[];
+    /** When the last turn finished (ms), if not currently active. */
+    finishedAt?: number;
+    /** When a usage limit stopped this session (ms), if any. */
+    limitedAt?: number;
   }
 
   // Een proces dat Nook alleen ziet, staat er als zijn gesprek te lezen is; koppelen gaat via Instellingen › Agents.
@@ -357,6 +383,8 @@
       scratch: isScratch(r.projectPath),
       root: r.repoRoot ?? r.projectPath,
       otherProjects: allOtherProjects(r.extraProjects, r.otherProjects),
+      finishedAt: r.status === "completed" ? (Date.parse(r.updatedAt) || undefined) : undefined,
+      limitedAt: r.limitedAt ? (Date.parse(r.limitedAt) || undefined) : undefined,
     };
   }
 
@@ -383,6 +411,7 @@
       scratch: isScratch(s.cwd),
       root: s.cwd,
       otherProjects: [],
+      finishedAt: s.status === "done" && s.updated ? (Date.parse(s.updated) || undefined) : undefined,
     };
   }
 
@@ -413,8 +442,13 @@
   const hitIds = $derived(new Set(hits.map((h) => `run:${h.runId}`)));
   const allRows = $derived(all.map((i): inbox.InboxRow => ({
     id: i.id, title: i.title, project: i.folder, attention: i.unseen && i.status === "idle" ? "ready" : attentionOf[i.status],
-    lastActivity: Date.parse(i.started ?? "") || 0, unread: i.unseen,
+    lastActivity: Date.parse(i.started ?? "") || 0, finishedAt: i.finishedAt, limitedAt: i.limitedAt, unread: i.unseen,
   })));
+  // Permanently lift "until needed" snoozes the first time a session needs you, fails, hits a new limit, or finishes a turn (`liftSnoozeUntilNeeded`).
+  $effect(() => {
+    const lifted = inbox.liftSnoozeUntilNeeded(allRows, inboxState, now);
+    if (lifted !== inboxState) untrack(() => update(lifted, false));
+  });
   // Settings › Sessions › Tidying up (`AutoSettlePolicy` on the Mac, `lib/auto-settle.ts`): quiet sessions move to Done
   // by themselves; checked as the list changes and every 30 s with `now`, so a change in Settings counts soon.
   $effect(() => {
@@ -539,7 +573,7 @@
       if (addingProject) { e.preventDefault(); addingProject = false; return; }
       if (customSnoozeFor) { e.preventDefault(); customSnoozeFor = null; return; }
       if (menuFor) { e.preventDefault(); menuFor = null; return; }
-      if (projectMenu) { e.preventDefault(); projectMenu = null; return; }
+      if (projectMenu) { e.preventDefault(); closeProjectMenu(); return; }
       if (picked.size || selecting) { e.preventDefault(); picked = new Set(); selecting = false; return; }
     }
   }
@@ -582,7 +616,12 @@
   let picked = $state(new Set<string>());
   let selecting = $state(false);
   let lastClicked: string | null = null;
-  let projectMenu = $state<{ root: string; folder: string; rowId?: string; x: number; y: number } | null>(null);
+  let projectMenu = $state<{ root: string; folder: string; rowId?: string; scratch?: boolean; x: number; y: number } | null>(null);
+  let moveMenuOpen = $state(false);
+  function closeProjectMenu() {
+    projectMenu = null;
+    moveMenuOpen = false;
+  }
   const shownIds = $derived([...list.flatMap((sec) => sec.rows.map((r) => r.row.id))]);
 
   // Keep `picked` pruned when sessions disappear from the visible list.
@@ -773,6 +812,7 @@
           {@const badge = kind === "snoozed" || entry.woke ? null : badgeOf(i)}
           {@const prSummary = prSync.forSession(i.id.startsWith("run:") ? i.id.slice(4) : null, i.path, i.branch)}
           {@const meta = !!i.branch || i.added + i.removed > 0 || !!prSummary.badge}
+          {@const regenerating = i.id.startsWith("run:") && workspace.isRegeneratingTitle(i.id)}
           <div
             class="rowwrap"
             data-session-row={i.id}
@@ -784,7 +824,7 @@
             <!-- A session row (`AgentListRow` in `AgentRowLayout`): the project's badge and name with the status or how long
                  ago; the session's name; its branch with the agent's logo at the end (beside the name when there is no branch). -->
             <button class="row" class:on={currentId === i.id} class:receded={entry.receded} class:picked={picked.has(i.id)} class:drop-target={dropTarget === i.id}
-              onclick={(e) => clickRow(e, i.id)} oncontextmenu={(e) => { if (!i.scratch && i.root) { e.preventDefault(); projectMenu = { root: i.root, folder: i.folder, rowId: i.id, x: e.clientX, y: e.clientY }; } }}>
+              onclick={(e) => clickRow(e, i.id)} oncontextmenu={(e) => { if (i.id.startsWith("run:") || (!i.scratch && i.root)) { e.preventDefault(); moveMenuOpen = false; projectMenu = { root: i.root, folder: i.folder, rowId: i.id, scratch: i.scratch, x: e.clientX, y: e.clientY }; } }}>
               <span class="line0">
                 {#if selecting || picked.size > 0}
                   <span class="sel-box" class:checked={picked.has(i.id)} aria-hidden="true">
@@ -801,13 +841,13 @@
                 <span class="spacer"></span>
                 <span class="slot">
                   {#if dropTarget === i.id}<span class="status blue"><Ico name="file" size={11} stroke={2.5} />{tr("Zet neer", "Drop here")}</span>
-                  {:else if kind === "snoozed"}<span class="status muted"><Ico name="bell-off" size={11} stroke={2.5} />{tr("tot {time}", "until {time}", { time: new Date(inboxState.snoozed[i.id]).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
+                  {:else if kind === "snoozed"}<span class="status muted"><Ico name="bell-off" size={11} stroke={2.5} />{inbox.isSnoozeUntilNeeded(inboxState.snoozed[i.id]) ? tr("tot nodig", "until needed") : tr("tot {time}", "until {time}", { time: new Date(inboxState.snoozed[i.id]).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
                   {:else if entry.woke}<span class="status amber"><Ico name="alarm-clock" size={11} stroke={2.5} />{tr("Wakker", "Awake")}</span>
                   {:else if badge}<span class="status {badge.tone}">{#if badge.icon}<Ico name={badge.icon} size={11} stroke={2.5} />{:else}<span class="pulse"></span>{/if}{badge.word}{#if badge.detail}<span class="num">{badge.detail}</span>{/if}</span>
                   {:else}<span class="ago">{ago(i.started, now)}</span>{/if}
                 </span>
               </span>
-              <span class="line1"><span class="title">{i.title}</span>{#if !meta}<span class="spacer"></span><span class="logo"><AgentMark agent={i.agent} size={14} /></span>{/if}</span>
+              <span class="line1"><span class="title" class:regenerating title={regenerating ? tr("Nieuwe titel schrijven…", "Writing a new title…") : undefined} aria-label={regenerating ? tr("{title}, nieuwe titel wordt geschreven", "{title}, writing a new title", { title: i.title }) : undefined}>{i.title}</span>{#if !meta}<span class="spacer"></span><span class="logo"><AgentMark agent={i.agent} size={14} /></span>{/if}</span>
               {#if i.compacting}
                 <span class="compacting-line">{tr("Het gesprek wordt samengevat…", "Compacting the conversation…")}</span>
               {/if}
@@ -836,6 +876,12 @@
             </span>
             {#if menuFor === i.id}
               <div class="menu" role="menu">
+                <!-- "Until it needs me" (`SnoozePolicy.untilNeeded`, AG-146): wakes on question, approval, failure, or finished turn. -->
+                <button role="menuitem" class="pick-time" onclick={() => update(inbox.snoozeUntilNeeded(inboxState, i.id, now))}>
+                  <Ico name="bell" size={13} />
+                  {tr("Tot hij me nodig heeft", "Until it needs me")}
+                </button>
+                <hr />
                 <!-- Your snooze options (Settings › Notifications), the ones still ahead now. -->
                 {#each snoozeMenu(loadOptions(), new Date(now)) as c (optionId(c.option))}
                   <button role="menuitem" onclick={() => update(inbox.snooze(inboxState, i.id, c.end.getTime()))}>{optionLabel(c.option)}</button>
@@ -962,20 +1008,49 @@
   </aside>
   {#if projectMenu}
     {@const pm = projectMenu}
-    <!-- The Project menu (`projectMenu`): from any session row or project group header. -->
-    <div class="ctx-backdrop" role="presentation" onclick={() => (projectMenu = null)} oncontextmenu={(e) => { e.preventDefault(); projectMenu = null; }}></div>
+    {@const hasProject = !pm.scratch && Boolean(pm.root)}
+    <!-- The Project & session row menu (`projectMenu`): from any session row or project group header. -->
+    <div class="ctx-backdrop" role="presentation" onclick={closeProjectMenu} oncontextmenu={(e) => { e.preventDefault(); closeProjectMenu(); }}></div>
     <div class="menu ctx" role="menu" style:left="{pm.x}px" style:top="{pm.y}px">
-      <div class="ctx-head">{tr("Project {name}", "Project {name}", { name: pm.folder })}</div>
-      <button role="menuitem" onclick={() => { projectMenu = null; openNewSessionIn(pm.root); }}>{tr("Nieuwe sessie in {name}", "New session in {name}", { name: pm.folder })}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; workspaceApi.toggleFavoriteProject(pm.root).then(() => workspace.refresh()); }}>{(workspace.settings?.favoriteProjects ?? []).includes(pm.root) ? tr("Verwijder uit favorieten", "Remove from favorites") : tr("Voeg toe aan favorieten", "Add to favorites")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; revealItemInDir(pm.root).catch(() => {}); }}>{tr("Toon in Verkenner", "Show in Explorer")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; toolsApi.openTerminal(pm.root).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; navigator.clipboard.writeText(pm.root).catch(() => {}); }}>{tr("Kopieer pad", "Copy path")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
+      {#if hasProject}
+        <div class="ctx-head">{tr("Project {name}", "Project {name}", { name: pm.folder })}</div>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openNewSessionIn(pm.root); }}>{tr("Nieuwe sessie in {name}", "New session in {name}", { name: pm.folder })}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); workspaceApi.toggleFavoriteProject(pm.root).then(() => workspace.refresh()); }}>{(workspace.settings?.favoriteProjects ?? []).includes(pm.root) ? tr("Verwijder uit favorieten", "Remove from favorites") : tr("Voeg toe aan favorieten", "Add to favorites")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); revealItemInDir(pm.root).catch(() => {}); }}>{tr("Toon in Verkenner", "Show in Explorer")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openFolderInTerminal(pm.root, () => agents.select("terminals")).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); navigator.clipboard.writeText(pm.root).catch(() => {}); }}>{tr("Kopieer pad", "Copy path")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
+      {/if}
       {#if pm.rowId}
-        <hr />
-        <button role="menuitem" onclick={() => { projectMenu = null; selecting = true; picked = new Set([pm.rowId!]); }}>{tr("Selecteer…", "Select…")}</button>
+        {@const rowItem = allRows.find((r) => r.id === pm.rowId)}
+        {@const run = pm.rowId.startsWith("run:") ? workspace.run(pm.rowId) : undefined}
+        {@const targets = run ? moveTargets(workspace.settings, run) : []}
+        {#if hasProject}<hr />{/if}
+        {#if rowItem && inbox.isSnoozed(rowItem, inboxState, now)}
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); update(inbox.wake(inboxState, id)); }}>{tr("Wakker maken", "Wake up")}</button>
+        {:else if rowItem && !needsYou(rowItem.attention)}
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); update(inbox.snoozeUntilNeeded(inboxState, id, now)); }}>{tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")}</button>
+        {/if}
+        {#if run && targets.length > 0}
+          <button role="menuitem" class="ctx-sub-trigger" aria-expanded={moveMenuOpen} onclick={() => (moveMenuOpen = !moveMenuOpen)}>
+            <span>{tr("Naar project verplaatsen", "Move to project")}</span>
+            <Ico name={moveMenuOpen ? "chevron-down" : "chevron-right"} size={12} />
+          </button>
+          {#if moveMenuOpen}
+            <div class="ctx-sub" role="menu">
+              {#each targets as path (path)}
+                <button role="menuitem" title={path} onclick={() => { const runId = run.id; closeProjectMenu(); void moveSessionToProject(runId, path); }}>
+                  {projectDisplayName(workspace.settings, path)}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+        {#if run && workspace.isFolderGone(run.id)}
+          <button role="menuitem" onclick={() => { const target = run; closeProjectMenu(); void locateFolderForRun(target); }}>{tr("Map zoeken…", "Locate folder…")}</button>
+        {/if}
+        <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); selecting = true; picked = new Set([id]); }}>{tr("Selecteer…", "Select…")}</button>
       {/if}
     </div>
   {/if}
@@ -991,7 +1066,15 @@
   <section class="main" class:thread={selected.kind === "run" || selected.kind === "live" || selected.kind === "past"} class:page={selected.kind === "page" && selected.page !== "browser" && selected.page !== "worktrees"}>
     {#if agents.error}<p class="err">{agents.error} <button class="ghost" onclick={() => (agents.error = null)}>✕</button></p>{/if}
     {#if selected.kind === "run"}
-      {#key selected.id}<RunPanel runId={selected.id} ongone={() => agents.select(null)} />{/key}
+      {@const runRowId = `run:${selected.id}`}
+      {@const runRow = allRows.find((r) => r.id === runRowId)}
+      {#key selected.id}<RunPanel
+        runId={selected.id}
+        snoozedUntil={runRow && inbox.isSnoozed(runRow, inboxState, now) ? (inboxState.snoozed[runRowId] ?? null) : null}
+        onsnoozeuntilneeded={() => update(inbox.snoozeUntilNeeded(inboxState, runRowId, Date.now()))}
+        onwake={() => update(inbox.wake(inboxState, runRowId))}
+        ongone={() => agents.select(null)}
+      />{/key}
     {:else if selected.kind === "live"}
       {#key selected.live.id}<LiveDetail session={selected.live} ontakeover={takeover} />{/key}
     {:else if selected.kind === "past"}
@@ -1114,6 +1197,9 @@
   .line1 { display: flex; align-items: center; gap: var(--space-6); height: 20px; margin-top: var(--space-4); min-width: 0; }
   .compacting-line { margin-top: var(--space-2); font: var(--text-detail); color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title { font: var(--text-emphasis); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title.regenerating { background: linear-gradient(90deg, var(--text3) 0%, var(--paper) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: title-shimmer 1.8s linear infinite; }
+  @keyframes title-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .title.regenerating { animation: none; background: none; color: var(--text2); } }
   .row.receded .title { font: var(--text-body); color: var(--text2); }
   .line2 { display: flex; align-items: center; gap: var(--space-6); height: 16px; margin-top: var(--space-2); font: var(--text-detail); color: var(--text3); min-width: 0; }
   .branch { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1124,8 +1210,10 @@
   .sel-actions button { display: inline-flex; align-items: center; gap: var(--space-4); font: var(--text-control); }
   .sel-actions .danger { color: var(--coral); }
   .ctx-backdrop { position: fixed; inset: 0; z-index: 49; }
-  .menu.ctx { position: fixed; right: auto; z-index: 50; min-width: 220px; }
+  .menu.ctx { position: fixed; right: auto; z-index: 50; min-width: 220px; max-height: 70vh; overflow-y: auto; }
   .ctx-head { padding: var(--space-4) var(--space-8); font: var(--text-label); color: var(--text3); }
+  .menu button.ctx-sub-trigger { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
+  .ctx-sub { display: flex; flex-direction: column; margin: var(--space-2) 0 var(--space-4) var(--space-8); padding-left: var(--space-6); border-left: 1px solid var(--line2); max-height: 180px; overflow-y: auto; }
   .menu hr { border: 0; border-top: 1px solid var(--line2); margin: var(--space-4) 0; width: 100%; }
   .snooze-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: var(--space-24); background: color-mix(in srgb, var(--canvas) 55%, transparent); }
   .snooze-sheet { width: min(360px, 100%); padding: var(--space-16); background: var(--surface); border: 1px solid var(--line2); border-radius: var(--radius-sheet); box-shadow: var(--shadow-popover); }

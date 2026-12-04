@@ -34,9 +34,11 @@ struct ChatTranscript: View, Equatable {
     var onReact: ((ChatBubble, String) -> Void)? = nil
     /// "Edit" and "Delete for everyone" on your own messages, where the chat's app takes them; nil shows neither.
     var onEdit: ((ChatBubble) -> Void)? = nil
-    var onDelete: ((ChatBubble) -> Void)? = nil
-    /// Sending a message on to other chats. Nil where the host has no chats to send it to: no "Forward".
-    var onForward: ((ChatBubble) -> Void)? = nil
+    /// Deleting takes the messages of an album together (its menu's "Delete all").
+    var onDelete: (([ChatBubble]) -> Void)? = nil
+    /// Sending messages on to other chats: one, or an album's pictures together. Nil where the host has no chats to
+    /// send them to: no "Forward".
+    var onForward: (([ChatBubble]) -> Void)? = nil
     /// Voting on a poll with your new choice. Nil where the chat's app cannot take a vote from Nook: the poll then
     /// shows its counts and says to vote in the app.
     var onVote: ((ChatBubble, [String]) -> Void)? = nil
@@ -56,6 +58,9 @@ struct ChatTranscript: View, Equatable {
     /// The message to go to once the chat is open (a search hit in it); nil opens at the newest message.
     var reveal: TranscriptReveal? = nil
     @State private var loadingOlder = false
+    /// Where pictures go big; the gallery it opens is this chat's, by `galleryOwner`.
+    @Environment(\.chatMediaStage) private var mediaStage
+    @State private var galleryOwner = UUID()
     /// The pointer or fingers moved the chat: only then does reaching the top load older messages, not the first layout.
     @State private var scrolledByUser = false
     /// The last fetch brought nothing: the chat's start is shown, so reaching the top again does not ask once more.
@@ -84,6 +89,8 @@ struct ChatTranscript: View, Equatable {
     /// Your fingers or the wheel move the chat (or it still glides from that): nothing else moves it meanwhile.
     /// Read only by the handlers: as state, each start and stop of a scroll drew every message again.
     @State private var interacting = Unobserved(false)
+    /// A glide of the chat's own runs (to a new message, the end, a quote): where it passes is not where it rests.
+    @State private var gliding = Unobserved(false)
     /// When this chat was opened: what comes in the first moments (its newest messages, its pictures) is simply there,
     /// without the chat sliding past everything to reach it.
     @State private var openedAt = Date()
@@ -172,14 +179,18 @@ struct ChatTranscript: View, Equatable {
     }
 
     var body: some View {
-        if fills {
-            scroller
-        } else {
-            ViewThatFits(in: .vertical) {
-                stack
+        Group {
+            if fills {
                 scroller
+            } else {
+                ViewThatFits(in: .vertical) {
+                    stack
+                    scroller
+                }
             }
         }
+        // A bubble's video that goes big opens among the chat's pictures (`VideoTile`).
+        .environment(\.chatGalleryOpener, mediaStage == nil ? nil : { file, time in openGallery(file: file, time: time) })
     }
 
     private var scroller: some View {
@@ -230,9 +241,7 @@ struct ChatTranscript: View, Equatable {
                 // The button's own animation: on the scroll view it animated whatever else changed in that moment.
                 ZStack {
                     if !atBottom, let last = bubbles.last?.id {
-                        ChatJumpButton(missed: missed) {
-                            withAnimation(NookTheme.scroll) { proxy.scrollTo(last, anchor: .bottom) }
-                        }
+                        ChatJumpButton(missed: missed) { glide(proxy, to: last) }
                         .padding(NookTheme.Spacing.md)
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
@@ -273,6 +282,11 @@ struct ChatTranscript: View, Equatable {
                     }
                     return
                 }
+                // Resting just short of the end while following it: near enough to count as there (`nearBottom`), so
+                // nothing above put it right, and the newest message (or whoever is typing) stayed half out of view.
+                if new.offEnd > 1, new.nearBottom, following, !gliding.value {
+                    settle(proxy)
+                }
                 if new.nearTop, scrolledByUser { loadOlder(proxy, automatic: true) }
                 // Too few messages to scroll: there is no top to reach, so the older ones come in until the chat fills
                 // its room (or its start is there).
@@ -293,7 +307,15 @@ struct ChatTranscript: View, Equatable {
             .onScrollPhaseChange { _, phase in
                 let moving = phase == .interacting || phase == .decelerating
                 interacting.value = moving
+                gliding.value = phase == .animating
+                // Come to rest: at the end, if it still follows it.
+                if phase == .idle { settle(proxy) }
                 if phase == .interacting || phase == .decelerating, !scrolledByUser { userScrolled() }
+            }
+            // An open gallery of this chat follows its messages: older ones fetched for it, a new photo coming in.
+            .onChange(of: bubbles) { _, _ in
+                guard let mediaStage, mediaStage.gallery?.owner == galleryOwner else { return }
+                mediaStage.updateGallery(owner: galleryOwner, items: galleryItems)
             }
             .onChange(of: bubbles.last?.id) { previous, last in
                 guard let last else { return }
@@ -317,9 +339,7 @@ struct ChatTranscript: View, Equatable {
                     }
                     // Once the new message is laid out: scrolled to in the same update, it is not there yet and the
                     // chat stays where it was.
-                    DispatchQueue.main.async {
-                        withAnimation(NookTheme.scroll) { proxy.scrollTo(last, anchor: .bottom) }
-                    }
+                    DispatchQueue.main.async { glide(proxy, to: last) }
                 } else {
                     var jump = Transaction()
                     jump.disablesAnimations = true
@@ -376,7 +396,7 @@ struct ChatTranscript: View, Equatable {
             .onChange(of: typing != nil) { _, shown in
                 // Only while you are at the newest message: reading back, someone typing does not pull you down.
                 guard shown, atBottom, !interacting.value else { return }
-                withAnimation(NookTheme.scroll) { proxy.scrollTo(ChatTypingBubble.id, anchor: .bottom) }
+                glide(proxy, to: ChatTypingBubble.id)
             }
             // Another chat starts at its newest message again: reaching its top counts only once you scroll there. The
             // Chats tab makes a new transcript for each chat, so a change of the name there is the same chat renamed
@@ -393,6 +413,36 @@ struct ChatTranscript: View, Equatable {
                 drawnFrom = nil
                 drawsAll = false
             }
+        }
+    }
+
+    /// Glides down to a message that came in (or whoever is typing), then settles exactly at the end. The glide aims at
+    /// where the message was when it started: the read strip that comes up above the field with the same message (or the
+    /// field growing) shrinks the chat meanwhile, and the glide then ended with the new message half under that strip,
+    /// near enough to the end (`nearBottom`) that nothing put it right.
+    private func glide(_ proxy: ScrollViewProxy, to id: String) {
+        withAnimation(NookTheme.scroll) {
+            proxy.scrollTo(id, anchor: .bottom)
+        } completion: {
+            settle(proxy)
+        }
+    }
+
+    /// The chat follows its newest message: at it, with no step of yours up, your fingers off, and nothing older being
+    /// drawn or fetched above.
+    private var following: Bool {
+        atBottom && !steppedUp.value && !interacting.value && !loadingOlder && !drawingOlder
+    }
+
+    /// Puts the chat exactly at its end while it follows it, a moment later: a scroll made inside a geometry report is
+    /// put back by SwiftUI. Nothing moves when it is there already.
+    private func settle(_ proxy: ScrollViewProxy) {
+        guard following else { return }
+        DispatchQueue.main.async {
+            guard following, !gliding.value else { return }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
     }
 
@@ -434,11 +484,16 @@ struct ChatTranscript: View, Equatable {
         Button {
             load()
         } label: {
-            HStack(spacing: NookTheme.Spacing.sm) {
-                if loadingOlder { ProgressView().controlSize(.small) }
-                Text(tr("chat.loadOlder"))
-                    .font(NookTheme.TextStyle.label)
-                    .foregroundStyle(NookTheme.blue)
+            // As tall with the spinner as without it (a hidden one keeps its room): the spinner made the row 2 pt taller
+            // when a fetch started and shorter when it ended, and what you read moved by that for a frame each time.
+            ZStack {
+                ProgressView().controlSize(.small).hidden()
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    if loadingOlder { ProgressView().controlSize(.small) }
+                    Text(tr("chat.loadOlder"))
+                        .font(NookTheme.TextStyle.label)
+                        .foregroundStyle(NookTheme.blue)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, NookTheme.Spacing.md)
@@ -447,6 +502,65 @@ struct ChatTranscript: View, Equatable {
         .buttonStyle(.nookPlain)
         .disabled(loadingOlder)
         .accessibilityLabel(tr("chat.loadOlder"))
+    }
+
+    /// What the album rule needs of each message (`ChatAlbums`).
+    private func albumItems(_ bubbles: [ChatBubble]) -> [ChatAlbums.Item] {
+        bubbles.map { bubble in
+            let picture: Bool = {
+                switch bubble.media {
+                case .photo, .video: return true
+                default: return false
+                }
+            }()
+            return ChatAlbums.Item(id: bubble.id, author: bubble.fromMe ? "\u{1}me" : bubble.sender, date: bubble.date,
+                                   kind: picture && bubble.notice == nil ? .picture : .other,
+                                   standsAlone: !bubble.text.isEmpty || bubble.quote != nil || bubble.poll != nil
+                                       || bubble.deleted || bubble.local)
+        }
+    }
+
+    /// Every photo, video, GIF and sticker of the chat Nook has, oldest first, for the gallery (`ChatMediaGallery`).
+    private var galleryItems: [ChatGallery.Item] {
+        bubbles.compactMap { bubble in
+            guard !bubble.deleted else { return nil }
+            let sender = bubble.fromMe ? tr("chat.you") : (bubble.sender.isEmpty ? contact : bubble.sender)
+            let (url, kind): (URL, ChatGallery.Item.Kind)
+            switch bubble.media {
+            case .photo(let file): (url, kind) = (file, .photo)
+            case .video(let file): (url, kind) = (file, .video)
+            case .gif(let file): (url, kind) = (file, ChatMediaImages.isPicture(file) ? .animated : .video)
+            case .sticker(let file): (url, kind) = (file, .animated)
+            default: return nil
+            }
+            return ChatGallery.Item(id: bubble.id, url: url, preview: bubble.image, name: bubble.attachment ?? "",
+                                    kind: kind, sender: sender, date: bubble.date)
+        }
+    }
+
+    /// A photo (or an album's picture) was clicked: the chat's pictures open at it over the window, to go through
+    /// them all and back to older ones. Without a stage (a notch card) the host enlarges it as before.
+    private func zoom(_ bubble: ChatBubble) {
+        if !openGallery(at: bubble.id) { onZoom(bubble) }
+    }
+
+    /// The chat's pictures over the window at one message's, at `time` of its video; false where they cannot open
+    /// (no stage, or the message is not one of them).
+    @discardableResult
+    private func openGallery(at id: String, time: CMTime = .zero) -> Bool {
+        guard let mediaStage else { return false }
+        let items = galleryItems
+        guard items.contains(where: { $0.id == id }) else { return false }
+        let byID = Dictionary(bubbles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        mediaStage.showGallery(owner: galleryOwner, items: items, at: id, time: time, loadOlder: onLoadOlder,
+                               open: { id in if let bubble = byID[id] { onOpen(bubble) } })
+        return true
+    }
+
+    /// A bubble's video asks to go big: among the chat's pictures, where it carries on from where it was.
+    private func openGallery(file: URL, time: CMTime) -> Bool {
+        guard let item = galleryItems.last(where: { $0.url == file }) else { return false }
+        return openGallery(at: item.id, time: time)
     }
 
     private func entries(_ bubbles: [ChatBubble]) -> [ChatTimeline.Entry] {
@@ -461,7 +575,20 @@ struct ChatTranscript: View, Equatable {
     private var stack: some View {
         let shown = drawn
         let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let rows = entries(shown).map { Row(id: ChatTimeline.id(of: $0), entry: $0) }
+        // Photos and videos sent together show as one album, drawn by the first of them; the rest leave the list,
+        // and the album ends where its last picture's run ended.
+        let albums = ChatAlbums.layout(albumItems(shown))
+        let allEntries = entries(shown)
+        var lastOf: [String: Bool] = [:]
+        for entry in allEntries { if case .message(let id, _, let last) = entry { lastOf[id] = last } }
+        let rows = allEntries.compactMap { entry -> Row? in
+            guard case .message(let id, let first, _) = entry else { return Row(id: ChatTimeline.id(of: entry), entry: entry) }
+            if albums.inside.contains(id) { return nil }
+            if let album = albums.leading[id], let tail = album.ids.last {
+                return Row(id: id, entry: .message(id: id, first: first, last: lastOf[tail] ?? true))
+            }
+            return Row(id: id, entry: entry)
+        }
         let top = rows.first?.id
         return VStack(spacing: 0) {
             ForEach(rows) { row in
@@ -478,15 +605,20 @@ struct ChatTranscript: View, Equatable {
                             .padding(.vertical, NookTheme.Spacing.md)
                             .id(bubble.id)
                     } else if let bubble = byID[row.id] {
+                        let album = albums.leading[bubble.id]?.ids.compactMap { byID[$0] } ?? []
+                        let acted = album.isEmpty ? [bubble] : album
                         ChatBubbleView(bubble: bubble, first: first, last: last, newest: bubble.id == bubbles.last?.id,
-                                       onOpen: { onOpen(bubble) }, onZoom: { onZoom(bubble) },
+                                       onOpen: { onOpen(bubble) }, onZoom: { zoom(bubble) },
                                        onReply: replyAction(bubble), onReact: reactAction(bubble),
-                                       onEdit: editAction(bubble), onDelete: deleteAction(bubble),
-                                       onForward: forwardAction(bubble),
+                                       onEdit: album.isEmpty ? editAction(bubble) : nil, onDelete: deleteAction(acted),
+                                       onForward: forwardAction(acted),
                                        onCopyChat: { Pasteboard.copy(ChatBubble.transcript(bubbles, contact: contact)) },
                                        onVote: voteAction(bubble),
                                        onVersions: versionsAction(bubble),
-                                       onQuote: quoteAction(bubble))
+                                       onQuote: quoteAction(bubble),
+                                       album: album,
+                                       onPick: { zoom($0) },
+                                       tileMenu: album.isEmpty ? nil : { tileMenu($0) })
                             .equatable()
                             .background {
                                 if litQuote == bubble.id {
@@ -568,15 +700,25 @@ struct ChatTranscript: View, Equatable {
     }
 
     /// Deleting a message: the host asks how (for you, or for everyone where it is yours and its app takes that).
-    private func deleteAction(_ bubble: ChatBubble) -> (() -> Void)? {
-        guard let onDelete, !bubble.local else { return nil }
-        return { onDelete(bubble) }
+    private func deleteAction(_ bubbles: [ChatBubble]) -> (() -> Void)? {
+        guard let onDelete, !bubbles.isEmpty, !bubbles.contains(where: \.local) else { return nil }
+        return { onDelete(bubbles) }
     }
 
     /// Sending the message on to other chats: a message that has arrived, not a poll or a call (those belong to their chat).
-    private func forwardAction(_ bubble: ChatBubble) -> (() -> Void)? {
-        guard let onForward, !bubble.local, !bubble.deleted, bubble.poll == nil, bubble.call == nil else { return nil }
-        return { onForward(bubble) }
+    private func forwardAction(_ bubbles: [ChatBubble]) -> (() -> Void)? {
+        guard let onForward, !bubbles.isEmpty,
+              !bubbles.contains(where: { $0.local || $0.deleted || $0.poll != nil || $0.call != nil }) else { return nil }
+        return { onForward(bubbles) }
+    }
+
+    /// One picture of an album, right-clicked on its tile: what can be done with that message alone.
+    private func tileMenu(_ bubble: ChatBubble) -> ChatAlbumGrid.TileMenu {
+        let items = MessageMenuItems(bubble: bubble, onReply: replyAction(bubble), onReact: reactAction(bubble),
+                                     onForward: forwardAction([bubble]), onEdit: nil, onDelete: deleteAction([bubble]),
+                                     onInfo: nil, onCopyChat: { Pasteboard.copy(ChatBubble.transcript(bubbles, contact: contact)) })
+        return ChatAlbumGrid.TileMenu(entries: items.entries, mine: bubble.reactions.first(where: \.mine)?.emoji,
+                                      onReact: reactAction(bubble))
     }
 
     /// Changing your own message's text, where its app takes that: in the message's menu.
@@ -635,12 +777,24 @@ private struct ChatBubbleView: View, Equatable {
     var onVersions: (() async -> [ChatVersion])? = nil
     /// Scrolling to the message this one answers; nil where the chat does not have it.
     var onQuote: (() -> Void)? = nil
+    /// The photos and videos sent with this one, itself first, when they show together as an album (`ChatAlbums`):
+    /// this bubble draws them all. Empty for a message on its own.
+    var album: [ChatBubble] = []
+    /// A tile of the album was clicked: the chat's pictures open at it.
+    var onPick: ((ChatBubble) -> Void)? = nil
+    /// The menu of one picture in the album, for a right-click on its tile: that message's own actions.
+    var tileMenu: ((ChatBubble) -> ChatAlbumGrid.TileMenu)? = nil
     @State private var expanded = false
     @State private var hovering = false
     /// The emoji to react with are open beside the bubble.
     @State private var picking = false
     /// Your message's info (who read it, who has it) is open over its ticks.
     @State private var showingInfo = false
+    /// The message's menu is open (`ChatMessageMenu`), where it was right-clicked, or under its chevron.
+    @State private var menuOpen = false
+    @State private var menuAt: UnitPoint = .topTrailing
+    /// Copy for words selected in the bubble when it was right-clicked: first in the menu then.
+    @State private var menuCopy: NookMenuEntry?
     /// What an edited or deleted message said before is open over its mark.
     @State private var showingVersions = false
     /// The bubble is in view or close to it: only then does its media load, play or move (`chatMediaLive`).
@@ -672,13 +826,23 @@ private struct ChatBubbleView: View, Equatable {
             && (a.onEdit == nil) == (b.onEdit == nil) && (a.onDelete == nil) == (b.onDelete == nil)
             && (a.onVote == nil) == (b.onVote == nil) && (a.onForward == nil) == (b.onForward == nil)
             && (a.onVersions == nil) == (b.onVersions == nil) && (a.onQuote == nil) == (b.onQuote == nil)
+            && a.album == b.album
     }
 
     /// What the chevron's menu and a right-click on the bubble offer: one menu, so both always show the same.
     private var menuItems: MessageMenuItems {
         MessageMenuItems(bubble: bubble, onReply: onReply, onReact: onReact, onForward: onForward, onEdit: onEdit,
-                         onDelete: onDelete, onInfo: bubble.fromMe && bubble.ticks != nil ? { showingInfo = true } : nil,
-                         onCopyChat: onCopyChat)
+                         onDelete: onDelete,
+                         onInfo: album.isEmpty && bubble.fromMe && bubble.ticks != nil ? { showingInfo = true } : nil,
+                         onCopyChat: onCopyChat, count: max(album.count, 1))
+    }
+
+    /// The menu's entries: Copy for selected words first when there are any, then the message's own.
+    private var menuEntries: [NookMenuEntry] {
+        var entries = menuItems.entries
+        guard let menuCopy else { return entries }
+        if !entries.isEmpty { entries[0].separated = true }
+        return [menuCopy] + entries
     }
 
     private var emojiOnly: Bool { bubble.attachment == nil && ChatTimeline.isEmojiOnly(bubble.text) }
@@ -767,7 +931,6 @@ private struct ChatBubbleView: View, Equatable {
                     Button { showingInfo = true } label: { MessageTicksMark(ticks: ticks) }
                         .buttonStyle(.nookPlain)
                         .pointerStyle(.link)
-                        .nookTip(tr("chat.info.title"))
                         .accessibilityLabel(tr("chat.info.title"))
                 }
             }
@@ -809,6 +972,15 @@ private struct ChatBubbleView: View, Equatable {
     /// The file that came with the message, as itself once Nook has it, else a button that opens it.
     @ViewBuilder
     private func media(_ attachment: String) -> some View {
+        if album.count >= ChatAlbums.minimum {
+            ChatAlbumGrid(bubbles: album, menu: tileMenu) { picked in onPick?(picked) }
+        } else {
+            singleMedia(attachment)
+        }
+    }
+
+    @ViewBuilder
+    private func singleMedia(_ attachment: String) -> some View {
         switch bubble.media {
         case .photo(let url):
             if let image = bubble.image {
@@ -826,9 +998,14 @@ private struct ChatBubbleView: View, Equatable {
         case .video(let url):
             VideoTile(url: url, poster: bubble.image, name: attachment)
         case .gif(let url):
+            // A click shows it big among the chat's pictures (`ChatMediaGallery`).
             ChatGIFView(url: url, name: attachment)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onZoom)
         case .sticker(let url):
             ChatStickerView(url: url, name: attachment)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onZoom)
         case .audio(let url, let seconds):
             ChatAudioView(url: url, seconds: seconds, name: attachment, fromMe: bubble.fromMe)
         default:
@@ -859,13 +1036,30 @@ private struct ChatBubbleView: View, Equatable {
                         // menu, also on its selectable text, whose system menu would win from a `.contextMenu`.
                         // Watched while the bubble is in view, so a right-click without moving the mouse first works.
                         // Words selected in the bubble come first in it, as Copy.
-                        .onRightClickMenu(enabled: near, copiesSelection: true) { menuItems.entries }
+                        .onRightClick(enabled: near && album.isEmpty, copiesSelection: true) { point, copy in
+                            menuAt = point
+                            menuCopy = copy
+                            armed = true
+                            menuOpen = true
+                        }
                         .overlay(alignment: .topTrailing) {
                             if armed {
-                                MessageMenuButton(bubble: bubble, items: menuItems, onPicture: bare)
-                                    .padding(NookTheme.Spacing.xs)
-                                    .revealOnHover(hovering, animated: true)
+                                MessageMenuButton(bubble: bubble, onPicture: bare) {
+                                    menuAt = .topTrailing
+                                    menuCopy = nil
+                                    menuOpen = true
+                                }
+                                .padding(NookTheme.Spacing.xs)
+                                .revealOnHover(hovering || menuOpen, animated: true)
                             }
+                        }
+                        // On a view of its own, so it does not stand in the way of the info and versions popovers.
+                        .background {
+                            Color.clear
+                                .popover(isPresented: $menuOpen, attachmentAnchor: .point(menuAt), arrowEdge: .top) {
+                                    ChatMessageMenu(entries: menuEntries, mine: bubble.reactions.first(where: \.mine)?.emoji,
+                                                    onReact: onReact) { menuOpen = false }
+                                }
                         }
                         .popover(isPresented: $showingInfo, arrowEdge: .bottom) {
                             if let ticks = bubble.ticks { MessageInfoView(ticks: ticks, readers: bubble.readers) }
@@ -920,7 +1114,7 @@ private struct ChatBubbleView: View, Equatable {
         // Far from view again: its buttons go, until the pointer comes back onto it. Not while its menu, its emoji or
         // its info is open: that would take the open menu's button away under it.
         .onChange(of: near) { _, near in
-            if !near, armed, !picking, !showingInfo, !showingVersions, !OpenMenus.tracking { armed = false }
+            if !near, armed, !picking, !menuOpen, !showingInfo, !showingVersions, !OpenMenus.tracking { armed = false }
         }
         // A file the chat names but Nook does not have yet (it came in while the chat was open, or fetching it failed)
         // is asked of its app as the bubble comes into view, and again a few times while it stays there.
@@ -1135,6 +1329,8 @@ private struct MessageMenuItems: View {
     let onDelete: (() -> Void)?
     let onInfo: (() -> Void)?
     let onCopyChat: () -> Void
+    /// How many messages the menu is for: more than one for an album's menu, whose Forward and Delete take them all.
+    var count = 1
 
     /// The picture file a bubble shows (a photo, a sticker or a still GIF), for "Copy image"; nil for anything else.
     private var picture: URL? {
@@ -1158,7 +1354,8 @@ private struct MessageMenuItems: View {
                                          }))
         }
         if let onForward {
-            entries.append(NookMenuEntry(title: tr("chat.forward"), symbol: "arrowshape.turn.up.right", action: onForward))
+            entries.append(NookMenuEntry(title: count > 1 ? tr("chat.album.forwardAll", count) : tr("chat.forward"),
+                                         symbol: "arrowshape.turn.up.right", action: onForward))
         }
         if !bubble.copyText.isEmpty {
             let text = bubble.copyText
@@ -1166,11 +1363,13 @@ private struct MessageMenuItems: View {
                                          action: { Pasteboard.copy(text) }))
         }
         entries += ChatAddressMenu.entries(for: bubble.text)
-        if let picture {
+        if count == 1, let picture {
             let image = bubble.image
             entries.append(NookMenuEntry(title: tr("chat.copyImage"), symbol: "photo.on.rectangle",
                                          action: { Pasteboard.copyImage(picture, fallback: image) }))
         }
+        // Changing it, its info and the chat as a whole: a group of their own.
+        let second = entries.count
         if let onEdit {
             entries.append(NookMenuEntry(title: tr("chat.edit"), symbol: "pencil", action: onEdit))
         }
@@ -1178,9 +1377,10 @@ private struct MessageMenuItems: View {
             entries.append(NookMenuEntry(title: tr("chat.info.title"), symbol: "info.circle", action: onInfo))
         }
         entries.append(NookMenuEntry(title: tr("whatsapp.copy.chat"), symbol: "text.bubble", action: onCopyChat))
+        if second > 0 { entries[second].separated = true }
         if let onDelete {
-            entries.append(NookMenuEntry(title: tr("chat.deleteMessage"), symbol: "trash", destructive: true, separated: true,
-                                         action: onDelete))
+            entries.append(NookMenuEntry(title: count > 1 ? tr("chat.album.deleteAll", count) : tr("chat.deleteMessage"),
+                                         symbol: "trash", destructive: true, separated: true, action: onDelete))
         }
         return entries
     }
@@ -1191,12 +1391,12 @@ private struct MessageMenuItems: View {
 }
 
 /// The small chevron in a message's top corner while the pointer is on it: it opens the message's menu
-/// (`MessageMenuItems`), which a right-click on the message opens too.
+/// (`ChatMessageMenu`), which a right-click on the message opens too.
 private struct MessageMenuButton: View {
     let bubble: ChatBubble
-    let items: MessageMenuItems
     /// On a photo, a sticker or an emoji (no bubble): a dark disc, so it reads on any picture.
     let onPicture: Bool
+    let open: () -> Void
     @State private var hovering = false
 
     /// The bubble's own color under the chevron, so it covers the text beneath it cleanly.
@@ -1219,9 +1419,7 @@ private struct MessageMenuButton: View {
     }
 
     var body: some View {
-        Menu {
-            items
-        } label: {
+        Button(action: open) {
             Image(icon: "chevron.down")
                 .font(NookTheme.font(9, .bold))
                 .foregroundStyle(hovering ? NookTheme.paper : NookTheme.textStrong)
@@ -1229,9 +1427,8 @@ private struct MessageMenuButton: View {
                 .background(disc)
                 .contentShape(Circle())
         }
-        .composerMenu()
+        .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
-        .nookTip(tr("chat.moreActions"))
         .accessibilityLabel(tr("chat.moreActions"))
     }
 }
@@ -1262,7 +1459,6 @@ private struct ChatJumpButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(tr("chat.jumpToNewest"))
         .accessibilityLabel(tr("chat.jumpToNewest"))
     }
 }
@@ -1322,12 +1518,15 @@ enum ChatReactions {
 struct QuotedMessage: View {
     let quote: BubbleQuote
     var onShow: (() -> Void)? = nil
+    /// The quoted message's picture, decoded off the main thread (`ChatMediaImages`, a video's frame from
+    /// `ChatFileThumbnails`).
+    @State private var thumbnail: NSImage?
 
     var body: some View {
         if let onShow {
             Button(action: onShow) { label }
                 .buttonStyle(.nookPlain)
-                .nookTip(tr("chat.quote.show"))
+                .accessibilityLabel(tr("chat.quote.show"))
                 .accessibilityHint(tr("chat.quote.show"))
         } else {
             label
@@ -1335,9 +1534,30 @@ struct QuotedMessage: View {
     }
 
     private var label: some View {
-        ChatQuote(sender: quote.sender, text: quote.text, mine: quote.mine, maxWidth: PhotoButton.maxWidth)
+        ChatQuote(sender: quote.sender, text: quote.text, mine: quote.mine, maxWidth: PhotoButton.maxWidth,
+                  thumbnail: shownThumbnail.map { Image(nsImage: $0) }, thumbnailIsVideo: quote.pictureIsVideo)
             .contentShape(Rectangle())
+            .task(id: quote.picture) { thumbnail = await Self.load(quote) }
             .accessibilityLabel(tr("chat.quote", quote.sender.isEmpty ? quote.text : "\(quote.sender): \(quote.text)"))
+    }
+
+    /// What shows at once: the picture decoded before, so a quote scrolled back into view does not blink.
+    private var shownThumbnail: NSImage? {
+        guard let url = quote.picture else { return nil }
+        return thumbnail ?? Self.cached(url, video: quote.pictureIsVideo)
+    }
+
+    private static let side = ChatQuote.thumbnailSide * 2
+
+    private static func cached(_ url: URL, video: Bool) -> NSImage? {
+        video ? ChatFileThumbnails.shared.cached(url) : ChatMediaImages.cached(url, side: side)
+    }
+
+    static func load(_ quote: BubbleQuote) async -> NSImage? {
+        guard let url = quote.picture else { return nil }
+        if let image = cached(url, video: quote.pictureIsVideo) { return image }
+        return quote.pictureIsVideo ? await ChatFileThumbnails.shared.image(url, kind: .video)
+            : await ChatMediaImages.load(url, side: side, priority: .utility)
     }
 }
 
@@ -1510,7 +1730,6 @@ private struct BubbleActionButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .hoverLift(hovering, scale: 1.03)
-        .nookTip(label)
         .accessibilityLabel(label)
     }
 }
@@ -1518,8 +1737,10 @@ private struct BubbleActionButton: View {
 /// The emoji to react with, in a row, then the ones you use most (see `EmojiUsage`) after a horizontal scroll, and "+"
 /// for every other emoji, always in view beside the row. The one you already put there is marked, and choosing it again
 /// takes it back.
-private struct ReactionPicker: View {
+struct ReactionPicker: View {
     let mine: String?
+    /// Hears "+" open every emoji, so a menu around the picker can make room for them (`ChatMessageMenu`).
+    var onBrowse: ((Bool) -> Void)? = nil
     let choose: (String) -> Void
     /// "+" was clicked: every emoji, with a search.
     @State private var browsing = false
@@ -1560,7 +1781,10 @@ private struct ReactionPicker: View {
                     }
                 }
                 .frame(width: visibleWidth)
-                MoreEmojiButton { browsing = true }
+                MoreEmojiButton {
+                    browsing = true
+                    onBrowse?(true)
+                }
             }
             .padding(NookTheme.Spacing.sm)
             .onAppear { recent = EmojiUsage.shared.ranked() }
@@ -1585,7 +1809,6 @@ private struct MoreEmojiButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .hoverLift(hovering, scale: 1.03)
-        .nookTip(tr("chat.react.more"))
         .accessibilityLabel(tr("chat.react.more"))
     }
 }
@@ -1660,6 +1883,7 @@ struct VideoTile: View {
     @State private var still: ChatVideoStills.Still?
     @Environment(\.chatMediaLive) private var live
     @Environment(\.chatMediaStage) private var stage
+    @Environment(\.chatGalleryOpener) private var galleryOpener
 
     /// The still made before (the chat's warm-up, an earlier visit) shows in the first frame, without a black box first.
     private var shownStill: ChatVideoStills.Still? { still ?? ChatVideoStills.cached(url) }
@@ -1745,7 +1969,10 @@ struct VideoTile: View {
         playback?.stop()
         playback = nil
         isPaused = false
-        if let videoStage {
+        if videoStage != nil, let galleryOpener, galleryOpener(url, time) {
+            // Among the chat's pictures, carrying on where it was. Where the stage plays no videos (the notch), it
+            // still opens in its own window at once.
+        } else if let videoStage {
             videoStage.show(url, name: name, at: time)
         } else {
             VideoWindow.shared.show(url, title: name, at: time, aspect: picture?.size)
@@ -2275,6 +2502,8 @@ private struct TranscriptScrollGeometry: Equatable {
     /// The newest message is in view, give or take a line.
     /// Counts from under the room above (`insetTop`), as the scroll view's end does: `content - container - insetTop`.
     var nearBottom: Bool { content <= container || offset + insetTop + container >= content - 60 }
+    /// How far the view stands above the end (0 at it, or when everything fits).
+    var offEnd: Double { max(content - container - insetTop - offset, 0) }
 }
 
 /// "Deleted" beside the time of a message its writer deleted for everyone that still shows what it said, as "Edited"

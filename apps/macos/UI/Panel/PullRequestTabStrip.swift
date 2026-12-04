@@ -72,7 +72,6 @@ private struct PullRequestTab: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("agents.pulls.tabs.close"))
             .accessibilityLabel(tr("agents.pulls.tabs.close"))
             Button(action: select) {
                 Text("#\(tab.item.number)")

@@ -180,12 +180,25 @@ extension WorkspaceManager {
         }
     }
 
+    /// What happens next to a session a usage limit stopped, and that you can choose: "Goes on by itself at 15:20. Open
+    /// it to go on now with another model." One line for every place that tells you (the notice on the Mac, the push on
+    /// the phone), so a session never goes on by itself without you having been told you could choose. Nil when no
+    /// limit stopped it.
+    func limitNextStep(_ run: WorkspaceRun, now: Date = Date()) -> String? {
+        guard run.limitedAt != nil else { return nil }
+        if let due = limitResumeDue(run) { return tr("ws.limit.nextAuto", Self.limitClock(max(due, now), now: now)) }
+        if let reset = run.limitResetAt, reset > now { return tr("ws.limit.nextReset", Self.limitClock(reset, now: now)) }
+        return tr("ws.limit.nextChoose")
+    }
+
+    /// "15:20" today, with the day on another day ("Tomorrow 09:00").
+    static func limitClock(_ date: Date, now: Date = Date()) -> String {
+        NookDates.dayAndClock(date, now: now)
+    }
+
     /// "Waits for the limit, which resets in 2h 15m (14:30)."
     static func limitText(_ reset: Date?) -> String {
         guard let reset else { return tr("ws.limit.waitingUnknown") }
-        let clock = DateFormatter()
-        clock.timeStyle = .short
-        clock.dateStyle = Calendar.current.isDateInToday(reset) ? .none : .short
-        return tr("ws.limit.waiting", AgentPathFormat.duration(max(0, reset.timeIntervalSinceNow)), clock.string(from: reset))
+        return tr("ws.limit.waiting", AgentPathFormat.duration(max(0, reset.timeIntervalSinceNow)), limitClock(reset))
     }
 }

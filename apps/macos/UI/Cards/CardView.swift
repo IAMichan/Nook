@@ -29,6 +29,8 @@ struct CardView: View {
     @State private var chatNotice: String?
     /// A chat bubble's photo shown big over the card, until it is clicked or Escape is pressed.
     @State private var zoomed: ChatBubble?
+    /// The card's stage (`NotchPanelStage`): a chat's pictures open there, in the gallery.
+    @Environment(\.chatMediaStage) private var mediaStage
     /// The message the chat field answers, quoted above it until it is sent or let go.
     @State private var replyingTo: ChatBubble?
 
@@ -61,7 +63,7 @@ struct CardView: View {
                     .transition(.opacity)
             }
         }
-        .onChange(of: card.id) { _, _ in zoomed = nil; chatNotice = nil; replyingTo = nil }
+        .onChange(of: card.id) { _, _ in zoomed = nil; chatNotice = nil; replyingTo = nil; mediaStage?.close() }
         .onExitCommand {
             // Escape first shrinks an enlarged photo back and lets go of a quoted message; only then does it close the card.
             if zoomed != nil { withAnimation(NookTheme.reveal) { zoomed = nil }; return }

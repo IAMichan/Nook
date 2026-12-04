@@ -225,6 +225,7 @@ private struct AgentListBuilder {
             snoozedAt: run.snoozedAt,
             limitedAt: run.limitedAt,
             limitResetAt: run.limitResetAt,
+            limitResumesAt: app.workspace.limitResumeDue(run),
             machine: run.remote?.name ?? MachineName.local,
             machineID: run.remote?.machineID,
             model: run.resolvedModel ?? run.model,
