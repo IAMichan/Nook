@@ -178,6 +178,14 @@ struct AgentCommandPalette: View {
                     app.workspace.moveSession(id, toProject: path); return false
                 })
             }
+            if app.workspace.canContinueElsewhere(id) {
+                for place in app.workspace.continueTargets(for: id) {
+                    out.append(Entry(id: "s:continueOn:" + (place.machineID ?? "mac"), group: .session, symbol: "arrow.right.circle",
+                                     title: tr("session.continueOn.to", app.workspace.placeName(place))) {
+                        app.confirmContinueOn(id, place: place); return false
+                    })
+                }
+            }
             if app.workspace.folderGone(id) {
                 out.append(Entry(id: "s:locateFolder", group: .session, symbol: "folder.badge.questionmark",
                                  title: tr("session.locateFolder")) {

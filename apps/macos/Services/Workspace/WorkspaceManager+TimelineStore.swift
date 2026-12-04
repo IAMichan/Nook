@@ -192,7 +192,11 @@ extension WorkspaceManager {
             }
         }
         scheduleEventSave(id)
-        if event.kind == .result { noticeCreatedPullRequest(id) }
+        if event.kind == .result {
+            noticeCreatedPullRequest(id)
+            // How the place it ran on is doing after the turn: the next message hears of heavy load (`MachineLoad`).
+            refreshMachineLoad(id)
+        }
         // A pull request you name in your message ("#12", a link) is one this session works on. "#12" may be an issue,
         // so it is linked only once the forge says it is a pull request.
         if event.kind == .user { noticePullRequests(id, PullRequestMentions.inMessage(event.text), mustExist: true) }

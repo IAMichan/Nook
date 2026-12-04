@@ -32,6 +32,8 @@ struct RemoteMachinesSection: View {
                 empty
             } else {
                 list
+                // What the machines forward to this Mac now (`PortForwardManager`), each with its stop button.
+                ForwardedPortsSection(machines: machines)
             }
             nookComputer
         }
@@ -77,6 +79,7 @@ struct RemoteMachinesSection: View {
                                                          detail: tr("confirm.removeMachine.detail")) {
                                   RemoteMachines.remove(id: machine.id)
                                   RemotePasswords.shared.set(nil, for: machine.id)
+                                  PortForwardManager.shared.stopAll(machineID: machine.id)
                                   if let pairing = machine.nookMachine { MachineTunnels.shared.forget(pairing) }
                                   machines = RemoteMachines.load()
                               },

@@ -47,7 +47,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
                                         additionalDirectories: .launchFlag("--add-dir"),
-                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]))
+                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
+                                        conversationImport: .claudeProjects)
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -58,10 +59,13 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
-                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature)
+                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
+                                        conversationImport: .codexRollouts)
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
-            // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
+            // is the session's `thought_level` option over ACP; the headless fallback has no flag for it. No conversation
+            // import ("Continue on…"): its chats sit under a project name its own registry (`projects.json`) hands out, so a
+            // copied chat is not found; the new place starts from a summary.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: false, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
@@ -70,12 +74,14 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .antigravity:
             // ACP, with its conversations on disk in ~/.gemini/antigravity. It restarts its agent session to switch models,
             // which ends a running prompt, so its settings wait for the next message. Its connection is not opened ahead
-            // of time: signing in could open Google's page just because you looked at the session.
+            // of time: signing in could open Google's page just because you looked at the session. No conversation import:
+            // its conversations are kept by Google's service and its own cache, not in a file another machine can resume.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], effort: .sessionOption, idleConnection: .none)
         case .cursor:
-            // ACP, with its conversations on disk in ~/.cursor (its ACP server has no session/list).
+            // ACP, with its conversations on disk in ~/.cursor (its ACP server has no session/list). No conversation import:
+            // a chat is a SQLite store under the MD5 of its folder, an undocumented format Nook does not write.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
@@ -88,12 +94,14 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: false,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], steering: true, echoesSteers: true,
-                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none)
+                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none,
+                                        conversationImport: .piSessions)
         case .opencode:
             // OpenCode 2.0.18 and newer over its own server (`opencode serve`, `OpenCodeServe`): a denial carries your
             // reason in its answer, questions come as forms, and the model's variants are its effort levels. An older
             // OpenCode, a session on another machine, or a server that does not start runs over ACP like Grok below
-            // (there the reason goes as a message of its own: `AcpTurnDriver`). No "auto": OpenCode has no reviewer.
+            // (there the reason goes as a message of its own: `AcpTurnDriver`). No "auto": OpenCode has no reviewer. No
+            // conversation import: its sessions live in its own database keyed by the repository's first commit.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], pastSessions: .agent, liveSettings: true,
@@ -104,6 +112,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
             // No "auto" for any ACP agent (Gemini CLI, Antigravity and Cursor above too): none offers a reviewer that approves
             // routine actions itself. Gemini CLI's modes are default/auto_edit/yolo/plan, Antigravity's the same, Cursor's
             // agent/plan/ask, OpenCode's build/plan, and Grok only has --always-approve; Nook does not guess what is risky.
+            // No conversation import for Grok or an ACP agent you add: neither says where it keeps a conversation.
             // ACP: permission requests, cancel, streamed messages and thoughts, usage updates with context and cost. Their
             // earlier sessions come from the agent itself (`session/list`).
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
@@ -212,6 +221,10 @@ struct ProviderCapabilities: Equatable, Sendable {
     var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
     /// How the agent's own subagent tools are switched off while its session is the main thread (`MainThread`).
     var ownSubagentsOff: OwnSubagentsOff = .instructionOnly
+    /// How the agent's own conversation goes along when a session continues on another machine ("Continue on…",
+    /// `RemoteHandoff`): a file its CLI resumes from wherever it is copied to. Without one the new place starts from a
+    /// summary of the timeline, as a switch to another agent does.
+    var conversationImport: ConversationImportRoute = .none
 }
 
 /// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a
