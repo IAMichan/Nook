@@ -148,3 +148,67 @@ final class BrowserWebView: WKWebView {
         return tabWindowAsked.map { Date().timeIntervalSince($0) < 3 } ?? false
     }
 }
+
+/// Where a browser page lives while no place on screen shows it and an agent loads, reads or photographs it: a window
+/// far outside every screen, never ordered in front of anything and never key. WebKit only draws a web view that is in
+/// a window; outside one a page's script waiting for a frame (most single-page apps) never renders, and a snapshot
+/// fails. A place that shows the page (`WebViewContainer`) takes the web view out of here again.
+@MainActor
+enum BrowserHiddenHost {
+    private static var window: NSWindow?
+    /// The size a page has while it lives here, unless it already has one of its own.
+    static let pageSize = NSSize(width: 1280, height: 800)
+    /// Far outside every screen arrangement macOS allows (as `scripts/harness/OffscreenWindow.swift`).
+    private static let origin = NSPoint(x: -30_000, y: -30_000)
+
+    /// Puts `webView` in the hidden window when it is in no window at all; a web view on screen stays where it is.
+    /// True when it moved there now, so it has not drawn a frame yet.
+    @discardableResult
+    static func keepDrawing(_ webView: WKWebView) -> Bool {
+        guard webView.window == nil else { return false }
+        let host = window ?? make()
+        guard let content = host.contentView else { return false }
+        webView.removeFromSuperview()
+        var frame = webView.frame
+        if frame.width < 320 || frame.height < 240 { frame.size = pageSize }
+        frame.origin = .zero
+        host.setContentSize(frame.size)
+        webView.frame = frame
+        content.addSubview(webView)
+        drawWhenHidden(webView)
+        host.setFrameOrigin(origin)
+        host.orderBack(nil)
+        // macOS may place a window it orders in; this one stays outside every screen.
+        host.setFrameOrigin(origin)
+        return true
+    }
+
+    /// Outside every screen the window counts as covered, and WebKit would stop drawing the page in it. WebKit's own
+    /// switch for that is private (and has no KVC getter, so `setValue(_:forKey:)` throws); without it the page still
+    /// lays out and runs its scripts.
+    private static func drawWhenHidden(_ webView: WKWebView) {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard webView.responds(to: selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(webView.method(for: selector), to: Setter.self)(webView, selector, false)
+    }
+
+    /// A closed tab's web view leaves the hidden window, so it is not kept alive there.
+    static func letGo(_ webView: WKWebView) {
+        if let window, webView.window === window { webView.removeFromSuperview() }
+    }
+
+    private static func make() -> NSWindow {
+        let made = NSWindow(contentRect: NSRect(origin: origin, size: pageSize),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        made.isReleasedWhenClosed = false
+        made.ignoresMouseEvents = true
+        made.hasShadow = false
+        made.isExcludedFromWindowsMenu = true
+        made.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        made.animationBehavior = .none
+        made.level = .normal
+        window = made
+        return made
+    }
+}

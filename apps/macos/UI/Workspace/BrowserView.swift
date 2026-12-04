@@ -528,6 +528,7 @@ final class BrowserPage: NSObject, ObservableObject, WKNavigationDelegate, WKUID
 
     /// Before the page is read: back from where it was put away, loaded.
     private func restoreParked() async {
+        BrowserHiddenHost.keepDrawing(webView)
         if let parked {
             self.parked = nil
             let by = openedBy
@@ -573,6 +574,8 @@ final class BrowserPage: NSObject, ObservableObject, WKNavigationDelegate, WKUID
         reloadGuard.reset()
         openedBy = agent
         lastError = nil
+        // Drawn while it loads, also when no place on screen shows it: a page that renders with a script needs that.
+        BrowserHiddenHost.keepDrawing(webView)
         webView.load(URLRequest(url: url))
         // didStartProvisionalNavigation sets `loading`; wait for it to start, then for it to end.
         let deadline = Date().addingTimeInterval(timeout)
@@ -598,6 +601,8 @@ final class BrowserPage: NSObject, ObservableObject, WKNavigationDelegate, WKUID
 
     /// The visible part of the page as JPEG, at most `maxWidth` pixels wide.
     func screenshot(maxWidth: Int = 1280) async throws -> Data {
+        // Just put where it can draw: give the page a moment to draw its first frame.
+        if BrowserHiddenHost.keepDrawing(webView) { try? await Task.sleep(nanoseconds: 400_000_000) }
         await restoreParked()
         guard webView.url != nil else { throw NookError(tr("workbench.browser.nothingOpen")) }
         let configuration = WKSnapshotConfiguration()
@@ -621,9 +626,24 @@ final class BrowserPage: NSObject, ObservableObject, WKNavigationDelegate, WKUID
     func pageText() async throws -> (title: String, url: String, text: String) {
         await restoreParked()
         guard let url = webView.url else { throw NookError(tr("workbench.browser.nothingOpen")) }
+        var text = try await visibleText()
+        // A page that is still loading, rendering with a script or sending you on (a sign-in redirect) has no text yet:
+        // give it a few seconds before saying it has none.
+        let deadline = Date().addingTimeInterval(Self.textWaitSeconds)
+        while text.isEmpty, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            text = (try? await visibleText()) ?? ""
+        }
+        let address = webView.url ?? url
+        return (webView.title ?? address.absoluteString, address.absoluteString, String(text.prefix(14_000)))
+    }
+
+    /// How long `pageText` waits for a page without text to get some.
+    static let textWaitSeconds: TimeInterval = 4
+
+    private func visibleText() async throws -> String {
         let result = try await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
-        let text = ((result as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (webView.title ?? url.absoluteString, url.absoluteString, String(text.prefix(14_000)))
+        return ((result as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Runs an agent's script on the open page (see BridgeBrowserScript), first bringing back a page that was put away.
@@ -763,6 +783,7 @@ final class BrowserPage: NSObject, ObservableObject, WKNavigationDelegate, WKUID
         parked = nil
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
+        BrowserHiddenHost.letGo(webView)
     }
 
     /// The page's process crashed or was ended by macOS (memory pressure): the view would stay blank, so load the page

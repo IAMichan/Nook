@@ -27,6 +27,13 @@
   import { ACCESS_LEVELS, accessOf, nextAccess, type NookAccess } from "../lib/access";
   import Dropdown from "./ui/Dropdown.svelte";
   import DropdownRow from "./ui/DropdownRow.svelte";
+  import { autocomplete, composerCompletionDelay, type ComposerSituation } from "../lib/autocomplete";
+  import {
+    acceptComposerGhost,
+    canShowMirrorGhost,
+    carryComposerGhost,
+    shouldAskComposerCompletion,
+  } from "../lib/workspace/composer-ghost";
 
   let { autofocus = false, compact = false }: { autofocus?: boolean; compact?: boolean } = $props();
   // The bar's field keeps its draft when the panel closes; other fields keep theirs only while they are open.
@@ -35,6 +42,148 @@
   let composer = $state<SharedComposer>();
 
   const history = $derived(askedBefore(nook.active?.messages ?? []));
+  const lastAssistantText = $derived.by(() => {
+    const msgs = nook.active?.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (!m.fromUser && !m.isError && m.text?.trim()) return m.text;
+    }
+    return null;
+  });
+
+  // Inline sentence autocomplete & focus warm-up (`ComposerCompleter` on the Mac, SV-60).
+  let typingGhost = $state("");
+  let caret = $state(0);
+  let prevText = "";
+  let prevCaret = 0;
+  let ghostTimer: ReturnType<typeof setTimeout> | undefined;
+  let ghostSeq = 0;
+
+  const activeGhost = $derived.by(() => {
+    if (!typingGhost || !draft.text) return "";
+    return canShowMirrorGhost(draft.text.slice(caret)) ? typingGhost : "";
+  });
+
+  function clearGhost(cancelRemote = true) {
+    clearTimeout(ghostTimer);
+    ghostSeq++;
+    typingGhost = "";
+    if (cancelRemote) autocomplete.cancelComposer().catch(() => {});
+  }
+
+  function composerSituation(): ComposerSituation {
+    return {
+      recipient: "Nook",
+      lastAnswer: lastAssistantText,
+      hint: texts.placeholder,
+    };
+  }
+
+  function warmComposer(before = draft.text.slice(0, caret)) {
+    if (nook.settings?.autocomplete?.composerSuggestions === false) return;
+    autocomplete.warmComposer(before, composerSituation()).catch(() => {});
+  }
+
+  function scheduleCompletion(continuing: boolean) {
+    clearTimeout(ghostTimer);
+    if (nook.settings?.autocomplete?.composerSuggestions === false) {
+      typingGhost = "";
+      return;
+    }
+    const snapshot = draft.text;
+    const at = caret;
+    const before = snapshot.slice(0, at);
+    const after = snapshot.slice(at);
+    const eligible = shouldAskComposerCompletion({
+      before,
+      after,
+      isDictating: false,
+      isEditing: false,
+      isPopupOpen: false,
+      hasInlineName: false,
+    });
+    if (!eligible) {
+      typingGhost = "";
+      return;
+    }
+    const delay = composerCompletionDelay(nook.settings?.autocomplete, !!nook.info?.brainLocal, continuing);
+    const situation: ComposerSituation = { ...composerSituation(), after };
+    const seq = ++ghostSeq;
+    ghostTimer = setTimeout(async () => {
+      try {
+        const result = await autocomplete.composer(before, continuing, situation);
+        if (seq === ghostSeq && draft.text === snapshot && caret === at) {
+          typingGhost = result?.shown ?? "";
+        }
+      } catch {
+        if (seq === ghostSeq) typingGhost = "";
+      }
+    }, delay);
+  }
+
+  function onComposerInput(text: string, at: number, selEnd: number) {
+    const prev = prevText;
+    const prevAt = prevCaret;
+    prevText = text;
+    caret = at;
+    prevCaret = at;
+    if (selEnd !== at) {
+      clearGhost(true);
+      return;
+    }
+    if (typingGhost) {
+      const carried = carryComposerGhost(prev, prevAt, text, at, typingGhost);
+      if (carried) {
+        typingGhost = carried;
+        return;
+      }
+    }
+    typingGhost = "";
+    autocomplete.cancelComposer().catch(() => {});
+    scheduleCompletion(false);
+  }
+
+  function onComposerCaret(at: number, selEnd: number) {
+    if (at !== caret || selEnd !== at) {
+      caret = at;
+      prevCaret = at;
+      if (selEnd !== at || draft.text === prevText) {
+        clearGhost(true);
+      }
+    }
+  }
+
+  function handleGhostKey(e: KeyboardEvent): boolean {
+    if (!activeGhost) return false;
+    if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      const ac = nook.settings?.autocomplete;
+      const accepted = acceptComposerGhost(
+        draft.text,
+        caret,
+        activeGhost,
+        e.shiftKey,
+        ac?.punctuationWithWord ?? true,
+        ac?.trailingSpace ?? true,
+      );
+      draft.text = accepted.text;
+      prevText = accepted.text;
+      caret = accepted.caret;
+      prevCaret = accepted.caret;
+      typingGhost = accepted.remaining;
+      composer?.setSelection(accepted.caret);
+      if (accepted.consumedAll && !e.shiftKey) {
+        scheduleCompletion(true);
+      }
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      clearGhost(true);
+      return true;
+    }
+    return false;
+  }
 
   // Every Nook keeps what you were typing: switch away and back (or close the window) and it is still there. The bar
   // and the main window share it, so a question started in the bar can be finished in the window.
@@ -45,12 +194,18 @@
       if (id === draftFor) return;
       draftFor = id;
       draft.text = drafts.get(id);
+      prevText = draft.text;
+      caret = draft.text.length;
+      prevCaret = draft.text.length;
+      clearGhost(false);
+      if (composer?.isFocused()) warmComposer(draft.text);
     });
   });
   $effect(() => {
     const value = draft.text;
     untrack(() => drafts.set(draftFor, value));
   });
+  $effect(() => () => clearGhost(true));
 
   // A path pasted into the field is attached (a file, a zip archive or a folder); when it cannot be read, it is
   // pasted as the text it is.
@@ -114,10 +269,15 @@
   });
 
   async function send({ text, images, attachment }: ComposerMessage) {
+    clearGhost(true);
+    prevText = "";
+    caret = 0;
+    prevCaret = 0;
     drafts.clear(draftFor);
     heard();
     const question = text || (attachment ? tr("Wat staat er in {name}?", "What is in {name}?", { name: attachment.name }) : tr("Wat staat er op deze afbeelding?", "What is in this image?"));
     await nook.ask(question, images.length ? images : undefined, attachment ?? undefined);
+    warmComposer("");
   }
 
   // What Nook may do by itself (`brain::access`): the chip under the box, and Shift+Tab in the field, as in an
@@ -140,6 +300,7 @@
     nook.saveSettings({ nookAccess: nextAccess(access) });
   }
   function accessKey(e: KeyboardEvent) {
+    if (activeGhost) return;
     if (e.key === "Tab" && e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -175,6 +336,13 @@
   <SharedComposer
     bind:this={composer}
     rich={nook.settings?.richComposer !== false}
+    ghost={activeGhost}
+    ghostCaret={caret}
+    onfocus={() => warmComposer()}
+    onblur={() => clearGhost(true)}
+    oninputchange={onComposerInput}
+    oncaretchange={onComposerCaret}
+    onghostkey={handleGhostKey}
     {draft}
     {texts}
     {compact}

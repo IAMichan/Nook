@@ -38,11 +38,23 @@ final class TranscriptSelection: ObservableObject {
             guard let anchor = chat.anchor, anchor.window === window else { continue }
             let local = anchor.convert(point, from: nil)
             guard anchor.visibleRect.contains(local),
-                  let message = chat.drawn.first(where: { $0.frame.insetBy(dx: 0, dy: -2).contains(local) })?.id
+                  let message = chat.drawn.first(where: { $0.frame.insetBy(dx: 0, dy: -2).contains(local) })?.id,
+                  chat.receives(point, in: window)
             else { continue }
             return (chat, message)
         }
         return nil
+    }
+
+    /// Whether a press at `point` (window points) lands on the chat itself, not on something drawn over it: Search
+    /// everything (⌘K), a sheet, a modal. A click on a search hit above a message used to start a drag there, and once
+    /// the chat scrolled to the hit, every message between that one and the pointer was picked. The messages sit in the
+    /// chat's scroll view, so the window's topmost view at the point is in it.
+    private func receives(_ point: NSPoint, in window: NSWindow) -> Bool {
+        guard let scrollView = anchor?.enclosingScrollView else { return true }
+        guard let content = window.contentView,
+              let top = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return false }
+        return top === scrollView || top.isDescendant(of: scrollView)
     }
 
     /// The chat around a selection at `point` (window points) in `window`, for the note: nil outside a chat.

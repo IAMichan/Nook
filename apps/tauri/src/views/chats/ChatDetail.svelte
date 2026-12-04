@@ -42,7 +42,7 @@
   import { chatOptions } from "../../lib/chat-options.svelte";
   import { chatFocus } from "../../lib/chat-focus.svelte";
   import { shouldPageOlderForReveal } from "../../lib/search-reveal";
-  import { autocomplete } from "../../lib/autocomplete";
+  import { autocomplete, composerCompletionDelay, type ComposerSituation } from "../../lib/autocomplete";
   import { acceptChatGhost, advanceChatGhost, shouldRequestChatCompletion } from "../../lib/chat-ghost";
   import { nook as appState } from "../../lib/state.svelte";
   import ChatGifShelf from "./ChatGifShelf.svelte";
@@ -422,7 +422,29 @@
     clearTimeout(ghostTimer);
     ghostSeq += 1;
     typingGhost = "";
-    if (cancelRemote) autocomplete.cancelPlayground().catch(() => {});
+    if (cancelRemote) autocomplete.cancelComposer().catch(() => {});
+  }
+
+  function composerSituation(): ComposerSituation {
+    let lastAnswer: string | null = null;
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i];
+      if (!b.deleted && b.text?.trim()) {
+        lastAnswer = b.text;
+        break;
+      }
+    }
+    return {
+      recipient: entry.name,
+      lastAnswer,
+      hint: tr("Bericht aan {name}", "Message {name}", { name: entry.name }),
+    };
+  }
+
+  function warmChatComposer(before = draft) {
+    if (appState.settings?.autocomplete?.composerSuggestions === false) return;
+    if (editing || writing || recording) return;
+    autocomplete.warmComposer(before, composerSituation()).catch(() => {});
   }
 
   $effect(() => {
@@ -445,6 +467,10 @@
 
   function scheduleTypingGhost(continuing = false) {
     clearTimeout(ghostTimer);
+    if (appState.settings?.autocomplete?.composerSuggestions === false) {
+      typingGhost = "";
+      return;
+    }
     const snapshot = draft;
     const eligible = shouldRequestChatCompletion({
       draft: snapshot,
@@ -458,17 +484,19 @@
       typingGhost = "";
       return;
     }
+    const delay = composerCompletionDelay(appState.settings?.autocomplete, !!appState.info?.brainLocal, continuing);
+    const situation = composerSituation();
     const seq = ++ghostSeq;
     ghostTimer = setTimeout(async () => {
       try {
-        const result = await autocomplete.playground(snapshot, continuing);
+        const result = await autocomplete.composer(snapshot, continuing, situation);
         if (seq === ghostSeq && draft === snapshot && caret === snapshot.length) {
           typingGhost = result?.shown ?? "";
         }
       } catch {
         if (seq === ghostSeq) typingGhost = "";
       }
-    }, continuing ? 90 : 180);
+    }, delay);
   }
 
   function handleDraftInput() {
@@ -481,7 +509,7 @@
       return;
     }
     typingGhost = "";
-    autocomplete.cancelPlayground().catch(() => {});
+    autocomplete.cancelComposer().catch(() => {});
     scheduleTypingGhost(false);
   }
 
@@ -510,6 +538,7 @@
       whatsapp.version++;
       if (isWhatsApp) await whatsapp.reload();
       else await loadThread();
+      warmChatComposer("");
     } catch (e) {
       notice = tr("Niet verstuurd: {error}", "Not sent: {error}", { error: String(e) });
       if (!draft.trim()) draft = text;
@@ -1313,6 +1342,8 @@
           </div>
         {/if}
         <textarea bind:this={field} rows="1" bind:value={draft} onkeydown={keydown} onpaste={paste}
+          onfocus={() => warmChatComposer()}
+          onblur={() => clearTypingGhost(true)}
           onkeyup={() => (caret = field?.selectionStart ?? draft.length)}
           onclick={() => (caret = field?.selectionStart ?? draft.length)}
           oninput={handleDraftInput}

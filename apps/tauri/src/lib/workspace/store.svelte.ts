@@ -15,6 +15,8 @@ class WorkspaceStore {
   /// Tijdlijnen en wachtrijen van sessies die open staan.
   timelines = $state<Record<string, RunEvent[]>>({});
   queues = $state<Record<string, MessageQueue>>({});
+  /// Sessions whose title is currently being regenerated (`WorkspaceManager.regeneratingTitles` on macOS).
+  regeneratingTitles = $state<string[]>([]);
   error = $state<string | null>(null);
   private started = false;
   private refreshing: Promise<void> | null = null;
@@ -110,6 +112,26 @@ class WorkspaceStore {
       this.queues[key] = await workspaceApi.queue(key);
     } catch {
       delete this.queues[key];
+    }
+  }
+
+  isRegeneratingTitle(id: string): boolean {
+    return this.regeneratingTitles.includes(id.replace(/^run:/, ""));
+  }
+
+  /// Regenerates a session's title and keeps it marked in `regeneratingTitles` until done so header & list shimmer.
+  async regenerateTitle(id: string): Promise<string> {
+    const key = id.replace(/^run:/, "");
+    if (!this.regeneratingTitles.includes(key)) {
+      this.regeneratingTitles = [...this.regeneratingTitles, key];
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const title = await invoke<string>("workspace_regenerate_title", { run: key });
+      await this.refresh();
+      return title;
+    } finally {
+      this.regeneratingTitles = this.regeneratingTitles.filter((x) => x !== key);
     }
   }
 

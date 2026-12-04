@@ -166,6 +166,8 @@ export const DEFAULT_RULES: KeybindingRule[] = [
   { key: "mod+w", command: "tab.close", when: "terminalFocus || panelFocus" },
   { key: "mod+d", command: "terminal.splitRight", when: "terminalFocus" },
   { key: "mod+shift+d", command: "terminal.splitDown", when: "terminalFocus" },
+  { key: "ctrl+tab", command: "terminal.next", when: "terminalFocus" },
+  { key: "ctrl+shift+tab", command: "terminal.previous", when: "terminalFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "effortPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+a", command: "permissionPicker.toggle", when: "!terminalFocus" },
@@ -180,6 +182,16 @@ export function effectiveRules(user: KeybindingRule[]): KeybindingRule[] {
   return [...DEFAULT_RULES, ...user.filter(ruleIsValid)];
 }
 
+/// True when a keyboard event matches a rule's chord. Rules written with `ctrl+` require Control specifically (not
+/// Meta), while `mod+` matches either Ctrl or Meta as before.
+function matchesEvent(ruleChord: Chord, e: KeyEvent, chord: Chord): boolean {
+  if (ruleChord.key !== chord.key || ruleChord.alt !== chord.alt || ruleChord.shift !== chord.shift) return false;
+  if (ruleChord.mod && ruleChord.ctrl) return e.ctrlKey && e.metaKey;
+  if (ruleChord.ctrl) return e.ctrlKey && !e.metaKey;
+  if (ruleChord.mod) return e.ctrlKey || e.metaKey;
+  return !e.ctrlKey && !e.metaKey;
+}
+
 /// The command a key event runs in this context, or null.
 export function resolve(e: KeyEvent, context: Context, rules: KeybindingRule[]): string | null {
   const chord = eventChord(e);
@@ -187,7 +199,7 @@ export function resolve(e: KeyEvent, context: Context, rules: KeybindingRule[]):
   for (let i = rules.length - 1; i >= 0; i--) {
     const rule = rules[i];
     const ruleChord = parseChord(rule.key);
-    if (!ruleChord || !sameChord(ruleChord, chord)) continue;
+    if (!ruleChord || !matchesEvent(ruleChord, e, chord)) continue;
     if (rule.when?.trim() && evaluateWhen(rule.when, context) !== true) continue;
     if (rule.command.startsWith("-")) return null;
     // A key whose command was taken away by a later "-command" rule is free again.

@@ -463,6 +463,7 @@ pub fn run() {
             commands::autocomplete::autocomplete_playground_cancel,
             commands::autocomplete::autocomplete_composer,
             commands::autocomplete::autocomplete_composer_cancel,
+            commands::autocomplete::autocomplete_composer_warm,
             commands::autocomplete::autocomplete_emoji,
             commands::brain::memory_overview,
             commands::brain::memory_add,

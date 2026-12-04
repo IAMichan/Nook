@@ -631,11 +631,11 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
 
-- [ ] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
+- [x] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
 
-- [ ] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
+- [x] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
 
-- [ ] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
+- [x] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
 
 ### 4.8 Git and source control
 
@@ -980,7 +980,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 ### 6.5 Autocomplete
 
-- [ ] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
+- [x] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
 
 - [ ] **SV-61** Chat context in autocomplete, reply suggestion in an empty chat field (a2de49d80, 372f2bdba; with CH-61) · M
 

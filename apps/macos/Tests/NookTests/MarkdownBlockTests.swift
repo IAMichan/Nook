@@ -77,10 +77,28 @@ final class MarkdownBlockTests: XCTestCase {
     func testTrailingChoicesNeedAQuestion() {
         let asked = MarkdownBlock.parse("Wat wil je?\n\n- Optie een\n- Optie twee")
         XCTAssertEqual(MarkdownBlock.trailingChoices(asked)?.options, ["Optie een", "Optie twee"])
+        XCTAssertEqual(MarkdownBlock.trailingChoices(asked)?.question, "Wat wil je?")
         let statement = MarkdownBlock.parse("Dit is gedaan.\n\n- Een\n- Twee")
         XCTAssertNil(MarkdownBlock.trailingChoices(statement))
         let nested = MarkdownBlock.parse("Welke wil je?\n\n- Een\n  - detail\n- Twee")
         XCTAssertNil(MarkdownBlock.trailingChoices(nested))
+    }
+
+    func testChoiceSplitsItsBoldLeadFromItsExplanation() {
+        let measured = MarkdownBlock.choiceParts("**Meten:** start de build en draai `idle-profile.sh`.")
+        XCTAssertEqual(measured.title, "Meten")
+        XCTAssertEqual(measured.detail, "start de build en draai `idle-profile.sh`.")
+        let colonOutside = MarkdownBlock.choiceParts("**Committen**: eerst de tests")
+        XCTAssertEqual(colonOutside.title, "Committen")
+        XCTAssertEqual(colonOutside.detail, "eerst de tests")
+        let plain = MarkdownBlock.choiceParts("Gewoon doorgaan")
+        XCTAssertEqual(plain.title, "Gewoon doorgaan")
+        XCTAssertNil(plain.detail)
+        XCTAssertNil(MarkdownBlock.choiceParts("**Alleen vet**").detail)
+        let emphasis = MarkdownBlock.choiceParts("**Snel** doorgaan zonder tests")
+        XCTAssertEqual(emphasis.title, "**Snel** doorgaan zonder tests", "bold without a colon is emphasis, not a title")
+        XCTAssertNil(emphasis.detail)
+        XCTAssertEqual(MarkdownBlock.choiceParts("**Plan B** - later").title, "Plan B")
     }
 
     func testNestedListKeepsItsDepth() {

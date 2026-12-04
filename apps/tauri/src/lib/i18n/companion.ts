@@ -117,9 +117,9 @@ export const table: Table = {
   "Show": { de: "Zeigen", fr: "Afficher", es: "Mostrar" },
   "Show more ({n})": { de: "Mehr zeigen ({n})", fr: "Afficher plus ({n})", es: "Mostrar más ({n})" },
   "Snooze for an hour": { de: "Eine Stunde schlummern", fr: "Mettre en veille une heure", es: "Posponer una hora" },
+  "Snooze until it needs me": { de: "Schlummern, bis es mich braucht", fr: "Mettre en veille jusqu’à ce qu’elle ait besoin de moi", es: "Posponer hasta que me necesite" },
   "Snooze until the limit resets": { de: "Schlummern, bis das Limit zurückgesetzt ist", fr: "Mettre en veille jusqu’à la remise à zéro de la limite", es: "Posponer hasta que se restablezca el límite" },
-  "Snooze until it needs me": { de: "Schlummern, bis sie mich braucht", fr: "Mettre en veille jusqu’à ce qu’elle ait besoin de moi", es: "Posponer hasta que me necesite" },
-  "Until it needs me": { de: "Bis sie mich braucht", fr: "Jusqu’à ce qu’elle ait besoin de moi", es: "Hasta que me necesite" },
+  "Until it needs me": { de: "Bis es mich braucht", fr: "Jusqu’à ce qu’elle ait besoin de moi", es: "Hasta que me necesite" },
   "Snooze until this evening": { de: "Bis heute Abend schlummern", fr: "Mettre en veille jusqu’à ce soir", es: "Posponer hasta esta noche" },
   "Snooze until tomorrow morning": { de: "Bis morgen früh schlummern", fr: "Mettre en veille jusqu’à demain matin", es: "Posponer hasta mañana por la mañana" },
   "Something in this answer is shown and approved on your computer.": {
