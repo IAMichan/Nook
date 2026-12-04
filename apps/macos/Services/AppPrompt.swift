@@ -15,13 +15,28 @@ enum AppPrompt {
     /// The apps to look for the prompt in, best guess first: empty when this tool asks nothing, or when the agent's app
     /// has no buttons Nook can press.
     static func hostBundleIDs(agentID: String, hostBundleID: String, tool: String) -> [String] {
-        guard let action = ScreenAction(tool: tool), action.asksYou, let known = hosts[agentID] else { return [] }
+        guard let action = ScreenAction(tool: tool), action.asksYou else { return [] }
+        return hostBundleIDs(agentID: agentID, hostBundleID: hostBundleID)
+    }
+
+    /// The apps to look for any prompt of this agent in, best guess first; empty for an agent without its own app.
+    static func hostBundleIDs(agentID: String, hostBundleID: String) -> [String] {
+        guard let known = hosts[agentID] else { return [] }
         return hostBundleID.isEmpty || hostBundleID == known ? [known] : [known, hostBundleID]
     }
 
+    /// The tool a "Claude needs your permission to use Bash" notice asks about. The Claude app asks for a tool's
+    /// permission in its own window and sends no PermissionRequest hook, only this notice, so Nook makes a card of it.
+    /// Nil for any other notice.
+    static func askedTool(in message: String) -> String? {
+        guard let range = message.range(of: "needs your permission to use", options: .caseInsensitive) else { return nil }
+        return message[range.upperBound...].trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
     /// The card's title, in the words of the app's own prompt.
-    static func title(tool: String, agent: String) -> String {
-        ScreenAction(tool: tool) == .requestFullControl
+    static func title(tool: String, agent: String) -> String? {
+        guard ScreenAction(tool: tool)?.asksYou == true else { return nil }
+        return ScreenAction(tool: tool) == .requestFullControl
             ? tr("ws.approval.screenControl", agent)
             : tr("ws.approval.screenApps", agent)
     }
