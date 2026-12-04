@@ -416,9 +416,11 @@ struct PullReader {
         guard detail.headSHA == head else { throw NookError(tr("companion.phone.pr.movedOn")) }
         if let reason = PullRequestQuickRunner.blocker(detail) { throw NookError(tr(reason, "#\(detail.number)")) }
         let preferred = PullRequestMergeMethod(rawValue: UserDefaults.standard.string(forKey: "agents.pr.mergeMethod") ?? "") ?? .merge
-        guard let method = requested.flatMap({ detail.methods.contains($0) ? $0 : nil })
-                ?? PullRequestQuickAction.mergeMethod(preferred: preferred, allowed: detail.methods) else {
-            throw NookError(tr("agents.pulls.quick.noMethod", "#\(detail.number)"))
+        let method: PullRequestMergeMethod
+        switch PullRequestQuickAction.mergeMethod(requested: requested, preferred: preferred, allowed: detail.methods) {
+        case .use(let chosen): method = chosen
+        case .notAllowed(let asked): throw NookError(tr("agents.pulls.quick.methodNotAllowed", tr(asked.titleKey), "#\(detail.number)"))
+        case .none: throw NookError(tr("agents.pulls.quick.noMethod", "#\(detail.number)"))
         }
         let args = "\(detail.id) · \(method.rawValue) · \(detail.headBranch) → \(detail.baseBranch)"
         do {

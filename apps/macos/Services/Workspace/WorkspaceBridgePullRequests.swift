@@ -81,7 +81,12 @@ enum BridgePullRequestUpdate {
     static func forgeActions(_ action: Action, detail: PullRequestDetail) -> Result<[PullRequestAction], BridgeArgumentError> {
         let open = detail.state == .open || detail.state == .draft
         switch action {
-        case .merge:
+        case .merge(let method):
+            // A method asked for by name and not allowed is refused before the approval card, not swapped for another.
+            if let method, !detail.methods.contains(method) {
+                return .failure(BridgeArgumentError("This pull request cannot be merged with \(method.rawValue); it allows "
+                                                    + detail.methods.map(\.rawValue).joined(separator: ", ") + ". Leave method out for the user's choice."))
+            }
             return .success([])
         case .close:
             guard open else { return .failure(BridgeArgumentError("The pull request is already \(detail.state.rawValue).")) }

@@ -185,6 +185,11 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.requestReviewers(["ada"]), detail: open)), [.requestReviewers(["ada"])])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.close, detail: open)), [.close])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.merge(.squash), detail: open)), [], "a merge has its own call")
+        var mergeOnly = open
+        mergeOnly.methods = [.merge]
+        XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.merge(.squash), detail: mergeOnly)),
+                        "a method asked for by name that the pull request does not allow is refused, not swapped")
+        XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.merge(nil), detail: mergeOnly)), [], "without one: the user's choice")
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.ready, detail: open)), "not a draft")
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.draft, detail: detail(state: .draft))))
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.close, detail: detail(state: .merged))))
