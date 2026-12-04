@@ -297,6 +297,8 @@ pub struct FocusedField {
     /// The name the user knows ("Outlook").
     pub app_name: String,
     pub window_title: String,
+    /// The website host when typing in a browser (e.g. "mail.google.com"), without "www.".
+    pub site: Option<String>,
     /// Text before the cursor (the end of it, a few thousand characters at most).
     pub before: String,
     /// The rest of the line after the cursor.
