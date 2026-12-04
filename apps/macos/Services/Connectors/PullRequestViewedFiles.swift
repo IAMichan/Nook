@@ -55,6 +55,12 @@ struct PullRequestViewedFiles: Codable, Equatable, Sendable {
         files.count(where: { isViewed($0, in: pullRequest) })
     }
 
+    /// The files "Hide viewed files" leaves on the Code tab: all but the viewed ones, in their order. A file changed since
+    /// you viewed it stays, since that is what is left to read.
+    func unviewed(_ files: [PullRequestFile], in pullRequest: String) -> [PullRequestFile] {
+        files.filter { !isViewed($0, in: pullRequest) }
+    }
+
     mutating func setViewed(_ viewed: Bool, file: PullRequestFile, in pullRequest: String, now: Date = Date()) {
         if viewed {
             marks[pullRequest, default: [:]][file.path] = Mark(revision: file.revision, at: now)

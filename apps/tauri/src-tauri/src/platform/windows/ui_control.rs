@@ -144,6 +144,18 @@ impl ScreenReader for WindowsUiScreen {
         self.0.capture_front_window()
     }
 
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        self.0.cursor_position()
+    }
+
+    fn window_at(&self, x: f64, y: f64) -> Option<nook_core::platform::WindowTarget> {
+        self.0.window_at(x, y)
+    }
+
+    fn capture_window_by_id(&self, id: &str) -> Result<Option<nook_core::platform::CapturedWindow>, String> {
+        self.0.capture_window_by_id(id)
+    }
+
     fn idle_seconds(&self) -> f64 {
         self.0.idle_seconds()
     }

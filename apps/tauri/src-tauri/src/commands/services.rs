@@ -416,6 +416,23 @@ pub fn window_capture_take(
     services::window_capture::take(&app, target)
 }
 
+// Drag-to-attach a window with a floating halo (`WindowAttach`, SV-71)
+
+#[tauri::command]
+pub fn window_attach_move(app: AppHandle, x: f64, y: f64) -> Option<nook_core::platform::WindowTarget> {
+    services::window_attach::drag_moved(&app, x, y)
+}
+
+#[tauri::command]
+pub fn window_attach_end(app: AppHandle, x: f64, y: f64) {
+    services::window_attach::drag_ended(&app, x, y);
+}
+
+#[tauri::command]
+pub fn window_attach_cancel(app: AppHandle) {
+    services::window_attach::drag_cancelled(&app);
+}
+
 // Vandaag en weekoverzicht
 
 #[derive(Serialize)]

@@ -66,7 +66,7 @@ final class KeyCommandCenter: ObservableObject {
         "selection.ask", "session.previous", "session.next", "modelPicker.toggle", "session.settle", "session.pin",
         "session.interrupt", "session.back", "session.forward", "session.rename", "session.openInEditor",
         "session.copyReference", "composer.startInBackground", "sidebar.toggle", "terminal.toggle", "sidePanel.toggle",
-        "sessionPanel.toggle", "tab.close", "terminal.splitRight", "terminal.splitDown", "focus.next", "focus.previous",
+        "sessionPanel.toggle", "tab.close", "terminal.splitRight", "terminal.splitDown", "terminal.next", "terminal.previous", "focus.next", "focus.previous",
         "effortPicker.toggle", "permissionPicker.toggle", "effort.increase", "effort.decrease", "composer.pasteAsText",
         ModelPickerKeys.previousPlace, ModelPickerKeys.nextPlace,
     ] + (1...SessionJump.count).map(SessionJump.command) + (1...ModelPickerKeys.count).map(ModelPickerKeys.command))

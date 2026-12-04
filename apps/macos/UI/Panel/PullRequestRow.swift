@@ -124,7 +124,6 @@ struct PullRequestRow: View, Equatable {
                 }
             }
         }
-        .nookTip(tr("agents.pr.action.more"))
         .accessibilityLabel(tr("agents.pr.action.more"))
         .revealOnHover(hovering)
         .padding(.trailing, NookTheme.Spacing.sm)

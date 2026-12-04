@@ -154,6 +154,12 @@ impl X11 {
         (self.width, self.height)
     }
 
+    /// Current pointer coordinates on the root window in physical screen pixels.
+    pub fn pointer_position(&self) -> Option<(f64, f64)> {
+        let reply = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        Some((reply.root_x as f64, reply.root_y as f64))
+    }
+
     /// Milliseconden sinds de laatste invoer (XScreenSaver-extensie).
     pub fn idle_ms(&self) -> Option<u32> {
         use x11rb::protocol::screensaver::ConnectionExt as _;

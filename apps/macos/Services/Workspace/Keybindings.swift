@@ -372,7 +372,7 @@ enum Keybindings {
         "session.undo", "session.interrupt", "panel.reopenClosed", "selection.quote", "selection.ask",
         "session.back", "session.forward", "session.rename", "session.openInEditor", "session.copyReference",
         "composer.startInBackground", "sidebar.toggle", "terminal.toggle", "sidePanel.toggle", "sessionPanel.toggle", "tab.close",
-        "terminal.splitRight", "terminal.splitDown", "focus.next", "focus.previous",
+        "terminal.splitRight", "terminal.splitDown", "terminal.next", "terminal.previous", "focus.next", "focus.previous",
         "effortPicker.toggle", "permissionPicker.toggle", "effort.increase", "effort.decrease", "composer.pasteAsText",
         ModelPickerKeys.previousPlace, ModelPickerKeys.nextPlace,
     ] + (1...SessionJump.count).map(SessionJump.command) + (1...ModelPickerKeys.count).map(ModelPickerKeys.command)
@@ -429,6 +429,10 @@ enum Keybindings {
         // ⌘D is the diff everywhere else (`!terminalFocus`), so the two never meet.
         KeybindingRule(key: "mod+d", command: "terminal.splitRight", when: "terminalFocus"),
         KeybindingRule(key: "mod+shift+d", command: "terminal.splitDown", when: "terminalFocus"),
+        // ⌃⇥ / ⌃⇧⇥ go round the terminals on screen. Only in a terminal, where no other rule claims them; a shell
+        // gets nothing useful from ⌃⇥ anyway.
+        KeybindingRule(key: "ctrl+tab", command: "terminal.next", when: "terminalFocus"),
+        KeybindingRule(key: "ctrl+shift+tab", command: "terminal.previous", when: "terminalFocus"),
         KeybindingRule(key: "f6", command: "focus.next", when: nil),
         KeybindingRule(key: "shift+f6", command: "focus.previous", when: nil),
         // In the open model picker ⇧⌘↑ and ⇧⌘↓ step through the places in its rail, and ⌘1–⌘9 pick a model;

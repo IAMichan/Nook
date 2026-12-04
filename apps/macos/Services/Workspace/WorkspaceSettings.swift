@@ -392,6 +392,24 @@ final class WorkspaceSettings: ObservableObject {
         folderChoices.forget(path)
     }
 
+    /// "Locate folder…": a project folder moved from `old` to `new`. Its place among the favorites and the recent projects,
+    /// the last project, and its own settings (name, icon, defaults) follow it, as do those of folders inside it.
+    func relinkProject(from old: String, to new: String) {
+        let favorites = SessionRelocation.rebased(favoriteProjects, from: old, to: new)
+        if favorites != favoriteProjects {
+            favoriteProjects = favorites
+            defaults.set(favoriteProjects, forKey: "ws.favoriteProjects")
+        }
+        let recent = SessionRelocation.rebased(recentProjects, from: old, to: new)
+        if recent != recentProjects {
+            recentProjects = recent
+            defaults.set(recentProjects, forKey: "ws.recentProjects")
+        }
+        if let last = SessionRelocation.rebased(lastProject, from: old, to: new) { lastProject = last }
+        let overrides = projectOverrides.relinked(from: WorkspacePathPolicy.normalize(old), to: WorkspacePathPolicy.normalize(new))
+        if overrides != projectOverrides { projectOverrides = overrides }
+    }
+
     func isFavoriteProject(_ path: String) -> Bool {
         ProjectSettings.isFavorite(path, in: favoriteProjects, normalize: WorkspacePathPolicy.normalize)
     }

@@ -139,6 +139,26 @@ impl LinuxScreen {
         names.retain(|n| !n.is_empty());
         names
     }
+
+    fn capture_x_window(&self, x11: &x11::X11, window: &x11::XWindow) -> Result<nook_core::platform::CapturedWindow, String> {
+        use nook_core::platform::CapturedWindow;
+        use nook_core::services::window_capture::TextSource;
+        let (rgba, width, height) = x11.capture_window(window)?;
+        let png = imaging::png(&rgba, width, height)?;
+        let (text, source) = if !screen::is_excluded(&window.class) {
+            let frames = self.frames();
+            let outline = self.frame_for(window, &frames).and_then(|f| self.with_atspi(|a| a.outline(&f, 3_000))).unwrap_or_default();
+            if !outline.trim().is_empty() {
+                (outline, TextSource::Accessibility)
+            } else {
+                let ocr = self.ocr.as_deref().and_then(|langs| imaging::ocr(&png, langs).ok()).unwrap_or_default();
+                (ocr, TextSource::Recognized)
+            }
+        } else {
+            (String::new(), TextSource::Recognized)
+        };
+        Ok(CapturedWindow { app: window.class.clone(), title: window.title.clone(), png, width, height, text, source })
+    }
 }
 
 fn hash(text: &str) -> u64 {
@@ -336,8 +356,6 @@ impl ScreenReader for LinuxScreen {
     }
 
     fn capture_front_window(&self) -> Result<Option<nook_core::platform::CapturedWindow>, String> {
-        use nook_core::platform::CapturedWindow;
-        use nook_core::services::window_capture::TextSource;
         let Some(x11) = self.x11.as_ref() else {
             return Ok(None);
         };
@@ -357,21 +375,49 @@ impl ScreenReader for LinuxScreen {
         let Some(window) = window else {
             return Ok(None);
         };
-        let (rgba, width, height) = x11.capture_window(&window)?;
-        let png = imaging::png(&rgba, width, height)?;
-        let (text, source) = if !screen::is_excluded(&window.class) {
-            let frames = self.frames();
-            let outline = self.frame_for(&window, &frames).and_then(|f| self.with_atspi(|a| a.outline(&f, 3_000))).unwrap_or_default();
-            if !outline.trim().is_empty() {
-                (outline, TextSource::Accessibility)
-            } else {
-                let ocr = self.ocr.as_deref().and_then(|langs| imaging::ocr(&png, langs).ok()).unwrap_or_default();
-                (ocr, TextSource::Recognized)
+        self.capture_x_window(x11, &window).map(Some)
+    }
+
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        self.x11.as_ref()?.pointer_position()
+    }
+
+    fn window_at(&self, x: f64, y: f64) -> Option<nook_core::platform::WindowTarget> {
+        use nook_core::platform::{ScreenRect, WindowTarget};
+        let x11 = self.x11.as_ref()?;
+        let names = self.names.get_or_init(apps::names_by_class);
+        let own = std::process::id();
+        for mut w in x11.all_windows() {
+            if w.pid == own || w.width <= 80 || w.height <= 60 {
+                continue;
             }
-        } else {
-            (String::new(), TextSource::Recognized)
+            let bounds = ScreenRect { x: w.x as f64, y: w.y as f64, width: w.width as f64, height: w.height as f64 };
+            if nook_core::services::window_capture::contains_point(&bounds, x, y) {
+                if let Some(name) = names.get(&w.class.to_lowercase()) {
+                    w.class = name.clone();
+                }
+                return Some(WindowTarget { id: format!("x11:{}", w.id), app: w.class, title: w.title, bounds });
+            }
+        }
+        None
+    }
+
+    fn capture_window_by_id(&self, id: &str) -> Result<Option<nook_core::platform::CapturedWindow>, String> {
+        let Some(xid) = id.strip_prefix("x11:").and_then(|s| s.parse::<u32>().ok()) else {
+            return Ok(None);
         };
-        Ok(Some(CapturedWindow { app: window.class, title: window.title, png, width, height, text, source }))
+        let Some(x11) = self.x11.as_ref() else {
+            return Ok(None);
+        };
+        let names = self.names.get_or_init(apps::names_by_class);
+        let own = std::process::id();
+        let Some(mut window) = x11.all_windows().into_iter().find(|w| w.id == xid && w.pid != own) else {
+            return Ok(None);
+        };
+        if let Some(name) = names.get(&window.class.to_lowercase()) {
+            window.class = name.clone();
+        }
+        self.capture_x_window(x11, &window).map(Some)
     }
 
     fn idle_seconds(&self) -> f64 {

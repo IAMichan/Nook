@@ -249,7 +249,6 @@ private struct BrowserLibraryRow<Actions: View>: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .revealOnHover(hovering)
-            .nookTip(tr("a11y.more"))
             .accessibilityLabel(tr("a11y.more"))
         }
         .padding(.horizontal, NookTheme.Spacing.sm)
@@ -304,7 +303,6 @@ private struct BrowserFolderHeader: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .revealOnHover(hovering)
-            .nookTip(tr("a11y.more"))
             .accessibilityLabel(tr("a11y.more"))
         }
         .padding(.horizontal, NookTheme.Spacing.sm)

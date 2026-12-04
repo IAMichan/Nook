@@ -141,7 +141,6 @@ struct ArtifactVersionMenu: View {
                 }
             }
         }
-        .nookTip(tr("artifact.versions"))
         .accessibilityLabel(tr("artifact.versions"))
     }
 }
@@ -249,7 +248,6 @@ struct ArtifactMoreMenu: View {
             DropdownRow(symbol: "folder", title: tr("file.viewer.reveal"), action: reveal)
             DropdownRow(symbol: "arrow.up.forward.app", title: tr("file.viewer.openEditor"), action: openEditor)
         }
-        .nookTip(tr("artifact.more"))
         .accessibilityLabel(tr("artifact.more"))
     }
 

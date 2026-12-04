@@ -63,7 +63,7 @@ struct PortfolioSettings: View {
                         .foregroundStyle(NookTheme.coral)
                 }
                 .buttonStyle(.nookBorderless)
-                .nookTip(tr("portfolio.removeAddress"))
+                .accessibilityLabel(tr("portfolio.removeAddress"))
             }
             if let message = portfolio.error(for: wallet) {
                 SettingNote(message, tone: .error)

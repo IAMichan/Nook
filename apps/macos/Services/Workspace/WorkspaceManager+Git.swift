@@ -41,6 +41,7 @@ extension WorkspaceManager {
             } else {
                 problem = tr("ws.error.folderGone", directory)
             }
+            let gone = git.remote == nil && problem != nil && !FileManager.default.fileExists(atPath: directory)
             let result = (status: status, divergence: divergence, problem: problem)
             let branchResult = branch
             let passedBranches = passed
@@ -52,7 +53,7 @@ extension WorkspaceManager {
                 let previous = self.git[id]
                 // Still loading when a refresh with the spinner follows straight away.
                 var next = GitSnapshot(status: result.status, divergence: result.divergence, error: result.problem,
-                                       updated: Date(), loading: again == false)
+                                       updated: Date(), loading: again == false, folderGone: gone)
                 // Nothing changed: a quiet read keeps the snapshot's `updated`, so nothing looks at the branch again.
                 if quiet, let previous, previous.sameContent(as: next) { next.updated = previous.updated }
                 if next != previous { self.git[id] = next }

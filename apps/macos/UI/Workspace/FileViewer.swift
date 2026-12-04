@@ -593,7 +593,6 @@ private struct FileLineNumber: View {
                     Image(icon: "plus.bubble").font(NookTheme.mono(10.5)).foregroundStyle(NookTheme.paper)
                 }
                 .buttonStyle(.nookPlain)
-                .nookTip(tr("file.viewer.comment"))
                 .accessibilityLabel(tr("file.viewer.comment"))
             } else {
                 Text(verbatim: String(number))

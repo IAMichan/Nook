@@ -593,6 +593,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
 
+- [ ] **AG-149** `nook.json` commands run by themselves only when allowed: a trust list per project and exact command text, a request with Run, Always allow for this project and Skip above the composer and in the panel's corner, skipping goes on without the script, commands you add yourself count as allowed, and Settings › Projects lists and revokes them (`ProjectScriptTrust`, `ProjectScriptApprovals`, `ProjectScriptApprovalStrip`, `ProjectScriptTrustSection`). The Tauri app still runs `runOnWorktreeCreate` (`manager.rs`) and settle commands without asking · M
+
 ### 4.6 Side panel per session
 
 - [ ] **AG-100** One right panel per session with Changes, Terminal, Browser, PR, Files, Outputs, Subagents tabs, and one browser per session (`SessionToolPanel`, `SessionTools`, `SidePanelTabOrder`) · L Partly done (2026-11-20): per-session `SessionSidePanel` with all 7 tabs (Plans/Outputs, Subagents, Terminal, Browser, Changes, PR, File), resizable hairline, tab strip with hover close and pinning, maximize, and empty-state launcher. Open: dedicated browser instance per session.
@@ -626,6 +628,14 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
   - Done: the bar's card is the Mac's `AgentStatusNotice`: the agent's logo with "Claude Code is done" and the folder, what the session is about as the title and the gist of the reply under it, the changed lines; the system notification has the same headline and gist, with a reply field for sessions Nook runs (AG-51).
 
 - [x] **AG-141** The one-line undo notice under the session list: "3 sessions settled · Ctrl+Z" with Undo, for five seconds (`UndoLog`) · S Done (2026-11-27): `lib/undo-log.ts` (same kind in a row merges and restarts its five seconds) in `views/agents/AgentsTab.svelte`, on top of the list's existing undo stack; the key shown is the one `session.undo` is bound to.
+
+- [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
+
+- [ ] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
+
+- [ ] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
+
+- [ ] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
 
 ### 4.8 Git and source control
 
@@ -987,7 +997,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 - [x] **SV-70** Capture-window shortcut: picture plus UI Automation text into a composer (`WindowCapture`, `WindowCaptureText`, b2f8b673f) · M
   - Done: `window_capture` core outline/document builder (`core/src/services/window_capture.rs`), Windows UI Automation tree walker + OCR fallback (`WindowsScreen::capture_front_window`), Linux X11 + AT-SPI outline + tesseract fallback (`LinuxScreen::capture_front_window`), global shortcut `Alt+CommandOrControl+5` + `Window captures go to` (session or Nook chat) in Settings › Shortcuts, and automatic delivery of the captured PNG and untrusted text file into the active session composer or Nook chat composer. Needs live verification on Windows (FD-01).
 
-- [ ] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+- [x] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+  - Done: Alt-dragging the orb/bar (`Bar.svelte` + `window-attach.ts`, 4px threshold, any placement) tracks the window under the pointer at ~15 fps (`ScreenReader::cursor_position`, `window_at`, `capture_window_by_id` on Windows and Linux X11), highlights it with a click-through, non-activating rainbow halo window (`WindowHalo.svelte` + `services/window_attach.rs`, static under Reduce Motion), and delivers the dropped window's screenshot + UI Automation/AT-SPI/OCR outline through the shared `window_capture` pipeline (Escape cancels). Needs live verification on Windows (FD-01).
 
 - [x] **SV-72** Nook clicks and types in apps (`UIDriver`, `AppModel+Control`; the base for BR-29 and AG-13) · L
 

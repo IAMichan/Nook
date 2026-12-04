@@ -98,3 +98,54 @@ private struct KeyDownReader: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
+
+extension View {
+    /// A click in the window a sheet hangs from, beside the sheet, runs `action` (closing it), as Escape does. A native
+    /// sheet otherwise only beeps at that click and waits for its own buttons. Put it on the sheet's content.
+    func closesOnClickBeside(enabled: Bool = true, perform action: @escaping () -> Void) -> some View {
+        background(ClickBesideReader(enabled: enabled, action: action))
+    }
+}
+
+private struct ClickBesideReader: NSViewRepresentable {
+    let enabled: Bool
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> ClickBesideView {
+        let view = ClickBesideView()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ nsView: ClickBesideView, context: Context) {
+        nsView.enabled = enabled
+        nsView.action = action
+    }
+
+    final class ClickBesideView: NSView {
+        var enabled = true
+        var action: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                // Only a click in the window the sheet is attached to: clicks in the sheet, its menus and popovers, and
+                // in other windows stay their own.
+                guard let self, self.enabled, let sheet = self.window, let parent = sheet.sheetParent,
+                      event.window === parent, parent.attachedSheet === sheet else { return event }
+                DispatchQueue.main.async { self.action?() }
+                return nil
+            }
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}

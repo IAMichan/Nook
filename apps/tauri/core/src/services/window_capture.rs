@@ -277,6 +277,22 @@ pub fn prune_captures(folder: &Path, keep_max: usize) {
     }
 }
 
+/// Expands a window's bounds outward by `inset` pixels on each edge for the attach halo (SV-71).
+pub fn halo_bounds(bounds: crate::platform::ScreenRect, inset: f64) -> crate::platform::ScreenRect {
+    let pad = inset.max(0.0);
+    crate::platform::ScreenRect {
+        x: bounds.x - pad,
+        y: bounds.y - pad,
+        width: (bounds.width + pad * 2.0).max(1.0),
+        height: (bounds.height + pad * 2.0).max(1.0),
+    }
+}
+
+/// Whether `(x, y)` lies inside `bounds` (top-left origin, inclusive edges).
+pub fn contains_point(bounds: &crate::platform::ScreenRect, x: f64, y: f64) -> bool {
+    x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +365,16 @@ mod tests {
         let count = std::fs::read_dir(&dir).unwrap().count();
         assert!(count <= MAX_CAPTURE_FILES);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn halo_bounds_expands_outward_by_inset() {
+        let r = crate::platform::ScreenRect { x: 100.0, y: 200.0, width: 800.0, height: 600.0 };
+        let expanded = halo_bounds(r, 4.0);
+        assert_eq!(expanded, crate::platform::ScreenRect { x: 96.0, y: 196.0, width: 808.0, height: 608.0 });
+        assert!(contains_point(&r, 100.0, 200.0));
+        assert!(contains_point(&r, 900.0, 800.0));
+        assert!(!contains_point(&r, 99.0, 200.0));
+        assert!(!contains_point(&r, 901.0, 800.0));
     }
 }

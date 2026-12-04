@@ -355,7 +355,6 @@ struct MusicToggleButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.reveal, value: isOn)
-        .nookTip(label)
         .accessibilityLabel(label)
         .accessibilityValue(isOn ? tr("music.on") : tr("music.off"))
     }
@@ -399,7 +398,6 @@ struct MusicVolumeControl: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(shown > 0 ? tr("music.mute") : tr("music.unmute"))
             .accessibilityLabel(shown > 0 ? tr("music.mute") : tr("music.unmute"))
 
             GeometryReader { geo in

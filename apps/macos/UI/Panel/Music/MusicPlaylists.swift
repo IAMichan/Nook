@@ -206,7 +206,6 @@ private struct MusicPlaylistDetailView: View {
                 .contentShape(Rectangle())
         }
         .nookMenuButton()
-        .nookTip(tr("music.playlists.more"))
         .accessibilityLabel(tr("music.playlists.more"))
     }
 
@@ -568,7 +567,6 @@ struct MusicTrackMenu: View {
         }
         .nookMenuButton()
         .onHover { hovering = $0 }
-        .nookTip(tr("music.track.more"))
         .accessibilityLabel(tr("music.track.more"))
     }
 }
@@ -658,7 +656,6 @@ struct MusicAddToPlaylistButton: View {
             }
             .nookMenuButton()
             .onHover { hovering = $0 }
-            .nookTip(tr("music.playlists.addTo"))
             .accessibilityLabel(tr("music.playlists.addTo"))
         }
     }

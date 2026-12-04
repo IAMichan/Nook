@@ -71,6 +71,24 @@ extension WorkspaceManager {
         }
     }
 
+    /// Snoozed until the session needs you again (`SnoozePolicy.untilNeeded`): no time, it ends at the next question,
+    /// approval, or turn that finishes.
+    func snoozeUntilNeeded(_ id: UUID, now: Date = Date()) {
+        snooze(id, until: SnoozePolicy.untilNeeded, now: now)
+    }
+
+    /// Ends an "until needed" snooze once the session needs you: called when it asks a question or for an approval, and
+    /// when a turn ends. A timed snooze is left alone (it steps aside by itself while the session needs you).
+    func liftSnoozeUntilNeeded(_ id: UUID, now: Date = Date()) {
+        guard let run = run(id), SnoozePolicy.isUntilNeeded(run.snoozedUntil) else { return }
+        // A turn that just ended has not been seen yet.
+        let base = attention(run, unseen: true, includeSnooze: false, now: now)
+        guard SnoozePolicy.liftsUntilNeeded(until: run.snoozedUntil, since: run.snoozedAt, attention: base,
+                                            finishedAt: run.status.isActive ? nil : run.updatedAt,
+                                            limitedAt: run.limitedAt, now: now) else { return }
+        unsnooze(id)
+    }
+
     func unsnooze(_ id: UUID) {
         defer { scheduleIdleCompaction(id) }
         update(id) {

@@ -496,7 +496,7 @@ struct PullRequestWatchStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("ws.prwatch.open"))
+            .accessibilityLabel(tr("ws.prwatch.open"))
             // In a list of branches or pull requests the states share one column, so the titles after them line up.
             .frame(minWidth: branch == nil && !columns ? nil : Self.stateColumn, alignment: .leading)
             identity

@@ -121,6 +121,15 @@ struct OpenSessionActions {
             store.note(.snoozed, ids: [item.id])
         }
     }
+
+    /// Snoozes until the session asks something, wants an approval, or finishes a turn (`SnoozePolicy.untilNeeded`).
+    func snoozeUntilNeeded() {
+        guard let runID else { return }
+        withAnimation(NookTheme.reveal) {
+            app.workspace.snoozeUntilNeeded(runID)
+            store.note(.snoozed, ids: [item.id])
+        }
+    }
 }
 
 /// F2 or the palette's Rename asks the open session's header to show its name field (`AgentRunPanel`), also when the

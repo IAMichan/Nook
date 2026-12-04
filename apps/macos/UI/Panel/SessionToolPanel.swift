@@ -328,7 +328,6 @@ struct SessionToolPanel: View {
                 }
             }
         }
-        .nookTip(tr("agents.tool.add"))
         .accessibilityLabel(tr("agents.tool.add"))
     }
 

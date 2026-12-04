@@ -330,6 +330,14 @@ export const services = {
   windowCaptureTake: (target?: WindowCaptureTarget) =>
     invoke<WindowCaptureDelivery | null>("window_capture_take", { target: target ?? null }),
 
+  windowAttachMove: (x: number, y: number) =>
+    invoke<{ id: string; app: string; title: string; bounds: { x: number; y: number; width: number; height: number } } | null>(
+      "window_attach_move",
+      { x, y },
+    ),
+  windowAttachEnd: (x: number, y: number) => invoke<void>("window_attach_end", { x, y }),
+  windowAttachCancel: () => invoke<void>("window_attach_cancel"),
+
   today: () => invoke<TodayItem[]>("today_items"),
   recap: () => invoke<RecapView>("recap_view"),
   soundFile: (name: string, choice?: string) => invoke<string | null>("sound_file", { name, choice: choice ?? null }),

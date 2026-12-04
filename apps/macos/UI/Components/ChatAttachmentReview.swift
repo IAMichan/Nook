@@ -239,7 +239,6 @@ private struct ChatInkButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(tr("chat.review.ink." + ink.rawValue))
         .accessibilityLabel(tr("chat.review.ink." + ink.rawValue))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

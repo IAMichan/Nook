@@ -114,7 +114,6 @@ struct DevServerStrip: View {
         if server.startedByNook {
             Button { stop(server) } label: { stopIcon }
                 .buttonStyle(.nookPlain)
-                .nookTip(title)
                 .accessibilityLabel(title)
         } else {
             ConfirmedButton(question: tr("automation.server.stopQuestion", server.command, String(server.port)),
