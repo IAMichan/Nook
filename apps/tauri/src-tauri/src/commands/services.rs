@@ -359,8 +359,23 @@ pub fn screen_part_image(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn screen_part_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64, copy: bool) -> Res<()> {
-    services::part::finish(&app, x, y, w, h, copy)
+pub fn screen_part_state(app: AppHandle) -> Option<services::part::PartState> {
+    services::part::state(&app)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn screen_part_finish(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    copy: bool,
+    action: Option<String>,
+    annotated_png: Option<String>,
+) -> Res<()> {
+    services::part::finish(&app, x, y, w, h, copy, action, annotated_png)
 }
 
 #[tauri::command]

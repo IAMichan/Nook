@@ -432,6 +432,7 @@ pub fn run() {
             commands::services::quiet_status,
             commands::services::screen_part_begin,
             commands::services::screen_part_image,
+            commands::services::screen_part_state,
             commands::services::screen_part_finish,
             commands::services::screen_part_cancel,
             commands::services::today_items,

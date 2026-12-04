@@ -50,6 +50,13 @@ fn bring_to_front(hwnd: HWND) {
     std::thread::sleep(Duration::from_millis(120));
 }
 
+/// Brings the frontmost visible window of `pid` to the foreground (used before pasting a screen capture).
+pub(super) fn focus_pid(pid: u32) -> bool {
+    let Some(hwnd) = target_window(pid) else { return false };
+    bring_to_front(hwnd);
+    true
+}
+
 // MARK: - Classic Win32 HMENU
 
 fn menu_item_info(hmenu: HMENU, pos: u32) -> Option<(MENUITEMINFOW, String)> {
