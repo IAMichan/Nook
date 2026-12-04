@@ -3,7 +3,8 @@
   // en een terminal of weghalen. Weghalen vraagt eerst bevestiging, en kan niet zolang er een sessie in werkt.
   import { agents } from "../../lib/agents.svelte";
   import { tr } from "../../lib/i18n.svelte";
-  import { isActive, projectName, toolsApi, workspaceApi, type WorktreeRow } from "../../lib/workspace/api";
+  import { isActive, projectName, workspaceApi, type WorktreeRow } from "../../lib/workspace/api";
+  import { openFolderInTerminal } from "../../lib/workspace/open-in";
   import { workspace } from "../../lib/workspace/store.svelte";
 
   let rows = $state<WorktreeRow[]>([]);
@@ -86,7 +87,7 @@
             {#if row.ahead !== null && row.behind !== null}<span class="faint">{tr("{ahead} voor · {behind} achter", "{ahead} ahead · {behind} behind", { ahead: row.ahead, behind: row.behind })}</span>{/if}
           </span>
           <span class="actions">
-            <button class="ghost" title={tr("Open terminal", "Open terminal")} onclick={() => { toolsApi.openTerminal(row.worktree.path); agents.select("terminals"); }}>›_</button>
+            <button class="ghost" title={tr("Open terminal", "Open terminal")} onclick={() => { openFolderInTerminal(row.worktree.path, () => agents.select("terminals")).catch((e) => (error = String(e))); }}>›_</button>
             {#if !row.worktree.isMain}
               <button class="ghost danger" title={busy(row) ? tr("Kan niet terwijl de agent werkt.", "Can't while the agent is working.") : tr("Verwijder worktree", "Remove worktree")} disabled={busy(row) || row.worktree.locked}
                 onclick={() => (confirm = row)}>🗑</button>

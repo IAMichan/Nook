@@ -68,3 +68,15 @@ export async function openAgentLink(url: string, otherWay: boolean) {
   }
   await openUrl(url);
 }
+
+/** Opens `folder` in the terminal chosen in Settings › Sessions › Editor & browser. Calls `onBuiltIn` with the new
+ *  terminal's id only when Nook's own terminal opened (an external terminal returns `null`). */
+export async function openFolderInTerminal(
+  folder: string,
+  onBuiltIn?: (id: string) => void,
+  opener: (folder: string) => Promise<string | null> = openInApi.openTerminal,
+): Promise<string | null> {
+  const id = await opener(folder);
+  if (id) onBuiltIn?.(id);
+  return id;
+}

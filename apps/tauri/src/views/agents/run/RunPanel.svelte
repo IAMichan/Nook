@@ -10,6 +10,7 @@
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { sessionFileName, sessionMarkdown } from "../../../lib/workspace/session-export";
   import { isActive, isScratch, projectName, toolsApi, workspaceApi, type RunEvent } from "../../../lib/workspace/api";
+  import { openFolderInTerminal } from "../../../lib/workspace/open-in";
   import { locateFolderForRun } from "../../../lib/workspace/relocation-actions";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { oneLine } from "../../../lib/workspace/timeline";
@@ -549,6 +550,9 @@
             {/if}
             {#if run.repoRoot}<DropdownRow symbol="diff" title={tr("Wijzigingen bekijken", "View changes")} onclick={() => { close(); openChanges(); }} />{/if}
             <DropdownRow symbol="external-link" title={tr("Open in editor", "Open in editor")} onclick={() => { close(); workspaceApi.openIn(run.workingDirectory).catch((e) => toast.error(tr("Kon de map niet openen", "Could not open the folder"), e)); }} />
+            {#if !run.remote && run.workingDirectory}
+              <DropdownRow symbol="terminal" title={tr("Open in terminal", "Open in terminal")} onclick={() => { close(); openFolderInTerminal(run.workingDirectory, (terminalId) => sidePanel.openTool(runId, "terminal", { terminalId })).catch((e) => toast.error(tr("Kon terminal niet openen", "Could not open terminal"), e)); }} />
+            {/if}
             <DropdownRow symbol="link" title={tr("Kopieer sessielink", "Copy session link")} onclick={() => { close(); copySessionLink(); }} />
             <DropdownRow symbol="copy" title={tr("Kopieer als Markdown", "Copy as Markdown")} onclick={() => { close(); copyMarkdown(); }} />
             <DropdownRow symbol="download" title={tr("Exporteer…", "Export…")} onclick={() => { close(); exportMarkdown(); }} />

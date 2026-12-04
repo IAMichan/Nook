@@ -9,6 +9,7 @@
   import { ask } from "../../lib/confirm.svelte";
   import { tr, locale } from "../../lib/i18n.svelte";
   import { isActive, isScratch, projectName, workspaceApi, type WorkspaceRun } from "../../lib/workspace/api";
+  import { openFolderInTerminal } from "../../lib/workspace/open-in";
   import { moveTargets, projectDisplayName } from "../../lib/workspace/relocation";
   import { locateFolderForRun, moveSessionToProject } from "../../lib/workspace/relocation-actions";
   import { composerInbox } from "../../lib/workspace/composer-inbox.svelte";
@@ -1016,7 +1017,7 @@
         <button role="menuitem" onclick={() => { closeProjectMenu(); openNewSessionIn(pm.root); }}>{tr("Nieuwe sessie in {name}", "New session in {name}", { name: pm.folder })}</button>
         <button role="menuitem" onclick={() => { closeProjectMenu(); workspaceApi.toggleFavoriteProject(pm.root).then(() => workspace.refresh()); }}>{(workspace.settings?.favoriteProjects ?? []).includes(pm.root) ? tr("Verwijder uit favorieten", "Remove from favorites") : tr("Voeg toe aan favorieten", "Add to favorites")}</button>
         <button role="menuitem" onclick={() => { closeProjectMenu(); revealItemInDir(pm.root).catch(() => {}); }}>{tr("Toon in Verkenner", "Show in Explorer")}</button>
-        <button role="menuitem" onclick={() => { closeProjectMenu(); toolsApi.openTerminal(pm.root).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openFolderInTerminal(pm.root, () => agents.select("terminals")).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
         <button role="menuitem" onclick={() => { closeProjectMenu(); navigator.clipboard.writeText(pm.root).catch(() => {}); }}>{tr("Kopieer pad", "Copy path")}</button>
         <button role="menuitem" onclick={() => { closeProjectMenu(); permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
         <button role="menuitem" onclick={() => { closeProjectMenu(); openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
