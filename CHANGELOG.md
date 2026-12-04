@@ -10,6 +10,10 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+## [0.1.6-beta.1] - 2026-12-04
+
+Only internal changes; the release page lists them.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added
@@ -659,6 +663,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
+[0.1.6-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6-beta.1
 [0.1.5]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3
