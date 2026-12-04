@@ -86,12 +86,33 @@ enum MarkdownBlock: Equatable {
     }
 
     /// Options at the end of an answer that closes a question: the last list after a paragraph that asks something.
-    static func trailingChoices(_ blocks: [MarkdownBlock]) -> (index: Int, options: [String])? {
+    /// `index` is the list's block; the asking paragraph is the block before it, and `question` its text.
+    static func trailingChoices(_ blocks: [MarkdownBlock]) -> (index: Int, question: String, options: [String])? {
         guard blocks.count >= 2, case .paragraph(let ask) = blocks[blocks.count - 2],
               ask.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") || ask.contains("?") && ask.hasSuffix(":") else { return nil }
         let last = blocks.count - 1
         guard case .list(let items) = blocks[last], (2...6).contains(items.count), items.allSatisfy({ $0.level == 0 }) else { return nil }
-        return (last, items.map { stripTask($0.text) })
+        return (last, ask, items.map { stripTask($0.text) })
+    }
+
+    /// An option as its title and the words after it: `**Measure:** start the build` is "Measure" and "start the
+    /// build". Only a bold lead that ends in a colon or is followed by one (or a dash) is a title; any other option is
+    /// all title.
+    static func choiceParts(_ option: String) -> (title: String, detail: String?) {
+        let text = option.trimmingCharacters(in: .whitespaces)
+        let open = text.index(text.startIndex, offsetBy: 2, limitedBy: text.endIndex) ?? text.endIndex
+        guard text.hasPrefix("**"), let close = text.range(of: "**", range: open..<text.endIndex) else { return (text, nil) }
+        var title = String(text[open..<close.lowerBound]).trimmingCharacters(in: .whitespaces)
+        var rest = String(text[close.upperBound...]).trimmingCharacters(in: .whitespaces)
+        var marked = false
+        if title.hasSuffix(":") { title.removeLast(); marked = true }
+        for separator in [":", "–", "—", "-"] where rest.hasPrefix(separator) {
+            rest = String(rest.dropFirst(separator.count)).trimmingCharacters(in: .whitespaces)
+            marked = true
+            break
+        }
+        guard marked, !title.isEmpty, !rest.isEmpty else { return (text, nil) }
+        return (title, rest)
     }
 
     /// `[ ]` / `[x]` task markers at the start of a list item.
