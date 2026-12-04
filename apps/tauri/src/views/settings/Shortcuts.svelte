@@ -56,7 +56,7 @@
     "shortcuts.cheatSheet", "session.new", "session.previous", "session.next", "diff.toggle", "modelPicker.toggle", "session.settle", "session.pin",
     "session.undo", "session.interrupt", "panel.reopenClosed", "selection.quote", "selection.ask", "session.back", "session.forward", "session.rename",
     "session.openInEditor", "session.copyReference", "composer.startInBackground", "sidebar.toggle", "terminal.toggle", "sidePanel.toggle",
-    "sessionPanel.toggle", "tab.close", "terminal.splitRight", "terminal.splitDown", "focus.next", "focus.previous", "effortPicker.toggle",
+    "sessionPanel.toggle", "tab.close", "terminal.splitRight", "terminal.splitDown", "terminal.next", "terminal.previous", "focus.next", "focus.previous", "effortPicker.toggle",
     "permissionPicker.toggle", "effort.increase", "effort.decrease", "composer.pasteAsText"];
   const macRank = (c: string) => (MAC_ORDER.indexOf(c) + 1) || MAC_ORDER.length + 1;
   const ruleCommands = [...new Set(DEFAULT_RULES.map((r) => r.command))].filter((c) => !/^tab\.jump[2-9]$/.test(c))

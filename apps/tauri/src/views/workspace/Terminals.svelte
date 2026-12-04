@@ -3,9 +3,11 @@
   // een map naar keuze, en de terminal zelf. Met `folder` alleen de terminals van die map (een sessie), met de scripts
   // van het project (nook.json) en de dev-servers die daar luisteren.
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { onCommands } from "../../lib/commands";
   import { ask } from "../../lib/confirm.svelte";
   import { tr } from "../../lib/i18n.svelte";
   import { nook } from "../../lib/state.svelte";
+  import { terminalCycleTarget } from "../../lib/terminal-cycle";
   import { toolEvents, toolsApi, type DevServer, type ProjectScript, type TerminalInfo } from "../../lib/workspace/api";
   import TerminalView from "./TerminalView.svelte";
   import Ico from "../../components/ui/Ico.svelte";
@@ -14,6 +16,7 @@
 
   /** `page`: the Agents area's "All terminals" page (the Mac's `TerminalsView`), a title and the terminals in a card. */
   let { folder = null, focusId = null, page = false }: { folder?: string | null; focusId?: string | null; page?: boolean } = $props();
+  let containerEl = $state<HTMLDivElement>();
   let terminals = $state<TerminalInfo[]>([]);
   let selected = $state<string | null>(null);
   let scripts = $state<ProjectScript[]>([]);
@@ -33,6 +36,21 @@
   };
   const mine = $derived(folder ? terminals.filter((t) => within(t.origin, folder!)) : terminals);
   const shown = $derived(mine.find((t) => t.id === selected) ?? mine[mine.length - 1] ?? null);
+
+  /// Ctrl+Tab / Ctrl+Shift+Tab in one of this deck's terminals: switch to the next or previous terminal, wrapping
+  /// round the ends. Returns false when focus is in another deck or this deck has only one terminal.
+  function cycle(step: number): boolean {
+    if (!containerEl?.contains(document.activeElement)) return false;
+    const next = terminalCycleTarget(shown?.id ?? null, mine.map((t) => t.id), step);
+    if (!next) return false;
+    selected = next;
+    return true;
+  }
+
+  $effect(() => onCommands({
+    "terminal.next": () => cycle(1),
+    "terminal.previous": () => cycle(-1),
+  }));
 
   async function load() {
     try {
@@ -127,7 +145,7 @@
   </div>
 {:else}
   {#if page}<PageHeader title={tr("Alle terminals", "All terminals")} />{/if}
-  <div class="terminals" class:page>
+  <div class="terminals" class:page bind:this={containerEl}>
     <div class="bar">
       {#if page && !folder}
         <!-- The card's toolbar (`TerminalsView`): a new terminal in a folder on the left, the terminal's buttons on the right. -->
@@ -180,7 +198,7 @@
     {#if serverNote}<p class="faint note">{serverNote}</p>{/if}
     {#if error}<p class="err">{error}</p>{/if}
     {#if shown}
-      {#key shown.id}<TerminalView id={shown.id} />{/key}
+      {#key shown.id}<TerminalView id={shown.id} canCycle={mine.length > 1} />{/key}
     {:else if page}
       <EmptyState symbol="terminal" title={tr("Nog geen terminal open", "No terminal open yet")}
         message={tr("Open een terminal in een map, of kies bij een agentsessie Open terminal. Inloggen bij een agent gebeurt hier ook.", "Open a terminal in a folder, or choose Open terminal on an agent session. Signing in to an agent happens here too.")}

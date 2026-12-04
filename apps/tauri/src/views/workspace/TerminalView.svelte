@@ -4,10 +4,17 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
+  import { keyFlags } from "../../lib/key-context";
+  import { resolve } from "../../lib/keybindings";
+  import { keys as keyRules } from "../../lib/keybindings.svelte";
   import { toolEvents, toolsApi } from "../../lib/workspace/api";
 
-  let { id }: { id: string } = $props();
+  let { id, canCycle = false }: { id: string; canCycle?: boolean } = $props();
   let host = $state<HTMLDivElement>();
+  let cycleEnabled = false;
+  $effect(() => {
+    cycleEnabled = canCycle;
+  });
 
   $effect(() => {
     if (!host) return;
@@ -18,6 +25,13 @@
       scrollback: 5000,
       theme: { background: "#0b0a12", foreground: "#f4f3f7", cursor: "#f4f3f7", selectionBackground: "#3a3a48" },
       allowProposedApi: false,
+    });
+    // Let Ctrl+Tab / Ctrl+Shift+Tab (or a user's rebinding of terminal.next / terminal.previous) bubble to the window
+    // handler without xterm sending a literal Tab to the shell when this deck has another terminal to switch to.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== "keydown" || !cycleEnabled) return true;
+      const cmd = resolve(ev, { terminalFocus: true, editableFocus: true, ...keyFlags }, keyRules.rules);
+      return cmd !== "terminal.next" && cmd !== "terminal.previous";
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
