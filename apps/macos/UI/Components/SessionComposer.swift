@@ -809,6 +809,7 @@ struct SessionComposer<Controls: View>: View {
         .padding(.trailing, NookTheme.Spacing.md)
         .padding(.top, choicesBelow ? NookTheme.Spacing.md : NookTheme.Spacing.xl)
         .padding(.bottom, NookTheme.Spacing.md)
+        .focusesFieldOnClick(focused, in: shape)
         // One quiet surface with a hairline outline and a faint light along its top edge, so it lifts off the canvas;
         // focus only brightens the outline a little, so the box does not flash while you type.
         .background(shape.fill(Self.surface))
@@ -1261,6 +1262,20 @@ struct ComposerIcon: View {
             .roundedBackground(hovering ? NookTheme.smoke : Color.clear, radius: NookTheme.Radius.control)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+    }
+}
+
+extension View {
+    /// A click anywhere in a composer's box that misses its buttons puts the keyboard in its text field: the space to the
+    /// right of the words, the padding and the gap before send work like the field itself. The catcher sits behind the
+    /// content, so the field and the buttons still take their own clicks.
+    func focusesFieldOnClick(_ focus: FocusState<Bool>.Binding, in shape: some Shape = Rectangle()) -> some View {
+        background {
+            Color.clear
+                .contentShape(shape)
+                .onTapGesture { focus.wrappedValue = true }
+                .accessibilityHidden(true)
+        }
     }
 }
 
