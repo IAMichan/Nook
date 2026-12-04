@@ -5,6 +5,8 @@ import Foundation
 
 let autoModelTranslations: [AppLanguage: [String: String]] = [
     .nl: [
+        "auto.model.choose": "Kies modellen voor Auto…",
+        "auto.model.chooseDetail": "Welke agents, accounts en modellen Auto mag gebruiken",
         "auto.model": "Auto",
         "auto.model.detail": "Nook kiest per beurt uit %ld modellen van %ld agents, op taak en limieten",
         "auto.model.none": "Geen modellen om uit te kiezen: de standaard van de agent",
@@ -29,6 +31,8 @@ let autoModelTranslations: [AppLanguage: [String: String]] = [
         "settings.ws.autoModels.reset": "Alle huidige modellen toestaan",
     ],
     .en: [
+        "auto.model.choose": "Choose models for Auto…",
+        "auto.model.chooseDetail": "Which agents, accounts and models Auto may use",
         "auto.model": "Auto",
         "auto.model.detail": "Nook picks from %ld models of %ld agents each turn, by task and limits",
         "auto.model.none": "No models to pick from: the agent's default",
@@ -53,6 +57,8 @@ let autoModelTranslations: [AppLanguage: [String: String]] = [
         "settings.ws.autoModels.reset": "Allow all current models",
     ],
     .de: [
+        "auto.model.choose": "Modelle für Auto wählen…",
+        "auto.model.chooseDetail": "Welche Agents, Konten und Modelle Auto nutzen darf",
         "auto.model": "Auto",
         "auto.model.detail": "Nook wählt pro Runde aus %ld Modellen von %ld Agenten, nach Aufgabe und Limits",
         "auto.model.none": "Keine Modelle zur Auswahl: der Standard des Agenten",
@@ -77,6 +83,8 @@ let autoModelTranslations: [AppLanguage: [String: String]] = [
         "settings.ws.autoModels.reset": "Alle aktuellen Modelle erlauben",
     ],
     .fr: [
+        "auto.model.choose": "Choisir les modèles d'Auto…",
+        "auto.model.chooseDetail": "Les agents, comptes et modèles qu'Auto peut utiliser",
         "auto.model": "Auto",
         "auto.model.detail": "Nook choisit parmi %ld modèles de %ld agents à chaque tour, selon la tâche et les limites",
         "auto.model.none": "Aucun modèle à choisir : celui par défaut de l'agent",
@@ -101,6 +109,8 @@ let autoModelTranslations: [AppLanguage: [String: String]] = [
         "settings.ws.autoModels.reset": "Autoriser tous les modèles actuels",
     ],
     .es: [
+        "auto.model.choose": "Elegir modelos para Auto…",
+        "auto.model.chooseDetail": "Qué agentes, cuentas y modelos puede usar Auto",
         "auto.model": "Auto",
         "auto.model.detail": "Nook elige entre %ld modelos de %ld agentes en cada turno, según la tarea y los límites",
         "auto.model.none": "No hay modelos para elegir: el predeterminado del agente",
