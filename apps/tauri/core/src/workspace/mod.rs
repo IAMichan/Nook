@@ -69,6 +69,7 @@ pub mod scratch;
 pub mod secret_files;
 pub mod session_cards;
 pub mod session_projects;
+pub mod session_relocation;
 pub mod settings;
 pub mod skills;
 pub mod source_control;

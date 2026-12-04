@@ -238,8 +238,10 @@ export interface WorkspaceSettings {
   idleCompaction?: boolean;
   /// Summarize a session once its context crosses this size in tokens (`ws.autoCompactTokens`, 0 = off, AG-32).
   autoCompactTokens?: number;
-  /// Global browser sign-in retention policy (`ws.browserSignIns`: "ask" | "keep" | "forget").
+  /** Global browser sign-in retention policy (`ws.browserSignIns`: "ask" | "keep" | "forget"). */
   browserSignInPolicy?: BrowserSignInPolicy;
+  /** What each project sets for itself, keyed by cleaned-up path. */
+  projectOverrides?: Record<string, ProjectOverride>;
 }
 
 export type BrowserSignInPolicy = "ask" | "keep" | "forget";
@@ -336,6 +338,7 @@ export interface PublishPlan {
 export interface WorkspaceOverview {
   runs: WorkspaceRun[];
   running: string[];
+  folderGone?: string[];
   gitAvailable: boolean;
   providers: ProviderInfo[];
   settings: WorkspaceSettings;
@@ -391,7 +394,7 @@ export interface FileChange {
   removed: number | null;
 }
 export interface GitStatus { branch: string | null; upstream: string | null; ahead: number; behind: number; detached: boolean; files: FileChange[] }
-export interface GitSnapshot { status: GitStatus | null; ahead: number | null; behind: number | null; error: string | null; loading: boolean }
+export interface GitSnapshot { status: GitStatus | null; ahead: number | null; behind: number | null; error: string | null; loading: boolean; folderGone?: boolean }
 export interface TreeRow {
   depth: number;
   isDirectory: boolean;
@@ -553,6 +556,10 @@ export const workspaceApi = {
   removeExtraProject: (id: string, path: string) => invoke<boolean>("workspace_remove_extra_project", { run: run(id), path }),
   /** Toggles an additional project folder on a local session mid-flight (AG-144). */
   toggleExtraProject: (id: string, path: string) => invoke<boolean>("workspace_toggle_extra_project", { run: run(id), path }),
+  /** Lists a local session under another project while keeping its working folder (AG-145). */
+  moveSession: (id: string, project: string) => invoke<boolean>("workspace_move_session", { run: run(id), project }),
+  /** "Locate folder…": points every idle local session and project settings under `old` at `next` (AG-145). */
+  relinkProject: (old: string, next: string) => invoke<number>("workspace_relink_project", { old, new: next }),
   /** The `/` commands the session's agent announced itself (ACP). */
   agentCommands: (id: string) => invoke<{ name: string; detail: string; takesInput: boolean }[]>("workspace_agent_commands", { run: run(id) }),
   /** The CPU and memory of a working session's agent and what it started; null without a process or on a first read. */

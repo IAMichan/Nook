@@ -84,6 +84,11 @@ class WorkspaceStore {
     return this.overview?.running.includes(id.replace(/^run:/, "")) ?? false;
   }
 
+  /** True when this local, non-worktree session's folder no longer exists on disk (`folderGone`, AG-145). */
+  isFolderGone(id: string): boolean {
+    return this.overview?.folderGone?.includes(id.replace(/^run:/, "")) ?? false;
+  }
+
   provider(p: string) {
     return this.providers.find((x) => x.provider === p);
   }

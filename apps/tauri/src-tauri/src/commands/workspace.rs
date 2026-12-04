@@ -53,6 +53,8 @@ pub struct ProviderInfo {
 pub struct Overview {
     runs: Vec<WorkspaceRun>,
     running: Vec<Uuid>,
+    /// Local non-worktree runs whose working folder no longer exists on disk (`folderGone`, AG-145).
+    folder_gone: Vec<Uuid>,
     git_available: bool,
     providers: Vec<ProviderInfo>,
     settings: WorkspaceSettings,
@@ -82,6 +84,7 @@ pub fn workspace_overview(app: AppHandle, state: State<'_, WorkspaceState>) -> O
     ensure_telemetry_provider(&app, m);
     let runs = m.runs();
     let running = runs.iter().filter(|r| m.is_running(r.id)).map(|r| r.id).collect();
+    let folder_gone = m.folder_gone_runs();
     let desktop = crate::platform::capabilities().local_agents;
     let providers = RunProvider::ALL
         .iter()
@@ -108,6 +111,7 @@ pub fn workspace_overview(app: AppHandle, state: State<'_, WorkspaceState>) -> O
     Overview {
         runs,
         running,
+        folder_gone,
         git_available: m.git_available(),
         providers,
         settings: lock(&state.settings).clone(),
@@ -419,6 +423,41 @@ pub fn workspace_toggle_extra_project(app: AppHandle, state: State<'_, Workspace
     }
     let _ = app.emit("workspace-changed", ());
     Ok(attached)
+}
+
+/// Moves a local session to another project in the list (`WorkspaceManager+Relocation.moveSession`, AG-145).
+/// Only `project_path` changes; the agent keeps its working directory / worktree.
+#[tauri::command]
+pub fn workspace_move_session(app: AppHandle, state: State<'_, WorkspaceState>, run: String, project: String) -> Res<bool> {
+    let id = id(&run)?;
+    let Some(moved_path) = state.manager.move_session(id, &project) else {
+        return Ok(false);
+    };
+    {
+        let mut s = lock(&state.settings);
+        s.remember_project(&moved_path);
+        s.save_to(&WorkspaceSettings::file());
+    }
+    let _ = app.emit("workspace-changed", ());
+    Ok(true)
+}
+
+/// "Locate folder…": points every idle local session and saved project settings under `old` at `new` (AG-145).
+/// Returns how many sessions moved along.
+#[tauri::command]
+pub fn workspace_relink_project(app: AppHandle, state: State<'_, WorkspaceState>, old: String, new: String) -> Res<usize> {
+    let clean_new = nook_core::workspace::session_relocation::trimmed(&new);
+    if clean_new.is_empty() || !std::path::Path::new(&clean_new).is_dir() {
+        return Err(tr("Deze map bestaat niet.", "This folder doesn't exist.").into());
+    }
+    let moved = state.manager.relink_project(&old, &clean_new);
+    {
+        let mut s = lock(&state.settings);
+        s.relink_project(&old, &clean_new);
+        s.save_to(&WorkspaceSettings::file());
+    }
+    let _ = app.emit("workspace-changed", ());
+    Ok(moved)
 }
 
 /// A picture pasted, dropped or captured (PDF spot crop) into a composer, kept as a file the agent reads (`ImageAttachment` on the Mac).

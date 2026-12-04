@@ -9,6 +9,8 @@
   import { ask } from "../../lib/confirm.svelte";
   import { tr, locale } from "../../lib/i18n.svelte";
   import { isActive, isScratch, projectName, workspaceApi, type WorkspaceRun } from "../../lib/workspace/api";
+  import { moveTargets, projectDisplayName } from "../../lib/workspace/relocation";
+  import { locateFolderForRun, moveSessionToProject } from "../../lib/workspace/relocation-actions";
   import { composerInbox } from "../../lib/workspace/composer-inbox.svelte";
   import { workspace } from "../../lib/workspace/store.svelte";
   import Browser from "../workspace/Browser.svelte";
@@ -562,7 +564,7 @@
       if (addingProject) { e.preventDefault(); addingProject = false; return; }
       if (customSnoozeFor) { e.preventDefault(); customSnoozeFor = null; return; }
       if (menuFor) { e.preventDefault(); menuFor = null; return; }
-      if (projectMenu) { e.preventDefault(); projectMenu = null; return; }
+      if (projectMenu) { e.preventDefault(); closeProjectMenu(); return; }
       if (picked.size || selecting) { e.preventDefault(); picked = new Set(); selecting = false; return; }
     }
   }
@@ -605,7 +607,12 @@
   let picked = $state(new Set<string>());
   let selecting = $state(false);
   let lastClicked: string | null = null;
-  let projectMenu = $state<{ root: string; folder: string; rowId?: string; x: number; y: number } | null>(null);
+  let projectMenu = $state<{ root: string; folder: string; rowId?: string; scratch?: boolean; x: number; y: number } | null>(null);
+  let moveMenuOpen = $state(false);
+  function closeProjectMenu() {
+    projectMenu = null;
+    moveMenuOpen = false;
+  }
   const shownIds = $derived([...list.flatMap((sec) => sec.rows.map((r) => r.row.id))]);
 
   // Keep `picked` pruned when sessions disappear from the visible list.
@@ -808,7 +815,7 @@
             <!-- A session row (`AgentListRow` in `AgentRowLayout`): the project's badge and name with the status or how long
                  ago; the session's name; its branch with the agent's logo at the end (beside the name when there is no branch). -->
             <button class="row" class:on={currentId === i.id} class:receded={entry.receded} class:picked={picked.has(i.id)} class:drop-target={dropTarget === i.id}
-              onclick={(e) => clickRow(e, i.id)} oncontextmenu={(e) => { if (!i.scratch && i.root) { e.preventDefault(); projectMenu = { root: i.root, folder: i.folder, rowId: i.id, x: e.clientX, y: e.clientY }; } }}>
+              onclick={(e) => clickRow(e, i.id)} oncontextmenu={(e) => { if (i.id.startsWith("run:") || (!i.scratch && i.root)) { e.preventDefault(); moveMenuOpen = false; projectMenu = { root: i.root, folder: i.folder, rowId: i.id, scratch: i.scratch, x: e.clientX, y: e.clientY }; } }}>
               <span class="line0">
                 {#if selecting || picked.size > 0}
                   <span class="sel-box" class:checked={picked.has(i.id)} aria-hidden="true">
@@ -992,26 +999,49 @@
   </aside>
   {#if projectMenu}
     {@const pm = projectMenu}
-    <!-- The Project menu (`projectMenu`): from any session row or project group header. -->
-    <div class="ctx-backdrop" role="presentation" onclick={() => (projectMenu = null)} oncontextmenu={(e) => { e.preventDefault(); projectMenu = null; }}></div>
+    {@const hasProject = !pm.scratch && Boolean(pm.root)}
+    <!-- The Project & session row menu (`projectMenu`): from any session row or project group header. -->
+    <div class="ctx-backdrop" role="presentation" onclick={closeProjectMenu} oncontextmenu={(e) => { e.preventDefault(); closeProjectMenu(); }}></div>
     <div class="menu ctx" role="menu" style:left="{pm.x}px" style:top="{pm.y}px">
-      <div class="ctx-head">{tr("Project {name}", "Project {name}", { name: pm.folder })}</div>
-      <button role="menuitem" onclick={() => { projectMenu = null; openNewSessionIn(pm.root); }}>{tr("Nieuwe sessie in {name}", "New session in {name}", { name: pm.folder })}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; workspaceApi.toggleFavoriteProject(pm.root).then(() => workspace.refresh()); }}>{(workspace.settings?.favoriteProjects ?? []).includes(pm.root) ? tr("Verwijder uit favorieten", "Remove from favorites") : tr("Voeg toe aan favorieten", "Add to favorites")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; revealItemInDir(pm.root).catch(() => {}); }}>{tr("Toon in Verkenner", "Show in Explorer")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; toolsApi.openTerminal(pm.root).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; navigator.clipboard.writeText(pm.root).catch(() => {}); }}>{tr("Kopieer pad", "Copy path")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
-      <button role="menuitem" onclick={() => { projectMenu = null; openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
+      {#if hasProject}
+        <div class="ctx-head">{tr("Project {name}", "Project {name}", { name: pm.folder })}</div>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openNewSessionIn(pm.root); }}>{tr("Nieuwe sessie in {name}", "New session in {name}", { name: pm.folder })}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); workspaceApi.toggleFavoriteProject(pm.root).then(() => workspace.refresh()); }}>{(workspace.settings?.favoriteProjects ?? []).includes(pm.root) ? tr("Verwijder uit favorieten", "Remove from favorites") : tr("Voeg toe aan favorieten", "Add to favorites")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); revealItemInDir(pm.root).catch(() => {}); }}>{tr("Toon in Verkenner", "Show in Explorer")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); toolsApi.openTerminal(pm.root).catch((err) => (agents.error = String(err))); }}>{tr("Open in terminal", "Open in terminal")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); navigator.clipboard.writeText(pm.root).catch(() => {}); }}>{tr("Kopieer pad", "Copy path")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
+        <button role="menuitem" onclick={() => { closeProjectMenu(); openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
+      {/if}
       {#if pm.rowId}
         {@const rowItem = allRows.find((r) => r.id === pm.rowId)}
-        <hr />
+        {@const run = pm.rowId.startsWith("run:") ? workspace.run(pm.rowId) : undefined}
+        {@const targets = run ? moveTargets(workspace.settings, run) : []}
+        {#if hasProject}<hr />{/if}
         {#if rowItem && inbox.isSnoozed(rowItem, inboxState, now)}
-          <button role="menuitem" onclick={() => { const id = pm.rowId!; projectMenu = null; update(inbox.wake(inboxState, id)); }}>{tr("Wakker maken", "Wake up")}</button>
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); update(inbox.wake(inboxState, id)); }}>{tr("Wakker maken", "Wake up")}</button>
         {:else if rowItem && !needsYou(rowItem.attention)}
-          <button role="menuitem" onclick={() => { const id = pm.rowId!; projectMenu = null; update(inbox.snoozeUntilNeeded(inboxState, id, now)); }}>{tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")}</button>
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); update(inbox.snoozeUntilNeeded(inboxState, id, now)); }}>{tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")}</button>
         {/if}
-        <button role="menuitem" onclick={() => { projectMenu = null; selecting = true; picked = new Set([pm.rowId!]); }}>{tr("Selecteer…", "Select…")}</button>
+        {#if run && targets.length > 0}
+          <button role="menuitem" class="ctx-sub-trigger" aria-expanded={moveMenuOpen} onclick={() => (moveMenuOpen = !moveMenuOpen)}>
+            <span>{tr("Naar project verplaatsen", "Move to project")}</span>
+            <Ico name={moveMenuOpen ? "chevron-down" : "chevron-right"} size={12} />
+          </button>
+          {#if moveMenuOpen}
+            <div class="ctx-sub" role="menu">
+              {#each targets as path (path)}
+                <button role="menuitem" title={path} onclick={() => { const runId = run.id; closeProjectMenu(); void moveSessionToProject(runId, path); }}>
+                  {projectDisplayName(workspace.settings, path)}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+        {#if run && workspace.isFolderGone(run.id)}
+          <button role="menuitem" onclick={() => { const target = run; closeProjectMenu(); void locateFolderForRun(target); }}>{tr("Map zoeken…", "Locate folder…")}</button>
+        {/if}
+        <button role="menuitem" onclick={() => { const id = pm.rowId!; closeProjectMenu(); selecting = true; picked = new Set([id]); }}>{tr("Selecteer…", "Select…")}</button>
       {/if}
     </div>
   {/if}
@@ -1171,8 +1201,10 @@
   .sel-actions button { display: inline-flex; align-items: center; gap: var(--space-4); font: var(--text-control); }
   .sel-actions .danger { color: var(--coral); }
   .ctx-backdrop { position: fixed; inset: 0; z-index: 49; }
-  .menu.ctx { position: fixed; right: auto; z-index: 50; min-width: 220px; }
+  .menu.ctx { position: fixed; right: auto; z-index: 50; min-width: 220px; max-height: 70vh; overflow-y: auto; }
   .ctx-head { padding: var(--space-4) var(--space-8); font: var(--text-label); color: var(--text3); }
+  .menu button.ctx-sub-trigger { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
+  .ctx-sub { display: flex; flex-direction: column; margin: var(--space-2) 0 var(--space-4) var(--space-8); padding-left: var(--space-6); border-left: 1px solid var(--line2); max-height: 180px; overflow-y: auto; }
   .menu hr { border: 0; border-top: 1px solid var(--line2); margin: var(--space-4) 0; width: 100%; }
   .snooze-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: var(--space-24); background: color-mix(in srgb, var(--canvas) 55%, transparent); }
   .snooze-sheet { width: min(360px, 100%); padding: var(--space-16); background: var(--surface); border: 1px solid var(--line2); border-radius: var(--radius-sheet); box-shadow: var(--shadow-popover); }

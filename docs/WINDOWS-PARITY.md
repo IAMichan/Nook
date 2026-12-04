@@ -629,7 +629,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-141** The one-line undo notice under the session list: "3 sessions settled · Ctrl+Z" with Undo, for five seconds (`UndoLog`) · S Done (2026-11-27): `lib/undo-log.ts` (same kind in a row merges and restarts its five seconds) in `views/agents/AgentsTab.svelte`, on top of the list's existing undo stack; the key shown is the one `session.undo` is bound to.
 
-- [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
+- [x] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
 
 - [x] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
 
