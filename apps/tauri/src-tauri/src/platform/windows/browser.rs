@@ -175,9 +175,7 @@ fn inspect_window(auto: &IUIAutomation, hwnd: HWND) -> WindowInspect {
 /// Host name of the active tab in a browser window (e.g. `"mail.google.com"`), for per-website autocomplete rules
 /// (`UI-23`). Returns `None` immediately for non-browser apps so normal typing pays zero UIA cost.
 pub(super) fn focused_site(auto: &IUIAutomation, hwnd: HWND, exe: &str) -> Option<String> {
-    if open_browser_tab::match_browser(exe).is_none() {
-        return None;
-    }
+    open_browser_tab::match_browser(exe)?;
     unsafe {
         let root = auto.ElementFromHandle(hwnd).ok()?;
         if let Ok(doc_cond) = auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_DocumentControlTypeId.0)) {
