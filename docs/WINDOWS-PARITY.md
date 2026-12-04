@@ -627,6 +627,14 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-141** The one-line undo notice under the session list: "3 sessions settled · Ctrl+Z" with Undo, for five seconds (`UndoLog`) · S Done (2026-11-27): `lib/undo-log.ts` (same kind in a row merges and restarts its five seconds) in `views/agents/AgentsTab.svelte`, on top of the list's existing undo stack; the key shown is the one `session.undo` is bound to.
 
+- [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
+
+- [ ] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
+
+- [ ] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
+
+- [ ] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
+
 ### 4.8 Git and source control
 
 - [x] **AG-120** Auto-pull, publish, project archive, Settings › Source control (`SourceControl`, `SourceControlSettings`) · M Done (2026-11-27): added `core/src/workspace/source_control_rules.rs` (`AutoPull`, `CloneLayout`, `RepositoryPublish`, `CommitReference`, `store_project_icon`, `Git::auto_pull`, `Git::clone_with_layout`, `Git::prepare_publish`, `Git::publish`, `create_github_repository`), background auto-pull loop in `src-tauri/src/workspace/mod.rs`, host-layout & SSH→HTTPS clone fallback in `clones.rs`, `workspace_publish_plan` / `workspace_publish_repository` / `workspace_project_icon_save` commands, per-project source control controls (`autoPull`, `submodules`, `agentsOff`, `icon`, Publish to GitHub) in `Projects.svelte`, and `PublishRepositoryModal.svelte`.

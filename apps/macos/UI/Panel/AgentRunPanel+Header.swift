@@ -180,6 +180,10 @@ extension AgentRunPanel {
             titleDraft = run.title
             renaming = true
         }
+        if workspace.folderGone(runID) {
+            // The folder moved or was renamed: point the session (and its project) at the new place.
+            DropdownRow(symbol: "folder.badge.questionmark", title: tr("session.locateFolder")) { app.locateFolder(forRun: runID) }
+        }
         // A new written title from the first message and the latest ones, with your title rules.
         DropdownRow(symbol: "sparkles", title: tr("ws.title.regenerate")) { workspace.regenerateTitle(runID) }
         // Pasted into another session's composer it becomes this session's chip (`SessionLink`).

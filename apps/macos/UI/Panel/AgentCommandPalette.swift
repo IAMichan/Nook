@@ -169,6 +169,22 @@ struct AgentCommandPalette: View {
                 })
             }
         }
+        // Listed under another project (the agent keeps its folder), and a folder that moved found again.
+        if current.id.hasPrefix("run:"), let id = UUID(uuidString: String(current.id.dropFirst(4))) {
+            for path in app.workspace.moveTargets(for: id) {
+                out.append(Entry(id: "s:move:" + path, group: .session, symbol: "folder",
+                                 title: tr("session.move.to", app.workspace.settings.projectDisplayName(path)),
+                                 detail: AgentPathFormat.tilde(path)) {
+                    app.workspace.moveSession(id, toProject: path); return false
+                })
+            }
+            if app.workspace.folderGone(id) {
+                out.append(Entry(id: "s:locateFolder", group: .session, symbol: "folder.badge.questionmark",
+                                 title: tr("session.locateFolder")) {
+                    app.locateFolder(forRun: id); return false
+                })
+            }
+        }
         if actions.canRename {
             out.append(Entry(id: "s:rename", group: .session, symbol: "pencil", title: tr("palette.rename"),
                              command: "session.rename") { _ = actions.rename(); return false })

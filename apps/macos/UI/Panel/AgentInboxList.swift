@@ -983,6 +983,20 @@ struct AgentInboxList: View {
                         onUntilNeeded: { withAnimation(NookTheme.reveal) { snoozeUntilNeeded(item) } })
                 }
             }
+            // Listed under another project; the agent keeps its folder.
+            let targets = app.workspace.moveTargets(for: id)
+            if !targets.isEmpty {
+                Menu(tr("session.move.menu")) {
+                    ForEach(targets, id: \.self) { path in
+                        Button(app.workspace.settings.projectDisplayName(path)) {
+                            withAnimation(NookTheme.reveal) { app.workspace.moveSession(id, toProject: path) }
+                        }
+                    }
+                }
+            }
+            if app.workspace.folderGone(id) {
+                Button(tr("session.locateFolder")) { app.locateFolder(forRun: id) }
+            }
             Divider()
             Button(tr("agents.fork")) {
                 if let forked = app.workspace.fork(id) { select("run:" + forked.uuidString) }

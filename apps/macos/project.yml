@@ -616,6 +616,7 @@ targets:
       - path: Services/Workspace/WebhookRules.swift
       - path: Services/Workspace/SettingsResolver.swift
       - path: Services/Workspace/ProjectSettings.swift
+      - path: Services/Workspace/SessionRelocation.swift
       - path: Services/Workspace/AgentReadiness.swift
       - path: Services/Workspace/AgentSignInFailure.swift
       - path: Services/Workspace/ModelComparison.swift

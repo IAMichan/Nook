@@ -70,17 +70,19 @@ struct GitSnapshot: Equatable {
     var error: String?
     var updated: Date
     var loading: Bool
+    /// The folder is not there at all (moved, renamed or deleted): "Locate folder…" can point the session at it again.
+    var folderGone = false
 
     static func == (lhs: GitSnapshot, rhs: GitSnapshot) -> Bool {
         lhs.status == rhs.status && lhs.divergence?.ahead == rhs.divergence?.ahead
             && lhs.divergence?.behind == rhs.divergence?.behind && lhs.error == rhs.error
-            && lhs.updated == rhs.updated && lhs.loading == rhs.loading
+            && lhs.updated == rhs.updated && lhs.loading == rhs.loading && lhs.folderGone == rhs.folderGone
     }
 
     /// The same status, divergence and error: what git said, apart from when and whether it is being read.
     func sameContent(as other: GitSnapshot) -> Bool {
         status == other.status && divergence?.ahead == other.divergence?.ahead
-            && divergence?.behind == other.divergence?.behind && error == other.error
+            && divergence?.behind == other.divergence?.behind && error == other.error && folderGone == other.folderGone
     }
 }
 
@@ -792,6 +794,11 @@ final class WorkspaceManager: ObservableObject {
         }
         guard run.isRemote || WorkspacePathPolicy.verdict(for: run.workingDirectory) == .ok else {
             append(id, RunEvent(kind: .error, text: tr("ws.error.folderGone", run.workingDirectory)))
+            // Also a folder without git: its menus offer "Locate folder…" (`folderGone`).
+            if WorkspacePathPolicy.verdict(for: run.workingDirectory) == .missing, git[id]?.folderGone != true {
+                git[id] = GitSnapshot(status: nil, divergence: nil, error: tr("ws.error.folderGone", run.workingDirectory),
+                                      updated: Date(), loading: false, folderGone: true)
+            }
             return false
         }
         // Its timeline was released while the session sat idle: it is read back off the main thread (a long one took the
