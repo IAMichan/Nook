@@ -513,10 +513,12 @@ struct SessionPanel: View {
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         Task {
             do {
-                let found = try await Task.detached(priority: .userInitiated) { () throws -> [ProjectScript] in
+                let (found, project) = try await Task.detached(priority: .userInitiated) { () throws -> ([ProjectScript], String) in
                     try ProjectScripts.add(name: name, command: command, folder: folder)
-                    return ProjectScripts.load(folder: folder)
+                    return (ProjectScripts.load(folder: folder), ProjectScriptTrust.projectKey(folder: folder))
                 }.value
+                // A command you typed yourself is yours: it may run by itself in this project (`ProjectScriptTrust`).
+                ProjectScriptTrust.shared.approve([command], project: project)
                 scripts = found
                 SessionPanelMemory.shared.remember(scripts: found, for: folder)
                 error = nil

@@ -334,6 +334,8 @@ extension AgentRunPanel {
         let steers = primary == .steer
         return VStack(alignment: .leading, spacing: 5) {
             ConnectorSignInBanner(runID: runID)
+            // Commands from the repository's nook.json that wait for your yes before they run.
+            ProjectScriptApprovalStrip(runID: runID)
             ResourceWaitStrip(runID: runID)
             // Its side chats (/btw): open one, or bring its result back here.
             let sideChats = SideChat.children(of: runID, in: workspace.runs)

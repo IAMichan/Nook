@@ -410,6 +410,7 @@ struct PanelApprovalBar: View {
     let workspace: WorkspaceManager
     @ObservedObject private var bridge = WorkspaceBridge.shared
     @ObservedObject private var storage = StorageNotices.shared
+    @ObservedObject private var scripts = ProjectScriptApprovals.shared
     @EnvironmentObject private var app: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -417,6 +418,7 @@ struct PanelApprovalBar: View {
     private var shownID: String? {
         if let approval = app.approvals.pending.first(where: { !onScreen($0) }) { return "approval-\(approval.id)" }
         if !app.demoMode, let question = hub.questions.first(where: { !onScreen($0) }) { return "question-\(question.id)" }
+        if let request = scripts.pending.first(where: { !onScreen($0) }) { return "scripts-\(request.id)" }
         if let incident = storage.shown.first { return "storage-\(incident.id)" }
         return viewModel.panelNotice.map { "notice-\($0.id)" }
     }
@@ -448,6 +450,8 @@ struct PanelApprovalBar: View {
             .transition(.nookToast(reduceMotion: reduceMotion))
         } else if !app.demoMode, let question = hub.questions.first(where: { !onScreen($0) }) {
             questionBar(question, more: hub.questions.count - 1)
+        } else if let request = scripts.pending.first(where: { !onScreen($0) }) {
+            scriptBar(request)
         } else if let incident = storage.shown.first {
             storageBar(incident)
         } else if let notice = viewModel.panelNotice {
@@ -506,6 +510,30 @@ struct PanelApprovalBar: View {
         let host = hub.sessions.first { $0.id == request.sessionKey }?.hostBundleID
         hub.answerQuestionInTerminal(request.id)
         TerminalLauncher.activate(sessionBundleID: host)
+    }
+
+    /// `nook.json` commands that wait for your yes (`ProjectScriptApprovals`), while the session they belong to is not on
+    /// screen: the commands themselves, Run, Skip and "Always allow for this project", and View for the session.
+    private func scriptBar(_ request: ProjectScriptRequest) -> some View {
+        let commands = request.scripts.map(\.command).joined(separator: "\n")
+        let view = request.sessionKey.map { key in
+            NookNoticeAction(tr("button.view")) {
+                viewModel.selectedAgentID = key
+                viewModel.show(.panel(.agents))
+            }
+        }
+        return PanelNoticeBar(title: ProjectScriptApprovalWords.title(request), detail: commands,
+                              symbol: "exclamationmark.shield.fill", tone: NookTheme.amber, help: commands, floating: true) {
+            ProjectScriptApprovalActions(request: request, more: view.map { [$0] } ?? [])
+                .fixedSize()
+        }
+        .transition(.nookToast(reduceMotion: reduceMotion))
+    }
+
+    /// A Nook session's own view shows the request above its composer.
+    private func onScreen(_ request: ProjectScriptRequest) -> Bool {
+        guard request.runID != nil, let key = request.sessionKey else { return false }
+        return tab == .agents && sheet == nil && viewModel.selectedAgentID == key
     }
 
     /// The session's own view shows the whole question, with its options.
