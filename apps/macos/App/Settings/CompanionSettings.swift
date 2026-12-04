@@ -157,9 +157,12 @@ struct CompanionSettingsRows: View {
                 Toggle(tr("companion.push.failed"), isOn: kindBinding(.failed))
                 Toggle(tr("companion.push.limited"), isOn: kindBinding(.limited))
             }
-            .padding(.leading, NookTheme.Spacing.lg)
-            Toggle(tr("companion.push.onlyAway"), isOn: $store.push.onlyWhenAway)
-            Toggle(tr("companion.push.titles"), isOn: $store.push.includeTitle)
+            .settingsDependent()
+            Group {
+                Toggle(tr("companion.push.onlyAway"), isOn: $store.push.onlyWhenAway)
+                Toggle(tr("companion.push.titles"), isOn: $store.push.includeTitle)
+            }
+            .settingsDependent()
             // One set of quiet hours for the Mac and the phone, kept with the other notice rules.
             SettingNote(tr("companion.push.quietShared"))
         }
@@ -217,16 +220,19 @@ struct CompanionSettingsRows: View {
                       detail: CompanionRelayClient.nookRelay == nil ? tr("companion.relay.hint.own") : tr("companion.relay.hint"),
                       isOn: $relay.enabled)
         if relay.enabled {
-            if CompanionRelayClient.nookRelay != nil {
-                Picker(tr("companion.relay.which"), selection: $relay.mode) {
-                    Text(tr("companion.relay.mode.nook")).tag(CompanionRelayClient.Mode.nook)
-                    Text(tr("companion.relay.mode.own")).tag(CompanionRelayClient.Mode.own)
+            Group {
+                if CompanionRelayClient.nookRelay != nil {
+                    Picker(tr("companion.relay.which"), selection: $relay.mode) {
+                        Text(tr("companion.relay.mode.nook")).tag(CompanionRelayClient.Mode.nook)
+                        Text(tr("companion.relay.mode.own")).tag(CompanionRelayClient.Mode.own)
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
+                if relay.mode == .own { ownRelay }
+                relayStatus
+                relayTest
             }
-            if relay.mode == .own { ownRelay }
-            relayStatus
-            relayTest
+            .settingsDependent()
         }
         keepAwake
         if case .listening = server.state {

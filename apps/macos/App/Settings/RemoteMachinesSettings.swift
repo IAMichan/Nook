@@ -208,8 +208,10 @@ struct RemoteMachinesSection: View {
                         Button(tr("remote.addThis")) { adding = Adding(start: suggestion) }
                             .controlSize(.small)
                     } label: {
-                        SettingLabel(suggestion.name, detail: [suggestion.host, tr("remote.suggestion." + suggestion.source.rawValue)]
-                            .joined(separator: " · "))
+                        // The address only when the name is not already it ("45.137.199.131" once, not twice).
+                        SettingLabel(suggestion.name, detail: [suggestion.host == suggestion.name ? nil : suggestion.host,
+                                                               tr("remote.suggestion." + suggestion.source.rawValue)]
+                            .compactMap { $0 }.joined(separator: " · "))
                     }
                 }
             }

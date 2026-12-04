@@ -114,18 +114,24 @@ private struct ArchiveRow: View {
     let delete: () -> Void
 
     var body: some View {
-        HStack(spacing: NookTheme.Spacing.md) {
-            if let agent {
-                LogoImage.agent(agent)
+        // The ways out show under the pointer, so a long archive reads as a list of titles, not a column of buttons.
+        HoverActionsRow {
+            HStack(spacing: NookTheme.Spacing.md) {
+                if let agent {
+                    LogoImage.agent(agent)
+                }
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
+                    Text(title).lineLimit(1)
+                    Text([detail, date.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }
+                        .joined(separator: " · "))
+                        .font(NookTheme.TextStyle.detail)
+                        .foregroundStyle(NookTheme.textSecondary)
+                        .lineLimit(1)
+                }
             }
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                Text(title).lineLimit(1)
-                Text([detail, date.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
-                    .font(NookTheme.TextStyle.detail)
-                    .foregroundStyle(NookTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: NookTheme.Spacing.md)
+        } idle: {
+            EmptyView()
+        } actions: {
             Button(tr("select.unarchive"), action: unarchive)
                 .controlSize(.small)
             ConfirmedButton(symbol: "trash", title: tr("button.delete"), question: tr("confirm.deleteChat", title),

@@ -58,9 +58,11 @@ struct UsageView: View {
         Section {
             if app.cliProxy.hubs.isEmpty {
                 SettingNote(tr("cliproxy.empty"))
-            }
-            TimelineView(.nookTicks(every: 60)) { context in
-                CLIProxyHubsList(usage: app.cliProxy, editable: true, now: context.date)
+            } else {
+                // Only with hubs: an empty list would still be an empty row in the card.
+                TimelineView(.nookTicks(every: 60)) { context in
+                    CLIProxyHubsList(usage: app.cliProxy, editable: true, now: context.date)
+                }
             }
             CLIProxyAddForm(usage: app.cliProxy)
         } header: {

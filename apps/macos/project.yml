@@ -438,6 +438,7 @@ targets:
       - path: Services/Attention/AttentionContext.swift
       - path: Services/Attention/AppCatalog.swift
       - path: Core/TextKit.swift
+      - path: Core/SettingsInfoText.swift
       - path: Services/AgentStatusNotice.swift
       - path: Core/NookError.swift
       - path: Core/MemoryPressure.swift
