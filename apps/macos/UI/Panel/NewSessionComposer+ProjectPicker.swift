@@ -81,8 +81,7 @@ extension NewSessionComposer {
     }
 
     private var addProjectDropdown: some View {
-        let menu = projectMenu
-        return ComposerDropdown(width: 320, scrolls: true) {
+        ComposerDropdown(width: 320, scrolls: true) {
             HStack(spacing: NookTheme.Spacing.xs) {
                 Image(icon: "plus")
                     .font(NookTheme.font(10, .semibold))
@@ -90,6 +89,8 @@ extension NewSessionComposer {
                 HoverUnderlinedLabel(title: tr("ws.projects.add"), color: NookTheme.textSecondary)
             }
         } content: {
+            // Made only while the menu is open: it asks the disk about every project.
+            let menu = projectMenu
             SessionProjectPickerContent(
                 primaryPath: config.projectPath,
                 selected: config.extraProjects,

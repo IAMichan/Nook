@@ -117,6 +117,9 @@ final class WorkspaceManager: ObservableObject {
     /// How many delegated sub-threads still work under each session (`workingSubThreads(of:)`), made again on the first
     /// read after `runs` changed. `attention` asks it for every finished row on every redraw.
     var subThreadCounts: [UUID: Int]?
+    /// Activity times and conversation heads that wait to reach `runs` in one shared write
+    /// (`WorkspaceManager+QuietRunChanges`), so streaming agents do not redraw everything that observes the manager.
+    var quietChanges = QuietRunChanges()
 
     /// The index of session `id` in `runs`; the first one when an id appears twice.
     func runIndex(_ id: UUID) -> Int? {
@@ -170,8 +173,10 @@ final class WorkspaceManager: ObservableObject {
     /// as a draft is: "Keep this conversation" takes it back.
     @Published var freshArmed: Set<UUID> = []
     /// What each session's model writes now that has no row yet (a hidden thought, a tool call whose input streams),
-    /// for the live line (`AgentActivity.current(_:composing:)`).
-    @Published var composing: [UUID: AgentComposing] = [:]
+    /// for the live line (`AgentActivity.current(_:composing:)`). Not `@Published`: it changes many times a turn and only
+    /// the session's own timeline draws it, so a change is announced on that session's `timelineChanges(for:)`
+    /// (`feed`) instead of redrawing every view that observes the manager.
+    var composing: [UUID: AgentComposing] = [:]
     /// Questions an agent asked in a session and that wait for your answer.
     @Published var questions: [UUID: [PendingQuestion]] = [:] {
         didSet { waitingChanged(questions.keys, oldValue.keys) }
@@ -1559,6 +1564,7 @@ final class WorkspaceManager: ObservableObject {
         heldForSignIn.remove(id)
         codexTotals[id] = nil
         composing[id] = nil
+        quietChanges.forget(id)
         codexSubagents[id] = nil
         openPullRequests[id] = nil
         contextUsages[id] = nil
@@ -1693,6 +1699,8 @@ final class WorkspaceManager: ObservableObject {
     }
 
     private func saveForQuit() {
+        // What waited for the next shared write is saved with the list.
+        flushQuietChanges()
         // Saves still queued go first: one that ran after these would write an older timeline over the newer one.
         store.flush()
         if runsLoaded { try? store.saveRuns(durableRuns(runs)) }
@@ -1711,6 +1719,8 @@ final class WorkspaceManager: ObservableObject {
     func update(_ id: UUID, save: Bool = true, _ change: (inout WorkspaceRun) -> Void) {
         guard let index = runIndex(id) else { return }
         var run = runs[index]
+        // What waited for the next shared write goes along with this one (`WorkspaceManager+QuietRunChanges`).
+        if quietChanges.waits(id) { applyQuietChanges(id, to: &run) }
         change(&run)
         guard run != runs[index] else { return }
         // A version the API refused while a custom endpoint is in between: the failure says what really happened.
