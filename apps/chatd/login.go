@@ -289,7 +289,11 @@ func accountJSON(net *Network, login *bridgev2.UserLogin) map[string]any {
 	if !known {
 		text = "connecting"
 	}
-	return map[string]any{
+	// Only a lost sign-in needs you to link the account again; any other trouble the bridge mends itself (it
+	// reconnects, and starts the account over after an unknown error), so Nook offers no new link for it.
+	needsLogin := known && (state.StateEvent == status.StateBadCredentials || state.StateEvent == status.StateLoggedOut ||
+		state.UserAction == status.UserActionRelogin)
+	res := map[string]any{
 		"accountID": net.ID + ":" + string(login.ID),
 		"loginID":   string(login.ID),
 		"network":   net.App,
@@ -297,5 +301,10 @@ func accountJSON(net *Network, login *bridgev2.UserLogin) map[string]any {
 			"email": profile.Email},
 		"status":     text,
 		"statusText": statusText,
+		"needsLogin": needsLogin,
 	}
+	if state.Error != "" {
+		res["errorCode"] = string(state.Error)
+	}
+	return res
 }

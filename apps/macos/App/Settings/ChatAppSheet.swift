@@ -196,8 +196,9 @@ struct ChatAppSheet: View {
             ChatAccountRow(app: app, title: account.name,
                            detail: account.isConnected ? (linked.isLive ? tr("chats.linked.liveDetail") : tr("chats.service.connectedDetail"))
                                : (account.status ?? tr("chats.apps.reconnect")),
-                           status: account.isConnected ? .connected : .expired) {
-                if !account.isConnected, network.canLink {
+                           status: account.isConnected ? .connected : account.needsLogin ? .expired : .unreachable) {
+                // Only a lost sign-in asks for a new link; any other trouble the helper mends by itself.
+                if !account.isConnected, account.needsLogin, network.canLink {
                     Button(tr("chats.apps.reconnect")) { Task { await linker.link(network) } }.controlSize(.small)
                 }
                 if account.login != nil {

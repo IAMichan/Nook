@@ -1418,6 +1418,8 @@ final class ChatServiceBridge: ObservableObject, ChatBridge {
                 ChatTypingCenter.shared.stopped(chat: key, person: person)
             }
         }
+        // An account connected, reconnects or lost its sign-in: Settings › Chats shows it now, not at its next read.
+        live.onAccounts = { Task { await ChatLinker.shared.refresh() } }
         // What changed while the line was down is not told: every chat is read again.
         live.onDrop = { [weak self] in
             self?.seen = [:]

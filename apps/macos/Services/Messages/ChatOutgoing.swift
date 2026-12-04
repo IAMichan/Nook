@@ -29,6 +29,8 @@ enum ChatOutgoing: Equatable, Sendable {
         /// Everything: what WhatsApp and Telegram send themselves, and what an app without polls, places or contacts
         /// of its own sends with a poll, a place or a contact as text (`ChatOutgoing.text`).
         static let everything = Set(allCases)
+        /// The kinds that are a file, which a chat's network may take or not (`ChatServiceData.features`).
+        static let files: Set<Kind> = [.photo, .video, .gif, .sticker, .audio, .voice, .file]
         /// Teams: pictures (photo, GIF, sticker) on its media service, a poll, a place or a contact as text. Videos,
         /// sound and documents live in SharePoint or OneDrive, which Nook does not reach.
         static let teams: Set<Kind> = [.photo, .gif, .sticker, .poll, .location, .contact]
