@@ -1460,7 +1460,7 @@ mod tests {
             super::super::models::ExecutionMode::Agent,
             &[],
             None,
-            &[raw.clone()],
+            std::slice::from_ref(&raw),
         );
         assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == dir && r.effect == "allow"));
         assert!(rules.iter().any(|r| r.action == "external_directory" && r.resource == format!("{dir}/*") && r.effect == "allow"));
