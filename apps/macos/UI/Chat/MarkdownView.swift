@@ -634,7 +634,10 @@ enum CodeBlockStyle {
         "typescript": "ts", "javascript": "js", "tsx": "tsx", "jsx": "jsx", "python": "py", "py": "py", "rust": "rs",
         "golang": "go", "yml": "yaml", "shell": "sh", "console": "sh", "zsh": "zsh", "bash": "sh", "sh": "sh",
         "markdown": "md", "md": "md", "xml": "xml", "svg": "svg", "vue": "vue", "svelte": "svelte", "jsonc": "jsonc",
-        "json5": "json5", "scss": "scss", "less": "less"
+        "json5": "json5", "scss": "scss", "less": "less", "ruby": "rb", "kotlin": "kt", "cpp": "cpp", "c++": "cpp",
+        "objc": "m", "objective-c": "m", "objectivec": "m", "csharp": "cs", "c#": "cs", "docker": "dockerfile",
+        "powershell": "ps1", "pwsh": "ps1", "postgresql": "sql", "postgres": "sql", "mysql": "sql", "sqlite": "sql",
+        "groovy": "groovy", "fish": "fish", "ksh": "ksh", "shellsession": "sh"
     ]
 
     static func isShell(_ language: String) -> Bool { shells.contains(language) }

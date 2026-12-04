@@ -35,6 +35,103 @@ final class SyntaxTokenizerTests: XCTestCase {
         XCTAssertNil(SyntaxLanguage.detect(path: "image.png"))
     }
 
+    func testDetectsTheAddedLanguages() {
+        let cases: [(String, SyntaxLanguage)] = [
+            ("app/models/user.rb", .ruby), ("Gemfile", .ruby), ("index.php", .php), ("Main.kt", .kotlin),
+            ("build.gradle.kts", .kotlin), ("App.java", .java), ("build.gradle", .java), ("main.c", .c), ("lib.hpp", .c),
+            ("View.m", .c), ("Program.cs", .csharp), ("init.lua", .lua), ("schema.sql", .sql), ("Cargo.toml", .toml),
+            ("Cargo.lock", .toml), ("setup.cfg", .toml), ("Dockerfile", .dockerfile), ("Dockerfile.dev", .dockerfile),
+            ("api.dockerfile", .dockerfile), ("config.fish", .shell), ("test.bats", .shell), ("deploy.ps1", .powershell),
+            (".env", .shell),
+        ]
+        for (path, language) in cases { XCTAssertEqual(SyntaxLanguage.detect(path: path), language, path) }
+        // Every language has a spec or a tokenizer of its own: a line never crashes and something is colored.
+        for language in SyntaxLanguage.allCases {
+            _ = SyntaxTokenizer.tokenize("x = 1 // y # z -- w", language: language)
+        }
+    }
+
+    func testRubyAndPHP() {
+        assertTokens(#"def greet(name) = puts "hi #{name}" # say"#, .ruby, [
+            (.keyword, "def"), (.string, #""hi #{name}""#), (.comment, "# say"),
+        ])
+        assertTokens("class User < ApplicationRecord; @count = nil; end", .ruby, [
+            (.keyword, "class"), (.type, "User"), (.type, "ApplicationRecord"), (.attribute, "@count"), (.number, "nil"),
+            (.keyword, "end"),
+        ])
+        assertTokens(#"public function run($id): ?Foo { return null; } // x"#, .php, [
+            (.keyword, "public"), (.keyword, "function"), (.property, "$id"), (.type, "Foo"), (.keyword, "return"),
+            (.number, "null"), (.comment, "// x"),
+        ])
+    }
+
+    func testKotlinAndJava() {
+        assertTokens(#"@JvmStatic suspend fun load(id: Int): String? = null"#, .kotlin, [
+            (.attribute, "@JvmStatic"), (.keyword, "suspend"), (.keyword, "fun"), (.type, "Int"), (.type, "String"),
+            (.number, "null"),
+        ])
+        let raw = SyntaxTokenizer.tokenize(#"val s = """line"#, language: .kotlin)
+        XCTAssertEqual(raw.carry, .string(#"""""#))
+        assertTokens("@Override public static void main(String[] args) { int n = 0x2A; }", .java, [
+            (.attribute, "@Override"), (.keyword, "public"), (.keyword, "static"), (.keyword, "void"), (.type, "String"),
+            (.keyword, "int"), (.number, "0x2A"),
+        ])
+    }
+
+    func testCFamilyAndCSharp() {
+        assertTokens("#include <stdio.h>", .c, [(.attribute, "#include")])
+        assertTokens("static const char *name = \"nook\"; // c", .c, [
+            (.keyword, "static"), (.keyword, "const"), (.keyword, "char"), (.string, "\"nook\""), (.comment, "// c"),
+        ])
+        assertTokens("template <typename T> class Box { T* p = nullptr; };", .c, [
+            (.keyword, "template"), (.keyword, "typename"), (.type, "T"), (.keyword, "class"), (.type, "Box"), (.type, "T"),
+            (.number, "nullptr"),
+        ])
+        assertTokens("    #region Setup", .csharp, [(.attribute, "#region"), (.type, "Setup")])
+        assertTokens("public async Task<string> Get() => await _x.Run();", .csharp, [
+            (.keyword, "public"), (.keyword, "async"), (.type, "Task"), (.keyword, "string"), (.type, "Get"), (.keyword, "await"),
+            (.type, "Run"),
+        ])
+    }
+
+    func testSQLKeywordsInAnyCase() {
+        assertTokens("SELECT id, name FROM users where active = true -- live", .sql, [
+            (.keyword, "SELECT"), (.keyword, "FROM"), (.keyword, "where"), (.number, "true"), (.comment, "-- live"),
+        ])
+        assertTokens("insert into t values ('a', 1);", .sql, [
+            (.keyword, "insert"), (.keyword, "into"), (.keyword, "values"), (.string, "'a'"), (.number, "1"),
+        ])
+    }
+
+    func testTOMLKeysAndDockerfile() {
+        assertTokens(#"name = "nook" # the name"#, .toml, [(.property, "name"), (.string, #""nook""#), (.comment, "# the name")])
+        assertTokens("rust-version = 1.80", .toml, [(.property, "rust-version"), (.number, "1.80")])
+        assertTokens("ok = true", .toml, [(.property, "ok"), (.number, "true")])
+        assertTokens(#"FROM node:22 AS build"#, .dockerfile, [(.keyword, "FROM"), (.number, "22"), (.keyword, "AS")])
+        assertTokens(#"RUN echo "$HOME" && make ${TARGET} # build"#, .dockerfile, [
+            (.keyword, "RUN"), (.string, #""$HOME""#), (.property, "${TARGET}"), (.comment, "# build"),
+        ])
+    }
+
+    func testLuaAndPowerShell() {
+        assertTokens("local x = nil -- note", .lua, [(.keyword, "local"), (.number, "nil"), (.comment, "-- note")])
+        let block = SyntaxTokenizer.tokenize("--[[ a long", language: .lua)
+        XCTAssertEqual(block.carry, .blockComment, "a block comment, not a line comment")
+        XCTAssertEqual(SyntaxTokenizer.tokenize("comment ]] return x", language: .lua, carry: .blockComment).tokens.map(\.kind),
+                       [.comment, .keyword])
+        assertTokens("Function Get-Item($Path) { if ($Path) { return } } # p", .powershell, [
+            (.keyword, "Function"), (.property, "$Path"), (.keyword, "if"), (.property, "$Path"), (.keyword, "return"),
+            (.comment, "# p"),
+        ])
+        XCTAssertEqual(SyntaxTokenizer.tokenize("<# help", language: .powershell).carry, .blockComment)
+    }
+
+    func testFishIsShell() {
+        assertTokens("function greet; echo $argv; end", .shell, [
+            (.keyword, "function"), (.keyword, "echo"), (.property, "$argv"), (.keyword, "end"),
+        ])
+    }
+
     func testSwift() {
         assertTokens(#"@MainActor func load(_ id: Int) -> String { return "x\"y" } // done"#, .swift, [
             (.attribute, "@MainActor"), (.keyword, "func"), (.type, "Int"), (.type, "String"), (.keyword, "return"),

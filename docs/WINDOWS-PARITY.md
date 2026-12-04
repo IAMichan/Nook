@@ -659,6 +659,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-180** Fingerprint-first pull request polling: one cheap batched GraphQL request for `updatedAt`, head commit, check rollup and merge state, then full reads only for pull requests whose fingerprint moved; running checks and reads older than ten minutes are always read in full (`GitHubSnapshotBatcher`, `GitHubPullRequestSnapshotQuery.fingerprintBody`) · S
 
+- [ ] **AG-181** Syntax colors for the added languages in `src/lib/syntax.ts`: Ruby, PHP, Kotlin, Java/Groovy, C/C++/Objective-C, C#, Lua, SQL (keywords in any case), TOML/INI (keys before `=`), Dockerfiles, PowerShell (`<# #>`), fish and ksh as shell, `#include`/`#region` as directives, Lua's `--[[` before its `--` (`SyntaxTokenizer`, `MarkdownView` fence aliases) · S
+
 ### 4.9 Automation and remote
 
 - [x] **AG-130** Scheduled tasks that act on their own without a session (#1676); Nook Chat as a target is BR-15…BR-17 · M
