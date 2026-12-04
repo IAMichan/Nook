@@ -43,12 +43,12 @@ extension AppModel {
             ),
             ToolSpec(
                 name: "open_settings",
-                description: "Opens Nook's Settings window (instellingen) at a section, so the user can look or change something there themselves: brain, connections (koppelingen), agents, privacy, shortcuts, and more. With setting (an id from get_settings), the page goes to that setting and lights it up; the section then follows from it.",
+                description: "Opens Nook's Settings window (instellingen) at a section, so the user can look or change something there themselves: brain, connections (koppelingen), agents, privacy, shortcuts, and more. With setting (an id from get_settings), the page goes to that setting's section and lights up its row when the row can be lit; the section then follows from it.",
                 schema: [
                     "type": "object",
                     "properties": [
                         "section": ["type": "string", "enum": SettingsSection.allCases.map(\.rawValue), "description": "Which section to show."],
-                        "setting": ["type": "string", "description": "Optional: a setting id from get_settings to show and light up."]
+                        "setting": ["type": "string", "description": "Optional: a setting id from get_settings to show (its row lights up where it can)."]
                     ],
                     "required": [String]()
                 ],
@@ -76,39 +76,25 @@ extension AppModel {
         return tr("settings.tool.plan", tr("settings.tool.name.\(entry.id)"), value)
     }
 
-    /// Where `open_settings` goes: the page of the setting it names (lit up when its row has a name), else the section.
+    /// Where `open_settings` goes: the page of the setting it names (its row lit up when the catalog has its key), else the section.
     static func settingsTarget(_ input: [String: Any]) -> (section: SettingsSection, highlight: String?) {
         let id = (input["setting"] as? String) ?? ""
         if let entry = SettingsCatalog.entry(id), let section = SettingsSection(rawValue: entry.section) {
             return (section, entry.highlight)
         }
         if let item = SettingsCatalog.lockedEntry(id), let section = SettingsSection(rawValue: item.section) {
-            return (section, nil)
+            return (section, item.highlight)
         }
         return (SettingsSection(rawValue: (input["section"] as? String) ?? "") ?? .start, nil)
     }
 
     /// A value in words: "aan", "uit", "Nederlands", "Zwevend op het scherm".
     static func settingValueLabel(_ value: String, for entry: SettingsCatalog.Entry) -> String {
-        if let prefix = entry.valueKeys {
-            let key = prefix + value
-            let label = tr(key)
-            if label != key { return label }
-        }
         if case .text = entry.kind { return value.isEmpty ? "—" : value }
         if entry.id == "default_agent", let provider = RunProvider(rawValue: value) { return provider.displayName }
-        if case .choice(let options) = entry.kind, options.contains("0"), value == "0" { return tr("settings.tool.off") }
-        switch value {
-        case "on": return tr("settings.tool.on")
-        case "off": return tr("settings.tool.off")
-        case "auto": return tr("settings.tool.auto")
-        case "notch": return tr("settings.notch.placementNotch")
-        case "floating": return tr("settings.notch.placementFloating")
-        case "minimal", "classic", "playful": return SettingsView.presetTitle(value)
-        case "custom": return tr("settings.tool.custom")
-        case "automatic", "saver", "full": return tr("settings.energy.mode.\(value)")
-        default: return AppLanguage(rawValue: value)?.displayName ?? value
-        }
+        if let language = AppLanguage(rawValue: value) { return language.displayName }
+        guard let key = SettingsCatalog.valueKey(value, for: entry) else { return value }
+        return tr(key)
     }
 
     // MARK: Reading and writing
@@ -191,6 +177,8 @@ extension AppModel {
         case "agent_instructions": return text(ws.agentInstructions)
         case "commit_instructions": return text(ws.commitInstructions)
         case "title_instructions": return text(ws.titleInstructions)
+        case "auto_resume_limited": return SettingsCatalog.value(ws.autoResumeLimited)
+        case "continue_after_relaunch": return SettingsCatalog.value(ws.continueAfterRelaunch)
         case "trusted_project_commands":
             // A count per project: the commands themselves stay in Settings › Projects.
             let projects = Dictionary(grouping: ProjectScriptTrust.shared.entries, by: \.project)
@@ -299,8 +287,6 @@ extension AppModel {
         case "screen_reader_announcements": return ws.screenReaderAnnouncements.rawValue
         case "auto_titles": return flag(ws.autoTitles)
         case "suggest_next_prompt": return flag(ws.suggestNextPrompt)
-        case "auto_resume_limited": return flag(ws.autoResumeLimited)
-        case "continue_after_relaunch": return flag(ws.continueAfterRelaunch)
         case "keep_sessions_running": return flag(ws.keepSessionsRunning)
         case "auto_archive_days": return String(ws.autoArchiveDays)
         case "build_leftover_cleanup": return flag(ws.buildLeftoverCleanup)
@@ -424,8 +410,6 @@ extension AppModel {
             if let level = ScreenReaderAnnouncements(rawValue: value) { ws.screenReaderAnnouncements = level }
         case "auto_titles": ws.autoTitles = on
         case "suggest_next_prompt": ws.suggestNextPrompt = on
-        case "auto_resume_limited": ws.autoResumeLimited = on
-        case "continue_after_relaunch": ws.continueAfterRelaunch = on
         case "keep_sessions_running": ws.keepSessionsRunning = on
         case "auto_archive_days": ws.autoArchiveDays = number
         case "build_leftover_cleanup": ws.buildLeftoverCleanup = on

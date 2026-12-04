@@ -39,6 +39,8 @@ enum SettingsCatalog {
         let section: String
         /// What it does, for the model.
         let about: String
+        /// The text key of its row in Settings, so `open_settings` can light it up; nil when the row has none.
+        var highlight: String? = nil
     }
 
     static let entries: [Entry] = [
@@ -70,20 +72,20 @@ enum SettingsCatalog {
         Entry(id: "dictation", kind: .toggle, section: "dictation", about: "Dictate anywhere by holding a key."),
         Entry(id: "agent_sounds", kind: .toggle, section: "sound", about: "A sound when an agent waits or is done."),
         Entry(id: "notices_agents", kind: .choice(["card", "strip", "system", "off"]), section: "notifications",
-              about: "How a coding agent that is done, failed or waits shows: a card, one line, a macOS notification, or only in the list. Permission requests always reach the user."),
+              about: "How a coding agent that is done, failed or waits shows: a card, one line, a macOS notification, or only in the list. Permission requests always reach the user.", valueKeys: "notices.style."),
         Entry(id: "notices_chats", kind: .choice(["card", "strip", "system", "off"]), section: "notifications",
-              about: "How a new chat message shows: a card with an answer field, one line, a macOS notification, or only in the list."),
+              about: "How a new chat message shows: a card with an answer field, one line, a macOS notification, or only in the list.", valueKeys: "notices.style."),
         Entry(id: "notices_nook", kind: .choice(["card", "strip", "system", "off"]), section: "notifications",
-              about: "How Nook's own notices show (an answer that finished in the background, call notes that are ready)."),
+              about: "How Nook's own notices show (an answer that finished in the background, call notes that are ready).", valueKeys: "notices.style."),
         Entry(id: "notices_suggestions", kind: .choice(["card", "strip", "system", "off"]), section: "notifications",
-              about: "How a Think Along suggestion shows: its card, one line that opens it, a macOS notification, or only in the list."),
+              about: "How a Think Along suggestion shows: its card, one line that opens it, a macOS notification, or only in the list.", valueKeys: "notices.style."),
         Entry(id: "use_memory", kind: .toggle, section: "memory", about: "Use what Nook remembers with every question."),
         Entry(id: "learn_from_chats", kind: .toggle, section: "memory", about: "Let Nook learn from conversations by itself."),
         Entry(id: "online_lyrics", kind: .toggle, section: "connections", about: "Look up song lyrics online."),
 
         // Appearance
         Entry(id: "appearance_mode", kind: .choice(["system", "light", "dark"]), section: "appearance",
-              about: "Light or dark windows, or follow macOS.", highlight: "theme.appearance"),
+              about: "Light or dark windows, or follow macOS.", highlight: "theme.appearance", valueKeys: "theme.mode."),
         Entry(id: "density", kind: .choice(["compact", "comfortable", "spacious"]), section: "appearance",
               about: "How much room text and rows get: compact fits more, spacious reads easier.", highlight: "theme.density",
               valueKeys: "theme.density."),
@@ -178,7 +180,7 @@ enum SettingsCatalog {
               about: "At most this many sessions work at once; a turn past it waits. 0: no limit.", highlight: "settings.ws.maxWorking"),
         Entry(id: "timeline_detail", kind: .choice(["everything", "hideSucceeded", "noTools", "zen"]), section: "sessions",
               about: "How much of an agent's work a session's timeline shows: everything, without succeeded tools, without tools, or only the conversation (zen).",
-              highlight: "settings.ws.timelineDetail"),
+              highlight: "settings.ws.timelineDetail", valueKeys: "ws.detail."),
         Entry(id: "screen_reader_announcements", kind: .choice(["off", "replies", "everything"]), section: "sessions",
               about: "What VoiceOver hears from the session on screen.", highlight: "settings.ws.screenReader",
               valueKeys: "settings.ws.screenReader."),
@@ -187,11 +189,6 @@ enum SettingsCatalog {
         Entry(id: "suggest_next_prompt", kind: .toggle, section: "sessions",
               about: "After an agent's turn the empty composer shows the message the user will likely send next.",
               highlight: "textgen.next.setting"),
-        Entry(id: "auto_resume_limited", kind: .toggle, section: "sessions",
-              about: "A session stopped by a usage limit goes on by itself once the limit resets.", highlight: "settings.ws.autoResumeLimited"),
-        Entry(id: "continue_after_relaunch", kind: .toggle, section: "sessions",
-              about: "A session that quitting or restarting Nook cut off goes on by itself at the next launch.",
-              highlight: "settings.ws.continueAfterRelaunch"),
         Entry(id: "keep_sessions_running", kind: .toggle, section: "sessions",
               about: "Agents go on working while Nook is closed."),
         Entry(id: "auto_archive_days", kind: .choice(["0", "7", "30", "90"]), section: "sessions",
@@ -249,7 +246,8 @@ enum SettingsCatalog {
               about: "Watch every pull request a session opens: CI, reviews and comments become news and wake the agent.",
               highlight: "settings.ws.watchNewPullRequests"),
         Entry(id: "browser_sign_in", kind: .choice(["ask", "keep", "forget"]), section: "openIn",
-              about: "What browsers do with sign-ins in projects that do not set their own, and in Nook's own browser.")
+              about: "What browsers do with sign-ins in projects that do not set their own, and in Nook's own browser.",
+              valueKeys: "settings.browser.signIns.")
     ]
 
     /// Settings anyone may read but only the user changes, by hand in Settings: they let Nook or agents do more without
@@ -269,11 +267,37 @@ enum SettingsCatalog {
         Locked(id: "agent_instructions", section: "instructions", about: "Instructions every agent gets in every project, unless a project sets its own."),
         Locked(id: "commit_instructions", section: "pullRequests", about: "The user's own instructions for commit messages and pull requests (commit_style custom)."),
         Locked(id: "title_instructions", section: "sessions", about: "The user's own rules for written session titles."),
+        Locked(id: "auto_resume_limited", section: "sessions",
+               about: "A session stopped by a usage limit goes on by itself, without a click, once the limit resets.",
+               highlight: "settings.ws.autoResumeLimited"),
+        Locked(id: "continue_after_relaunch", section: "sessions",
+               about: "A session that quitting or restarting Nook cut off goes on by itself, without a click, at the next launch.",
+               highlight: "settings.ws.continueAfterRelaunch"),
         Locked(id: "trusted_project_commands", section: "projects",
                about: "nook.json commands the user allowed to run by themselves (worktree setup, runOnSettle), per project.")
     ]
 
     static var ids: [String] { entries.map(\.id) }
+
+    /// The text key that names an option of a choice on the approval card, nil for one that names itself (a text, a
+    /// language, an agent, a number). `I18nCoverageTests` checks every option of the catalog has one in each language.
+    static func valueKey(_ value: String, for entry: Entry) -> String? {
+        if case .text = entry.kind { return nil }
+        if entry.id == "default_agent" || AppLanguage(rawValue: value) != nil { return nil }
+        if case .choice(let options) = entry.kind, options.contains("0"), value == "0" { return "settings.tool.off" }
+        if let prefix = entry.valueKeys { return prefix + value }
+        switch value {
+        case "on": return "settings.tool.on"
+        case "off": return "settings.tool.off"
+        case "auto": return "settings.tool.auto"
+        case "notch": return "settings.notch.placementNotch"
+        case "floating": return "settings.notch.placementFloating"
+        case "minimal", "classic", "playful": return "settings.display.lookPreset.\(value)"
+        case "custom": return "settings.tool.custom"
+        case "automatic", "saver", "full": return "settings.energy.mode.\(value)"
+        default: return Int(value) == nil ? "settings.tool.value.\(value)" : nil
+        }
+    }
 
     static func entry(_ id: String) -> Entry? {
         let key = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

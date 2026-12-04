@@ -303,6 +303,8 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 
 - [x] **BR-20** `get_settings`, `change_setting`, `open_settings` with the settings catalog (`AppModel+SettingsTools`, `SettingsCatalog`) → `src-tauri/src/tools/settings.rs`, `core/src/settings_catalog.rs` · M
 
+- [ ] **BR-68** The settings tools cover every Settings page (#2079): about 90 changeable settings, read-only `SettingsCatalog.locked` entries that widen access (shown with their value, never changed), `get_settings` with `query` and `section` plus the map of Settings pages, `open_settings` with a `setting` id that lights its row, and translated value labels on the approval card. Windows still has the 26-key catalog of BR-20 → `core/src/settings_catalog.rs`, `src-tauri/src/tools/settings.rs` · M
+
 - [x] **BR-21** `find_time` with buffers, time-of-day preference and weekends (`MeetingTimes`, `Availability`) · S
 
 - [x] **BR-22** `compose_mail` with an `.ics` invitation (`CalendarInvite`); `reply_to` and `from` come with CH-91 · M

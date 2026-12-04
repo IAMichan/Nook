@@ -84,7 +84,8 @@ final class SettingsCatalogTests: XCTestCase {
     /// What lets Nook or an agent do more without asking, or send more out of the Mac, can be read but never changed.
     func testWhatWidensAccessIsReadOnly() {
         for id in ["nook_access", "privacy_level", "brain", "kept_on_this_mac", "default_permission", "agent_tools",
-                   "scheduled_tasks", "public_webhooks", "remote_mcp", "never_read_apps", "trusted_project_commands"] {
+                   "scheduled_tasks", "public_webhooks", "remote_mcp", "never_read_apps", "trusted_project_commands",
+                   "auto_resume_limited", "continue_after_relaunch"] {
             XCTAssertNil(SettingsCatalog.entry(id), id)
             XCTAssertNotNil(SettingsCatalog.lockedEntry(id), id)
         }
