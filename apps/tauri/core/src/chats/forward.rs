@@ -51,8 +51,9 @@ impl ChatForward {
             ChatMedia::Video => Some(OutgoingKind::Video),
             ChatMedia::Audio => Some(OutgoingKind::Audio),
             ChatMedia::Voice => Some(OutgoingKind::Voice),
+            ChatMedia::Sticker => Some(OutgoingKind::Sticker),
             ChatMedia::Document { .. } => Some(OutgoingKind::File),
-            ChatMedia::None | ChatMedia::Sticker | ChatMedia::Location | ChatMedia::Contact | ChatMedia::Other => None,
+            ChatMedia::None | ChatMedia::Location | ChatMedia::Contact | ChatMedia::Other => None,
         }
     }
 
@@ -148,5 +149,13 @@ mod tests {
         let only_photos: HashSet<OutgoingKind> = [OutgoingKind::Photo].into_iter().collect();
         assert!(!fwd.fits(&only_photos));
         assert!(fwd.parts(&only_photos).is_none());
+
+        assert_eq!(ChatForward::outgoing_kind(&ChatMedia::Sticker, None), Some(OutgoingKind::Sticker));
+        let all: HashSet<OutgoingKind> = OutgoingKind::ALL.into_iter().collect();
+        let sticker = ChatForward::new("Note", Some(PathBuf::from("cat.webp")), Some(OutgoingKind::Sticker)).unwrap();
+        let parts = sticker.parts(&all).unwrap();
+        assert_eq!(parts.attachment.as_ref().unwrap().kind, OutgoingKind::Sticker);
+        assert_eq!(parts.attachment.as_ref().unwrap().caption, "");
+        assert_eq!(parts.text, "Note");
     }
 }

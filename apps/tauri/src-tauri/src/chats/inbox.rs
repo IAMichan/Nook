@@ -360,8 +360,10 @@ pub async fn chat_inbox_send_file(
     caption: String,
     reply_to: Option<String>,
     voice: Option<bool>,
+    kind: Option<nook_core::chats::OutgoingKind>,
 ) -> Res<()> {
     use base64::Engine;
+    use nook_core::chats::{stickers::StickerStore, OutgoingKind};
     let (source, chat) = chat_id(&c, &key).ok_or_else(|| "This chat is no longer in Nook.".to_string())?;
     let bytes =
         base64::engine::general_purpose::STANDARD.decode(base64.as_bytes()).map_err(|_| "The file could not be read.".to_string())?;
@@ -370,21 +372,32 @@ pub async fn chat_inbox_send_file(
     }
     let mut mime = if mime.is_empty() { "application/octet-stream".to_string() } else { mime };
     let (mut bytes, mut name) = (bytes, name);
+    let is_voice = voice.unwrap_or(false) || kind == Some(OutgoingKind::Voice);
+    let effective_kind = if is_voice { Some(OutgoingKind::Voice) } else { kind };
     // A voice note recorded in the window is Opus in WebM; the chat apps take Opus in Ogg (`OggOpus`).
-    if voice.unwrap_or(false) && mime.contains("webm") {
+    if is_voice && mime.contains("webm") {
         bytes = nook_core::chats::voice::webm_to_ogg(&bytes).ok_or_else(|| "The recording could not be read.".to_string())?;
         mime = "audio/ogg; codecs=opus".into();
         name = "voice-note.ogg".into();
     }
     if source == whatsapp::APP {
         use nook_core::connectors::whatsapp::provider::{FileKind, OutgoingFile};
-        let file =
-            OutgoingFile { kind: FileKind::of(&mime, voice.unwrap_or(false)), name: &name, mime: &mime, bytes: &bytes, caption: &caption };
+        let file = OutgoingFile {
+            kind: FileKind::resolve(&mime, effective_kind, is_voice),
+            name: &name,
+            mime: &mime,
+            bytes: &bytes,
+            caption: &caption,
+        };
         c.wa(&chat).send_file(&chat, &file, reply_to.as_deref()).await.map_err(|e| e.message)?;
     } else {
         let client = c.chat_helper.bridge.client().ok_or_else(helper_off)?;
-        client.send_file(&chat, &name, &mime, &bytes, caption.trim(), voice.unwrap_or(false)).await?;
+        client.send_file(&chat, &name, &mime, &bytes, caption.trim(), effective_kind, reply_to.as_deref()).await?;
         c.chat_helper.bridge.changed(&chat, None);
+    }
+    let is_gif = effective_kind == Some(OutgoingKind::Gif) || (effective_kind.is_none() && mime.eq_ignore_ascii_case("image/gif"));
+    if effective_kind == Some(OutgoingKind::Sticker) || is_gif {
+        StickerStore::default().remember(&bytes, &name, &mime, is_gif);
     }
     mark_read_after_reply(&c, &key, &source, &chat).await;
     changed(&app);
