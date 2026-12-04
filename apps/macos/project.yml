@@ -719,6 +719,7 @@ targets:
       - path: Services/Workspace/MachineLoad.swift
       - path: Services/Workspace/PortForwards.swift
       - path: Services/Workspace/RemoteHandoff.swift
+      - path: Services/Workspace/RemoteHandoffRunner.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
       - path: Services/Workspace/ProjectScriptTrust.swift
