@@ -8,6 +8,7 @@
   import {
     permissionLabels,
     workspaceApi,
+    type BrowserSignInPolicy,
     type ExecutionMode,
     type IsolationMode,
     type PermissionPolicy,
@@ -308,6 +309,41 @@
             onchange={(e) => set({ branchPrefix: e.currentTarget.value.trim() || null })}
           />
           <span class="example">{tr("bijv. {prefix}/fix-login-3fa2", "e.g. {prefix}/fix-login-3fa2", { prefix: d.branchPrefix || "nook" })}</span>
+        </span>
+      </div>
+      <div class="row">
+        <span>{tr("Worktrees opruimen", "Worktree cleanup")}</span>
+        <span class="value">
+          {@render inherited("worktreeCleanup", { worktreeCleanup: null })}
+          <select
+            value={d.worktreeCleanup ? "on" : "off"}
+            aria-label={tr("Worktrees opruimen", "Worktree cleanup")}
+            onchange={(e) => set({ worktreeCleanup: e.currentTarget.value === "on" })}
+          >
+            <option value="on">{tr("Automatisch", "Automatic")}</option>
+            <option value="off">{tr("Uit", "Off")}</option>
+          </select>
+        </span>
+      </div>
+      <div
+        class="row"
+        use:tip={tr(
+          "Of de browsers van dit project aangemeld blijven nadat Nook is afgesloten, in eigen opslag. De agents van dit project kunnen deze aanmeldingen gebruiken. Alles behalve Bewaren verwijdert ze. Geldt voor browsers die je vanaf nu opent.",
+          "Whether the browsers of this project stay signed in after Nook quits, in storage of their own. Its agents can use these sign-ins. Choosing anything but Keep deletes them. Applies to browsers opened from now on.",
+        )}
+      >
+        <span>{tr("Browser-aanmeldingen", "Browser sign-ins")}</span>
+        <span class="value">
+          {@render inherited("browserSignIns", { browserSignIns: null })}
+          <select
+            value={d.browserSignIns}
+            aria-label={tr("Browser-aanmeldingen", "Browser sign-ins")}
+            onchange={(e) => set({ browserSignIns: e.currentTarget.value as BrowserSignInPolicy })}
+          >
+            <option value="ask">{tr("Vragen", "Ask")}</option>
+            <option value="keep">{tr("Bewaren", "Keep")}</option>
+            <option value="forget">{tr("Vergeten", "Forget")}</option>
+          </select>
         </span>
       </div>
       <div class="row">

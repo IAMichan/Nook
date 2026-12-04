@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { tip } from "../../components/ui/tip";
   // Settings › Projects & pull requests › Pull requests (`WatchedPullRequestsSection` + `commitStyle` on the Mac):
   // GitHub prompt when unlinked, watched organizations/repositories, commit style and agent-credit switches.
@@ -40,6 +41,7 @@
     overview ? overview.connectors.some((c) => c.id === "github" && c.configured) : true,
   );
   const entries = $derived(nook.settings?.watchedPullRequests ?? []);
+  const includeOrganizations = $derived(nook.settings?.watchedPullRequestsIncludeOrganizations ?? true);
 
   function openAdd() {
     adding = true;
@@ -54,6 +56,11 @@
 
   async function changed(list: string[]) {
     if (nook.settings) nook.settings = { ...nook.settings, watchedPullRequests: list };
+    pullRequests.markStale();
+  }
+
+  async function setIncludeOrganizations(on: boolean) {
+    await nook.saveSettings({ watchedPullRequestsIncludeOrganizations: on });
     pullRequests.markStale();
   }
 
@@ -95,6 +102,19 @@
 </div>
 <p class="section-info">{tr("Hun open pull requests staan naast die van jou bij Agents, gezocht met elk gekoppeld GitHub-account.", "Their open pull requests show next to yours under Agents, searched with every connected GitHub account.")}</p>
 <div class="group">
+  <label class="row">
+    <span>
+      {tr("Mijn organisaties tonen", "Show my organizations")}
+      <br />
+      <small>{tr("Open pull requests in elke organisatie waar je GitHub-account lid van is, zonder ze hier te typen.", "Open pull requests in every organization your GitHub account belongs to, without typing them here.")}</small>
+    </span>
+    <input
+      type="checkbox"
+      role="switch"
+      checked={includeOrganizations}
+      onchange={(e) => setIncludeOrganizations(e.currentTarget.checked)}
+    />
+  </label>
   {#if adding}
     <div class="row add">
       <input bind:this={field} placeholder={tr("organisatie of eigenaar/repository", "organization or owner/repository")} aria-label={tr("Toevoegen", "Add")} bind:value={text}
@@ -114,7 +134,18 @@
           <small>{entry.includes("/") ? tr("Repository", "Repository") : tr("Organisatie", "Organization")}</small>
         </span>
       </span>
-      <button class="small" use:tip={tr("Niet meer volgen", "Stop watching")} onclick={() => remove(entry)}>{tr("Niet meer volgen", "Stop watching")}</button>
+      <span class="inline">
+        <button
+          type="button"
+          class="icon ghost"
+          use:tip={tr("Open op GitHub", "Open on GitHub")}
+          aria-label={tr("Open op GitHub", "Open on GitHub")}
+          onclick={() => openUrl(`https://github.com/${entry}`)}
+        >
+          <Ico name="external-link" size={14} />
+        </button>
+        <button class="small" use:tip={tr("Niet meer volgen", "Stop watching")} onclick={() => remove(entry)}>{tr("Niet meer volgen", "Stop watching")}</button>
+      </span>
     </div>
   {:else}
     {#if !adding}

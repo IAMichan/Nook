@@ -362,8 +362,8 @@ pub async fn github_device_start(app: AppHandle, c: State<'_, Connectors>, accou
 /// organizations and repositories.
 #[tauri::command]
 pub async fn github_pull_requests(c: State<'_, Connectors>, state: State<'_, AppState>) -> Res<PullRequestList> {
-    let watching = state.settings().watched_pull_requests;
-    Ok(c.github.pull_request_list(&watching).await)
+    let settings = state.settings();
+    Ok(c.github.pull_request_list_with_options(&settings.watched_pull_requests, settings.watched_pull_requests_include_organizations).await)
 }
 
 const NO_GITHUB: &str = "Er is geen GitHub-account met een token gekoppeld. Koppel er een onder Instellingen › Accounts & koppelingen.";

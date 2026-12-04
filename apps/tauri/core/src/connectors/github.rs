@@ -866,6 +866,11 @@ impl GitHub {
     /// The pull requests of every account (the list under Agents › Pull requests): one GraphQL request per account for
     /// yours and your reviews, and one for the watched organizations and repositories.
     pub async fn pull_request_list(&self, watching: &[String]) -> PullRequestList {
+        self.pull_request_list_with_options(watching, false).await
+    }
+
+    /// The pull requests of every account, optionally including member organizations of each connected account.
+    pub async fn pull_request_list_with_options(&self, watching: &[String], include_organizations: bool) -> PullRequestList {
         let available = self.env.store.is_on(ID) && !self.accounts().is_empty();
         if !available {
             return PullRequestList { available, accounts: vec![] };
@@ -883,7 +888,7 @@ impl GitHub {
                 })
             })
             .collect();
-        PullRequestList { available, accounts: pulls::load(&self.env, &targets, watching).await }
+        PullRequestList { available, accounts: pulls::load_with_options(&self.env, &targets, watching, include_organizations).await }
     }
 
     /// The id and token of every account, the one with `preferred` first, for reading a repository that only some of

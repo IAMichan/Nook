@@ -180,8 +180,11 @@ pub struct Settings {
     /// Sneltoetsen, als Tauri-accelerators ("Alt+Space").
     pub shortcuts: BTreeMap<String, String>,
     /// GitHub organizations ("acme") and repositories ("acme/web") whose pull requests show under Agents › Pull
-    /// requests as well (Settings › Accounts & connections). See `connectors::pulls::add_watched`.
+    /// requests as well (Settings › Projects & pull requests › Pull requests). See `connectors::pulls::add_watched`.
     pub watched_pull_requests: Vec<String>,
+    /// Include open pull requests from every organization each connected GitHub account belongs to, without typing
+    /// them (`PullRequestWatchSettings.includeOrganizations` on macOS). On by default.
+    pub watched_pull_requests_include_organizations: bool,
     /// What Nook does while you share your screen (Settings › Voice and sound › Meetings and screen sharing).
     pub quiet_while_sharing: QuietBehavior,
     /// What Nook does during a meeting; "hide from viewers" counts as quiet here.
@@ -385,6 +388,7 @@ impl Default for Settings {
             demo_data: false,
             shortcuts,
             watched_pull_requests: vec![],
+            watched_pull_requests_include_organizations: true,
             quiet_while_sharing: QuietBehavior::HideFromShare,
             quiet_in_meetings: QuietBehavior::Quiet,
             quiet_use_calendar: true,
