@@ -635,7 +635,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
 
-- [ ] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
+- [x] **AG-148** The suggested next prompt taken with a click on its Tab hint, the title shimmering while it is regenerated, and *Hide viewed files* on a pull request's Code tab · S
 
 ### 4.8 Git and source control
 

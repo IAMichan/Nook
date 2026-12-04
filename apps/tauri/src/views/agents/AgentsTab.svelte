@@ -773,6 +773,7 @@
           {@const badge = kind === "snoozed" || entry.woke ? null : badgeOf(i)}
           {@const prSummary = prSync.forSession(i.id.startsWith("run:") ? i.id.slice(4) : null, i.path, i.branch)}
           {@const meta = !!i.branch || i.added + i.removed > 0 || !!prSummary.badge}
+          {@const regenerating = i.id.startsWith("run:") && workspace.isRegeneratingTitle(i.id)}
           <div
             class="rowwrap"
             data-session-row={i.id}
@@ -807,7 +808,7 @@
                   {:else}<span class="ago">{ago(i.started, now)}</span>{/if}
                 </span>
               </span>
-              <span class="line1"><span class="title">{i.title}</span>{#if !meta}<span class="spacer"></span><span class="logo"><AgentMark agent={i.agent} size={14} /></span>{/if}</span>
+              <span class="line1"><span class="title" class:regenerating title={regenerating ? tr("Nieuwe titel schrijven…", "Writing a new title…") : undefined} aria-label={regenerating ? tr("{title}, nieuwe titel wordt geschreven", "{title}, writing a new title", { title: i.title }) : undefined}>{i.title}</span>{#if !meta}<span class="spacer"></span><span class="logo"><AgentMark agent={i.agent} size={14} /></span>{/if}</span>
               {#if i.compacting}
                 <span class="compacting-line">{tr("Het gesprek wordt samengevat…", "Compacting the conversation…")}</span>
               {/if}
@@ -1114,6 +1115,9 @@
   .line1 { display: flex; align-items: center; gap: var(--space-6); height: 20px; margin-top: var(--space-4); min-width: 0; }
   .compacting-line { margin-top: var(--space-2); font: var(--text-detail); color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title { font: var(--text-emphasis); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title.regenerating { background: linear-gradient(90deg, var(--text3) 0%, var(--paper) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: title-shimmer 1.8s linear infinite; }
+  @keyframes title-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .title.regenerating { animation: none; background: none; color: var(--text2); } }
   .row.receded .title { font: var(--text-body); color: var(--text2); }
   .line2 { display: flex; align-items: center; gap: var(--space-6); height: 16px; margin-top: var(--space-2); font: var(--text-detail); color: var(--text3); min-width: 0; }
   .branch { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

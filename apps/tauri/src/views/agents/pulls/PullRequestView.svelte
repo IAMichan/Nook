@@ -24,7 +24,19 @@
   import { tr } from "../../../lib/i18n.svelte";
   import CheckLog from "./CheckLog.svelte";
   import PullGlyph from "./PullGlyph.svelte";
+  import Ico from "../../../components/ui/Ico.svelte";
   import { orderedFiles } from "../../../lib/pr-file-order";
+  import {
+    loadHideViewed,
+    loadViewedFiles,
+    prViewedKey,
+    saveHideViewed,
+    saveViewedFiles,
+    setFileViewed,
+    unviewedFiles,
+    viewedCount,
+    viewedStatus,
+  } from "../../../lib/pr-viewed-files";
 
   let { accountId, item, onback, session }: { accountId: string; item: PullRequestItem; onback: () => void; session?: string } = $props();
   type Tab = "conversation" | "commits" | "files";
@@ -109,14 +121,32 @@
 
   // The relative times in the conversation and the commits tick along, once a minute.
   let now = $state(Date.now());
+  // Viewed-file marks and "Hide viewed files" (`PullRequestViewedFiles` & `agents.pr.files.hideViewed`, AG-148).
+  let viewedState = $state(loadViewedFiles());
+  let hideViewed = $state(loadHideViewed());
 
   const method = $derived(chosenMethod(savedMethod, detail?.methods ?? []));
   const ready = $derived(!!detail && detail.canMerge && detail.mergeNote === null);
+  const prKey = $derived(prViewedKey(detail?.repo ?? item.repo, detail?.number ?? item.number));
   // In reading order (`PullRequestFileOrder`): each source file with its tests, then docs, then generated files.
   const files = $derived(detail ? orderedFiles(detail.files) : []);
+  const seenCount = $derived(viewedCount(viewedState, prKey, files));
+  const visibleFiles = $derived(hideViewed ? unviewedFiles(viewedState, prKey, files) : files);
   const file = $derived(files.find((f) => f.path === openFile) ?? null);
   const shownCheck = $derived(openCheck && (detail?.checks.find((c) => c.name === openCheck!.name && c.url === openCheck!.url) ?? openCheck));
-  const fileIndex = $derived(file ? files.indexOf(file) : -1);
+  const navFiles = $derived(file && visibleFiles.some((f) => f.path === file.path) ? visibleFiles : files);
+  const fileIndex = $derived(file ? navFiles.indexOf(file) : -1);
+
+  function toggleViewed(target: PullRequestFile) {
+    const next = viewedStatus(viewedState, prKey, target) !== "viewed";
+    viewedState = setFileViewed(viewedState, prKey, target, next);
+    saveViewedFiles(viewedState);
+  }
+
+  function toggleHideViewed() {
+    hideViewed = !hideViewed;
+    saveHideViewed(hideViewed);
+  }
 
   function readMethod(): string | null {
     try {
@@ -368,6 +398,8 @@
           <span class="faint small">{tr("Geen commits.", "No commits.")}</span>
         {/each}
       {:else if file}
+        {@const openStatus = viewedStatus(viewedState, prKey, file)}
+        {@const openSeen = openStatus === "viewed"}
         <div class="filehead">
           <button class="ghost icon" title={tr("Terug", "Back")} aria-label={tr("Terug", "Back")} onclick={() => (openFile = null)}>‹</button>
           {@render letter(file)}
@@ -376,8 +408,18 @@
             {#if file.previousPath}<span class="mono faint small path">{file.previousPath} →</span>{/if}
           </span>
           <span class="good small">+{file.additions}</span><span class="bad small">−{file.deletions}</span>
-          <button class="ghost icon" title={tr("Vorig bestand", "Previous file")} aria-label={tr("Vorig bestand", "Previous file")} disabled={fileIndex <= 0} onclick={() => (openFile = files[fileIndex - 1].path)}>↑</button>
-          <button class="ghost icon" title={tr("Volgend bestand", "Next file")} aria-label={tr("Volgend bestand", "Next file")} disabled={fileIndex + 1 >= files.length} onclick={() => (openFile = files[fileIndex + 1].path)}>↓</button>
+          {#if openStatus === "changed"}<span class="wait small">{tr("Gewijzigd sinds bekeken", "Changed since viewed")}</span>{/if}
+          <button
+            class="viewed-btn"
+            class:seen={openSeen}
+            title={openSeen ? tr("Markeer als niet bekeken", "Mark as not viewed") : tr("Markeer als bekeken", "Mark as viewed")}
+            aria-label={openSeen ? tr("Markeer als niet bekeken", "Mark as not viewed") : tr("Markeer als bekeken", "Mark as viewed")}
+            aria-pressed={openSeen}
+            onclick={() => toggleViewed(file)}>
+            <Ico name={openSeen ? "circle-check" : "circle"} size={14} />
+          </button>
+          <button class="ghost icon" title={tr("Vorig bestand", "Previous file")} aria-label={tr("Vorig bestand", "Previous file")} disabled={fileIndex <= 0} onclick={() => (openFile = navFiles[fileIndex - 1].path)}>↑</button>
+          <button class="ghost icon" title={tr("Volgend bestand", "Next file")} aria-label={tr("Volgend bestand", "Next file")} disabled={fileIndex + 1 >= navFiles.length} onclick={() => (openFile = navFiles[fileIndex + 1].path)}>↓</button>
         </div>
         {#if file.patch}
           <pre class="diff">{#each diffLines(file.patch) as line, i (i)}<span class={line.kind}>{line.text}</span>
@@ -389,16 +431,51 @@
           </div>
         {/if}
       {:else}
-        {#each files as f (f.path)}
-          <button class="row" onclick={() => (openFile = f.path)}>
-            {@render letter(f)}
-            <span class="mono path" title={f.path}>{f.path}</span>
+        {#if files.length > 0}
+          <div class="files-bar">
+            <span class="small" class:good={seenCount === files.length} class:faint={seenCount < files.length}>
+              {tr("{x} van {n} bekeken", "{x} of {n} viewed", { x: seenCount, n: files.length })}
+            </span>
             <span class="spacer"></span>
-            <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
-          </button>
+            <button
+              class="hide-viewed-btn"
+              class:on={hideViewed}
+              title={hideViewed ? tr("Bekeken bestanden tonen ({n} verborgen)", "Show viewed files ({n} hidden)", { n: seenCount }) : tr("Bekeken bestanden verbergen", "Hide viewed files")}
+              aria-label={hideViewed ? tr("Bekeken bestanden tonen ({n} verborgen)", "Show viewed files ({n} hidden)", { n: seenCount }) : tr("Bekeken bestanden verbergen", "Hide viewed files")}
+              aria-pressed={hideViewed}
+              onclick={toggleHideViewed}>
+              <Ico name={hideViewed ? "eye-off" : "eye"} size={13} />
+            </button>
+          </div>
+        {/if}
+        {#if visibleFiles.length === 0 && hideViewed && files.length > 0}
+          <span class="faint small">{tr("Je hebt elk bestand bekeken. Toon bekeken bestanden om ze weer te zien.", "You viewed every file. Show viewed files to see them again.")}</span>
         {:else}
-          <span class="faint small">{tr("Geen gewijzigde bestanden.", "No changed files.")}</span>
-        {/each}
+          {#each visibleFiles as f (f.path)}
+            {@const fStatus = viewedStatus(viewedState, prKey, f)}
+            {@const fSeen = fStatus === "viewed"}
+            <div class="file-row" class:seen={fSeen}>
+              <button class="row grow" onclick={() => (openFile = f.path)}>
+                {@render letter(f)}
+                <span class="mono path" title={f.path}>{f.path}</span>
+                <span class="spacer"></span>
+                {#if fStatus === "changed"}<span class="wait small">{tr("Gewijzigd sinds bekeken", "Changed since viewed")}</span>{/if}
+                <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
+              </button>
+              <button
+                class="viewed-btn"
+                class:seen={fSeen}
+                title={fSeen ? tr("Markeer als niet bekeken", "Mark as not viewed") : tr("Markeer als bekeken", "Mark as viewed")}
+                aria-label={fSeen ? tr("Markeer als niet bekeken", "Mark as not viewed") : tr("Markeer als bekeken", "Mark as viewed")}
+                aria-pressed={fSeen}
+                onclick={() => toggleViewed(f)}>
+                <Ico name={fSeen ? "circle-check" : "circle"} size={14} />
+              </button>
+            </div>
+          {:else}
+            <span class="faint small">{tr("Geen gewijzigde bestanden.", "No changed files.")}</span>
+          {/each}
+        {/if}
       {/if}
     </div>
 
@@ -555,4 +632,13 @@
   .pr-checkout-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; min-width: 240px; padding: 6px; border-radius: var(--radius-card); background: var(--field); border: 1px solid var(--line2); display: flex; flex-direction: column; gap: 2px; }
   .pr-checkout-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 10px; border-radius: var(--radius-control); background: none; border: none; text-align: left; font-size: var(--text-detail); color: var(--paper); }
   .pr-checkout-item:hover { background: var(--smoke); }
+  .files-bar { display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-4); }
+  .hide-viewed-btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text2); flex: none; }
+  .hide-viewed-btn:hover { background: var(--smoke); color: var(--paper); }
+  .hide-viewed-btn.on { background: var(--smoke); color: var(--paper); }
+  .file-row { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+  .file-row.seen .path { color: var(--text3); }
+  .viewed-btn { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text3); flex: none; }
+  .viewed-btn:hover { background: var(--smoke); color: var(--paper); }
+  .viewed-btn.seen { color: var(--mint); }
 </style>
