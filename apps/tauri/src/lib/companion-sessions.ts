@@ -45,24 +45,30 @@ export function placeSessions(sessions: SessionDigest[], showWorking: boolean, n
   return shelves;
 }
 
-/** The Agents list exactly as the Mac's sidebar draws it, from the place the Mac gives each session (`MacListLanes` on
- * the iPhone): Pinned, Active (what needs you first; under its projects when the Mac groups by project), Working,
- * Snoozed and Settled, each in the Mac's order. A session the Mac's list does not hold goes on top of Active when it
- * waits for you, else at its end. Null when the Mac sent no places (an older Mac). */
-export interface MacListLanes { pinned: SessionDigest[]; active: SessionDigest[]; working: SessionDigest[]; snoozed: SessionDigest[]; settled: SessionDigest[]; grouped: boolean }
+/** The Agents list as the Mac's sidebar holds it, from the place the Mac gives each session (`MacListLanes` on the
+ * iPhone), laid out so the phone reads at a glance what works and what is done: Working (every session at work that
+ * needs nothing from you, also a pinned one and one the Mac keeps in Active), Waiting on you, Pinned, Done (the rest of
+ * the Mac's Active: finished and not settled yet; under its projects when the Mac groups by project), Snoozed and
+ * Settled, each in the Mac's order. A session the Mac's list does not hold waits on top when it needs you, else goes
+ * at the end of Done. Null when the Mac sent no places (an older Mac). */
+export interface MacListLanes { working: SessionDigest[]; waiting: SessionDigest[]; pinned: SessionDigest[]; active: SessionDigest[]; snoozed: SessionDigest[]; settled: SessionDigest[]; grouped: boolean }
 export function macListLanes(sessions: SessionDigest[]): MacListLanes | null {
   if (!sessions.some((s) => s.place)) return null;
-  const lanes: MacListLanes = { pinned: [], active: [], working: [], snoozed: [], settled: [], grouped: false };
-  const waiting: SessionDigest[] = [];
+  const lanes: MacListLanes = { working: [], waiting: [], pinned: [], active: [], snoozed: [], settled: [], grouped: false };
   const unplaced: SessionDigest[] = [];
   const ranked = [...sessions].sort((a, b) => (a.place?.rank ?? Infinity) - (b.place?.rank ?? Infinity) || b.updated - a.updated);
   for (const s of ranked) {
-    if (!s.place) { (needsYou(s) ? waiting : unplaced).push(s); continue; }
+    if (!s.place) { (needsYou(s) ? lanes.waiting : unplaced).push(s); continue; }
     if (s.place.grouped) lanes.grouped = true;
     const shelf = s.place.shelf;
-    (shelf === "pinned" ? lanes.pinned : shelf === "working" ? lanes.working : shelf === "snoozed" ? lanes.snoozed : shelf === "settled" ? lanes.settled : lanes.active).push(s);
+    const busy = !needsYou(s) && s.attention === "working";
+    if (shelf === "pinned") (busy ? lanes.working : lanes.pinned).push(s);
+    else if (shelf === "working") lanes.working.push(s);
+    else if (shelf === "snoozed") lanes.snoozed.push(s);
+    else if (shelf === "settled") lanes.settled.push(s);
+    else (needsYou(s) ? lanes.waiting : busy ? lanes.working : lanes.active).push(s);
   }
-  lanes.active = [...waiting, ...lanes.active, ...unplaced];
+  lanes.active.push(...unplaced);
   return lanes;
 }
 

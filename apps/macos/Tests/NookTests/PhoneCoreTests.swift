@@ -129,14 +129,20 @@ final class PhoneCoreTests: XCTestCase {
             session("first", .init(shelf: "active", rank: 1)),
             session("work", .init(shelf: "working", rank: 3)),
             session("nap", .init(shelf: "snoozed", rank: 4)),
-            // Not in the Mac's list: on top of Active when it waits for you, else at its end.
+            // In the Mac's Active (its "Show working" off, or an ask): lifted onto Working and Waiting on you, so Done
+            // holds only what finished.
+            session("busy", .init(shelf: "active", rank: 6), attention: "working"),
+            session("asks", .init(shelf: "active", rank: 7), attention: "approval"),
+            session("pinnedBusy", .init(shelf: "pinned", rank: 8), attention: "working"),
+            // Not in the Mac's list: on top when it waits for you, else at the end of Done.
             session("bridge", nil, attention: "approval"),
             session("loose", nil),
         ]
         let lanes = MacListLanes.place(sessions) { $0.attention == "approval" }
         XCTAssertEqual(lanes?.pinned.map(\.id), ["pin"])
-        XCTAssertEqual(lanes?.active.map(\.id), ["bridge", "first", "second", "loose"])
-        XCTAssertEqual(lanes?.working.map(\.id), ["work"])
+        XCTAssertEqual(lanes?.waiting.map(\.id), ["asks", "bridge"])
+        XCTAssertEqual(lanes?.active.map(\.id), ["first", "second", "loose"])
+        XCTAssertEqual(lanes?.working.map(\.id), ["work", "busy", "pinnedBusy"])
         XCTAssertEqual(lanes?.snoozed.map(\.id), ["nap"])
         XCTAssertEqual(lanes?.settled.map(\.id), ["settled"])
         XCTAssertEqual(lanes?.grouped, true)
