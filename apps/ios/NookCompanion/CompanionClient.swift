@@ -1977,7 +1977,7 @@ enum CompanionClientError: LocalizedError {
         case .refused: return String(localized: "Your Mac refused the code.")
         case .storage: return String(localized: "The key could not be saved.")
         case .badRequest: return String(localized: "Unreadable reply from your Mac.")
-        case .timeout: return String(localized: "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home, “Reach this Mac away from home” has to be on there.")
+        case .timeout: return String(localized: "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale.")
         case .closed: return String(localized: "The connection was lost.")
         case .tooManyMacs: return String(localized: "This iPhone is paired with as many computers as it can keep. Unpair one first.")
         }

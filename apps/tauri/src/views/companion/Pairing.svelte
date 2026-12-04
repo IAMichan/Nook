@@ -41,7 +41,7 @@
   const steps = [
     tr("Open Nook op je computer: op een Mac Instellingen › iPhone-companion, op Windows of Linux Instellingen › Companion. Zet hem aan.", "Open Nook on your computer: on a Mac, Settings › iPhone companion; on Windows or Linux, Settings › Companion. Turn it on."),
     tr("Kies ‘Koppel een iPhone’ op een Mac, of ‘Koppel een telefoon’ op Windows of Linux: Nook toont vijf minuten een code.", "Choose ‘Pair an iPhone’ on a Mac, or ‘Pair a phone’ on Windows or Linux: Nook shows a code for five minutes."),
-    tr("Scan hem hier. Je telefoon en computer moeten op hetzelfde wifi zitten.", "Scan it here. Your phone and computer need to be on the same Wi‑Fi."),
+    tr("Scan hem hier. Dat werkt op elk netwerk zolang je computer buiten de deur bereikbaar is (standaard aan); anders op hetzelfde wifi.", "Scan it here. That works on any network while your computer is reachable away from home (on by default); otherwise, use the same Wi‑Fi."),
   ];
 </script>
 
