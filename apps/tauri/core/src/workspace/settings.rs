@@ -635,10 +635,12 @@ mod tests {
 
     #[test]
     fn relink_project_follows_folder_and_preserves_destination_overrides() {
-        let mut s = WorkspaceSettings::default();
-        s.favorite_projects = vec!["/code/app".into(), "/work/app".into(), "/other".into()];
-        s.recent_projects = vec!["/code/app".into(), "/code/app/web".into(), "/other".into()];
-        s.last_project = "/code/app".into();
+        let mut s = WorkspaceSettings {
+            favorite_projects: vec!["/code/app".into(), "/work/app".into(), "/other".into()],
+            recent_projects: vec!["/code/app".into(), "/code/app/web".into(), "/other".into()],
+            last_project: "/code/app".into(),
+            ..Default::default()
+        };
         s.set_project("/code/app", ProjectOverride { name: Some("App".into()), icon: Some("a".into()), ..Default::default() });
         s.set_project("/code/app/web", ProjectOverride { name: Some("Web".into()), ..Default::default() });
         s.set_project("/work/app", ProjectOverride { icon: Some("mine".into()), ..Default::default() });
@@ -659,9 +661,11 @@ mod tests {
 
     #[test]
     fn move_targets_excludes_current_and_archived_projects() {
-        let mut s = WorkspaceSettings::default();
-        s.favorite_projects = vec!["/a".into(), "/archived".into()];
-        s.recent_projects = vec!["/b".into(), "/a".into(), "/current".into()];
+        let mut s = WorkspaceSettings {
+            favorite_projects: vec!["/a".into(), "/archived".into()],
+            recent_projects: vec!["/b".into(), "/a".into(), "/current".into()],
+            ..Default::default()
+        };
         s.set_project("/archived", ProjectOverride { archived: true, ..Default::default() });
         s.set_project("/override-only", ProjectOverride { name: Some("Custom".into()), ..Default::default() });
 
