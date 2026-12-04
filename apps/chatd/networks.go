@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
@@ -92,6 +93,9 @@ func whatsAppSettings(wa *whatsapp.WhatsAppConnector) error {
 // paginateBatch is how many older messages one scroll back asks a network for.
 const paginateBatch = 50
 
+// transientDebounce is how long a reconnect may take before the account says it is reconnecting.
+const transientDebounce = 20 * time.Second
+
 // bridgeConfig is the same for every network: one local user (you) who may do everything, chats named after the
 // person in a private chat, some history on the first sync, and the chats of an account removed when you unlink it.
 func bridgeConfig() *bridgeconfig.BridgeConfig {
@@ -105,6 +109,15 @@ func bridgeConfig() *bridgeconfig.BridgeConfig {
 		Permissions: bridgeconfig.PermissionConfig{
 			"*": &bridgeconfig.Permissions{SendEvents: true, Login: true, DoublePuppet: true, Admin: true},
 		},
+		// How a linked account rides out a bad connection, as Beeper runs these bridges: a reconnect shorter than
+		// `TransientStateDebounce` is never reported (Nook does not flash "reconnecting" for a blip), a message sent
+		// while it reconnects waits for it instead of failing (`SendReconnectWait`), and an unknown error makes the
+		// bridge start the account over by itself a while later, a few times, instead of staying broken until Nook
+		// restarts (`UnknownErrorAutoReconnect`).
+		TransientStateDebounce:        transientDebounce,
+		SendReconnectWait:             30 * time.Second,
+		UnknownErrorAutoReconnect:     2 * time.Minute,
+		UnknownErrorMaxAutoReconnects: 10,
 		// Older messages come in when you scroll back to them (`POST /v1/chats/{chat}/paginate`), a batch at a time.
 		Backfill: bridgeconfig.BackfillConfig{
 			Enabled: true, MaxInitialMessages: 50, MaxCatchupMessages: 500, UnreadHoursThreshold: 720,

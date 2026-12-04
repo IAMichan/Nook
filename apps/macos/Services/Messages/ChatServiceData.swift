@@ -36,6 +36,16 @@ enum ChatServiceData {
         var canReact = true
         /// Its network takes votes on polls from Nook (WhatsApp and Signal through the helper).
         var canVote = false
+        /// What else the chat says it takes (`features`): answers quoting a message, archiving and marking unread in
+        /// its app, the kinds of file (nil: whatever the bridge sends), and how long after sending your message can be
+        /// changed or deleted for everyone and the longest text (nil: no limit given).
+        var canReply = true
+        var canArchive = true
+        var canMarkUnread = true
+        var files: Set<ChatOutgoing.Kind>? = nil
+        var editFor: TimeInterval? = nil
+        var deleteFor: TimeInterval? = nil
+        var maxText: Int? = nil
         /// The account in its app (Instagram username, etc.), when the service gives one.
         var account: String? = nil
         /// What the network says of the chat: a group's description and admins, how long messages last, the other
@@ -91,6 +101,7 @@ enum ChatServiceData {
             let isGroup = chat["type"] as? String == "group"
             let people = (chat["participants"] as? [String: Any])?["items"] as? [[String: Any]] ?? []
             let abilities = chat["capabilities"] as? [String: Any]
+            let limits = features(abilities)
             let account = ((chat["account"] as? String) ?? ((chat["user"] as? [String: Any])?["username"] as? String))?
                 .trimmingCharacters(in: .whitespaces)
             return Chat(id: id, app: source, title: title, isGroup: isGroup, unread: unread,
@@ -100,8 +111,27 @@ enum ChatServiceData {
                         tags: tags(people), isPinned: chat["isPinned"] as? Bool == true, isMuted: chat["isMuted"] as? Bool == true,
                         canEdit: supports(abilities?["edit"]), canDelete: supports(abilities?["delete"]),
                         canReact: supports(abilities?["reaction"]), canVote: chat["canVote"] as? Bool == true,
+                        canReply: supports(abilities?["reply"]), canArchive: abilities?["archive"] as? Bool ?? true,
+                        canMarkUnread: abilities?["markAsUnread"] as? Bool ?? true, files: limits.files,
+                        editFor: limits.editFor, deleteFor: limits.deleteFor, maxText: limits.maxText,
                         account: (account?.isEmpty == false ? account : nil), profile: profile(chat, people: people, isGroup: isGroup))
         }
+    }
+
+    /// The limits a chat's room features give (`capabilities`, the helper's `chatFeatures`, after Beeper's
+    /// `com.beeper.room_features`): the kinds of file its network takes, how long your message can be changed and
+    /// deleted for everyone, and the longest text. Each nil when the chat does not say.
+    static func features(_ abilities: [String: Any]?) -> (files: Set<ChatOutgoing.Kind>?, editFor: TimeInterval?,
+                                                         deleteFor: TimeInterval?, maxText: Int?) {
+        let seconds = { (key: String) -> TimeInterval? in ChatJSON.number(abilities?[key]).flatMap { $0 > 0 ? $0 : nil } }
+        let maxText = ChatJSON.int64(abilities?["maxTextLength"]).flatMap { $0 > 0 ? Int($0) : nil }
+        var files: Set<ChatOutgoing.Kind>?
+        if let levels = abilities?["files"] as? [String: Any] {
+            let kinds: [String: ChatOutgoing.Kind] = ["image": .photo, "video": .video, "gif": .gif, "sticker": .sticker,
+                                                      "audio": .audio, "voice": .voice, "file": .file]
+            files = Set(kinds.compactMap { name, kind in (ChatJSON.int64(levels[name]) ?? 0) > 0 ? kind : nil })
+        }
+        return (files, seconds("editMaxAge"), seconds("deleteMaxAge"), maxText)
     }
 
     /// What a chat says of itself besides its people: a group's `description`, its admins (`isAdmin` people, you as
@@ -265,6 +295,8 @@ enum ChatServiceData {
         case changedMessage(chat: String, message: String)
         /// Someone in a chat is typing (or recording, or sending a file) for `seconds`; 0 says they stopped.
         case typing(chat: String, person: String, name: String, kind: ChatTypist.Kind, seconds: TimeInterval)
+        /// A linked account connected, is reconnecting or lost its sign-in: Settings reads the accounts again.
+        case accounts
         case other
     }
 
@@ -283,6 +315,7 @@ enum ChatServiceData {
             let millis = ChatJSON.number(json["timeoutMs"]) ?? 0
             return .typing(chat: chat, person: person, name: (json["name"] as? String) ?? "", kind: kind,
                            seconds: max(0, millis / 1000))
+        case "accounts.changed": return .accounts
         default: return .other
         }
     }

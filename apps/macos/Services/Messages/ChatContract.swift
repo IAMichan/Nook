@@ -34,6 +34,29 @@ struct ChatAbilities: Equatable {
     var vote = false
     /// "Delete for me" also deletes the message in the app itself, for you on all your devices (else only in Nook).
     var deleteForMe = false
+    /// How long after sending your message its app still lets it be changed, and deleted for everyone (WhatsApp 15
+    /// minutes and two days, Signal a day); nil: any time. As Beeper reads it from each chat's room features, so Nook
+    /// stops offering what the app would refuse.
+    var editFor: TimeInterval? = nil
+    var deleteFor: TimeInterval? = nil
+    /// The longest text its app takes; nil when Nook knows no limit.
+    var maxText: Int? = nil
+
+    /// Your message sent at `sent` can still be changed in its app. A message without a known time is left to the app.
+    func canEdit(sentAt sent: Date?, now: Date = Date()) -> Bool {
+        edit && Self.within(sent, editFor, now: now)
+    }
+
+    /// Your message sent at `sent` can still be deleted for everyone in its app.
+    func canDelete(sentAt sent: Date?, now: Date = Date()) -> Bool {
+        delete && Self.within(sent, deleteFor, now: now)
+    }
+
+    /// A message sent at `sent` is still within `limit`; one without a known time or limit always is.
+    static func within(_ sent: Date?, _ limit: TimeInterval?, now: Date = Date()) -> Bool {
+        guard let sent, let limit else { return true }
+        return now.timeIntervalSince(sent) <= limit
+    }
 
     /// Whether the chat's app takes this action from Nook.
     func allows(_ action: ChatAction) -> Bool {
@@ -52,6 +75,16 @@ struct ChatAbilities: Equatable {
         case .vote: return vote
         }
     }
+}
+
+/// The limits of the apps Nook links itself, as their mautrix connectors state them in their room features: the same
+/// numbers the chat helper passes for its chats (`ChatServiceData.features`).
+enum ChatLimits {
+    /// WhatsApp lets your message be changed for 15 minutes and deleted for everyone for two days.
+    static let whatsAppEdit: TimeInterval = 15 * 60
+    static let whatsAppDelete: TimeInterval = 2 * 24 * 3600
+    /// Telegram takes at most 4096 characters in one message.
+    static let telegramText = 4096
 }
 
 /// One thing you do in a chat from Nook, always after your own click or Return. Every app goes through the same steps
@@ -79,6 +112,19 @@ enum ChatAction: Equatable {
         case empty = "whatsapp.reply.empty"
         /// Only your own messages can be changed or deleted for everyone.
         case notMine = "chat.action.notMine"
+        /// The app's time to change or delete it for everyone has passed (`ChatAbilities.editFor`, `deleteFor`).
+        case tooOld = "chat.action.tooOld"
+        /// Longer than the app takes (`ChatAbilities.maxText`).
+        case tooLong = "chat.action.tooLong"
+
+        /// The sentence the chat shows, with the app's name and its limit where the sentence names them.
+        func message(app: String, abilities: ChatAbilities) -> String {
+            switch self {
+            case .tooOld: return tr(rawValue, app)
+            case .tooLong: return tr(rawValue, abilities.maxText ?? 0)
+            case .unsupported, .empty, .notMine: return tr(rawValue)
+            }
+        }
     }
 
     /// The name in the audit log (`nook.sqlite`), the same for every app: which app it went to is in the entry itself.
@@ -99,19 +145,27 @@ enum ChatAction: Equatable {
     }
 
     /// What has to hold before the action goes to any app: the app takes it, there is text where text is sent, and a
-    /// message changed or deleted for everyone is yours. `text` is what is sent or the new text; `fromMe` whether the
-    /// message acted on is yours.
-    func refusal(_ abilities: ChatAbilities, text: String? = nil, fromMe: Bool = true) -> Refusal? {
+    /// message changed or deleted for everyone is yours, still within the app's time for it, and text fits the app.
+    /// `text` is what is sent or the new text; `fromMe` whether the message acted on is yours, `sentAt` when it was sent.
+    func refusal(_ abilities: ChatAbilities, text: String? = nil, fromMe: Bool = true, sentAt: Date? = nil,
+                 now: Date = Date()) -> Refusal? {
         guard abilities.allows(self) else { return .unsupported }
         switch self {
         case .send, .edit:
-            if (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .empty }
+            let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return .empty }
+            // The app counts UTF-16 units as the bridges do (WhatsApp, Telegram 4096).
+            if let max = abilities.maxText, trimmed.utf16.count > max { return .tooLong }
         default:
             break
         }
         switch self {
-        case .edit, .delete:
+        case .edit:
             if !fromMe { return .notMine }
+            if !abilities.canEdit(sentAt: sentAt, now: now) { return .tooOld }
+        case .delete:
+            if !fromMe { return .notMine }
+            if !abilities.canDelete(sentAt: sentAt, now: now) { return .tooOld }
         default:
             break
         }

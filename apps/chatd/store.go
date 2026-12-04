@@ -24,6 +24,9 @@ type Store struct {
 	// changedMessage says the same for a change to one message (an edit, a deletion, an emoji, a vote), with its id, so
 	// Nook reads that message again also when it is older than the newest ones it reads of the chat. Nil sends `changed`.
 	changedMessage func(kind string, room id.RoomID, message id.EventID)
+	// accountChanged tells the live line that a linked account of a network (by its id) connected, reconnects or
+	// lost its sign-in (see Hub.Accounts).
+	accountChanged func(bridge string)
 	// typing tells the live line that someone is typing in a chat (see Hub.Typing).
 	typing func(room id.RoomID, user id.UserID, name, kind string, timeout time.Duration)
 }
