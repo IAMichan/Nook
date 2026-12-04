@@ -140,14 +140,17 @@ final class RunEventLogTests: XCTestCase {
         let store = RunStore(directory: folder)
         let id = UUID()
         var events = [event("question", kind: .user), event("")]
+        try store.saveEvents(id, events)
+        // The first open starts the one-time search index build in the background (`buildSearchIndex`). It folds a log
+        // with superseded rows into a snapshot, and ends with a vacuum: under a busy suite it ran while the saves below
+        // went on (the log was folded halfway, 30 rows instead of 257) or held the database when the store below
+        // compacted. Waiting for it makes the test about compaction on load alone.
+        store.flush()
         for step in 0..<RunStore.compactionMinimumRows {
             events[1].text += "\(step) "
             try store.saveEvents(id, events)
         }
         XCTAssertGreaterThan(try rows(id).count, RunStore.compactionMinimumRows)
-        // The first open starts the one-time search index build in the background, which ends with a vacuum. Under a busy
-        // suite it could still hold the database when the store below compacts, past the busy timeout, and the snapshot
-        // write was dropped. Waiting for it makes the test about compaction alone.
         store.flush()
         let loaded = RunStore(directory: folder).loadEvents(id)
         XCTAssertEqual(loaded, events)
