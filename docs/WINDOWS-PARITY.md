@@ -319,7 +319,7 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 
 - [x] **BR-26** `network_status` and `system_status` (the Mac's `mac_status`: battery, disk, memory) · S
 
-- [ ] **BR-27** `list_remote_machines`, `add_remote_machine` (with AG-132) · L
+- [x] **BR-27** `list_remote_machines`, `add_remote_machine` (with AG-132) · L Done (2026-12-04): `list_remote_machines`, `add_remote_machine`, and `start_agent_session(machine)` wired in `src-tauri/src/tools/agents.rs` with pure helpers/validation in `core/src/workspace/remote.rs` and `core/src/workspace/bridge_nook.rs`, brain prompt guidance in `core/src/brain/service.rs`, and full i18n translations.
 
 - [x] **BR-28** `search_music`, `play_music` (needs SV-31 Spotify) · M Done (2026-11-23): `search_music` and `play_music` brain tools wired via `core/src/services/spotify.rs` and `src-tauri/src/commands/search.rs`.
 

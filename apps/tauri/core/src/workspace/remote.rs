@@ -195,6 +195,23 @@ impl RemoteMachines {
         self.machines.iter().find(|m| m.id == id)
     }
 
+    /// Finds a machine by name or host (any case), or by its exact id.
+    pub fn find_by_reference(&self, wanted: &str) -> Option<&RemoteMachine> {
+        let trimmed = wanted.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_lowercase();
+        self.machines.iter().find(|m| m.name.to_lowercase() == lower || m.host.to_lowercase() == lower || m.id == trimmed)
+    }
+
+    /// Finds a machine with the same host and normalized port (port 22 or 0 counts as default `None`).
+    pub fn find_by_host_and_port(&self, host: &str, port: Option<u16>) -> Option<&RemoteMachine> {
+        let host = host.trim();
+        let port = port.filter(|p| *p != 0 && *p != 22);
+        self.machines.iter().find(|m| m.host == host && m.port == port)
+    }
+
     /// Adds a machine, or changes the one with the same id where it is in the list (keeping when it was last used).
     /// An edit from the form keeps what the form does not show: when it was last used, its level and its projects.
     pub fn upsert(&mut self, mut machine: RemoteMachine) {
@@ -448,9 +465,23 @@ pub fn folder_arguments(target: &RemoteTarget) -> Vec<String> {
     arguments
 }
 
+/// What went wrong when running `ssh` once: the exit code (if ssh exited on its own), an actionable error message,
+/// and whether the server rejected key auth while offering password authentication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshFailure {
+    pub status: Option<i32>,
+    pub message: String,
+    pub needs_password: bool,
+}
+
 /// Runs ssh once with `arguments` and waits at most `timeout`: its output, or what went wrong in a line you can act
 /// on. Blocks: call it off the interface's thread.
 pub fn run_ssh(target: &RemoteTarget, arguments: &[String], timeout: std::time::Duration) -> Result<String, String> {
+    run_ssh_detailed(target, arguments, timeout).map_err(|e| e.message)
+}
+
+/// Like [`run_ssh`], keeping the exit status and whether the server asked for a password (`add_remote_machine`).
+pub fn run_ssh_detailed(target: &RemoteTarget, arguments: &[String], timeout: std::time::Duration) -> Result<String, SshFailure> {
     use std::io::Read;
     let password = password_for(target);
     let mut cmd = std::process::Command::new(ssh_program());
@@ -461,7 +492,11 @@ pub fn run_ssh(target: &RemoteTarget, arguments: &[String], timeout: std::time::
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn().map_err(|e| crate::i18n::trf("ssh starten lukte niet: {e}", "Could not start ssh: {e}", &[("e", &e)]))?;
+    let mut child = cmd.spawn().map_err(|e| SshFailure {
+        status: None,
+        message: crate::i18n::trf("ssh starten lukte niet: {e}", "Could not start ssh: {e}", &[("e", &e)]),
+        needs_password: false,
+    })?;
     let started = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -470,11 +505,15 @@ pub fn run_ssh(target: &RemoteTarget, arguments: &[String], timeout: std::time::
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(crate::i18n::tr(
-                    "De machine antwoordde niet op tijd. Kijk of hij aanstaat en of het adres klopt.",
-                    "The machine did not answer in time. Check that it is on and that the address is right.",
-                )
-                .into());
+                return Err(SshFailure {
+                    status: None,
+                    message: crate::i18n::tr(
+                        "De machine antwoordde niet op tijd. Kijk of hij aanstaat en of het adres klopt.",
+                        "The machine did not answer in time. Check that it is on and that the address is right.",
+                    )
+                    .into(),
+                    needs_password: false,
+                });
             }
         }
     };
@@ -489,10 +528,18 @@ pub fn run_ssh(target: &RemoteTarget, arguments: &[String], timeout: std::time::
     if status.success() {
         Ok(stdout)
     } else if status.code() == Some(255) || stderr.to_lowercase().contains("ssh:") || stderr.contains("Permission denied") {
-        Err(explain_failure(&stderr, password.is_some()))
+        Err(SshFailure {
+            status: status.code(),
+            message: explain_failure(&stderr, password.is_some()),
+            needs_password: password.is_none() && needs_password(&stderr),
+        })
     } else {
         // ssh got in; the command there failed (a folder that is not there, for one).
-        Err(stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").chars().take(300).collect())
+        Err(SshFailure {
+            status: status.code(),
+            message: stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").chars().take(300).collect(),
+            needs_password: false,
+        })
     }
 }
 
@@ -571,6 +618,111 @@ pub fn explain_failure(stderr: &str, with_password: bool) -> String {
     }
     let last = stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
     last.chars().take(300).collect()
+}
+
+/// The commands of the agents Nook can run on another machine, to look for there (excluding generic ACP `npx`).
+pub fn remote_agent_commands() -> Vec<&'static str> {
+    crate::agents::AgentKind::ALL.iter().filter(|k| **k != crate::agents::AgentKind::Acp).map(|k| k.command()).collect()
+}
+
+/// The display names of the agents a connection test found, in Nook's order.
+pub fn remote_agent_names(found_commands: &[String]) -> Vec<&'static str> {
+    crate::agents::AgentKind::ALL
+        .iter()
+        .filter(|k| **k != crate::agents::AgentKind::Acp && found_commands.iter().any(|c| c == k.command()))
+        .map(|k| k.name())
+        .collect()
+}
+
+/// One-line summary of a saved machine for Nook Chat (`list_remote_machines`).
+pub fn format_machine_line(machine: &RemoteMachine, password_unlocked: bool) -> String {
+    let host_part = match machine.port {
+        Some(p) => format!("host {}:{}", machine.host, p),
+        None => format!("host {}", machine.host),
+    };
+    let mut parts = vec![machine.name.clone(), host_part];
+    if let Some(key) = machine.identity_file.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        parts.push(format!("key {key}"));
+    }
+    if machine.password_login {
+        parts.push(if password_unlocked { "password: unlocked".into() } else { "password: locked (the user types it in Nook)".into() });
+    }
+    parts.push(match machine.last_used_at {
+        Some(at) => format!("last used {}", at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        None => "never used".into(),
+    });
+    parts.join(" | ")
+}
+
+/// Parses and validates `add_remote_machine` tool input into a `RemoteMachine`.
+pub fn parse_add_machine_input(input: &serde_json::Value) -> Result<RemoteMachine, String> {
+    let host = input.get("host").and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("");
+    let port = match input.get("port") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let n = v.as_i64().ok_or_else(|| {
+                crate::i18n::tr("De poort moet tussen 1 en 65535 liggen.", "The port must be between 1 and 65535.").to_string()
+            })?;
+            if !(1..=65535).contains(&n) {
+                return Err(crate::i18n::tr("De poort moet tussen 1 en 65535 liggen.", "The port must be between 1 and 65535.").into());
+            }
+            Some(n as u16)
+        }
+    };
+    let key = input.get("identity_file").and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("");
+    let raw_name = input.get("name").and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("");
+    let name: String = raw_name.chars().take(60).collect();
+    RemoteMachine::from_input(None, &name, host, port, key)
+}
+
+/// Formats the user- and brain-facing result of `add_remote_machine` after saving and probing the SSH connection.
+pub fn format_add_machine_result(machine: &RemoteMachine, added: bool, probe: Result<&[String], &SshFailure>) -> String {
+    let opening = if added {
+        crate::i18n::trf("{name} ({host}) toegevoegd.", "Added {name} ({host}).", &[("name", &machine.name), ("host", &machine.host)])
+    } else {
+        crate::i18n::trf(
+            "{name} ({host}) stond er al.",
+            "{name} ({host}) was already there.",
+            &[("name", &machine.name), ("host", &machine.host)],
+        )
+    };
+    let tail = match probe {
+        Ok(found) => {
+            let names = remote_agent_names(found);
+            if names.is_empty() {
+                crate::i18n::tr(
+                    "De verbinding werkt. Er is geen agent gevonden in de loginshell daar: installeer er een voordat je een sessie start.",
+                    "The connection works. No agent was found in the login shell there: install one there before starting a session.",
+                )
+                .into()
+            } else {
+                crate::i18n::trf(
+                    "De verbinding werkt. Agents daar: {agents}. start_agent_session met machine \"{name}\" start er een sessie op.",
+                    "The connection works. Agents there: {agents}. start_agent_session with machine \"{name}\" runs a session on it.",
+                    &[("agents", &names.join(", ")), ("name", &machine.name)],
+                )
+            }
+        }
+        Err(err) if err.needs_password => crate::i18n::tr(
+            "Deze machine logt in met een wachtwoord. Vraag er niet om in de chat: de gebruiker typt het één keer in Nook (Instellingen › Apparaten › Machines, of bij het starten van een sessie op die machine) en kan het bewaren in de systeemkluis.",
+            "It logs in with a password. Do not ask for it in the chat: the user types it once in Nook (Settings › Devices › Machines, or when starting a session on it) and can keep it in the secret store.",
+        )
+        .into(),
+        Err(err) => {
+            let detail = if err.message.is_empty() {
+                let code = err.status.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+                crate::i18n::trf("ssh stopte met code {code}.", "ssh exited with code {code}.", &[("code", &code)])
+            } else {
+                err.message.clone()
+            };
+            crate::i18n::trf(
+                "De verbindingstest mislukte: {detail} De machine is opgeslagen; zodra ssh vanaf deze computer werkt, kun je hem gebruiken.",
+                "The connection test failed: {detail} The machine is saved; once ssh works from this computer, it can be used.",
+                &[("detail", &detail)],
+            )
+        }
+    };
+    format!("{opening} {tail}")
 }
 
 #[cfg(test)]
@@ -719,5 +871,68 @@ mod tests {
         assert!(explain_failure("me@h: Permission denied (publickey,password).", true).contains("not right"));
         assert!(explain_failure("ssh: Could not resolve hostname nope", false).contains("reached"));
         assert_eq!(explain_failure("weird\nlast line\n", false), "last line");
+    }
+
+    #[test]
+    fn formats_machine_lines_and_finds_by_reference() {
+        let mut m = machine();
+        assert_eq!(format_machine_line(&m, false), "buildbox | host me@buildbox.local:2222 | key ~/.ssh/buildbox | never used");
+        m.password_login = true;
+        m.last_used_at = Some(DateTime::parse_from_rfc3339("2026-05-01T12:00:00Z").unwrap().with_timezone(&Utc));
+        assert!(format_machine_line(&m, false).contains("password: locked (the user types it in Nook)"));
+        assert!(format_machine_line(&m, true).contains("password: unlocked"));
+        assert!(format_machine_line(&m, true).contains("last used 2026-05-01T12:00:00Z"));
+
+        let mut list = RemoteMachines::default();
+        list.upsert(m.clone());
+        assert_eq!(list.find_by_reference("BUILDBOX").map(|x| x.id.as_str()), Some("m1"));
+        assert_eq!(list.find_by_reference("ME@BUILDBOX.LOCAL").map(|x| x.id.as_str()), Some("m1"));
+        assert_eq!(list.find_by_reference("m1").map(|x| x.id.as_str()), Some("m1"));
+        assert!(list.find_by_reference("").is_none());
+        assert!(list.find_by_host_and_port("me@buildbox.local", Some(2222)).is_some());
+        assert!(list.find_by_host_and_port("me@buildbox.local", None).is_none());
+    }
+
+    #[test]
+    fn parses_add_machine_input_and_formats_results() {
+        crate::i18n::set_language("en");
+        let parsed = parse_add_machine_input(&serde_json::json!({
+            "host": "me@devbox.local",
+            "name": "Dev Box",
+            "port": 2200,
+            "identity_file": "~/.ssh/id_dev"
+        }))
+        .unwrap();
+        assert_eq!(parsed.name, "Dev Box");
+        assert_eq!(parsed.host, "me@devbox.local");
+        assert_eq!(parsed.port, Some(2200));
+        assert_eq!(parsed.identity_file.as_deref(), Some("~/.ssh/id_dev"));
+
+        let default_port = parse_add_machine_input(&serde_json::json!({"host": "devbox", "port": 22})).unwrap();
+        assert_eq!(default_port.port, None);
+        assert!(parse_add_machine_input(&serde_json::json!({"host": "devbox", "port": 0})).is_err());
+        assert!(parse_add_machine_input(&serde_json::json!({"host": "devbox", "port": 70000})).is_err());
+        assert!(parse_add_machine_input(&serde_json::json!({"host": "-bad"})).is_err());
+
+        assert!(!remote_agent_commands().contains(&"npx"), "generic ACP npx is excluded from remote checks");
+        assert_eq!(remote_agent_names(&["codex".into(), "claude".into(), "npx".into()]), vec!["Claude Code", "Codex"]);
+
+        let ok_found = format_add_machine_result(&parsed, true, Ok(&["claude".into(), "codex".into()]));
+        assert!(ok_found.contains("Added Dev Box (me@devbox.local)."));
+        assert!(ok_found.contains("Claude Code, Codex"));
+        assert!(ok_found.contains("machine \"Dev Box\""));
+
+        let ok_none = format_add_machine_result(&parsed, false, Ok(&[]));
+        assert!(ok_none.contains("Dev Box (me@devbox.local) was already there."));
+        assert!(ok_none.contains("No agent was found"));
+
+        let pwd =
+            format_add_machine_result(&parsed, true, Err(&SshFailure { status: Some(255), message: String::new(), needs_password: true }));
+        assert!(pwd.contains("Do not ask for it in the chat"));
+
+        let failed =
+            format_add_machine_result(&parsed, true, Err(&SshFailure { status: Some(255), message: String::new(), needs_password: false }));
+        assert!(failed.contains("ssh exited with code 255."));
+        assert!(failed.contains("The machine is saved"));
     }
 }
