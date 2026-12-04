@@ -241,6 +241,7 @@ pub fn switch(
         r.resolved_model = None;
         r.provider_session_id = native.clone();
         r.pending_handoff = rendered.as_ref().map(|h| h.text.clone());
+        r.extra_projects_told = None;
         if !policies.contains(&r.permission) {
             r.permission = if policies.contains(&PermissionPolicy::Ask) { PermissionPolicy::Ask } else { policies[0] };
         }

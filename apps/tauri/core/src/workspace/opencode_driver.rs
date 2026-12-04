@@ -445,7 +445,9 @@ impl Manager {
         let link = s.opencode_links.get(&id);
         let grants = link.map(|l| l.grants.as_slice()).unwrap_or(&[]);
         let bridge = link.and_then(|l| l.bridge_server.as_deref());
-        opencode_protocol::rules(run.permission, run.mode, grants, bridge)
+        let dirs =
+            if run.remote.is_some() { vec![] } else { crate::workspace::session_projects::SessionProjects::existing(&run.extra_projects) };
+        opencode_protocol::rules_with_directories(run.permission, run.mode, grants, bridge, &dirs)
     }
 
     /// Applies the run's model (with effort as variant), agent (`build`/`plan`), and permission rules to the session,

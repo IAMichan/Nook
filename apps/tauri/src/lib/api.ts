@@ -67,6 +67,7 @@ export const events = {
   onSettings: (cb: (s: Settings) => void): Promise<UnlistenFn> => listen<Settings>("settings-changed", (e) => cb(e.payload)),
   onNavigate: (cb: (route: string) => void): Promise<UnlistenFn> => listen<string>("navigate", (e) => cb(e.payload)),
   onChatTerminal: (cb: (t: ChatTerminal) => void): Promise<UnlistenFn> => listen<ChatTerminal>("chat-terminal", (e) => cb(e.payload)),
+  onChatBrowserOpen: (cb: (url: string) => void): Promise<UnlistenFn> => listen<string>("chat-browser-open", (e) => cb(e.payload)),
   onBarOpen: (cb: (focus: string) => void): Promise<UnlistenFn> => listen<string>("bar-open", (e) => cb(e.payload)),
   onNewNook: (cb: () => void): Promise<UnlistenFn> => listen("new-nook", () => cb()),
 };

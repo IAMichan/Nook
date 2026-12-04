@@ -344,6 +344,8 @@ mod tests {
             restart: Default::default(),
             prompt_cache: None,
             other_projects: vec![],
+            extra_projects: vec![],
+            extra_projects_told: None,
             remote: None,
         }
     }

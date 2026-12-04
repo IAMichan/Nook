@@ -5,6 +5,9 @@
   import { nook } from "../lib/state.svelte";
   import Chat from "../components/Chat.svelte";
   import ChatTerminalPanel from "../components/ChatTerminalPanel.svelte";
+  import ChatBrowserPanel from "../components/ChatBrowserPanel.svelte";
+  import ChatAppPanel from "../components/ChatAppPanel.svelte";
+  import ChatSplitButton from "../components/ChatSplitButton.svelte";
   import Chats from "./Chats.svelte";
   import NookList from "../components/NookList.svelte";
   import Ico from "../components/ui/Ico.svelte";
@@ -23,6 +26,8 @@
   import { numberHint } from "../lib/key-hold";
   import { Trail } from "../lib/trail";
   import { LAYOUT, dragged, panelWidth, sidebarWidth, storeWidth, storedWidth } from "../lib/panel-resize";
+  import { chatSplitWidth, terminalSplitWidth, type ChatSideApp } from "../lib/chat-split";
+  import { chatSplit } from "../lib/chat-split.svelte";
   import { SPLIT_CHOICES, TAB_MARKS, isSplitTab, splitLanding, splitSide, type SplitTab } from "../lib/panel-split";
   import { split } from "../lib/tab-windows.svelte";
   import SplitButton from "../components/shell/SplitButton.svelte";
@@ -52,7 +57,6 @@
   import { chatsShell } from "../lib/chats-shell.svelte";
   import { services, serviceEvents, type NowPlaying } from "../lib/services";
   import type { Target } from "../lib/inbox";
-  import type { ChatTerminal } from "../lib/types";
   import { tr } from "../lib/i18n.svelte";
   import MicButton from "../components/MicButton.svelte";
   import WindowControls from "../components/WindowControls.svelte";
@@ -74,7 +78,6 @@
     return () => window.removeEventListener(LEAVE_SETTINGS, back);
   });
   let paletteOpen = $state(false);
-  let chatTerminal = $state<ChatTerminal | null>(null);
   let width = $state(window.innerWidth);
   // The sidebar's state is remembered. Below the narrow breakpoint it is an overlay that starts closed.
   const SIDEBAR_KEY = "nook.sidebar.open";
@@ -288,6 +291,74 @@
       splitLive = null;
     });
   }
+
+  // Split view beside the Nook chat: an embedded app, Nook's browser or a terminal with a draggable divider
+  // (`NookTab` and `EmbeddedSplit` on the Mac).
+  let chatLayoutEl = $state<HTMLDivElement | null>(null);
+  let chatLayoutWidth = $state(0);
+  $effect(() => {
+    const el = chatLayoutEl;
+    if (!el) return;
+    chatLayoutWidth = el.clientWidth;
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { chatLayoutWidth = el.clientWidth; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+  let chatSideLive = $state<number | null>(null);
+  const canUseChatTools = $derived(!!nook.info?.capabilities.terminals);
+  const chatSideKind = $derived.by(() => {
+    if (mobile) return null;
+    const k = chatSplit.kind;
+    if ((k === "browser" || k === "terminal") && !canUseChatTools) return null;
+    return k;
+  });
+  const chatSplitColWidth = $derived(chatSplitWidth(chatSideLive ?? chatSplit.chatWidth, chatLayoutWidth));
+  const chatTerminalShown = $derived(terminalSplitWidth(chatSideLive ?? chatSplit.terminalWidth, chatLayoutWidth));
+  const chatSplitColumns = $derived.by(() => {
+    if (!chatSideKind) return undefined;
+    if (chatSideKind === "terminal") return `minmax(0, 1fr) ${chatTerminalShown}px`;
+    return `${chatSplitColWidth}px minmax(0, 1fr)`;
+  });
+  function dragChatSide(e: PointerEvent) {
+    if (chatSideKind === "terminal") {
+      dragLine(e, chatTerminalShown, true, (w) => (chatSideLive = terminalSplitWidth(w, chatLayoutWidth)), () => {
+        if (chatSideLive !== null) chatSplit.setTerminalWidth(chatSideLive);
+        chatSideLive = null;
+      });
+    } else {
+      dragLine(e, chatSplitColWidth, false, (w) => (chatSideLive = chatSplitWidth(w, chatLayoutWidth)), () => {
+        if (chatSideLive !== null) chatSplit.setChatWidth(chatSideLive);
+        chatSideLive = null;
+      });
+    }
+  }
+  function resetChatSide() {
+    if (chatSideKind === "terminal") chatSplit.resetTerminalWidth();
+    else chatSplit.resetChatWidth();
+  }
+  function keyResizeChatSide(e: KeyboardEvent) {
+    if (e.key === "Home") { e.preventDefault(); resetChatSide(); return; }
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const step = (e.shiftKey ? 64 : 24) * (e.key === "ArrowRight" ? 1 : -1);
+    if (chatSideKind === "terminal") {
+      chatSplit.setTerminalWidth(terminalSplitWidth(chatTerminalShown - step, chatLayoutWidth));
+    } else {
+      chatSplit.setChatWidth(chatSplitWidth(chatSplitColWidth + step, chatLayoutWidth));
+    }
+  }
+  function askAboutApp(app: ChatSideApp) {
+    const ta = chatLayoutEl?.querySelector<HTMLTextAreaElement>(".chatpane textarea");
+    if (!ta) return;
+    const prefix = tr("Over {app} ({url}): ", "About {app} ({url}): ", { app: app.title, url: app.url });
+    if (!ta.value.trim()) {
+      ta.value = prefix;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
   const resizeHelp = $derived(tr("Sleep om dit paneel breder of smaller te maken; dubbelklik om terug te zetten", "Drag to make this panel wider or narrower; double-click to reset"));
 
   /// F6 and Shift+F6: the next area of the window (sidebar, page, composer, the tab beside), as `focus.next`.
@@ -417,15 +488,19 @@
   $effect(() => {
     api.takeRoute().then((r) => r && applyRoute(r));
     api.takeChatTerminal().then((t) => {
-      if (t) chatTerminal = t;
+      if (t) chatSplit.openTerminal(t);
     });
     const unNav = events.onNavigate((r) => {
       applyRoute(r);
       api.takeRoute();
     });
     const unTerm = events.onChatTerminal((t) => {
-      chatTerminal = t;
+      chatSplit.openTerminal(t);
       api.takeChatTerminal();
+    });
+    const unBrowser = events.onChatBrowserOpen(() => {
+      route = "chat";
+      chatSplit.openBrowser();
     });
     const unChatHandoff = listen<PendingChatHandoff>("chat-agent-handoff", (e) => {
       if (!e.payload) return;
@@ -449,6 +524,7 @@
     return () => {
       unNav.then((f) => f());
       unTerm.then((f) => f());
+      unBrowser.then((f) => f());
       unChatHandoff.then((f) => f());
       unQuit.then((f) => f());
     };
@@ -815,8 +891,13 @@
   </nav>
   <section class="content" aria-label={routeTitle}>
     {#if route === "chat"}
-      {@const terminalBeside = !!(chatTerminal && !mobile && nook.info?.capabilities.terminals)}
-      <div class="chatlayout" class:nolist={!mobile || !showList} class:has-terminal={terminalBeside}>
+      <div
+        class="chatlayout"
+        class:nolist={!mobile || !showList}
+        class:has-side={!!chatSideKind}
+        style:grid-template-columns={chatSplitColumns}
+        bind:this={chatLayoutEl}
+      >
         {#if mobile && showList}
           <div class="listwrap" role="presentation" onclick={(e) => {
             const t = e.target as HTMLElement;
@@ -843,8 +924,8 @@
               <button class="ghost icon-button" onclick={() => { nook.newNook(); if (mobile) showList = false; }} title={tr("Nieuwe Nook (Ctrl+N)", "New Nook (Ctrl+N)")} aria-label={tr("Nieuwe Nook", "New Nook")}><Icon name="plus" size={16} /></button>
           </header>
           {:else}
-            <!-- The Mac's conversation header (`NookTab.header`): the title and a "…" menu, nothing on an empty Nook; a new
-                 Nook starts from the list's head. The row still moves the window. -->
+            <!-- The Mac's conversation header (`NookTab.header`): the title, split-pane trigger and "…" menu; on an empty
+                 Nook only the quiet split-pane trigger sits in the drag row. -->
             <header class="title" class:bare={!nook.active?.messages.length} data-tauri-drag-region>
               {#if nook.active?.messages.length}
                 {#if renaming}
@@ -859,15 +940,50 @@
                 <!-- `NookTab.header`: the status while it works or waits for your yes, beside the menu. -->
                 {@const headStatus = nook.nooks.find((n) => n.id === nook.active?.id)?.status}
                 {#if headStatus === "working" || headStatus === "waiting"}<StatusPill attention={headStatus === "working" ? "working" : "approval"} />{/if}
+                <ChatSplitButton />
                 <button class="ghost icon-button more" onclick={(e) => (moreAnchor = (e.currentTarget as HTMLElement).getBoundingClientRect())} use:tip={tr("Meer acties", "More actions")} aria-label={tr("Meer acties", "More actions")} aria-haspopup="menu"><Ico name="ellipsis" size={15} /></button>
+              {:else}
+                <span class="spacer" data-tauri-drag-region></span>
+                <ChatSplitButton />
               {/if}
             </header>
           {/if}
           <Chat onopen={openTarget} />
         </div>
-        {#if terminalBeside && chatTerminal}
-          <aside class="terminal-pane" aria-label={tr("Terminals", "Terminals")}>
-            <ChatTerminalPanel folder={chatTerminal.folder} focusId={chatTerminal.id} onclose={() => (chatTerminal = null)} />
+        {#if chatSideKind}
+          <aside
+            class="chat-side-pane"
+            class:terminal-pane={chatSideKind === "terminal"}
+            aria-label={chatSideKind === "browser" ? tr("Browser", "Browser") : chatSideKind === "app" ? (chatSplit.app?.title ?? tr("App", "App")) : tr("Terminals", "Terminals")}
+          >
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+            <div
+              class="resize-line split-line"
+              role="separator"
+              tabindex="0"
+              aria-orientation="vertical"
+              aria-label={resizeHelp}
+              title={resizeHelp}
+              onpointerdown={dragChatSide}
+              ondblclick={resetChatSide}
+              onkeydown={keyResizeChatSide}
+            ></div>
+            {#if chatSideKind === "app" && chatSplit.app}
+              <ChatAppPanel
+                app={chatSplit.app}
+                onopenbrowser={() => chatSplit.openBrowser()}
+                onask={askAboutApp}
+                onclose={() => chatSplit.close()}
+              />
+            {:else if chatSideKind === "browser"}
+              <ChatBrowserPanel onclose={() => chatSplit.close()} />
+            {:else if chatSideKind === "terminal" && chatSplit.terminal}
+              <ChatTerminalPanel
+                folder={chatSplit.terminal.folder}
+                focusId={chatSplit.terminal.id}
+                onclose={() => chatSplit.close()}
+              />
+            {/if}
           </aside>
         {/if}
       </div>
@@ -988,8 +1104,8 @@
   .quiet { padding: 24px; text-align: center; }
   .content { min-width: 0; min-height: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; background: var(--canvas); }
   .chatlayout { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
-  .chatlayout.has-terminal { grid-template-columns: minmax(280px, 1fr) minmax(280px, 44%); }
-  .terminal-pane { min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--canvas); display: flex; flex-direction: column; }
+  .chat-side-pane { position: relative; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--canvas); display: flex; flex-direction: column; }
+  :global(html.resizing) .chat-side-pane :global(iframe) { pointer-events: none; }
   .chatpane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .listwrap { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .listwrap :global(.list) { flex: 1; }
@@ -1012,7 +1128,8 @@
   .float-toggle { position: fixed; top: var(--space-12); left: var(--space-8); z-index: 25; }
   /* Room for the window's buttons on Windows (`WindowControls`), at the right end of the top row. */
   .main.own-title-bar { --caption-room: calc(var(--caption-button) * 3); }
-  .main.own-title-bar:not(.has-split) .chatlayout:not(.has-terminal) .title, .main.own-title-bar:not(.has-split) .page-title { padding-right: calc(var(--space-16) + var(--caption-room)); }
+  .main.own-title-bar:not(.has-split) .chatlayout:not(.has-side) .title, .main.own-title-bar:not(.has-split) .page-title { padding-right: calc(var(--space-16) + var(--caption-room)); }
+  .main.own-title-bar:not(.has-split) .chat-side-pane :global(.head) { padding-right: calc(var(--space-12) + var(--caption-room)); }
   .title { min-height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; }
   .title .name.editable { background: transparent; border: 0; padding: 4px 8px; margin-left: -8px; border-radius: var(--radius-control); color: var(--paper); text-align: left; min-width: 0; }
   .title .name.editable:hover { background: var(--row-hover); }
@@ -1020,8 +1137,8 @@
   /* An empty Nook has no header: Home starts at the top, as on the Mac; the row still moves the window. */
   .chatpane { position: relative; }
   .title.bare { position: absolute; inset: 0 0 auto 0; z-index: 1; min-height: 52px; pointer-events: none; }
-  .main.own-title-bar:not(.has-split) .title.bare { pointer-events: auto; right: var(--caption-room); }
-  .main.own-title-bar.has-split .title.bare { pointer-events: auto; }
+  .main.own-title-bar:not(.has-split) .chatlayout:not(.has-side) .title.bare { pointer-events: auto; right: var(--caption-room); }
+  .main.own-title-bar:not(.has-split) .chatlayout.has-side .title.bare, .main.own-title-bar.has-split .title.bare { pointer-events: auto; }
   /* The title stands over the conversation's column (760 px wide, as the composer), as on the Mac. */
   .chatpane > .title:not(.mobile-title) { padding-left: max(var(--space-24), calc((100% - var(--readable-chat)) / 2)); }
   .title .pinned { display: inline-flex; color: var(--text3); }

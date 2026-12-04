@@ -69,6 +69,9 @@ final class PullRequestDetailModel: ObservableObject {
             await pending.done.value
             adoptCache()
         }
+        // What the tray above the composer, a watch or the branch sync read since: the page follows it at once.
+        let following = Task { [weak self] in await self?.followSharedStatus() }
+        defer { following.cancel() }
         let recent = fetchedAt.map { Date().timeIntervalSince($0) < 10 } ?? false
         if !recent || detail?.activityLoaded != true { await refresh() }
         // GitHub works out mergeability after the first ask: look again once it has.
@@ -79,6 +82,22 @@ final class PullRequestDetailModel: ObservableObject {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             if !Task.isCancelled, !paused { await refresh() }
+        }
+    }
+
+    /// Reads the page again when the status every place shares (`PullRequestStatusStore`) says something the page does not
+    /// show yet: the checks finished, or it merged. Otherwise the page kept its older read until its next poll, up to
+    /// half a minute after the tray above the composer already knew; with a refresh it showed the right answer at once.
+    /// A page read less than five seconds ago waits for that read, so two ways of reading the checks never ping-pong.
+    private func followSharedStatus() async {
+        let store = PullRequestStatusStore.shared
+        guard let url = item.url ?? URL(string: "https://github.com/\(item.repo)/pull/\(item.number)") else { return }
+        for await _ in store.$statuses.values {
+            guard !Task.isCancelled else { return }
+            guard let status = store.status(url), let detail, !paused,
+                  status.differs(from: detail),
+                  Date().timeIntervalSince(fetchedAt ?? .distantPast) >= 5 else { continue }
+            await refresh()
         }
     }
 
@@ -125,11 +144,12 @@ final class PullRequestDetailModel: ObservableObject {
             }
             do {
                 // Not tied to the page: leaving the pull request halfway must not end the read as a failed one.
+                let started = Date()
                 let fresh = try await Task {
                     if let forge { return try await forge.summary(number: number) }
                     return try await GitHubPullRequestDetail.summary(repo: repo, number: number, token: token)
                 }.value
-                show(fresh.keepingActivity(of: detail).keepingConflict(of: detail ?? Self.cache[key]?.detail))
+                show(fresh.keepingActivity(of: detail).keepingConflict(of: detail ?? Self.cache[key]?.detail), readAt: started)
                 error = nil
                 let changed = Self.activityKey(fresh) != activityKey
                 if activityTask == nil, changed {
@@ -139,7 +159,7 @@ final class PullRequestDetailModel: ObservableObject {
                     let activity = await activityTask.value
                     if var shown = detail {
                         shown.apply(activity)
-                        show(shown)
+                        show(shown, readAt: started)
                     }
                     activityKey = Self.activityKey(fresh)
                     activityAt = Date()
@@ -180,14 +200,15 @@ final class PullRequestDetailModel: ObservableObject {
         if let state = reply.linkState { PullRequestSync.shared.mark(repository: shown.repo, number: shown.number, state: state) }
     }
 
-    private func show(_ fresh: PullRequestDetail) {
+    /// `readAt`: when the read began, so the shared status orders it among the other reads (`PullRequestStatusStore`).
+    private func show(_ fresh: PullRequestDetail, readAt: Date = Date()) {
         var fresh = fresh
         if mergedHere, fresh.isOpen { fresh.state = .merged }
         if fresh != detail { detail = fresh }
         fetchedAt = Date()
         Self.remember(fresh, key: key)
         PullRequestStore.shared.update(with: fresh)
-        PullRequestStatusStore.shared.record(fresh)
+        PullRequestStatusStore.shared.record(fresh, at: readAt)
     }
 
     private func adoptCache() {
@@ -263,6 +284,8 @@ final class PullRequestDetailModel: ObservableObject {
             let kept = read.keepingActivity(of: cache[entry]?.detail).keepingConflict(of: cache[entry]?.detail)
             remember(kept, key: entry)
             PullRequestStore.shared.update(with: kept)
+            // A fresh read like any other: the tray above the composer and the row badges show it too.
+            PullRequestStatusStore.shared.record(kept, at: started)
             return (kept, cache[entry]?.at ?? started)
         }
         let done = Task {

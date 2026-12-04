@@ -343,8 +343,8 @@ Moods, face, reactions and buddy are SV-19 and SV-20.
 - [x] **BR-45** Conversation list like the Mac: Conversations/Scheduled header tabs, For you card, one-line settled rows, hover card, archive shelf, multi-select, mark unread (`NookConversationList`) · M
   - Done (`NookList.svelte`, `conversationSections` in `lib/conversation-list.ts`, `ConversationCard` in `core/src/nooks.rs`): "For you" card with its count and two-line rows (badge and what it did), pinned and day groups on one line with the agents' badge or the age, pin and clock marks, pin and archive on hover in the badge's place, the hover card beside the row (plan steps, mail draft, chart, sources, request, content, started, last active, messages, limited sources), the archive shelf at the foot opening upwards, a settled scheduled run left out unless pinned or searched, right-click (rename, pin, copy as Markdown, archive, delete after a yes), F2 rename in the row, and Ctrl/Shift-click to pick several with a bar (mark read/unread through `nook_set_flags`' new `unread`, pin, archive, delete).
 
-- [ ] **BR-46** Split view: an app, Nook's browser or a terminal beside the chat with a draggable divider · M
-  - Open: the split view lives in the main window's layout (`Main.svelte`, the shell helper's); nothing of it is in the Nook chat components.
+- [x] **BR-46** Split view: an app, Nook's browser or a terminal beside the chat with a draggable divider · M
+  - Done (`lib/chat-split.ts`, `lib/chat-split.svelte.ts`, `ChatAppPanel.svelte`, `ChatBrowserPanel.svelte`, `ChatTerminalPanel.svelte`, `ChatSplitButton.svelte`, `Main.svelte`, `CommandPalette.svelte`, `tools/browser.rs`): open a curated web app (or any `https://` address), Nook's browser, or a terminal beside the Nook chat from the chat header, Command Palette, `run_command`, or `open_in_nook_browser` (mutually exclusive), with a draggable divider (pointer drag, double-click reset, keyboard `ArrowLeft`/`ArrowRight`/`Home`) and remembered widths matching `EmbeddedSplit`.
 
 - [x] **BR-47** Working indicator: elapsed timer, shimmering current step, error card with Details · S
 
@@ -590,7 +590,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-140** Markdown lists keep going in the composers: `- `, `- [ ] `, `8. ` on the next line, an empty item ends the list (`ComposerLists`) · S Done (2026-11-27): `lib/workspace/composer-lists.ts` on Shift+Enter in `RunComposer.svelte` and `NewSession.svelte`; it follows the caret, so it also works in the middle of a draft.
 
-- [ ] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
+- [x] **AG-144** Select multiple projects for one agent before starting (`NewSessionComposer`) and during an active session (`AgentRunPanel+Composer`, `SessionPanel`, `SessionProjectPicker`, `WorkspaceManager+Projects`): removable extra-project chips before start, mid-session composer and session-panel picker, `@` file search across all attached roots, `workspace_info` listing, per-provider directory grants (`--add-dir`, `--include-directories`, Codex `writableRoots`, OpenCode `external_directory` rules), and `<nook_context>` updates on additions/removals (`SessionProjects.pendingNote`) · M
 
 ### 4.6 Side panel per session
 

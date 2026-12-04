@@ -71,6 +71,7 @@ impl ToolSource for NookBrowser {
 
     #[cfg(desktop)]
     async fn execute(&self, ctx: &ToolCtx, tool: &str, input: &Value) -> Option<Result<String, String>> {
+        use tauri::Emitter;
         if tool != "open_in_nook_browser" {
             return None;
         }
@@ -81,11 +82,10 @@ impl ToolSource for NookBrowser {
         let Some(ws) = ctx.app.try_state::<crate::workspace::WorkspaceState>() else {
             return Some(Err("Nook is not ready.".into()));
         };
-        Some(
-            ws.browser
-                .go(&ctx.app, &url, None)
-                .map(|()| trf("Geopend in de browser van Nook: {url}", "Opened {url} in Nook's browser", &[("url", &url)])),
-        )
+        Some(ws.browser.go(&ctx.app, &url, None).map(|()| {
+            let _ = ctx.app.emit("chat-browser-open", &url);
+            trf("Geopend in de browser van Nook: {url}", "Opened {url} in Nook's browser", &[("url", &url)])
+        }))
     }
 
     #[cfg(not(desktop))]

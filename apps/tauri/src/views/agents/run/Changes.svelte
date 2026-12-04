@@ -5,10 +5,13 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { agents } from "../../../lib/agents.svelte";
   import { tr } from "../../../lib/i18n.svelte";
-  import { isActive, workspaceApi, type FileChange, type GitView, type QuickAction, type QuickView, type TreeRow, type WorkspaceRun } from "../../../lib/workspace/api";
+  import { isActive, projectName, workspaceApi, type FileChange, type GitView, type QuickAction, type QuickView, type TreeRow, type WorkspaceRun } from "../../../lib/workspace/api";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import UnifiedDiffView from "../UnifiedDiffView.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
+  import Dropdown from "../../../components/ui/Dropdown.svelte";
+  import SessionProjectPicker from "./SessionProjectPicker.svelte";
+  import { projectTooltip } from "../../../lib/workspace/project-sources";
   import { ask } from "../../../lib/confirm.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { reviewMessage, reviews } from "../../../lib/workspace/review-comments.svelte";
@@ -278,6 +281,40 @@
     <button class="ghost" title={tr("Opnieuw lezen", "Reload")} onclick={() => load(true)}>↻</button>
     {#if !embedded}<button class="ghost" onclick={onclose}>{tr("Sluit", "Close")}</button>{/if}
   </div>
+  {#if !run.remote && (run.extraProjects?.length ?? 0) > 0}
+    <div class="projects-strip" title={projectTooltip(run.workingDirectory, run.extraProjects)}>
+      <span class="proj-chip primary"><Ico name="folder" size={12} /><span>{projectName(run.projectPath)}</span></span>
+      {#each run.extraProjects ?? [] as path (path)}
+        <span class="proj-chip" title={path}>
+          <Ico name="folder" size={12} />
+          <span>{projectName(path)}</span>
+          <button
+            type="button"
+            class="proj-x"
+            title={tr("{name} uit sessie verwijderen", "Remove {name} from session", { name: projectName(path) })}
+            aria-label={tr("{name} uit sessie verwijderen", "Remove {name} from session", { name: projectName(path) })}
+            onclick={() => workspace.act(() => workspaceApi.removeExtraProject(run.id, path))}
+          ><Ico name="x" size={10} stroke={2.4} /></button>
+        </span>
+      {/each}
+      <Dropdown width={264} below label={tr("Project toevoegen", "Add project")}>
+        {#snippet trigger({ toggle, open })}
+          <button type="button" class="proj-add" class:lit={open} onclick={toggle} aria-expanded={open}>
+            <Ico name="plus" size={11} stroke={2.4} /><span>{tr("Project toevoegen", "Add project")}</span>
+          </button>
+        {/snippet}
+        {#snippet children({ close })}
+          <SessionProjectPicker
+            primary={run.projectPath}
+            extraProjects={run.extraProjects ?? []}
+            onadd={(path) => workspace.act(() => workspaceApi.addExtraProject(run.id, path))}
+            onremove={(path) => workspace.act(() => workspaceApi.removeExtraProject(run.id, path))}
+            onclose={close}
+          />
+        {/snippet}
+      </Dropdown>
+    </div>
+  {/if}
   {#if quick && !quick.action && quick.reason}<p class="faint small">{quick.reason}</p>{/if}
   {#if quick?.action && quick.destination && !busy}<p class="faint small">{quick.destination}</p>{/if}
   {#if active}<p class="faint small">{tr("De agent werkt nog; committen en pushen kan als hij klaar is.", "The agent is still working; you can commit and push once it's done.")}</p>{/if}
@@ -373,6 +410,13 @@
 <style>
   .review-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-12); border-bottom: 1px solid var(--line2); background: var(--surface); color: var(--amber); }
   .review-count { flex: 1; font: var(--text-body); color: var(--text2); }
+  .projects-strip { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; }
+  .proj-chip { display: inline-flex; align-items: center; gap: var(--space-4); height: 24px; padding: 0 var(--space-8); border: 1px solid var(--line2); border-radius: var(--radius-chip); background: var(--smoke); color: var(--text2); font: var(--text-detail); }
+  .proj-chip.primary { color: var(--paper); }
+  .proj-x { display: grid; place-items: center; width: 16px; height: 16px; margin: 0; padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--text3); }
+  .proj-x:hover { background: var(--graphite); color: var(--paper); }
+  .proj-add { display: inline-flex; align-items: center; gap: var(--space-4); height: 24px; padding: 0 var(--space-8); margin: 0; border: 1px dashed var(--line2); border-radius: var(--radius-chip); background: transparent; color: var(--text2); font: var(--text-detail); }
+  .proj-add:hover, .proj-add.lit { background: var(--smoke); color: var(--paper); }
   .changes { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
   .top { display: flex; align-items: center; gap: 8px; }
   .spacer { flex: 1; }

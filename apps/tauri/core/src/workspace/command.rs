@@ -76,8 +76,32 @@ pub struct CommandInput {
     pub omit_agent_credits: bool,
     /// Custom ACP agent command and environment when `provider == RunProvider::Acp` (AG-21).
     pub custom_agent: Option<super::custom_agents::CustomAgent>,
+    /// Additional local project directories attached to the session (AG-144).
+    pub additional_directories: Vec<String>,
     /// Untrusted context blocks supplied by MCP apps for this turn (`additionalContext` on Codex).
     pub mcp_app_contexts: Vec<(String, String)>,
+}
+
+/// The launch arguments that carry extra project directories, the way `provider` takes them
+/// (`RunProvider::additional_directories`). Empty for agents that take them via RPC/rules or `<nook_context>`.
+pub fn additional_directory_arguments(provider: RunProvider, directories: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let clean: Vec<&str> = directories.iter().map(|s| s.trim()).filter(|s| !s.is_empty() && seen.insert(*s)).collect();
+    if clean.is_empty() {
+        return vec![];
+    }
+    match provider.additional_directories() {
+        super::models::AdditionalDirectoryDelivery::LaunchFlag(flag) => {
+            clean.into_iter().flat_map(|d| [flag.to_string(), d.to_string()]).collect()
+        }
+        super::models::AdditionalDirectoryDelivery::LaunchListFlag(flag) => {
+            vec![flag.to_string(), clean.join(",")]
+        }
+        super::models::AdditionalDirectoryDelivery::CodexWritableRoots => {
+            clean.into_iter().flat_map(|d| ["--add-dir".to_string(), d.to_string()]).collect()
+        }
+        super::models::AdditionalDirectoryDelivery::OpenCodeRules | super::models::AdditionalDirectoryDelivery::ContextOnly => vec![],
+    }
 }
 
 /// Builds Claude Code's `--settings` JSON (`AgentCredits.claudeSettings` on macOS): thinking summaries, optional
@@ -144,6 +168,7 @@ pub fn spec(input: &CommandInput) -> LaunchSpec {
             if let Some(effort) = input.effort.as_ref().filter(|e| !e.is_empty()) {
                 args.extend(["--effort".into(), effort.clone()]);
             }
+            args.extend(additional_directory_arguments(input.provider, &input.additional_directories));
             if let Some(r) = &resume {
                 args.extend(["--resume".into(), r.clone()]);
                 if let Some(at) = input.resume_at.as_ref().filter(|s| !s.is_empty()) {
@@ -182,6 +207,7 @@ pub fn spec(input: &CommandInput) -> LaunchSpec {
             if !input.model.is_empty() {
                 args.extend(["--model".into(), input.model.clone()]);
             }
+            args.extend(additional_directory_arguments(input.provider, &input.additional_directories));
             // Gedetailleerde redeneersamenvattingen, zodat de tijdlijn laat zien hoe Codex denkt.
             args.extend(["-c".into(), "model_reasoning_summary=\"detailed\"".into()]);
             if let Some(effort) = input.effort.as_ref().filter(|e| !e.is_empty()) {
@@ -224,6 +250,7 @@ pub fn spec(input: &CommandInput) -> LaunchSpec {
             if !input.model.is_empty() {
                 args.extend(["--model".into(), input.model.clone()]);
             }
+            args.extend(additional_directory_arguments(input.provider, &input.additional_directories));
             if let Some(r) = &resume {
                 args.extend(["--resume".into(), r.clone()]);
             }
@@ -476,6 +503,7 @@ mod tests {
             permission: PermissionPolicy::AcceptEdits,
             instructions: instructions.into(),
             working_directory: "/tmp/w".into(),
+            additional_directories: vec![],
             resume_session_id: resume.map(str::to_string),
             fork_session: false,
             resume_at: None,
@@ -700,5 +728,24 @@ mod tests {
         assert_eq!(telemetry_signals(RunProvider::Grok), &[OtlpSignal::Metrics, OtlpSignal::Logs]);
         assert!(telemetry_signals(RunProvider::Cursor).is_empty());
         assert!(telemetry_signals(RunProvider::Antigravity).is_empty());
+    }
+
+    #[test]
+    fn additional_directory_flags_match_provider_delivery() {
+        let mut claude = input(RunProvider::Claude, "", None, "");
+        claude.additional_directories = vec!["/work/api".into(), "/work/web".into()];
+        let c_args = spec(&claude).arguments;
+        let add_dirs: Vec<&str> = c_args.windows(2).filter(|w| w[0] == "--add-dir").map(|w| w[1].as_str()).collect();
+        assert_eq!(add_dirs, vec!["/work/api", "/work/web"]);
+
+        let mut codex = input(RunProvider::Codex, "", None, "");
+        codex.additional_directories = vec!["/work/api".into()];
+        let x_args = spec(&codex).arguments;
+        assert!(x_args.windows(2).any(|w| w[0] == "--add-dir" && w[1] == "/work/api"));
+
+        let mut gemini = input(RunProvider::Gemini, "", None, "");
+        gemini.additional_directories = vec!["/work/api".into(), "/work/web".into()];
+        let g_args = spec(&gemini).arguments;
+        assert_eq!(value("--include-directories", &g_args), Some("/work/api,/work/web"));
     }
 }

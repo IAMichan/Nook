@@ -32,6 +32,8 @@
   import { chatFocus } from "../lib/chat-focus.svelte";
   import { chatsApi } from "../lib/connectors";
   import { parseChatSearchHit, resolveSessionSelectionId } from "../lib/search-reveal";
+  import { chatSplit } from "../lib/chat-split.svelte";
+  import { CHAT_SIDE_APPS } from "../lib/chat-split";
   import { whatsapp } from "../lib/whatsapp.svelte";
   import Ico from "./ui/Ico.svelte";
   import FilterChip from "./ui/FilterChip.svelte";
@@ -122,9 +124,19 @@
     ...(nook.info?.capabilities.terminals ? [
       { id: "terminals", title: tr("Alle terminals", "All terminals"), icon: "terminal", run: () => openAgents("terminals") },
       { id: "browser", title: "Browser", icon: "globe", run: () => openAgents("browser") },
+      { id: "chatBrowser", title: tr("Browser naast de chat", "Browser beside chat"), icon: "panel-right", also: "split browser naast chat", run: () => { chatSplit.openBrowser(); onnavigate("chat"); } },
+      { id: "chatTerminal", title: tr("Terminal naast de chat", "Terminal beside chat"), icon: "terminal", also: "split terminal naast chat", run: () => { chatSplit.openTerminal(); onnavigate("chat"); } },
       { id: "worktrees", title: "Worktrees", icon: "git-branch", run: () => openAgents("worktrees") },
       { id: "workspace", title: tr("Werkplek openen", "Open workspace"), icon: "layout-grid", run: () => onnavigate("workspace") },
     ] : []),
+    ...CHAT_SIDE_APPS.map((app) => ({
+      id: `chatApp:${app.id}`,
+      title: tr("{app} naast de chat openen", "Open {app} beside chat", { app: app.title }),
+      icon: app.symbol,
+      also: [app.title, app.id, ...(app.aliases ?? []), "split app naast chat"].join(" "),
+      run: () => { chatSplit.openApp(app); onnavigate("chat"); },
+    })),
+    ...(chatSplit.open ? [{ id: "chatSideClose", title: tr("Deelvenster naast de chat sluiten", "Close side pane beside chat"), icon: "x", also: "split close sluiten", run: () => chatSplit.close() }] : []),
     { id: "chat", title: tr("Chat openen", "Open chat"), icon: "message-square", run: () => onnavigate("chat") },
     { id: "agents", title: tr("Agents openen", "Open agents"), icon: "messages-square", run: () => onnavigate("agents") },
     { id: "games", title: tr("Gamer Mode openen", "Open Gamer Mode"), icon: "gamepad-2", run: () => onnavigate("games") },

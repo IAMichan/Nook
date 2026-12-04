@@ -631,12 +631,15 @@ struct AgentInboxList: View {
             shelfHeader(section)
             if !rows(of: section).isEmpty {
                 // As tall as its rows, up to its limit (`shelfLimit`), then it scrolls. Measured: a flexible scroll view
-                // would take the whole limit and leave a gap between the header and a single row.
+                // would take the whole limit and leave a gap between the header and a single row. A maximum, not a fixed
+                // height: when the open shelves together (Working at its share of the list plus Settled) are taller than
+                // the window, they give way instead of making the list taller than the window, which pushed the whole
+                // window's content over its top and bottom edges.
                 ScrollView(showsIndicators: false) {
                     list.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredShelf(section.kind, $0) }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: shelfHeights[section.kind] ?? 0)
+                .frame(maxHeight: shelfHeights[section.kind] ?? 0)
             }
         }
     }
