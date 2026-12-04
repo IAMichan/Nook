@@ -79,7 +79,8 @@ extension WorkspaceManager {
             speedTier: speedTier(run),
             ultracode: ultracode(run),
             additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
-            ownSubagentsOff: locksOwnSubagents(run)
+            ownSubagentsOff: locksOwnSubagents(run),
+            outputSchema: owedSchema(run)
         )
         // The flag probe runs Claude Code on this Mac: not for a session on another machine.
         if capabilities.probesLaunchFlags, !run.isRemote, claudeThinkingDisplay[executable] == nil { probeClaudeFlags(executable) }

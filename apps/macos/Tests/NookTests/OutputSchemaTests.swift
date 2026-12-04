@@ -109,6 +109,27 @@ final class OutputSchemaTests: XCTestCase {
         XCTAssertEqual(decoded, contract)
     }
 
+    func testEachAgentGetsTheSchemaItsOwnWay() {
+        let text = #"{"type":"object"}"#
+        for provider in RunProvider.allCases {
+            let route = provider.capabilities.structuredOutput
+            switch provider {
+            case .claude: XCTAssertEqual(route.launchArguments(schema: text), ["--json-schema", text])
+            case .codex: XCTAssertEqual(route.turnParameters(schema: text)["outputSchema"] as? [String: String], ["type": "object"])
+            case .gemini, .opencode, .cursor, .grok, .antigravity, .pi, .acp:
+                XCTAssertEqual(route, .instruction, "\(provider) has no schema option: the instruction and Nook's check carry it")
+            }
+            XCTAssertEqual(route.launchArguments(schema: nil), [], "nothing for a session that owes no result")
+            XCTAssertTrue(route.turnParameters(schema: nil).isEmpty)
+        }
+    }
+
+    func testClaudesStructuredOutputIsRead() {
+        let line = #"{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"ok":true}}"#
+        guard case .result(let result)? = ClaudeStreamParser.parse(line).first else { return XCTFail() }
+        XCTAssertEqual(result.structuredOutput, #"{"ok":true}"#)
+    }
+
     func testTheInstructionCarriesTheSchema() {
         let text = OutputSchema.text(schema)
         XCTAssertTrue(OutputSchema.instruction(text).contains(text))

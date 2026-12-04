@@ -49,7 +49,7 @@ struct AgentWorkflowsSection: View {
 enum AgentWorkflowSummary {
     /// "4 steps · ask, shell, fan-out"
     static func line(_ workflow: AgentWorkflow) -> String {
-        let kinds = Array(Set(workflow.steps.map(\.kind))).sorted { $0.rawValue < $1.rawValue }.map(AgentWorkflowWords.kind)
+        let kinds = Array(Set(workflow.steps.map(\.kind))).sorted { $0.rawValue < $1.rawValue }.map { tr("workflow.kind." + $0.rawValue) }
         return tr("workflow.settings.steps", workflow.steps.count) + " · " + kinds.joined(separator: ", ")
     }
 
@@ -158,7 +158,7 @@ struct AgentWorkflowRunSheet: View {
             }
             TextField(tr("workflow.run.input"), text: $input, axis: .vertical)
                 .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
+                .settingsField()
             if let problem { SettingNote(problem, tone: .error) }
             HStack {
                 Spacer()

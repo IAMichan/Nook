@@ -46,6 +46,38 @@ struct OutputContract: Codable, Equatable, Sendable {
     }
 }
 
+/// How an agent is held to a typed result besides the instruction in its prompt (`ProviderCapabilities.structuredOutput`).
+/// Nook checks the reply in every case (`OutputContract.evaluate`); a native route only makes a match likelier.
+enum StructuredOutputRoute: Equatable, Sendable {
+    /// Only the instruction: Gemini CLI, OpenCode, Cursor, Grok, Antigravity, Pi and the ACP agents have no schema option
+    /// for a coding session.
+    case instruction
+    /// A launch flag with the schema (Claude Code's `--json-schema`, with `-p`); the matching value comes back as the
+    /// result's `structured_output`. It holds for the whole process, so only a session that owes a result starts with it.
+    case launchFlag(String)
+    /// A field of each turn's request with the schema (Codex app-server `turn/start` `outputSchema`): the final message of
+    /// that turn is the JSON value.
+    case turnParameter(String)
+
+    /// The launch arguments for a session that still owes a result of `schema`.
+    func launchArguments(schema: String?) -> [String] {
+        guard let schema, !schema.isEmpty else { return [] }
+        switch self {
+        case .launchFlag(let flag): return [flag, schema]
+        case .instruction, .turnParameter: return []
+        }
+    }
+
+    /// The fields of a turn's request for a session that still owes a result of `schema`.
+    func turnParameters(schema: String?) -> [String: Any] {
+        guard let schema, let object = OutputSchema.schema(fromText: schema) else { return [:] }
+        switch self {
+        case .turnParameter(let key): return [key: object]
+        case .instruction, .launchFlag: return [:]
+        }
+    }
+}
+
 enum OutputSchema {
     /// A schema bigger than this is refused: it goes into the child's prompt.
     static let maxSchemaBytes = 16_000

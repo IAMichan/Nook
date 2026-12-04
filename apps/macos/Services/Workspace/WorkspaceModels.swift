@@ -47,7 +47,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
                                         additionalDirectories: .launchFlag("--add-dir"),
-                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]))
+                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
+                                        structuredOutput: .launchFlag("--json-schema"))
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -58,7 +59,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
-                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature)
+                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
+                                        structuredOutput: .turnParameter("outputSchema"))
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
@@ -212,6 +214,8 @@ struct ProviderCapabilities: Equatable, Sendable {
     var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
     /// How the agent's own subagent tools are switched off while its session is the main thread (`MainThread`).
     var ownSubagentsOff: OwnSubagentsOff = .instructionOnly
+    /// How a typed result (`output_schema`, `OutputSchema`) reaches the agent besides the instruction every agent gets.
+    var structuredOutput: StructuredOutputRoute = .instruction
 }
 
 /// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a

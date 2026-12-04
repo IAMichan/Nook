@@ -62,7 +62,7 @@ extension WorkspaceManager {
             toolSearch: claudeToolSearch(run), tuning: appliedTuning(run),
             effort: run.effort, speedTier: speedTier(run), ultracode: ultracode(run),
             additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
-            ownSubagentsOff: locksOwnSubagents(run))), for: run)
+            ownSubagentsOff: locksOwnSubagents(run), outputSchema: owedSchema(run))), for: run)
         spec.initialInput = []
         let process = AgentProcess(spec: spec)
         process.onLines = { [weak self, weak process] lines in
@@ -226,6 +226,7 @@ extension WorkspaceManager {
             usage.contextTokens = state?.lastContext
             if usage.durationSeconds == nil, let started = state?.started { usage.durationSeconds = Date().timeIntervalSince(started) }
             turns[id]?.finished = true
+            if !result.isError { appendStructuredOutput(id, result.structuredOutput) }
             let stopping = state?.stopping ?? false
             update(id) { run in
                 for segment in state?.steeredUsage ?? [] { run.usage.add(segment) }

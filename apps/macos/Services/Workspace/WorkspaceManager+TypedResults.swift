@@ -22,6 +22,21 @@ extension WorkspaceManager {
         return true
     }
 
+    /// The schema of the typed result the session still owes, for the agent's native route; nil once it has one.
+    func owedSchema(_ run: WorkspaceRun) -> String? {
+        guard let contract = run.outputContract, !contract.isSettled else { return nil }
+        return contract.schema
+    }
+
+    /// Claude Code's `structured_output` for a turn started with `--json-schema`: it goes into the timeline as the
+    /// agent's answer, in a JSON block, so the check and the caller read it like any other reply.
+    func appendStructuredOutput(_ id: UUID, _ json: String?) {
+        guard let json, !json.isEmpty, run(id)?.outputContract != nil else { return }
+        // Claude Code usually says the same value as its last message: only a reply that lacks it gets the block.
+        if OutputSchema.extract(lastAssistantText(id)).map({ OutputSchema.text($0) }) == json { return }
+        append(id, RunEvent(kind: .assistant, text: "```json\n" + json + "\n```"))
+    }
+
     /// The last thing the agent said in this session, whole (not clipped like a task's summary).
     func lastAssistantText(_ id: UUID) -> String {
         loadTimeline(id)
