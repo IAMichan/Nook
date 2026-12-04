@@ -508,10 +508,11 @@ extension Label where Title == Text, Icon == Image {
 }
 
 extension Image {
-    /// An icon named the SF Symbol way, drawn as Nook's Lucide icon when there is one (`NookIcon`).
+    /// An icon named the SF Symbol way, drawn as Nook's Lucide icon when there is one (`NookIcon`). A Lucide icon is
+    /// decorative: its file name ("lucide.mic") is no words for VoiceOver, so the button or label around it names it.
     init(icon symbol: String) {
         if let name = NookIcon.lucide(for: symbol) {
-            self.init(name, bundle: .main)
+            self.init(decorative: name, bundle: .main)
         } else {
             self.init(systemName: symbol)
         }

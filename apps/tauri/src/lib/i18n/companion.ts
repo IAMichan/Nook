@@ -265,6 +265,8 @@ export const table: Table = {
   "Off by default: Apple relays the text.": { de: "Standardmäßig aus: Apple leitet den Text weiter.", fr: "Désactivé par défaut : Apple relaie le texte.", es: "Desactivado por defecto: Apple transmite el texto." },
   "Only when you are away from the Mac": { de: "Nur wenn du nicht am Mac bist", fr: "Seulement quand tu n’es pas au Mac", es: "Solo cuando no estás en el Mac" },
   "Only your Mac can change these for this phone": { de: "Nur dein Mac kann das für dieses iPhone ändern", fr: "Seul ton Mac peut les modifier pour cet iPhone", es: "Solo tu Mac puede cambiarlos para este iPhone" },
+  "This pull request did not load.": { de: "Dieser Pull Request wurde nicht geladen.", fr: "Cette pull request ne s’est pas chargée.", es: "Esta pull request no se ha cargado." },
+  "Your Mac did not send it. Check the connection and try again.": { de: "Dein Mac hat ihn nicht gesendet. Prüfe die Verbindung und versuche es erneut.", fr: "Votre Mac ne l’a pas envoyée. Vérifiez la connexion et réessayez.", es: "Tu Mac no la ha enviado. Comprueba la conexión e inténtalo de nuevo." },
   "Open in browser": { de: "Im Browser öffnen", fr: "Ouvrir dans le navigateur", es: "Abrir en el navegador" },
   "Outdated": { de: "Veraltet", fr: "Obsolète", es: "Obsoleto" },
   "Questions": { de: "Fragen", fr: "Questions", es: "Preguntas" },

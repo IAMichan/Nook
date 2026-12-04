@@ -549,6 +549,10 @@ struct ChatView: View {
                         // An earlier chat the phone did not keep: it opens once the Mac answers.
                         OfflineNote(text: String(localized: "This chat is not kept on this iPhone yet. It opens once your Mac is connected."))
                             .appearsAfterDelay()
+                    } else if let id, client.chatLines[id] == nil {
+                        // An earlier chat whose messages are on their way: it loads, as a session does, instead of
+                        // greeting you as an empty new chat.
+                        TranscriptLoading()
                     } else {
                         AskNook { send($0) }
                     }

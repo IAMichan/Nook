@@ -46,7 +46,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         ultracode: true, stopsOneSubagent: true, effort: .launchFlag("--effort"),
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
-                                        additionalDirectories: .launchFlag("--add-dir"))
+                                        additionalDirectories: .launchFlag("--add-dir"),
+                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]))
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -57,7 +58,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
-                                        additionalDirectories: .codexWritableRoots)
+                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature)
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
@@ -209,6 +210,20 @@ struct ProviderCapabilities: Equatable, Sendable {
     /// How extra project folders attached to a session (`WorkspaceRun.extraProjects`) reach the agent's own sandbox or
     /// workspace list, in addition to the `<nook_context>` note and `workspace_info` every agent receives.
     var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
+    /// How the agent's own subagent tools are switched off while its session is the main thread (`MainThread`).
+    var ownSubagentsOff: OwnSubagentsOff = .instructionOnly
+}
+
+/// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a
+/// main thread hands its work to `delegate_task` instead, so every sub-thread is a session the user sees under it in the
+/// Agents list.
+enum OwnSubagentsOff: Equatable, Sendable {
+    /// Launch arguments that take the tools away: Claude Code's `--disallowedTools`.
+    case launchArguments([String])
+    /// Codex's `features.multi_agent` switched off: in the app-server's thread config, as `-c` for `codex exec`.
+    case codexFeature
+    /// The agent offers no switch Nook can rely on: only the main-thread note keeps it to `delegate_task`.
+    case instructionOnly
 }
 
 /// See `ProviderCapabilities.additionalDirectories`.
