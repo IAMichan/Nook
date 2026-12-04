@@ -83,4 +83,14 @@ final class I18nCoverageTests: XCTestCase {
         XCTAssertEqual(tr("button.send"), I18n.lookup("button.send", for: .en))
         XCTAssertEqual(tr("nonexistent.key.xyz"), "nonexistent.key.xyz")
     }
+
+    /// The approval card for `change_setting` names the setting in the user's language.
+    func testEveryChangeableSettingHasAName() {
+        for entry in SettingsCatalog.entries {
+            for language in AppLanguage.allCases {
+                let key = "settings.tool.name.\(entry.id)"
+                XCTAssertNotEqual(I18n.lookup(key, for: language), key, "\(entry.id) in \(language)")
+            }
+        }
+    }
 }
