@@ -23,6 +23,7 @@
     "#recbadge": retryableView(() => import("./views/services/RecordingBadge.svelte")),
     "#screenpart": retryableView(() => import("./views/services/ScreenPart.svelte")),
     "#ghost": retryableView(() => import("./views/services/Ghost.svelte")),
+    "#halo": retryableView(() => import("./views/services/WindowHalo.svelte")),
     "#tab": retryableView(() => import("./views/TabWindow.svelte")),
   };
 
@@ -100,6 +101,8 @@
   <LazyView load={windows["#screenpart"]} label={tr("Schermselectie", "Screen selection")} />
 {:else if location.hash === "#ghost"}
   <LazyView load={windows["#ghost"]} label={tr("Aanvullen", "Autocomplete")} />
+{:else if location.hash === "#halo"}
+  <LazyView load={windows["#halo"]} label={tr("Venster koppelen", "Attach window")} />
 {:else if location.hash === "#tab"}
   <!-- A tab of the main window in a window of its own (split view's "In its own window"). -->
   <LazyView load={windows["#tab"]} label="Nook" />

@@ -10,4 +10,5 @@ pub const ROWS: &[Row] = &[
         "Aucune fenêtre au premier plan à capturer.",
         "No hay ninguna ventana al frente para capturar.",
     ),
+    ("Could not capture {app}.", "{app} konnte nicht aufgenommen werden.", "Impossible de capturer {app}.", "No se pudo capturar {app}."),
 ];
