@@ -116,6 +116,33 @@ final class AgentAttentionTests: XCTestCase {
         XCTAssertTrue(SnoozePolicy.isSnoozed(until: until, since: since, attention: .working, finishedAt: nil, now: now))
     }
 
+    func testSnoozeUntilNeededHasNoTimeAndLiftsOnceTheSessionNeedsYou() {
+        let since = Date(timeIntervalSince1970: 1_000)
+        let until = SnoozePolicy.untilNeeded
+        let muchLater = since.addingTimeInterval(400 * 86_400)
+        XCTAssertTrue(SnoozePolicy.isUntilNeeded(until))
+        XCTAssertFalse(SnoozePolicy.isUntilNeeded(since.addingTimeInterval(3600)), "a timed snooze")
+        XCTAssertFalse(SnoozePolicy.isUntilNeeded(nil))
+        // No time ends it: still snoozed more than a year later while the session works or rests.
+        XCTAssertTrue(SnoozePolicy.isSnoozed(until: until, since: since, attention: .idle, finishedAt: since, now: muchLater))
+        XCTAssertTrue(SnoozePolicy.isSnoozed(until: until, since: since, attention: .working, finishedAt: nil, now: muchLater))
+        XCTAssertFalse(SnoozePolicy.liftsUntilNeeded(until: until, since: since, attention: .working, finishedAt: nil, now: muchLater))
+        XCTAssertFalse(SnoozePolicy.liftsUntilNeeded(until: until, since: since, attention: .idle, finishedAt: since, now: muchLater),
+                       "a turn that ended before the snooze")
+        // A question, an approval, a failure, a new limit, or a turn that finished after the snooze ends it.
+        for attention in [AgentAttention.approval, .input, .failed] {
+            XCTAssertTrue(SnoozePolicy.liftsUntilNeeded(until: until, since: since, attention: attention, finishedAt: nil, now: muchLater),
+                          "\(attention)")
+        }
+        XCTAssertTrue(SnoozePolicy.liftsUntilNeeded(until: until, since: since, attention: .limited, finishedAt: nil,
+                                                    limitedAt: since.addingTimeInterval(60), now: muchLater))
+        XCTAssertTrue(SnoozePolicy.liftsUntilNeeded(until: until, since: since, attention: .ready,
+                                                    finishedAt: since.addingTimeInterval(30), now: muchLater))
+        // A timed snooze is never lifted this way: it steps aside while the session needs you and hides it again after.
+        XCTAssertFalse(SnoozePolicy.liftsUntilNeeded(until: since.addingTimeInterval(3600), since: since, attention: .input,
+                                                     finishedAt: nil, now: since.addingTimeInterval(60)))
+    }
+
     func testSnoozeChoices() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

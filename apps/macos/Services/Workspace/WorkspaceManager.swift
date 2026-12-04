@@ -945,6 +945,8 @@ final class WorkspaceManager: ObservableObject {
             heldWakeCompletions.insert(id)
         } else {
             heldWakeCompletions.remove(id)
+            // A session snoozed until it needs you wakes for good once its turn ended.
+            liftSnoozeUntilNeeded(id)
             onTurnFinished?(run)
             // Not while a message still waits to go out to it: then it reports after that turn (`sendQueued`).
             deliverDelegatedResult(id)

@@ -33,6 +33,8 @@ extension WorkspaceManager {
         guard runsLoaded else { return }
         scheduleSave()
         for id in Set(now).union(before) { syncKeptHold(id) }
+        // A new question or approval: a session snoozed until it needs you wakes for good.
+        for id in Set(now).subtracting(before) { liftSnoozeUntilNeeded(id) }
     }
 
     /// Puts back what waited on each session when Nook stopped. A kept agent that is still running asks again by itself

@@ -1,16 +1,24 @@
 import SwiftUI
 
-/// The items of every snooze menu (a row's hover menu, its right-click menu, VoiceOver's actions): the snooze options of
-/// Settings › Sessions soonest first (a today one hides once its time has passed), "until the usage limit resets" while a
-/// limit holds the session, and "Custom…" for a moment or a duration of your own.
+/// The items of every snooze menu (a row's hover menu, its right-click menu, VoiceOver's actions): "until it needs me" for
+/// an agent session (`onUntilNeeded`), the snooze options of Settings › Sessions soonest first (a today one hides once its
+/// time has passed), "until the usage limit resets" while a limit holds the session, and "Custom…" for a moment or a
+/// duration of your own.
 struct SnoozeMenuItems: View {
     /// The moment the menu is drawn for: the rows pass their clock, so a passed option leaves with the next tick.
     var now = Date()
     var limitResetsAt: Date?
     let onUntil: (Date) -> Void
     var onCustom: (() -> Void)?
+    /// Snooze without a time, until the session asks something, wants an approval, or finishes a turn
+    /// (`SnoozePolicy.untilNeeded`). Nil where nothing would end it (a chat).
+    var onUntilNeeded: (() -> Void)? = nil
 
     var body: some View {
+        if let onUntilNeeded {
+            Button(tr("snooze.untilNeeded")) { onUntilNeeded() }
+            Divider()
+        }
         ForEach(SnoozeOption.menu(InboxStore.shared.snoozeOptions, now: now), id: \.option.id) { item in
             // A duration counts from the click, not from when the menu was drawn.
             Button(SnoozeText.title(item.option)) { onUntil(item.option.end(from: Date()) ?? item.end) }
@@ -52,6 +60,11 @@ enum SnoozeText {
 
     private static func count(_ n: Int, one: String, many: String) -> String {
         n == 1 ? tr(one) : tr(many, n)
+    }
+
+    /// What a snoozed row says it waits for: "until needed", or the time it wakes ("until 14:30").
+    static func wake(_ until: Date) -> String {
+        SnoozePolicy.isUntilNeeded(until) ? tr("snooze.untilNeeded.short") : tr("inbox.snooze.until", NookDates.clock(until))
     }
 
     /// "Until the usage limit resets (14:30)", with the date when it is not today.

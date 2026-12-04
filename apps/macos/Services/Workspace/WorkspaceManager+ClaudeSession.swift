@@ -249,6 +249,7 @@ extension WorkspaceManager {
         guard heldWakeCompletions.contains(id), !BackgroundCommands.monitorRunning(timeline(id)),
               let run = run(id), run.status == .completed, processes[id] == nil else { return }
         heldWakeCompletions.remove(id)
+        liftSnoozeUntilNeeded(id)
         onTurnFinished?(run)
         deliverDelegatedResult(id)
     }

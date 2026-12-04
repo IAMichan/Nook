@@ -151,6 +151,10 @@ struct AgentCommandPalette: View {
             })
         }
         if actions.canSnooze {
+            out.append(Entry(id: "s:snooze:untilNeeded", group: .session, symbol: "clock",
+                             title: tr("agents.snooze.menu") + ": " + tr("snooze.untilNeeded")) {
+                actions.snoozeUntilNeeded(); return false
+            })
             // The snooze options of Settings › Sessions, soonest first, without a today one whose time has passed.
             for item in SnoozeOption.menu(InboxStore.shared.snoozeOptions, now: Date()) {
                 out.append(Entry(id: "s:snooze:" + item.option.id, group: .session, symbol: "clock",

@@ -737,7 +737,7 @@ struct AgentInboxList: View {
                 item: item, now: now, selected: current == item.id,
                 receded: entry.receded, pinned: entry.row.pinned, woke: entry.woke, slim: slim,
                 grouped: grouped,
-                wakeLabel: snoozeActive ? item.snoozedUntil.map { tr("inbox.snooze.until", NookDates.clock($0)) } : nil,
+                wakeLabel: snoozeActive ? item.snoozedUntil.map(SnoozeText.wake) : nil,
                 project: grouped ? nil : project,
                 actions: AgentRowActions(
                     pinned: entry.row.pinned,
@@ -748,6 +748,7 @@ struct AgentInboxList: View {
                     limitResetsAt: SnoozePolicy.limitResetEnd(limitedAt: item.limitedAt, resetAt: item.limitResetAt, now: now),
                     onSnoozeUntil: isRun ? { end in withAnimation(NookTheme.reveal) { snooze(item, until: end) } } : nil,
                     onSnoozeCustom: isRun ? { customSnooze = item } : nil,
+                    onSnoozeUntilNeeded: isRun ? { withAnimation(NookTheme.reveal) { snoozeUntilNeeded(item) } } : nil,
                     onSettleSweep: { ids in sweepSettle(ids, unsettle: entry.row.settled, byID: byID) },
                     onWakeSweep: isRun && snoozeActive ? { ids in sweepWake(ids, byID: byID) } : nil),
                 pullRequests: pullRequestBadges(item),
@@ -908,6 +909,12 @@ struct AgentInboxList: View {
         store.note(.snoozed, ids: [item.id])
     }
 
+    private func snoozeUntilNeeded(_ item: AgentListItem) {
+        guard let id = runID(item) else { return }
+        app.workspace.snoozeUntilNeeded(id)
+        store.note(.snoozed, ids: [item.id])
+    }
+
     private func wake(_ item: AgentListItem) {
         guard let id = runID(item) else { return }
         app.workspace.unsnooze(id)
@@ -972,7 +979,8 @@ struct AgentInboxList: View {
                         now: now,
                         limitResetsAt: SnoozePolicy.limitResetEnd(limitedAt: run.limitedAt, resetAt: run.limitResetAt, now: now),
                         onUntil: { end in withAnimation(NookTheme.reveal) { snooze(item, until: end) } },
-                        onCustom: { customSnooze = item })
+                        onCustom: { customSnooze = item },
+                        onUntilNeeded: { withAnimation(NookTheme.reveal) { snoozeUntilNeeded(item) } })
                 }
             }
             Divider()

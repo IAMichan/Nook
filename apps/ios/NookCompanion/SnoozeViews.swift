@@ -1,7 +1,8 @@
 import SwiftUI
 
-// Snoozing a session to a moment you pick, or until the usage limit that stopped it resets: the phone's form of the
-// Mac's custom snooze (`SessionAction.snoozeUntil`, `.snoozeLimitReset`). Both only show where the Mac offers them.
+// Snoozing a session to a moment you pick, until the usage limit that stopped it resets, or until it needs you again:
+// the phone's form of the Mac's custom snooze (`SessionAction.snoozeUntil`, `.snoozeLimitReset`, `.snoozeUntilNeeded`).
+// Each only shows where the Mac offers it.
 
 /// The extra snooze choices in a session's snooze menu.
 struct SnoozeCustomItems: View {
@@ -11,6 +12,10 @@ struct SnoozeCustomItems: View {
     let run: (SessionAction) -> Void
 
     var body: some View {
+        // Until the session asks something, wants an approval, or finishes (a Mac that offers it).
+        if actions.contains(.snoozeUntilNeeded) {
+            Button { run(.snoozeUntilNeeded) } label: { Label("Until it needs me", systemImage: "bell.badge") }
+        }
         if actions.contains(.snoozeLimitReset) {
             Button { run(.snoozeLimitReset) } label: {
                 if let reset = session.limitResetsAt.map(Date.init(timeIntervalSince1970:)) {

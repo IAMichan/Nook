@@ -312,6 +312,7 @@
           ...(actions.has("snoozeTomorrow") ? [{ label: tr("Morgenochtend", "Tomorrow morning"), icon: "clock", onselect: () => manage("snoozeTomorrow") }] : []),
           ...(actions.has("snoozeLimitReset") && session.limitResetsAt ? [{ label: tr("Tot de limiet reset", "Until the limit resets"), icon: "gauge", onselect: () => manage("snoozeLimitReset") }] : []),
           ...(actions.has("snoozeUntil") ? [{ label: tr("Kies een moment…", "Pick a time…"), icon: "calendar-clock", onselect: () => (picking = true) }] : []),
+          ...(actions.has("snoozeUntilNeeded") ? [{ label: tr("Tot hij me nodig heeft", "Until it needs me"), icon: "bell", onselect: () => manage("snoozeUntilNeeded") }] : []),
         ];
     return [
       [

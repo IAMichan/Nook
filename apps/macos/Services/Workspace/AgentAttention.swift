@@ -101,6 +101,25 @@ enum SnoozePolicy {
         return true
     }
 
+    /// "Until needed": a snooze without a time. It is saved as this far-off end, so everything that asks "snoozed until
+    /// later than now?" (the list, the phone, restarts, token savings) treats it as snoozed, and it ends when the session
+    /// needs you again: a question or an approval, or a turn that finished or failed (`liftsUntilNeeded`).
+    static let untilNeeded = Date(timeIntervalSince1970: 4_102_444_800)
+
+    /// A snooze that lasts until the session needs you, not until a time.
+    static func isUntilNeeded(_ until: Date?) -> Bool {
+        guard let until else { return false }
+        return until >= untilNeeded
+    }
+
+    /// Should an "until needed" snooze end now? A timed snooze only steps aside while the session needs you and hides it
+    /// again after (`isSnoozed`); this one is over the first time the session needs you, so it never hides it again.
+    static func liftsUntilNeeded(until: Date?, since: Date?, attention: AgentAttention, finishedAt: Date?,
+                                 limitedAt: Date? = nil, now: Date = Date()) -> Bool {
+        guard isUntilNeeded(until) else { return false }
+        return !isSnoozed(until: until, since: since, attention: attention, finishedAt: finishedAt, limitedAt: limitedAt, now: now)
+    }
+
     /// The end of "until the usage limit resets": the session's reset time, while a limit stopped it and that time is
     /// still ahead. Nil when no limit holds it or Nook does not know when it resets.
     static func limitResetEnd(limitedAt: Date?, resetAt: Date?, now: Date = Date()) -> Date? {

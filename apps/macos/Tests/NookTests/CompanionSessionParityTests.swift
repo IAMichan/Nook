@@ -98,7 +98,9 @@ final class CompanionSessionParityTests: XCTestCase {
         // An older phone knows none of them: its menus stay as they were. `model` is the composer's model menu that came
         // before the Agents tab (a Mac without `agentsTab` may list it).
         let old: [SessionAction] = [.rename, .archive, .snoozeHour, .snoozeEvening, .snoozeTomorrow, .unsnooze, .snoozeUntil,
-                                    .snoozeLimitReset, .end, .mainThreadOn, .mainThreadOff, .model]
+                                    .snoozeLimitReset, .end, .mainThreadOn, .mainThreadOff, .model,
+                                    // Snoozing until needed came later, outside the Agents tab; an older phone leaves it out.
+                                    .snoozeUntilNeeded]
         XCTAssertTrue(SessionAction.agentsTab.isDisjoint(with: old))
         XCTAssertEqual(Set(SessionAction.allCases), SessionAction.agentsTab.union(old))
         XCTAssertTrue(SessionMenu.confirms(.delete))

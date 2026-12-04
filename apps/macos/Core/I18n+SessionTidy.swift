@@ -12,6 +12,8 @@ let sessionTidyTranslations: [AppLanguage: [String: String]] = [
         "agents.pr.files.hideViewed": "Hide viewed files",
         "agents.pr.files.showViewed": "Show viewed files (%d hidden)",
         "agents.pr.files.allViewed": "You viewed every file. Show viewed files to see them again.",
+        "snooze.untilNeeded": "Until it needs me",
+        "snooze.untilNeeded.short": "until needed",
     ],
     .nl: [
         "keys.command.terminal.next": "Volgende terminal",
@@ -22,6 +24,8 @@ let sessionTidyTranslations: [AppLanguage: [String: String]] = [
         "agents.pr.files.hideViewed": "Bekeken bestanden verbergen",
         "agents.pr.files.showViewed": "Bekeken bestanden tonen (%d verborgen)",
         "agents.pr.files.allViewed": "Je hebt elk bestand bekeken. Toon bekeken bestanden om ze weer te zien.",
+        "snooze.untilNeeded": "Tot hij me nodig heeft",
+        "snooze.untilNeeded.short": "tot nodig",
     ],
     .de: [
         "keys.command.terminal.next": "Nächstes Terminal",
@@ -32,6 +36,8 @@ let sessionTidyTranslations: [AppLanguage: [String: String]] = [
         "agents.pr.files.hideViewed": "Angesehene Dateien ausblenden",
         "agents.pr.files.showViewed": "Angesehene Dateien anzeigen (%d ausgeblendet)",
         "agents.pr.files.allViewed": "Du hast jede Datei angesehen. Blende angesehene Dateien ein, um sie wieder zu sehen.",
+        "snooze.untilNeeded": "Bis es mich braucht",
+        "snooze.untilNeeded.short": "bis nötig",
     ],
     .fr: [
         "keys.command.terminal.next": "Terminal suivant",
@@ -42,6 +48,8 @@ let sessionTidyTranslations: [AppLanguage: [String: String]] = [
         "agents.pr.files.hideViewed": "Masquer les fichiers consultés",
         "agents.pr.files.showViewed": "Afficher les fichiers consultés (%d masqués)",
         "agents.pr.files.allViewed": "Vous avez consulté tous les fichiers. Affichez les fichiers consultés pour les revoir.",
+        "snooze.untilNeeded": "Jusqu’à ce qu’elle ait besoin de moi",
+        "snooze.untilNeeded.short": "jusqu’au besoin",
     ],
     .es: [
         "keys.command.terminal.next": "Terminal siguiente",
@@ -52,5 +60,7 @@ let sessionTidyTranslations: [AppLanguage: [String: String]] = [
         "agents.pr.files.hideViewed": "Ocultar archivos vistos",
         "agents.pr.files.showViewed": "Mostrar archivos vistos (%d ocultos)",
         "agents.pr.files.allViewed": "Has visto todos los archivos. Muestra los archivos vistos para verlos de nuevo.",
+        "snooze.untilNeeded": "Hasta que me necesite",
+        "snooze.untilNeeded.short": "hasta que haga falta",
     ],
 ]

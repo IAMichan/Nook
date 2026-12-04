@@ -227,6 +227,10 @@ enum SessionAction: String, Codable, Sendable, CaseIterable {
     /// Snoozed until a moment you pick (`text`: seconds since 1970; `CompanionSnooze`), and until the usage limit that
     /// stopped the session resets (`SessionDigest.limitResetsAt`).
     case snoozeUntil, snoozeLimitReset
+    /// Snoozed without a time, until the session needs you again: a question, an approval, or a turn that ends
+    /// (`SnoozePolicy.untilNeeded` on the Mac). The digest's `snoozedUntil` is then a moment far ahead. An older phone
+    /// leaves it out, like any action it does not know.
+    case snoozeUntilNeeded
     /// Ends the process of an agent outside Nook; it saves its conversation, so it can be continued in Nook.
     case end
     /// "Main thread" on or off: the agent hands its work to sub-threads that report back (`MainThread` on the Mac). The

@@ -762,6 +762,8 @@ struct AgentRowActions {
     /// Snoozes until a moment (a snooze option's end, the limit's reset); snoozing and waking are for sessions Nook runs.
     var onSnoozeUntil: ((Date) -> Void)? = nil
     var onSnoozeCustom: (() -> Void)? = nil
+    /// Snoozes until the session needs you again (`SnoozePolicy.untilNeeded`).
+    var onSnoozeUntilNeeded: (() -> Void)? = nil
     /// Settle (or Un-settle) and Wake pressed and dragged up or down: the same for every row swept (`SessionSweep`).
     var onSettleSweep: (([String]) -> Void)? = nil
     var onWakeSweep: (([String]) -> Void)? = nil
@@ -900,7 +902,7 @@ struct AgentListRow: View, Equatable {
                 }
                 if let onSnooze = actions.onSnoozeUntil {
                     SnoozeMenuItems(now: now, limitResetsAt: actions.limitResetsAt, onUntil: onSnooze,
-                                    onCustom: actions.onSnoozeCustom)
+                                    onCustom: actions.onSnoozeCustom, onUntilNeeded: actions.onSnoozeUntilNeeded)
                 }
             }
         }
@@ -1194,7 +1196,7 @@ struct AgentListRow: View, Equatable {
             if let onSnooze = actions.onSnoozeUntil, !compactStatus {
                 Menu {
                     SnoozeMenuItems(now: now, limitResetsAt: actions.limitResetsAt, onUntil: onSnooze,
-                                    onCustom: actions.onSnoozeCustom)
+                                    onCustom: actions.onSnoozeCustom, onUntilNeeded: actions.onSnoozeUntilNeeded)
                 } label: {
                     rowIcon("clock", tr("agents.snooze.menu"))
                 }
