@@ -88,6 +88,17 @@ export interface ServicePrefs {
   recapSeen: string;
   /// Music: look up lyrics on lrclib.net (only the track's title, artist, album and length go along).
   onlineLyrics: boolean;
+  /// Music: keep listening history for Recent tracks and listening stats.
+  musicHistory?: boolean;
+}
+
+export interface SpotifyConnectStatus {
+  connected: boolean;
+  clientId: string;
+  redirectUri: string;
+  authorizeUrl: string | null;
+  userId: string | null;
+  displayName: string | null;
 }
 
 export interface WindowCaptureDelivery {
@@ -241,6 +252,15 @@ export const services = {
   /// Lyrics for a track from lrclib.net; null when online lyrics are off or none were found.
   lyrics: (info: NowPlaying) =>
     invoke<Lyrics | null>("music_lyrics", { title: info.title, artist: info.artist, album: info.album, duration: info.duration }),
+  spotifyStatus: () => invoke<SpotifyConnectStatus>("music_spotify_status"),
+  spotifyConnect: (opts: { clientId?: string | null; redirectUri?: string | null; callbackCode?: string | null }) =>
+    invoke<SpotifyConnectStatus>("music_spotify_connect", {
+      clientId: opts.clientId ?? null,
+      redirectUri: opts.redirectUri ?? null,
+      callbackCode: opts.callbackCode ?? null,
+    }),
+  spotifyDisconnect: () => invoke<SpotifyConnectStatus>("music_spotify_disconnect"),
+  clearMusicHistory: () => invoke<unknown>("music_history_stats", { period: null, clear: true }),
   media: (action: "playPause" | "next" | "previous") => invoke<void>("media_command", { action }),
   seek: (seconds: number) => invoke<void>("media_seek", { seconds }),
   shuffle: (on: boolean) => invoke<void>("media_shuffle", { on }),

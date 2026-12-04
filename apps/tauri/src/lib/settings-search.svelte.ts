@@ -195,6 +195,8 @@ export const SETTINGS_INDEX: readonly (readonly [string, string, SettingsSection
   ["Jouw koppelingen", "Your connections", "connections"],
   ["Op dit apparaat", "On this device", "connections"],
   ["Muziek", "Music", "connections"],
+  ["Luistergeschiedenis bewaren", "Keep listening history", "connections"],
+  ["Luistergeschiedenis", "Listening history", "connections"],
   ["Songteksten online opzoeken", "Look up lyrics online", "connections"],
   ["Machines", "Machines", "machines"],
   ["Machine toevoegen", "Add a machine", "machines"],
