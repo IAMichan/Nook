@@ -117,7 +117,7 @@ pub fn nook_relay() -> Option<String> {
 /// The relay in use: the user's own when chosen (or when this build has none of its own), else Nook's.
 #[cfg(desktop)]
 pub fn current_relay(store: &CompanionStore) -> Option<String> {
-    let settings = store.relay();
+    let settings = store.relay(nook_relay().is_some());
     match nook_relay() {
         Some(nook) if !settings.own => Some(nook),
         _ => nook_core::companion::transport::normalize_relay(&settings.address),
@@ -141,7 +141,7 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(15);
 #[cfg(desktop)]
 pub fn apply_relay(companion: &Companion) {
     let store = companion.server.store();
-    companion.relay.apply(store.relay().enabled, current_relay(store).as_deref());
+    companion.relay.apply(store.relay(nook_relay().is_some()).enabled, current_relay(store).as_deref());
     let mut reach = companion.server.reach();
     reach.relay = companion.relay.advertised();
     companion.server.set_reach(reach);
@@ -152,7 +152,7 @@ pub fn apply_relay(companion: &Companion) {
 fn maybe_update_own_relay(companion: &Companion) {
     use std::sync::atomic::Ordering;
     let store = companion.server.store();
-    let settings = store.relay();
+    let settings = store.relay(nook_relay().is_some());
     if !settings.enabled || !store.own_relay_is_managed() {
         return;
     }

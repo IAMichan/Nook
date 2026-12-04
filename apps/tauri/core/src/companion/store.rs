@@ -29,6 +29,8 @@ struct Stored {
     apns_team_id: Option<String>,
     /// Reaching this computer away from home through a relay (Settings › Companion › Away from home).
     relay: RelaySettings,
+    /// Whether the user ever set the relay switch; until then it follows the build (`relay_enabled_by_default`).
+    relay_chosen: bool,
     /// The relay code version (`cloudflare_relay::version`) deployed by Nook to `relay.address` (`"<version> <address>"`).
     relay_deployed: Option<String>,
     /// The Cloudflare account id used when Nook deployed the relay, so updates target the same account.
@@ -36,6 +38,12 @@ struct Stored {
     keep_awake: KeepAwakeMode,
     /// How pushes reach the phones; none until chosen (`relay_push::PushRoute::default_for`).
     push_route: Option<PushRoute>,
+}
+
+/// Whether the relay is on (`CompanionRelay.enabled` on the Mac): a stored choice wins, so whoever turned it off keeps it
+/// off; until then it is on when the build carries Nook's relay, so away from home works from the first pairing on.
+pub fn relay_enabled_by_default(stored: Option<bool>, build_has_relay: bool) -> bool {
+    stored.unwrap_or(build_has_relay)
 }
 
 /// Whose relay, and whether it is on (`CompanionRelayClient` settings on the Mac).
@@ -118,12 +126,27 @@ impl CompanionStore {
         self.with(|s| s.devices.iter().find(|d| d.id == id).cloned(), false)
     }
 
-    pub fn relay(&self) -> RelaySettings {
-        self.with(|s| s.relay.clone(), false)
+    /// The relay settings; `enabled` is on by default when this build carries Nook's relay (see
+    /// [`relay_enabled_by_default`]), so the phone reaches this computer without being on the same Wi-Fi.
+    pub fn relay(&self, build_has_relay: bool) -> RelaySettings {
+        self.with(
+            |s| RelaySettings {
+                // Turned on before `relay_chosen` existed counts as a choice too.
+                enabled: relay_enabled_by_default((s.relay_chosen || s.relay.enabled).then_some(s.relay.enabled), build_has_relay),
+                ..s.relay.clone()
+            },
+            false,
+        )
     }
 
     pub fn set_relay(&self, relay: RelaySettings) {
-        self.with(|s| s.relay = relay, true);
+        self.with(
+            |s| {
+                s.relay = relay;
+                s.relay_chosen = true;
+            },
+            true,
+        );
     }
 
     pub fn relay_cloudflare_token(&self) -> Option<String> {
@@ -516,6 +539,32 @@ mod tests {
         assert_eq!(store(&dir, secrets.clone()).devices().len(), 1);
         secrets.remove(&account(&device.id)).unwrap();
         assert!(store(&dir, secrets).devices().is_empty());
+    }
+
+    #[test]
+    fn relay_is_on_by_default_when_the_build_carries_one() {
+        let dir = tempdir();
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
+        let s = store(&dir, secrets.clone());
+        // Away from home works out of the box: no shared Wi-Fi needed once Nook's relay ships in the build.
+        assert!(s.relay(true).enabled);
+        assert!(!s.relay(false).enabled, "nothing to turn on without a relay");
+
+        // A user who turned it off keeps it off, also after a restart.
+        s.set_relay(RelaySettings { enabled: false, own: false, address: String::new() });
+        assert!(!store(&dir, secrets.clone()).relay(true).enabled);
+
+        // Their own relay stays on in a build without Nook's.
+        s.set_relay(RelaySettings { enabled: true, own: true, address: "https://relay.example.com".into() });
+        assert!(store(&dir, secrets).relay(false).enabled);
+    }
+
+    #[test]
+    fn relay_turned_on_before_the_choice_was_stored_stays_on() {
+        let dir = tempdir();
+        std::fs::write(dir.join("companion.json"), r#"{"relay":{"enabled":true,"own":true,"address":"https://r.example.com"}}"#).unwrap();
+        let s = store(&dir, Arc::new(MemorySecrets::default()));
+        assert!(s.relay(false).enabled);
     }
 
     #[test]

@@ -67,10 +67,10 @@ export const table: Table = {
     fr: "Ouvrez Nook Companion sur votre téléphone",
     es: "Abre Nook Companion en tu teléfono",
   },
-  "Install Nook Companion on your iPhone or Nook on Android if it is not there yet, and keep your phone on the same network as this computer while pairing (or through a VPN like Tailscale). If your firewall asks whether Nook may receive connections, allow it for your private network.": {
-    de: "Installiere Nook Companion auf deinem iPhone oder Nook auf Android, falls noch nicht geschehen, und halte dein Telefon beim Koppeln im selben Netzwerk wie diesen Computer (oder über ein VPN wie Tailscale). Wenn deine Firewall fragt, ob Nook Verbindungen empfangen darf, erlaube es für dein privates Netzwerk.",
-    fr: "Installez Nook Companion sur votre iPhone ou Nook sur Android s’il n’est pas encore installé, et gardez votre téléphone sur le même réseau que cet ordinateur pendant le jumelage (ou via un VPN comme Tailscale). Si votre pare-feu demande si Nook peut recevoir des connexions, autorisez-le pour votre réseau privé.",
-    es: "Instala Nook Companion en tu iPhone o Nook en Android si aún no está instalado, y mantén tu teléfono en la misma red que este ordenador durante el emparejamiento (o a través de una VPN como Tailscale). Si tu firewall pregunta si Nook puede recibir conexiones, permítelo para tu red privada.",
+  "Install Nook Companion on your iPhone or Nook on Android if it is not there yet. Your phone does not need to be on the same Wi-Fi as this computer while “Reach this computer away from home” is on. If your firewall asks whether Nook may receive connections, allow it for your private network.": {
+    de: "Installiere Nook Companion auf deinem iPhone oder Nook auf Android, falls noch nicht geschehen. Dein Telefon muss nicht im selben WLAN wie dieser Computer sein, solange „Diesen Computer unterwegs erreichen“ an ist. Wenn deine Firewall fragt, ob Nook Verbindungen empfangen darf, erlaube es für dein privates Netzwerk.",
+    fr: "Installez Nook Companion sur votre iPhone ou Nook sur Android s’il n’est pas encore installé. Votre téléphone n’a pas besoin d’être sur le même Wi-Fi que cet ordinateur tant que « Joindre cet ordinateur hors de chez toi » est activé. Si votre pare-feu demande si Nook peut recevoir des connexions, autorisez-le pour votre réseau privé.",
+    es: "Instala Nook Companion en tu iPhone o Nook en Android si aún no está instalado. Tu teléfono no tiene que estar en la misma wifi que este ordenador mientras «Acceder a este ordenador fuera de casa» esté activado. Si tu firewall pregunta si Nook puede recibir conexiones, permítelo para tu red privada.",
   },
   "Choose what it may do": {
     de: "Wähle, was es darf",

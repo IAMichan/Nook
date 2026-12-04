@@ -11,6 +11,14 @@ final class CompanionRelayTests: XCTestCase {
         XCTAssertFalse(CompanionRelay.isRoom("../etc"))
     }
 
+    func testRelayIsOnByDefaultWhenTheBuildCarriesOne() {
+        // Away from home works out of the box: no shared Wi-Fi needed once Nook's relay ships in the build.
+        XCTAssertTrue(CompanionRelay.enabled(stored: nil, buildHasRelay: true))
+        XCTAssertFalse(CompanionRelay.enabled(stored: nil, buildHasRelay: false), "nothing to turn on without a relay")
+        XCTAssertFalse(CompanionRelay.enabled(stored: false, buildHasRelay: true), "a user who turned it off keeps it off")
+        XCTAssertTrue(CompanionRelay.enabled(stored: true, buildHasRelay: false))
+    }
+
     func testRelayAddressMustBeHTTPS() {
         XCTAssertEqual(CompanionRelay.normalize("nook-relay.me.workers.dev"), "https://nook-relay.me.workers.dev")
         XCTAssertEqual(CompanionRelay.normalize(" https://Relay.example.com/some/path?x=1 "), "https://relay.example.com")

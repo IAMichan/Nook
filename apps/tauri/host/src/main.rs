@@ -183,7 +183,8 @@ async fn serve(paths: Paths, options: &Options, pair: bool) -> Result<(), String
     server.set_reach(Reach { hosts: hosts.clone(), relay: String::new() });
     let relay = Arc::new(RelayHost::new(server.clone(), runtime));
     let apply_relay = |relay: &RelayHost| {
-        let settings = store.relay();
+        // nook-host has no relay of its own: only one given with --relay.
+        let settings = store.relay(false);
         let address = nook_core::companion::transport::normalize_relay(&settings.address);
         relay.apply(settings.enabled, address.as_deref());
     };

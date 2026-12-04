@@ -70,7 +70,8 @@ final class CompanionRelayClient: ObservableObject {
     private var pendingApply: Task<Void, Never>?
 
     init() {
-        enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        enabled = CompanionRelay.enabled(stored: UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool,
+                                         buildHasRelay: Self.nookRelay != nil)
         let stored = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(Mode.init(rawValue:))
         mode = Self.nookRelay == nil ? .own : stored ?? .nook
         address = UserDefaults.standard.string(forKey: Self.addressKey) ?? ""

@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- Nook Companion no longer needs your phone on the same Wi-Fi as your Mac or PC: *Reach this Mac away from home* is now
+  on by default, so the phone reaches Nook (and can pair) from anywhere through Nook's relay, sealed end to end. If you
+  turned it off yourself, it stays off.
+
 ### Fixed
 
 - Nook can click the same button in your browser again (after a reload, or when a form closed) instead of refusing it

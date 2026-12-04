@@ -151,8 +151,8 @@
   <SetupStep number={1} title={tr("Open Nook Companion op je telefoon", "Open Nook Companion on your phone")}>
     <p class="step-note">
       {tr(
-        "Installeer Nook Companion op je iPhone of Nook op Android als die er nog niet staat, en houd je telefoon tijdens het koppelen in hetzelfde netwerk als deze computer (of via een VPN zoals Tailscale). Vraagt je firewall of Nook verbindingen mag ontvangen, sta dat dan toe voor je privénetwerk.",
-        "Install Nook Companion on your iPhone or Nook on Android if it is not there yet, and keep your phone on the same network as this computer while pairing (or through a VPN like Tailscale). If your firewall asks whether Nook may receive connections, allow it for your private network.",
+        "Installeer Nook Companion op je iPhone of Nook op Android als die er nog niet staat. Je telefoon hoeft niet op dezelfde wifi als deze computer te zitten zolang “Bereik deze computer buiten de deur” aanstaat. Vraagt je firewall of Nook verbindingen mag ontvangen, sta dat dan toe voor je privénetwerk.",
+        "Install Nook Companion on your iPhone or Nook on Android if it is not there yet. Your phone does not need to be on the same Wi-Fi as this computer while “Reach this computer away from home” is on. If your firewall asks whether Nook may receive connections, allow it for your private network.",
       )}
     </p>
   </SetupStep>
