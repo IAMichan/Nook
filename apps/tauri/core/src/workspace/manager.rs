@@ -78,6 +78,9 @@ pub struct GitSnapshot {
     pub behind: Option<u32>,
     pub error: Option<String>,
     pub loading: bool,
+    /// True when the local session's working folder no longer exists on disk (moved or renamed, AG-145).
+    #[serde(default)]
+    pub folder_gone: bool,
 }
 
 /// Eén rij in het overzicht van worktrees.
@@ -1548,14 +1551,22 @@ impl Manager {
             trf("{agent} staat niet op deze computer.", "{agent} is not on this computer.", &[("agent", &run.provider.display_name())])
         })?;
         // A folder on another machine is not on this computer; the agent there finds it, or says it is gone.
-        if run.remote.is_none() && paths::verdict(&run.working_directory) != Verdict::Ok {
+        let folder_verdict = if run.remote.is_none() { paths::verdict(&run.working_directory) } else { Verdict::Ok };
+        if folder_verdict != Verdict::Ok {
             let message = trf(
                 "De werkmap bestaat niet meer: {dir}",
                 "The working folder no longer exists: {dir}",
                 &[("dir", &run.working_directory)],
             );
             let mut out = Out::default();
-            Self::append(&mut self.lock(), id, RunEvent::new(EventKind::Error, message.clone()), &mut out);
+            {
+                let mut s = self.lock();
+                Self::append(&mut s, id, RunEvent::new(EventKind::Error, message.clone()), &mut out);
+                if folder_verdict == Verdict::Missing {
+                    s.git.insert(id, GitSnapshot { error: Some(message.clone()), folder_gone: true, ..Default::default() });
+                    out.push(ManagerEvent::Changed);
+                }
+            }
             self.emit(out);
             return Err(message);
         }
@@ -1674,6 +1685,88 @@ impl Manager {
         } else {
             self.add_extra_project(id, path)
         }
+    }
+
+    /// Lists a local session under another project (`WorkspaceManager+Relocation.moveSession`, AG-145).
+    /// The agent keeps working in its own folder (or worktree), so a running session can move too.
+    /// Returns the cleaned destination project path when the session moved.
+    pub fn move_session(self: &Arc<Self>, id: Uuid, to_project: &str) -> Option<String> {
+        let moved_path = {
+            let mut s = self.lock();
+            let run = s.runs.iter().find(|r| r.id == id)?.clone();
+            let moved = super::session_relocation::moved_run(&run, to_project)?;
+            let dest = moved.project_path.clone();
+            Self::update(&mut s, id, |r| {
+                r.project_path = dest.clone();
+            });
+            dest
+        };
+        self.emit(Out(vec![ManagerEvent::Changed]));
+        Some(moved_path)
+    }
+
+    /// True when the local, non-worktree session's working folder is gone from disk (moved or renamed),
+    /// so its menus offer "Locate folder…" (`WorkspaceManager+Relocation.folderGone`, AG-145).
+    pub fn folder_gone(&self, id: Uuid) -> bool {
+        let s = self.lock();
+        let Some(run) = s.runs.iter().find(|r| r.id == id) else { return false };
+        if run.remote.is_some() || run.worktree_path.is_some() {
+            return false;
+        }
+        s.git.get(&id).is_some_and(|g| g.folder_gone) || paths::verdict(&run.working_directory) == Verdict::Missing
+    }
+
+    /// IDs of local, non-worktree sessions whose working folder is currently gone from disk.
+    pub fn folder_gone_runs(&self) -> Vec<Uuid> {
+        let candidates: Vec<(Uuid, String, bool)> = {
+            let s = self.lock();
+            s.runs
+                .iter()
+                .filter(|r| r.remote.is_none() && r.worktree_path.is_none())
+                .map(|r| (r.id, r.working_directory.clone(), s.git.get(&r.id).is_some_and(|g| g.folder_gone)))
+                .collect()
+        };
+        candidates
+            .into_iter()
+            .filter(|(_, dir, flagged)| *flagged || paths::verdict(dir) == Verdict::Missing)
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+
+    /// "Locate folder…": points every idle local session whose folders lie in `old` at `new`,
+    /// clears stale git snapshots, and triggers a fresh git read for each moved session (`relinkProject`, AG-145).
+    /// Returns how many sessions moved along.
+    pub fn relink_project(self: &Arc<Self>, old: &str, new: &str) -> usize {
+        let moved: Vec<Uuid> = {
+            let mut s = self.lock();
+            let updates: Vec<(Uuid, WorkspaceRun)> = s
+                .runs
+                .iter()
+                .filter(|r| !r.status.is_active())
+                .filter_map(|r| super::session_relocation::relinked_run(r, old, new).map(|next| (r.id, next)))
+                .collect();
+            let mut ids = Vec::with_capacity(updates.len());
+            for (id, relinked) in updates {
+                Self::update(&mut s, id, |r| {
+                    r.project_path = relinked.project_path;
+                    r.working_directory = relinked.working_directory;
+                    r.repo_root = relinked.repo_root;
+                    r.worktree_path = relinked.worktree_path;
+                    r.extra_projects = relinked.extra_projects;
+                    r.other_projects = relinked.other_projects;
+                });
+                s.git.remove(&id);
+                ids.push(id);
+            }
+            ids
+        };
+        if !moved.is_empty() {
+            self.emit(Out(vec![ManagerEvent::Changed]));
+        }
+        for id in &moved {
+            self.refresh_git(*id);
+        }
+        moved.len()
     }
 
     fn with_extra_projects_note(&self, id: Uuid, text: &str) -> String {
@@ -4020,7 +4113,7 @@ impl Manager {
         self.runtime.spawn_blocking(move || {
             let dir = run.working_directory.clone();
             let mut snap = GitSnapshot::default();
-            if Path::new(&dir).exists() {
+            if run.remote.is_some() || Path::new(&dir).exists() {
                 match git.status(&dir) {
                     Ok(st) => snap.status = Some(st),
                     Err(e) => snap.error = Some(e.0),
@@ -4032,6 +4125,7 @@ impl Manager {
                     }
                 }
             } else {
+                snap.folder_gone = true;
                 snap.error =
                     Some(trf("De werkmap bestaat niet meer: {dir}", "The working folder no longer exists: {dir}", &[("dir", &dir)]));
             }

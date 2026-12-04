@@ -20,6 +20,8 @@
   import { agentNames, type AgentSession, type PastSession } from "../lib/agents";
   import { workspace } from "../lib/workspace/store.svelte";
   import { isActive, projectName, type WorkspaceRun } from "../lib/workspace/api";
+  import { moveTargets, projectDisplayName } from "../lib/workspace/relocation";
+  import { locateFolderForRun, moveSessionToProject } from "../lib/workspace/relocation-actions";
   import { groupTitle, pageTitle, sectionTitle, settingsGroup, settingsHost, settingsSections, type SettingsSectionId } from "../lib/settings-pages";
   import {
     answerTokens, backendRequest, citations, cleanAnswer, clearRecent, cycleKind, gather, grouped, highlightRanges, isSettled, keywordQuery,
@@ -115,23 +117,55 @@
   }
 
   /** Things to do, found by their name: the Mac's actions (`searchActions`) and this app's own pages. */
-  const actions = $derived.by((): Action[] => [
-    { id: "newChat", title: tr("Nieuw gesprek met Nook", "New conversation with Nook"), icon: "square-pen", also: "New Nook Nieuwe Nook", run: async () => { await nook.newNook(); onnavigate("chat"); } },
-    { id: "newSession", title: tr("Nieuwe sessie", "New session"), icon: "message-square-plus", run: () => openAgents("new") },
-    ...(agents.selectedId && (agents.selectedId.startsWith("run:") || agents.sessions.some((s) => s.id === agents.selectedId))
-      ? [{
-          id: "snoozeUntilNeeded",
-          title: tr("Snooze: Tot hij me nodig heeft", "Snooze: Until it needs me"),
-          icon: "bell",
-          also: "snooze sluimer until needed",
-          run: () => {
-            const id = agents.selectedId;
-            if (!id) return;
-            window.dispatchEvent(new CustomEvent("nook-agents-snooze", { detail: { id, untilNeeded: true } }));
-            onnavigate("agents");
-          },
-        }]
-      : []),
+  const actions = $derived.by((): Action[] => {
+    const selectedRun = agents.selectedId?.startsWith("run:") ? workspace.run(agents.selectedId) : undefined;
+    const relocationActions: Action[] = selectedRun
+      ? [
+          ...moveTargets(workspace.settings, selectedRun).map((path) => {
+            const name = projectDisplayName(workspace.settings, path);
+            return {
+              id: `moveSession:${path}`,
+              title: tr("Naar project verplaatsen: {name}", "Move to project: {name}", { name }),
+              icon: "folder",
+              also: `move project verplaatsen ${name} ${path}`,
+              run: async () => {
+                await moveSessionToProject(selectedRun.id, path);
+                onnavigate("agents");
+              },
+            };
+          }),
+          ...(workspace.isFolderGone(selectedRun.id)
+            ? [{
+                id: "locateFolder",
+                title: tr("Map zoeken…", "Locate folder…"),
+                icon: "folder-search",
+                also: "locate folder map zoeken missing relink",
+                run: async () => {
+                  await locateFolderForRun(selectedRun);
+                  onnavigate("agents");
+                },
+              }]
+            : []),
+        ]
+      : [];
+    return [
+      { id: "newChat", title: tr("Nieuw gesprek met Nook", "New conversation with Nook"), icon: "square-pen", also: "New Nook Nieuwe Nook", run: async () => { await nook.newNook(); onnavigate("chat"); } },
+      { id: "newSession", title: tr("Nieuwe sessie", "New session"), icon: "message-square-plus", run: () => openAgents("new") },
+      ...(agents.selectedId && (agents.selectedId.startsWith("run:") || agents.sessions.some((s) => s.id === agents.selectedId))
+        ? [{
+            id: "snoozeUntilNeeded",
+            title: tr("Snooze: Tot hij me nodig heeft", "Snooze: Until it needs me"),
+            icon: "bell",
+            also: "snooze sluimer until needed",
+            run: () => {
+              const id = agents.selectedId;
+              if (!id) return;
+              window.dispatchEvent(new CustomEvent("nook-agents-snooze", { detail: { id, untilNeeded: true } }));
+              onnavigate("agents");
+            },
+          }]
+        : []),
+      ...relocationActions,
     { id: "pulls", title: "Pull requests", icon: "nook-pr-open", run: () => openAgents("pulls") },
     { id: "actions", title: "Actions", icon: "play", run: () => openAgents("actions") },
     { id: "usage", title: tr("Gebruik", "Usage"), icon: "chart-column", run: () => openAgents("usage") },
@@ -157,7 +191,8 @@
     ...(companionEnabled ? [{ id: "companion", title: tr("Companion openen", "Open companion"), icon: "smartphone", run: () => onnavigate("companion") }] : []),
     { id: "settings", title: tr("Instellingen openen", "Open settings"), icon: "settings", run: () => onnavigate("settings") },
     { id: "instructions", title: tr("Instructies en opgeslagen prompts openen", "Open instructions and saved prompts"), icon: "settings", run: () => openSettings("instructions") },
-  ]);
+    ];
+  });
   const actionById = $derived(new Map(actions.map((a) => [`action:${a.id}`, a])));
 
   /** The Agents list's own choices (pins, settled), as `AgentsTab` keeps them. */

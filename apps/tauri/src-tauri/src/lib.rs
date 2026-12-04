@@ -586,6 +586,8 @@ pub fn run() {
             commands::workspace::workspace_add_extra_project,
             commands::workspace::workspace_remove_extra_project,
             commands::workspace::workspace_toggle_extra_project,
+            commands::workspace::workspace_move_session,
+            commands::workspace::workspace_relink_project,
             commands::workspace::workspace_skills,
             commands::workspace::workspace_fork,
             commands::workspace::workspace_apply_hunk,

@@ -66,6 +66,55 @@ impl ProjectOverride {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Fills any unset fields from `incoming`; what this project already set for itself wins.
+    pub fn merge_from(&mut self, incoming: ProjectOverride) {
+        if self.name.is_none() {
+            self.name = incoming.name;
+        }
+        if self.provider.is_none() {
+            self.provider = incoming.provider;
+        }
+        if self.mode.is_none() {
+            self.mode = incoming.mode;
+        }
+        if self.permission.is_none() {
+            self.permission = incoming.permission;
+        }
+        if self.isolation.is_none() {
+            self.isolation = incoming.isolation;
+        }
+        if self.branch_prefix.is_none() {
+            self.branch_prefix = incoming.branch_prefix;
+        }
+        if self.worktree_cleanup.is_none() {
+            self.worktree_cleanup = incoming.worktree_cleanup;
+        }
+        if self.browser_sign_ins.is_none() {
+            self.browser_sign_ins = incoming.browser_sign_ins;
+        }
+        if self.title_instructions.is_none() {
+            self.title_instructions = incoming.title_instructions;
+        }
+        if self.agent_instructions.is_none() {
+            self.agent_instructions = incoming.agent_instructions;
+        }
+        if self.auto_pull.is_none() {
+            self.auto_pull = incoming.auto_pull;
+        }
+        if self.submodules.is_none() {
+            self.submodules = incoming.submodules;
+        }
+        if self.agents_off.is_empty() {
+            self.agents_off = incoming.agents_off;
+        }
+        if self.icon.is_none() {
+            self.icon = incoming.icon;
+        }
+        if !self.archived {
+            self.archived = incoming.archived;
+        }
+    }
 }
 
 /// A project's values for a new session, with which of them it sets itself.
@@ -407,6 +456,47 @@ impl WorkspaceSettings {
         }
     }
 
+    /// "Locate folder…": a project folder moved from `old` to `new`. Its place among favorites and recent projects,
+    /// the last project, folder choices, and per-project overrides follow it, as do folders inside it. What the new
+    /// place already set for itself wins over what moves along.
+    pub fn relink_project(&mut self, old: &str, new: &str) {
+        use super::session_relocation;
+        self.favorite_projects = session_relocation::rebased_list(&self.favorite_projects, old, new);
+        self.recent_projects = session_relocation::rebased_list(&self.recent_projects, old, new);
+        if let Some(last) = session_relocation::rebased(&self.last_project, old, new) {
+            self.last_project = last;
+        }
+        let moved_choices: Vec<(String, String)> =
+            self.folder_choices.keys().filter_map(|k| session_relocation::rebased(k, old, new).map(|m| (k.clone(), m))).collect();
+        for (from, to) in moved_choices {
+            if let Some(choices) = self.folder_choices.remove(&from) {
+                self.folder_choices.entry(to).or_insert(choices);
+            }
+        }
+        let moved_overrides: Vec<(String, String)> =
+            self.project_overrides.keys().filter_map(|k| session_relocation::rebased(k, old, new).map(|m| (k.clone(), m))).collect();
+        for (from, to) in moved_overrides {
+            if let Some(incoming) = self.project_overrides.remove(&from) {
+                match self.project_overrides.get_mut(&to) {
+                    Some(existing) => existing.merge_from(incoming),
+                    None => {
+                        self.project_overrides.insert(to, incoming);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Known project folders a session can move to: favorites, recent projects, and projects with saved overrides,
+    /// without `current` and without archived projects.
+    pub fn move_targets(&self, current: &str) -> Vec<String> {
+        let mut known = Vec::with_capacity(self.favorite_projects.len() + self.recent_projects.len() + self.project_overrides.len());
+        known.extend(self.favorite_projects.iter().cloned());
+        known.extend(self.recent_projects.iter().cloned());
+        known.extend(self.project_overrides.keys().cloned());
+        super::session_relocation::targets(&known, current).into_iter().filter(|p| !self.is_archived_project(p)).collect()
+    }
+
     pub fn toggle_favorite_project(&mut self, path: &str) {
         let clean = clean_project_path(path);
         if clean.is_empty() {
@@ -541,5 +631,40 @@ mod tests {
         assert!(inherited.worktree_cleanup);
         assert_eq!(inherited.browser_sign_ins, "forget");
         assert!(!inherited.own.contains(&"browserSignIns"));
+    }
+
+    #[test]
+    fn relink_project_follows_folder_and_preserves_destination_overrides() {
+        let mut s = WorkspaceSettings::default();
+        s.favorite_projects = vec!["/code/app".into(), "/work/app".into(), "/other".into()];
+        s.recent_projects = vec!["/code/app".into(), "/code/app/web".into(), "/other".into()];
+        s.last_project = "/code/app".into();
+        s.set_project("/code/app", ProjectOverride { name: Some("App".into()), icon: Some("a".into()), ..Default::default() });
+        s.set_project("/code/app/web", ProjectOverride { name: Some("Web".into()), ..Default::default() });
+        s.set_project("/work/app", ProjectOverride { icon: Some("mine".into()), ..Default::default() });
+        s.set_project("/other", ProjectOverride { name: Some("Other".into()), ..Default::default() });
+
+        s.relink_project("/code/app", "/work/app");
+
+        assert_eq!(s.favorite_projects, vec!["/work/app", "/other"]);
+        assert_eq!(s.recent_projects, vec!["/work/app", "/work/app/web", "/other"]);
+        assert_eq!(s.last_project, "/work/app");
+        assert!(!s.project_overrides.contains_key("/code/app"));
+        let merged = s.project("/work/app");
+        assert_eq!(merged.name.as_deref(), Some("App"));
+        assert_eq!(merged.icon.as_deref(), Some("mine"), "destination override wins");
+        assert_eq!(s.project("/work/app/web").name.as_deref(), Some("Web"));
+        assert_eq!(s.project("/other").name.as_deref(), Some("Other"));
+    }
+
+    #[test]
+    fn move_targets_excludes_current_and_archived_projects() {
+        let mut s = WorkspaceSettings::default();
+        s.favorite_projects = vec!["/a".into(), "/archived".into()];
+        s.recent_projects = vec!["/b".into(), "/a".into(), "/current".into()];
+        s.set_project("/archived", ProjectOverride { archived: true, ..Default::default() });
+        s.set_project("/override-only", ProjectOverride { name: Some("Custom".into()), ..Default::default() });
+
+        assert_eq!(s.move_targets("/current/"), vec!["/a", "/b", "/override-only"]);
     }
 }

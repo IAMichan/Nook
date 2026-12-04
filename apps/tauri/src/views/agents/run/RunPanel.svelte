@@ -10,6 +10,7 @@
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { sessionFileName, sessionMarkdown } from "../../../lib/workspace/session-export";
   import { isActive, isScratch, projectName, toolsApi, workspaceApi, type RunEvent } from "../../../lib/workspace/api";
+  import { locateFolderForRun } from "../../../lib/workspace/relocation-actions";
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { oneLine } from "../../../lib/workspace/timeline";
   import Ico from "../../../components/ui/Ico.svelte";
@@ -525,6 +526,9 @@
             {/if}
             <DropdownRow symbol="git-branch" title={tr("Vork maken", "Fork")} disabledReason={busy} onclick={() => { close(); fork(); }} />
             <DropdownRow symbol="pencil" title={tr("Wijzig naam", "Rename")} onclick={() => { close(); titleDraft = run.title; renaming = true; }} />
+            {#if workspace.isFolderGone(run.id)}
+              <DropdownRow symbol="folder-search" title={tr("Map zoeken…", "Locate folder…")} onclick={() => { close(); void locateFolderForRun(run); }} />
+            {/if}
             <DropdownRow symbol="sparkles" title={tr("Titel opnieuw genereren", "Regenerate title")} disabledReason={regeneratingTitle ? tr("Bezig…", "Working…") : undefined} onclick={() => { close(); regenerateTitle(); }} />
             {#if snoozedUntil && onwake}
               <DropdownRow symbol="alarm-clock" title={tr("Niet meer sluimeren", "Stop snoozing")} onclick={() => { close(); onwake(); }} />
