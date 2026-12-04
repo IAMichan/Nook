@@ -222,6 +222,40 @@ pub fn chat_inbox_thread(c: State<'_, Connectors>, key: String) -> Option<ChatTh
     })
 }
 
+/// Brings a chat that only exists in its app's history (or is not listed in the inbox yet) into the inbox before
+/// opening a search hit (`ChatCaptureService.bringIn` on the Mac, CH-09).
+#[tauri::command]
+pub async fn chat_inbox_bring_in(app: AppHandle, c: State<'_, Connectors>, key: String, title: Option<String>) -> Res<Option<ChatSummary>> {
+    let parsed = chat_id(&c, &key)
+        .or_else(|| key.split_once('#').filter(|(a, id)| !a.is_empty() && !id.is_empty()).map(|(a, id)| (a.to_string(), id.to_string())));
+    let Some((source, chat)) = parsed else { return Ok(None) };
+    let now = Utc::now();
+    if source == whatsapp::APP {
+        let link = c.wa(&chat);
+        let needs_history = link.conversation(&chat).is_none_or(|conv| conv.messages.is_empty());
+        if needs_history {
+            let _ = link.load_history(&chat).await;
+        }
+        c.env.chats.with(|inbox| {
+            inbox.bring_in(&source, &chat, title.as_deref(), now);
+        });
+    } else {
+        let needs_fetch = c.env.chats.read(|inbox| inbox.threads.get(&key).is_none_or(|t| t.messages.is_empty()));
+        if needs_fetch {
+            if let Ok(Some(bridged)) = c.chat_helper.bridge.older(&source, &chat, ChatInbox::KEEP).await {
+                c.env.chats.with(|inbox| inbox.merge(bridged, now));
+            }
+        }
+        c.env.chats.with(|inbox| {
+            inbox.bring_in(&source, &chat, title.as_deref(), now);
+        });
+    }
+    changed(&app);
+    let links = Links::now(&c);
+    let typing = links.typing_for(&c, &key);
+    Ok(c.env.chats.read(|inbox| inbox.threads.get(&key).map(|t| summary(t, &links, typing))))
+}
+
 /// Read: in Nook only (`in_app` false: the badge goes, the people who wrote do not see it), or in the chat's app too.
 #[tauri::command]
 pub async fn chat_inbox_mark_read(app: AppHandle, c: State<'_, Connectors>, key: String, in_app: bool) -> Res<()> {

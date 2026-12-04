@@ -2,10 +2,10 @@
   import Ico from "../../../components/ui/Ico.svelte";
   import Dropdown from "../../../components/ui/Dropdown.svelte";
   import DropdownRow from "../../../components/ui/DropdownRow.svelte";
-  import MicButton from "../../../components/MicButton.svelte";
   import AgentModelPicker from "./AgentModelPicker.svelte";
   import AntigravitySetup from "./AntigravitySetup.svelte";
   import ComposerContext from "./ComposerContext.svelte";
+  import ComposerDictationBar from "./ComposerDictationBar.svelte";
   import PromptTools from "./PromptTools.svelte";
   import RunsOnPicker from "./RunsOnPicker.svelte";
   import SessionProjectPicker from "./SessionProjectPicker.svelte";
@@ -22,6 +22,8 @@
   import { agentApi, type AgentProfile } from "../../../lib/agents";
   import { pickableProfiles } from "../../../lib/account-options";
   import { agents } from "../../../lib/agents.svelte";
+  import { onCommands } from "../../../lib/commands";
+  import { nook } from "../../../lib/state.svelte";
   import { tr } from "../../../lib/i18n.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import {
@@ -31,6 +33,7 @@
   import { workspace } from "../../../lib/workspace/store.svelte";
   import { catalog } from "../../../lib/workspace/models.svelte";
   import { continued as continuedList } from "../../../lib/workspace/composer-lists";
+  import { SessionComposerAssist } from "../../../lib/workspace/session-composer-assist.svelte";
   import {
     MAX_MODELS, configs as comparisonConfigs, retrySelection, targets as comparisonTargets, toggling, type ComparisonTarget, type Outcome,
   } from "../../../lib/workspace/model-comparison";
@@ -66,6 +69,8 @@
   let menu = $state<"" | "project">("");
   let branchQuery = $state("");
   let textarea = $state<HTMLTextAreaElement>();
+  let mirrorEl = $state<HTMLDivElement>();
+  let listOpen = $state(false);
   let selectionRequest = 0;
   let prepared = false;
   /// The folder whose choices the composer shows.
@@ -201,8 +206,44 @@
       ? workspace.runs.filter((r) => isActive(r.status) && (r.workingDirectory === (project!.repoRoot ?? project!.path) || r.workingDirectory === project!.path))
       : [],
   );
+  const assist = new SessionComposerAssist({
+    getText: () => config.task,
+    setText: (next) => (config.task = next),
+    getTextarea: () => textarea,
+    getMentions: () => mentions,
+    setMentions: (next) => (mentions = next),
+    isPopupOpen: () => listOpen,
+    getSituation: () => ({
+      recipient: config.provider === "claude" ? "Claude" : workspace.provider(config.provider)?.name ?? config.provider,
+      project: machine
+        ? machineFolderLabel(machine, remoteFolder)
+        : noProject
+          ? null
+          : project
+            ? displayName(project.path)
+            : config.projectPath
+              ? displayName(config.projectPath)
+              : null,
+      lastAnswer: null,
+      hint: tr("Beschrijf wat de agent moet doen. Enter start de sessie.", "Describe what the agent should do. Return starts the session."),
+    }),
+    onError: (message) => (error = message),
+  });
+
+  $effect(() => {
+    catalog.load();
+    return () => assist.dispose();
+  });
+
+  $effect(() => onCommands({
+    "composer.dictate": () => {
+      if (!nook.info?.capabilities.microphone) return false;
+      assist.toggleDictation();
+    },
+  }));
+
   const blockingReason = $derived.by((): string | null => {
-    if (!config.task.trim() && !attached.length && !pictures.length) return tr("Schrijf eerst een opdracht.", "Write a task first.");
+    if (!config.task.trim() && !attached.length && !pictures.length && !assist.dictating) return tr("Schrijf eerst een opdracht.", "Write a task first.");
     if (machine) {
       // On another machine: the agent must be there, not here; ssh and the folder are checked as it starts.
       if (needsPassword) return tr("Typ eerst het wachtwoord van {machine}.", "Type the password for {machine} first.", { machine: machine.name });
@@ -473,6 +514,7 @@
       handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
       config.task = "";
+      assist.sync("");
     }
     if (outcome.started.length) {
       toast.success(tr("{n} sessies gestart", "{n} sessions started", { n: outcome.started.length }));
@@ -487,6 +529,7 @@
 
   async function start(background = false) {
     if (starting || blockingReason) return;
+    if (assist.sendWhenReady(() => void start(background))) return;
     starting = true;
     error = null;
     if (startsAutomatically && autoShared.length) {
@@ -505,6 +548,7 @@
           handoffNotice = null;
           try { localStorage.removeItem(draftKey(config.projectPath, null)); } catch { /* nothing kept */ }
           config.task = "";
+          assist.sync("");
           await workspace.refresh();
           if (!background) onstarted(id);
           starting = false;
@@ -543,6 +587,7 @@
       handoffNotice = null;
       try { localStorage.removeItem(draftKey(config.projectPath, machine)); } catch { /* nothing kept */ }
       config.task = "";
+      assist.sync("");
       await workspace.refresh();
       if (background) toast.success(tr("Sessie gestart", "Session started"));
       else onstarted(id);
@@ -559,7 +604,16 @@
   }
 
   function keydown(e: KeyboardEvent) {
+    if (assist.dictating) {
+      if (assist.handleKeydown(e)) return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        start(e.ctrlKey && e.altKey);
+      }
+      return;
+    }
     if (context?.key(e)) return;
+    if (assist.handleKeydown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       // Ctrl+Alt+Return (`composer.startInBackground`): it starts, and this screen stays for the next one.
@@ -580,6 +634,7 @@
       draftFolder = key;
       if (!text.trim() && !attached.some((a) => a.kind === "chat")) {
         try { config.task = localStorage.getItem(key) ?? ""; } catch { /* no storage: no draft */ }
+        assist.sync(config.task);
       }
       return;
     }
@@ -599,6 +654,7 @@
     attached = [...attached.filter((a) => a.id !== req.ref.id), req.ref];
     excerpts = { ...excerpts, ...req.excerpts };
     config.task = req.task;
+    assist.sync(config.task);
     handoffNotice = tr(
       "De chat zit erbij als context. Kies het project en de agent en start.",
       "The chat is attached as context. Choose the project and the agent, then start.",
@@ -621,16 +677,25 @@
   const stop = (e: Event) => e.stopPropagation();
   const startLabel = $derived(starting ? (config.isolation === "worktree" ? tr("Worktree maken en agent starten…", "Creating worktree and starting agent…") : tr("Agent starten…", "Starting agent…")) : tr("Start sessie", "Start session"));
 
+  function syncMirrorScroll() {
+    if (mirrorEl && textarea) mirrorEl.scrollTop = textarea.scrollTop;
+  }
+
   // Markdown lists keep going (`ComposerLists`): a new line after "- item" or "7." starts the next item; one after an
   // empty item ends the list.
   function listInput(e: Event) {
     const field = e.currentTarget as HTMLTextAreaElement;
-    if ((e as InputEvent).inputType !== "insertLineBreak" && !((e as InputEvent).inputType === "insertText" && (e as InputEvent).data === "\n")) return;
-    const next = continuedList(field.value, field.selectionStart ?? field.value.length);
-    if (!next) return;
-    config.task = next.text;
-    field.value = next.text;
-    field.setSelectionRange(next.caret, next.caret);
+    const ie = e as InputEvent;
+    if (ie.inputType === "insertLineBreak" || (ie.inputType === "insertText" && ie.data === "\n")) {
+      const next = continuedList(field.value, field.selectionStart ?? field.value.length);
+      if (next) {
+        config.task = next.text;
+        field.value = next.text;
+        field.setSelectionRange(next.caret, next.caret);
+      }
+    }
+    assist.onInput();
+    syncMirrorScroll();
   }
 </script>
 
@@ -772,8 +837,45 @@
        effort live in the picker's footer, as `ModelPickerOptions`), the microphone and the round send button. -->
   <PromptTools bind:this={promptTools} bind:draft={config.task} {textarea} />
   <div class="box">
-    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject || machine ? null : (project?.path ?? null)} extraRoots={noProject || machine ? [] : (config.extraProjects ?? [])} provider={config.provider} bind:attached bind:pictures bind:mentions />
-    <textarea bind:this={textarea} bind:value={config.task} rows="2" placeholder={tr("Beschrijf wat de agent moet doen. Enter start de sessie.", "Describe what the agent should do. Return starts the session.")} onkeydown={keydown} oninput={listInput}></textarea>
+    <ComposerContext bind:this={context} {textarea} bind:draft={config.task} root={noProject || machine ? null : (project?.path ?? null)} extraRoots={noProject || machine ? [] : (config.extraProjects ?? [])} provider={config.provider} bind:attached bind:pictures bind:mentions bind:open={listOpen} />
+    <ComposerDictationBar
+      phase={assist.dictation.phase}
+      sendsWhenDone={assist.dictation.sendsWhenDone}
+      level={assist.voiceLevel}
+      ondiscard={() => assist.discardDictation()}
+      onfinish={() => assist.finishDictation()}
+    />
+    <div class="input-wrap">
+      {#if assist.activeGhost}
+        <div class="field-mirror" bind:this={mirrorEl} aria-hidden="true">
+          <span class="mirror-typed">{config.task.slice(0, assist.caret)}</span><span class="mirror-ghost">{assist.activeGhost}</span>
+        </div>
+      {/if}
+      <textarea
+        bind:this={textarea}
+        bind:value={config.task}
+        readonly={assist.dictating}
+        rows="2"
+        placeholder={tr("Beschrijf wat de agent moet doen. Enter start de sessie.", "Describe what the agent should do. Return starts the session.")}
+        onkeydown={keydown}
+        onkeyup={() => assist.onSelectionChange()}
+        onclick={() => assist.onSelectionChange()}
+        onblur={() => assist.onBlur()}
+        onscroll={syncMirrorScroll}
+        oninput={listInput}></textarea>
+    </div>
+    {#if assist.midLineNameMatch}
+      {@const match = assist.midLineNameMatch}
+      <button
+        type="button"
+        class="inline-model-pill"
+        tabindex="-1"
+        title={tr("Tab voegt {name} in", "Tab inserts {name}", { name: match.candidate.label })}
+        onmousedown={(e) => { e.preventDefault(); assist.acceptModelName(); }}>
+        <span>{match.candidate.label}</span>
+        <kbd class="ghost-kbd">Tab</kbd>
+      </button>
+    {/if}
     <div class="bar">
       <Dropdown width={260} label={tr("Meer opties", "More options")}>
         {#snippet trigger({ toggle, open })}
@@ -830,7 +932,18 @@
         <button class="pill" title={tr("Alleen lezen en een plan maken; er wordt niets aangepast.", "Only read and make a plan; nothing is changed.")} onclick={() => { config.mode = "agent"; remember(); }}><Ico name="list-checks" size={15} /><span>{tr("Plan", "Plan")}</span></button>
       {/if}
       <span class="spacer"></span>
-      <MicButton size={15} />
+      {#if nook.info?.capabilities.microphone}
+        <button
+          type="button"
+          class="dictate-btn"
+          class:active={assist.dictating}
+          aria-pressed={assist.dictating}
+          title={assist.dictating ? tr("Klaar met inspreken", "Finish dictating") : tr("Inspreken (Ctrl+Shift+D)", "Dictate (Ctrl+Shift+D)")}
+          aria-label={assist.dictating ? tr("Klaar met inspreken", "Finish dictating") : tr("Inspreken (Ctrl+Shift+D)", "Dictate (Ctrl+Shift+D)")}
+          onclick={() => assist.toggleDictation()}>
+          <Ico name="mic" size={15} />
+        </button>
+      {/if}
       <!-- The round send button of every composer on the Mac; what it does is in its name. -->
       <button class="send" disabled={!!blockingReason || starting} title={blockingReason ?? startLabel} aria-label={startLabel} onclick={() => start()}>
         {#if starting}<span class="spin"><Ico name="refresh-cw" size={14} /></span>{:else}<Ico name="arrow-up" size={14} stroke={2.6} />{/if}
@@ -952,12 +1065,21 @@
   .box { position: relative; z-index: 1; border: 1px solid var(--field-stroke); border-radius: var(--radius-composer); background: var(--composer); padding: var(--space-16) var(--space-8) var(--space-8) var(--space-16); display: flex; flex-direction: column; gap: var(--space-8); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--paper) 6%, transparent); }
   /* Focus lights the outline a little with the accent (`SessionComposer`: the tint at 28 %). */
   .box:focus-within { border-color: color-mix(in srgb, var(--iris) 28%, var(--composer)); }
-  textarea { background: transparent; border: none; resize: none; min-height: 56px; padding: 0; font: var(--text-body); color: var(--paper); }
+  .input-wrap { position: relative; display: flex; flex-direction: column; }
+  .field-mirror { position: absolute; inset: 0; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; overflow: hidden; font: var(--text-body); line-height: 20px; padding: 0; margin: 0; border: 0; }
+  .mirror-typed { color: transparent; }
+  .mirror-ghost { color: var(--text3); }
+  textarea { position: relative; z-index: 1; background: transparent; border: none; resize: none; min-height: 56px; padding: 0; font: var(--text-body); line-height: 20px; color: var(--paper); width: 100%; overflow-wrap: break-word; word-break: break-word; }
   textarea::placeholder { color: var(--text3); }
   textarea:focus, textarea:focus-visible { border: none; outline: none; box-shadow: none; }
+  .inline-model-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-6); margin: 0; padding: var(--space-2) var(--space-8); border: 1px solid var(--line2); border-radius: var(--radius-chip); background: var(--surface); font: var(--text-detail); color: var(--text2); }
+  .inline-model-pill:hover { background: var(--smoke); color: var(--paper); }
+  .ghost-kbd { flex: none; padding: 1px 5px; border-radius: var(--radius-chip); border: 1px solid var(--line2); background: var(--surface); font: var(--text-label); font-family: var(--mono); line-height: 15px; color: var(--text2); }
   .bar, .below { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
   .bar { margin-left: calc(-1 * var(--space-8)); }
-  .bar :global(.mic) { width: 28px; height: 28px; color: var(--text2); }
+  .dictate-btn { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text2); }
+  .dictate-btn:hover { background: var(--smoke); color: var(--paper); }
+  .dictate-btn.active { color: var(--coral); background: color-mix(in srgb, var(--coral) 14%, transparent); }
   .hint { flex-basis: 100%; order: -1; }
   /* The plus as the Mac's `ComposerIcon`: a 26 pt square, quiet until hovered. */
   .plus { display: grid; place-items: center; width: 26px; height: 26px; flex: none; padding: 0; margin: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text2); }

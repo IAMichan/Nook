@@ -33,7 +33,10 @@ pub fn save_services_prefs(app: AppHandle, services: State<'_, Services>, prefs:
     let before = services.prefs();
     let saved = services.update_prefs(|p| *p = prefs);
     #[cfg(desktop)]
-    if before.screen_part_shortcut != saved.screen_part_shortcut || before.notes_shortcut != saved.notes_shortcut {
+    if before.screen_part_shortcut != saved.screen_part_shortcut
+        || before.window_capture_shortcut != saved.window_capture_shortcut
+        || before.notes_shortcut != saved.notes_shortcut
+    {
         crate::platform::desktop::register_shortcuts(&app);
     }
     #[cfg(not(desktop))]
@@ -126,6 +129,21 @@ pub fn voice_finish(app: AppHandle) {
 
 #[tauri::command]
 pub fn voice_cancel(app: AppHandle) {
+    voice::cancel(&app);
+}
+
+#[tauri::command]
+pub fn composer_dictation_start(app: AppHandle) -> Res<()> {
+    voice::start(&app, voice::Purpose::Composer)
+}
+
+#[tauri::command]
+pub fn composer_dictation_finish(app: AppHandle) {
+    voice::request_finish(&app);
+}
+
+#[tauri::command]
+pub fn composer_dictation_cancel(app: AppHandle) {
     voice::cancel(&app);
 }
 
@@ -359,13 +377,43 @@ pub fn screen_part_image(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn screen_part_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64, copy: bool) -> Res<()> {
-    services::part::finish(&app, x, y, w, h, copy)
+pub fn screen_part_state(app: AppHandle) -> Option<services::part::PartState> {
+    services::part::state(&app)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn screen_part_finish(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    copy: bool,
+    action: Option<String>,
+    annotated_png: Option<String>,
+) -> Res<()> {
+    services::part::finish(&app, x, y, w, h, copy, action, annotated_png)
 }
 
 #[tauri::command]
 pub fn screen_part_cancel(app: AppHandle) {
     services::part::cancel(&app);
+}
+
+// Front-window capture (`WindowCapture`, SV-70)
+
+#[tauri::command]
+pub fn window_capture_now(app: AppHandle) {
+    services::window_capture::capture(&app);
+}
+
+#[tauri::command]
+pub fn window_capture_take(
+    app: AppHandle,
+    target: Option<nook_core::services::window_capture::WindowCaptureTarget>,
+) -> Option<services::window_capture::WindowCaptureDelivery> {
+    services::window_capture::take(&app, target)
 }
 
 // Vandaag en weekoverzicht

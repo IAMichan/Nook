@@ -335,6 +335,45 @@ impl ScreenReader for LinuxScreen {
         Ok(Capture { png: imaging::png(&rgba, width, height)?, width, height })
     }
 
+    fn capture_front_window(&self) -> Result<Option<nook_core::platform::CapturedWindow>, String> {
+        use nook_core::platform::CapturedWindow;
+        use nook_core::services::window_capture::TextSource;
+        let Some(x11) = self.x11.as_ref() else {
+            return Ok(None);
+        };
+        let names = self.names.get_or_init(apps::names_by_class);
+        let active = x11.active();
+        let all: Vec<x11::XWindow> = x11
+            .windows()
+            .into_iter()
+            .map(|mut w| {
+                if let Some(name) = names.get(&w.class.to_lowercase()) {
+                    w.class = name.clone();
+                }
+                w
+            })
+            .collect();
+        let window = active.and_then(|a| all.iter().find(|w| w.id == a)).or_else(|| all.first()).cloned();
+        let Some(window) = window else {
+            return Ok(None);
+        };
+        let (rgba, width, height) = x11.capture_window(&window)?;
+        let png = imaging::png(&rgba, width, height)?;
+        let (text, source) = if !screen::is_excluded(&window.class) {
+            let frames = self.frames();
+            let outline = self.frame_for(&window, &frames).and_then(|f| self.with_atspi(|a| a.outline(&f, 3_000))).unwrap_or_default();
+            if !outline.trim().is_empty() {
+                (outline, TextSource::Accessibility)
+            } else {
+                let ocr = self.ocr.as_deref().and_then(|langs| imaging::ocr(&png, langs).ok()).unwrap_or_default();
+                (ocr, TextSource::Recognized)
+            }
+        } else {
+            (String::new(), TextSource::Recognized)
+        };
+        Ok(Some(CapturedWindow { app: window.class, title: window.title, png, width, height, text, source }))
+    }
+
     fn idle_seconds(&self) -> f64 {
         self.x11.as_ref().and_then(|x| x.idle_ms()).map(|ms| ms as f64 / 1000.0).unwrap_or(0.0)
     }
@@ -653,6 +692,33 @@ impl SystemControl for LinuxSystem {
         let image = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
         let (w, h) = image.dimensions();
         self.clipboard(|c| c.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: image.into_raw().into() }))
+    }
+
+    fn paste_image(&self, png: &[u8], target_pid: Option<u32>, target_app: Option<&str>) -> Result<bool, String> {
+        let previous = self.clipboard(|c| c.get_text()).ok();
+        self.copy_image(png)?;
+        let Some(x11) = x11::X11::connect() else { return Ok(false) };
+        let activated_class = target_pid.filter(|&p| p != 0).and_then(|pid| x11.activate_pid(pid));
+        std::thread::sleep(Duration::from_millis(200));
+        let active_class = activated_class
+            .or_else(|| x11.active().and_then(|id| x11.windows().into_iter().find(|w| w.id == id)).map(|w| w.class))
+            .or_else(|| target_app.map(str::to_string))
+            .unwrap_or_default();
+        let terminal = is_terminal(&active_class);
+        if x11.paste_keys(terminal).is_err() {
+            return Ok(false);
+        }
+        if let Some(previous) = previous {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Ok(mut board) = arboard::Clipboard::new() {
+                    if board.get_text().is_err() {
+                        let _ = board.set_text(previous);
+                    }
+                }
+            });
+        }
+        Ok(true)
     }
 
     fn search_index(&self, query: &str, limit: usize) -> Option<Vec<PathBuf>> {

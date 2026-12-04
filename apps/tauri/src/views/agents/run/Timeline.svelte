@@ -22,6 +22,7 @@
   import PlanCard from "./PlanCard.svelte";
   import WorktreeSetupChecklist from "./WorktreeSetupChecklist.svelte";
   import { sessionFind } from "../../../lib/session-find.svelte";
+  import { chatFocus } from "../../../lib/chat-focus.svelte";
   import { EndFollow } from "../../../lib/end-follow.svelte";
   import { firstNew, loadVisit, saveVisit } from "../../../lib/workspace/timeline-visits";
   import TimelineNewDivider from "../../../components/ui/TimelineNewDivider.svelte";
@@ -262,7 +263,7 @@
     const keys = T.containers(list)[id] ?? [];
     if (keys.length) open = new Set([...open, ...keys]);
     follow.release();
-    requestAnimationFrame(() => scroller?.querySelector(`[data-event="${id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => scroller?.querySelector(`[data-event="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
   }
 
   function openFind() {
@@ -292,6 +293,19 @@
       reveal(fresh.matches[first].eventId);
     }
   }
+
+  // Opened from search everything on a matched event anchor (`openSearchHit`, CH-09): unfold its group, scroll to it,
+  // and light it briefly.
+  $effect(() => {
+    const sessionId = `run:${run.id}`;
+    const target = chatFocus.sessionTarget;
+    if (!shown.length || !target || target.sessionId !== sessionId) return;
+    if (!shown.some((e) => e.id === target.anchor)) return;
+    const anchor = target.anchor;
+    chatFocus.clearSession(sessionId);
+    reveal(anchor);
+    chatFocus.markSession(sessionId, anchor);
+  });
 
   // Opened from search everything on a matched passage: the find bar opens on its words (`sessionFind` on the Mac).
   $effect(() => {
@@ -341,7 +355,8 @@
     {#if !shown.length}<p class="faint small">{tr("Nog niets in dit gesprek. Stuur een bericht om verder te gaan.", "Nothing in this conversation yet. Send a message to continue.")}</p>{/if}
 
     {#snippet eventView(e: RunEvent)}
-      <div data-event={e.id}>
+      {@const lit = chatFocus.markedSession?.sessionId === `run:${run.id}` && chatFocus.markedSession?.anchor === e.id}
+      <div data-event={e.id} class:found={lit}>
         {#if e.kind === "system" && e.tool === SUGGESTION_TOOL}
           <SuggestionCard {run} event={e} />
         {:else if e.kind === "system" && e.tool === PAGE_TOOL}
@@ -349,7 +364,7 @@
         {:else if e.kind === "assistant" && e.tool === "plan"}
           <PlanCard text={e.text} canAct={!active && latestPlan === e.id && !answered(e)} onimplement={(kept) => onimplement(e.text, kept)} onimplementnew={() => onimplement(e.text, null, true)} baseFolder={run.workingDirectory} {onrun} />
         {:else}
-          <EventRow event={e} expanded={expanded.has(e.id)} toggle={() => toggleEvent(e.id)} highlighted={current === e.id}
+          <EventRow event={e} expanded={expanded.has(e.id)} toggle={() => toggleEvent(e.id)} highlighted={current === e.id || lit}
             {openFile} baseFolder={run.workingDirectory} {onrun}
             runId={run.id} hasPendingApproval={asking || run.status === "waitingApproval"}
             onrevert={e.kind === "user" && !active && !e.rolledBack && onrevert ? () => onrevert?.(e) : undefined}
@@ -474,6 +489,7 @@
   .wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }
   .rows { display: flex; flex-direction: column; gap: var(--space-16); padding-top: var(--space-4); padding-bottom: var(--space-16); }
+  .rows .found { background: color-mix(in srgb, var(--iris) 10%, transparent); border-radius: var(--radius-card); transition: background var(--motion-reveal); }
   .find { display: flex; gap: 6px; align-items: center; padding: 4px; width: min(420px, calc(100% - 32px)); margin: 0 auto 6px; background: var(--surface); border: 1px solid var(--line2); border-radius: var(--radius-panel); }
   .find input { flex: 1; padding: 4px 8px; }
   .count { font-size: 11.5px; min-width: 70px; text-align: right; }

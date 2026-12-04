@@ -11,7 +11,9 @@ use nook_core::services::{files, fuzzy};
 use tauri::AppHandle;
 use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
-use windows::Win32::System::DataExchange::{CloseClipboard, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
 };
@@ -208,6 +210,33 @@ impl SystemControl for WindowsSystem {
         board
             .set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: image.into_raw().into() })
             .map_err(|e| e.to_string())
+    }
+
+    fn paste_image(&self, png: &[u8], target_pid: Option<u32>, _target_app: Option<&str>) -> Result<bool, String> {
+        let previous = if clipboard_is_secret() { None } else { arboard::Clipboard::new().ok().and_then(|mut b| b.get_text().ok()) };
+        self.copy_image(png)?;
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        if let Some(pid) = target_pid.filter(|&p| p != 0) {
+            let _ = super::menu::focus_pid(pid);
+            std::thread::sleep(Duration::from_millis(130));
+        } else {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if paste_keys().is_err() {
+            return Ok(false);
+        }
+        // Give the target app (e.g. terminal / chat) time to read the image before restoring previous clipboard text.
+        if let Some(previous) = previous {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if unsafe { GetClipboardSequenceNumber() } == seq {
+                    if let Ok(mut board) = arboard::Clipboard::new() {
+                        let _ = board.set_text(previous);
+                    }
+                }
+            });
+        }
+        Ok(true)
     }
 
     fn search_index(&self, query: &str, limit: usize) -> Option<Vec<PathBuf>> {

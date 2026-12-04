@@ -191,7 +191,7 @@ impl WhatsAppLink {
     pub fn for_account(env: Arc<Env>, desktop: bool, account: &str) -> Arc<Self> {
         let inbox = super::Inbox::for_account(env.chats.clone(), account);
         let files = if account.is_empty() { "WhatsApp files".to_string() } else { format!("WhatsApp files ({account})") };
-        Arc::new(Self {
+        let link = Arc::new(Self {
             env,
             account: account.to_string(),
             inner: Mutex::new(Inner { inbox, ..Default::default() }),
@@ -203,7 +203,9 @@ impl WhatsAppLink {
             on_receipt: Mutex::default(),
             on_typing: Mutex::default(),
             files_dir: Mutex::new(crate::paths::support_directory().join(files)),
-        })
+        });
+        link.restore_preview_index();
+        link
     }
 
     /// The account this link is for: empty for the first.
@@ -306,6 +308,11 @@ impl WhatsAppLink {
     /// Another folder for fetched files (tests).
     pub fn set_files_dir(&self, dir: PathBuf) {
         *self.files_dir.lock().unwrap_or_else(|e| e.into_inner()) = dir;
+        self.with(|i| {
+            i.previews.clear();
+            i.preview_order.clear();
+        });
+        self.restore_preview_index();
     }
 
     pub fn files_dir(&self) -> PathBuf {
@@ -314,6 +321,10 @@ impl WhatsAppLink {
 
     /// Removes every fetched file.
     pub fn clear_files(&self) {
+        self.with(|i| {
+            i.previews.clear();
+            i.preview_order.clear();
+        });
         let _ = std::fs::remove_dir_all(self.files_dir());
     }
 
@@ -1534,7 +1545,7 @@ impl WhatsAppLink {
     }
 
     fn keep_preview(&self, id: &str, path: PathBuf) {
-        let dropped = self.with(|i| {
+        let (dropped, snapshot) = self.with(|i| {
             i.preview_failed.remove(id);
             if i.previews.insert(id.to_string(), path).is_none() {
                 i.preview_order.push_back(id.to_string());
@@ -1545,10 +1556,59 @@ impl WhatsAppLink {
                     dropped.push(old);
                 }
             }
-            dropped
+            let snapshot: Vec<(String, PathBuf)> =
+                i.preview_order.iter().filter_map(|key| i.previews.get(key).map(|p| (key.clone(), p.clone()))).collect();
+            (dropped, snapshot)
         });
         for path in dropped {
             remove_saved(&path);
+        }
+        self.save_preview_index(&snapshot);
+    }
+
+    /// Loads previously fetched media paths from `index.json` inside [`Self::files_dir`] so a restart does not
+    /// re-download photos, videos, documents or voice notes that are already on disk.
+    fn restore_preview_index(&self) {
+        let root = self.files_dir();
+        let index_path = root.join("index.json");
+        let Ok(raw) = std::fs::read(&index_path) else { return };
+        let Ok(entries) = serde_json::from_slice::<Vec<(String, String)>>(&raw) else { return };
+        let Ok(canon_root) = root.canonicalize() else { return };
+        let mut restored: Vec<(String, PathBuf)> = Vec::new();
+        for (id, rel) in entries {
+            if id.is_empty() || rel.is_empty() {
+                continue;
+            }
+            let candidate = root.join(&rel);
+            let Ok(canon) = candidate.canonicalize() else { continue };
+            if canon.starts_with(&canon_root) && canon.is_file() {
+                restored.push((id, canon));
+            }
+        }
+        if restored.len() > PREVIEW_LIMIT {
+            restored = restored.split_off(restored.len() - PREVIEW_LIMIT);
+        }
+        self.with(|i| {
+            for (id, path) in restored {
+                if i.previews.insert(id.clone(), path).is_none() {
+                    i.preview_order.push_back(id);
+                }
+            }
+        });
+    }
+
+    fn save_preview_index(&self, entries: &[(String, PathBuf)]) {
+        let root = self.files_dir();
+        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let relative: Vec<(String, String)> = entries
+            .iter()
+            .filter_map(|(id, path)| {
+                let rel = path.strip_prefix(&root).or_else(|_| path.strip_prefix(&canon_root)).ok()?;
+                Some((id.clone(), rel.to_string_lossy().into_owned()))
+            })
+            .collect();
+        if let Ok(bytes) = serde_json::to_vec(&relative) {
+            let _ = crate::paths::write_atomic(&root.join("index.json"), &bytes);
         }
     }
 
@@ -2337,5 +2397,27 @@ mod tests {
         assert!(link.preview("VID1").is_none(), "video stays lazy until opened or previewed");
 
         link.stop(true);
+    }
+
+    #[test]
+    fn media_cache_survives_restart() {
+        let dir = std::env::temp_dir().join(format!("nook-wa-persist-test-{}", uuid::Uuid::new_v4()));
+        let sub = dir.join("abc");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("clip.mp4");
+        std::fs::write(&file, b"fake mp4 bytes").unwrap();
+
+        let env = Env::new(Arc::new(MemorySecrets::default()), Arc::new(ConnectorStore::in_memory()));
+        let first = WhatsAppLink::new(env.clone(), false);
+        first.set_files_dir(dir.clone());
+        first.keep_preview("MSG-VID-1", file.clone());
+        assert_eq!(first.preview("MSG-VID-1"), Some(file.clone()));
+
+        // Fresh link pointing at the same files_dir restores the cached media without re-downloading.
+        let second = WhatsAppLink::new(env, false);
+        second.set_files_dir(dir.clone());
+        assert_eq!(second.preview("MSG-VID-1").and_then(|p| p.canonicalize().ok()), file.canonicalize().ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

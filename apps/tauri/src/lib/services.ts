@@ -72,6 +72,7 @@ export function currentLyric(lines: LyricLine[], position: number): number {
 }
 
 export type SpeechEngine = "local" | "windows" | "openai" | "groq";
+export type WindowCaptureTarget = "session" | "chat";
 
 export interface ServicePrefs {
   clipboard: boolean;
@@ -79,12 +80,45 @@ export interface ServicePrefs {
   whisperModel: string;
   thinkAlongMuted: Record<string, string>;
   screenPartShortcut: string;
+  windowCaptureShortcut: string;
+  windowCaptureTarget: WindowCaptureTarget;
   notesShortcut: string;
   files: boolean;
   callNotes: boolean;
   recapSeen: string;
   /// Music: look up lyrics on lrclib.net (only the track's title, artist, album and length go along).
   onlineLyrics: boolean;
+  /// Music: keep listening history for Recent tracks and listening stats.
+  musicHistory?: boolean;
+}
+
+export interface SpotifyConnectStatus {
+  connected: boolean;
+  clientId: string;
+  redirectUri: string;
+  authorizeUrl: string | null;
+  userId: string | null;
+  displayName: string | null;
+}
+
+export interface WindowCaptureDelivery {
+  id: string;
+  target: WindowCaptureTarget;
+  app: string;
+  title: string;
+  name: string;
+  imagePath: string;
+  textPath: string | null;
+  imageBase64: string;
+  mediaType: string;
+  text: string;
+  chatDescription: string;
+  source: "accessibility" | "recognized";
+}
+
+export interface WindowCaptureNotice {
+  level: "warning" | "error";
+  message: string;
 }
 
 export interface VoiceInfo {
@@ -218,6 +252,15 @@ export const services = {
   /// Lyrics for a track from lrclib.net; null when online lyrics are off or none were found.
   lyrics: (info: NowPlaying) =>
     invoke<Lyrics | null>("music_lyrics", { title: info.title, artist: info.artist, album: info.album, duration: info.duration }),
+  spotifyStatus: () => invoke<SpotifyConnectStatus>("music_spotify_status"),
+  spotifyConnect: (opts: { clientId?: string | null; redirectUri?: string | null; callbackCode?: string | null }) =>
+    invoke<SpotifyConnectStatus>("music_spotify_connect", {
+      clientId: opts.clientId ?? null,
+      redirectUri: opts.redirectUri ?? null,
+      callbackCode: opts.callbackCode ?? null,
+    }),
+  spotifyDisconnect: () => invoke<SpotifyConnectStatus>("music_spotify_disconnect"),
+  clearMusicHistory: () => invoke<unknown>("music_history_stats", { period: null, clear: true }),
   media: (action: "playPause" | "next" | "previous") => invoke<void>("media_command", { action }),
   seek: (seconds: number) => invoke<void>("media_seek", { seconds }),
   shuffle: (on: boolean) => invoke<void>("media_shuffle", { on }),
@@ -227,6 +270,9 @@ export const services = {
   voiceStart: () => invoke<void>("voice_start"),
   voiceFinish: () => invoke<void>("voice_finish"),
   voiceCancel: () => invoke<void>("voice_cancel"),
+  composerDictationStart: () => invoke<void>("composer_dictation_start"),
+  composerDictationFinish: () => invoke<void>("composer_dictation_finish"),
+  composerDictationCancel: () => invoke<void>("composer_dictation_cancel"),
   voiceFollow: (nookId: string, messageId: string) => invoke<void>("voice_follow", { nookId, messageId }),
   speak: (text: string) => invoke<void>("speak_text", { text }),
   speakStop: () => invoke<void>("speak_stop"),
@@ -259,8 +305,30 @@ export const services = {
 
   partBegin: () => invoke<void>("screen_part_begin"),
   partImage: () => invoke<string | null>("screen_part_image"),
-  partFinish: (x: number, y: number, w: number, h: number, copy: boolean) => invoke<void>("screen_part_finish", { x, y, w, h, copy }),
+  partState: () =>
+    invoke<{ image: string; width: number; height: number; targetApp: string | null } | null>("screen_part_state"),
+  partFinish: (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    copy: boolean,
+    options?: { action?: "ask" | "copy" | "paste"; annotatedPng?: string | null },
+  ) =>
+    invoke<void>("screen_part_finish", {
+      x,
+      y,
+      w,
+      h,
+      copy,
+      action: options?.action ?? null,
+      annotatedPng: options?.annotatedPng ?? null,
+    }),
   partCancel: () => invoke<void>("screen_part_cancel"),
+
+  windowCaptureNow: () => invoke<void>("window_capture_now"),
+  windowCaptureTake: (target?: WindowCaptureTarget) =>
+    invoke<WindowCaptureDelivery | null>("window_capture_take", { target: target ?? null }),
 
   today: () => invoke<TodayItem[]>("today_items"),
   recap: () => invoke<RecapView>("recap_view"),
@@ -273,6 +341,8 @@ export const services = {
 export const serviceEvents = {
   onNowPlaying: (cb: (n: NowPlaying | null) => void): Promise<UnlistenFn> => listen<NowPlaying | null>("now-playing", (e) => cb(e.payload)),
   onVoice: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> => listen<VoiceEvent>("voice-state", (e) => cb(e.payload)),
+  onComposerDictation: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> =>
+    listen<VoiceEvent>("composer-dictation-state", (e) => cb(e.payload)),
   onFlow: (cb: (e: VoiceEvent) => void): Promise<UnlistenFn> => listen<VoiceEvent>("flow-state", (e) => cb(e.payload)),
   onNudge: (cb: (n: Nudge | null) => void): Promise<UnlistenFn> => listen<Nudge | null>("nudge", (e) => cb(e.payload)),
   onNoteLive: (cb: (n: NoteLive) => void): Promise<UnlistenFn> => listen<NoteLive>("note-live", (e) => cb(e.payload)),
@@ -280,6 +350,10 @@ export const serviceEvents = {
   onQuiet: (cb: (s: QuietState) => void): Promise<UnlistenFn> => listen<QuietState>("quiet-changed", (e) => cb(e.payload)),
   onAttachImage: (cb: (img: { mediaType: string; base64: string }) => void): Promise<UnlistenFn> =>
     listen<{ mediaType: string; base64: string }>("attach-image", (e) => cb(e.payload)),
+  onWindowCapture: (cb: (delivery: WindowCaptureDelivery) => void): Promise<UnlistenFn> =>
+    listen<WindowCaptureDelivery>("window-capture", (e) => cb(e.payload)),
+  onWindowCaptureNotice: (cb: (notice: WindowCaptureNotice) => void): Promise<UnlistenFn> =>
+    listen<WindowCaptureNotice>("window-capture-notice", (e) => cb(e.payload)),
 };
 
 /// 75 → "1:15".

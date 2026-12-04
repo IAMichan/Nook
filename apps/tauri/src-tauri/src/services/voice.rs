@@ -27,6 +27,7 @@ use crate::state::AppState;
 pub enum Purpose {
     Talk,
     Flow,
+    Composer,
 }
 
 impl Purpose {
@@ -34,6 +35,7 @@ impl Purpose {
         match self {
             Self::Talk => "voice-state",
             Self::Flow => "flow-state",
+            Self::Composer => "composer-dictation-state",
         }
     }
 }
@@ -288,6 +290,9 @@ fn watch(app: AppHandle, purpose: Purpose, samples: Arc<Mutex<Vec<f32>>>, genera
                 finish(&app);
                 return;
             }
+        } else if purpose == Purpose::Composer && started.elapsed().as_secs() > 120 {
+            finish(&app);
+            return;
         }
     }
 }
@@ -337,7 +342,7 @@ fn finish(app: &AppHandle) {
         }
         match result {
             Ok(text) => match purpose {
-                Purpose::Talk => emit(
+                Purpose::Talk | Purpose::Composer => emit(
                     &app,
                     purpose,
                     VoiceEvent { phase: "idle".into(), result: Some(text.trim().to_string()), seconds, ..Default::default() },

@@ -100,6 +100,19 @@
     composer?.focus();
   });
 
+  // A front-window capture targeted at the Nook chat arrives with both its picture and its accessibility/OCR text.
+  $effect(() => {
+    if (compact) attachments.pollCompactCapture();
+  });
+  $effect(() => {
+    void attachments.pendingCapture;
+    const capture = attachments.takeCapture(compact);
+    if (!capture) return;
+    draft.addImage(capture.mediaType, capture.base64);
+    if (capture.text) draft.attachment = { name: capture.name, text: capture.text };
+    composer?.focus();
+  });
+
   async function send({ text, images, attachment }: ComposerMessage) {
     drafts.clear(draftFor);
     heard();

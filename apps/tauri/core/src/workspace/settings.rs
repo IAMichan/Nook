@@ -19,6 +19,17 @@ pub struct FolderAgentChoice {
     pub effort: Option<String>,
 }
 
+/// Normalizes a browser sign-in retention policy (`BrowserSignInPolicy` on macOS: `"ask"`, `"keep"`, `"forget"`,
+/// also accepting the macOS stored values `"on"` and `"off"`).
+pub fn normalize_browser_sign_in_policy(raw: &str) -> Option<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ask" => Some("ask".into()),
+        "keep" | "on" => Some("keep".into()),
+        "forget" | "off" => Some("forget".into()),
+        _ => None,
+    }
+}
+
 /// What one project sets for itself (Settings › Projects & pull requests › Projects, `ProjectOverrides` on the Mac):
 /// every value `None` follows the setting for all projects ("Inherited"). Kept per cleaned-up project path.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +42,10 @@ pub struct ProjectOverride {
     pub permission: Option<PermissionPolicy>,
     pub isolation: Option<IsolationMode>,
     pub branch_prefix: Option<String>,
+    /// Whether Nook's automatic worktree cleanup rules apply to this project (`None` = Inherited, `Some(true)` = On, `Some(false)` = Off).
+    pub worktree_cleanup: Option<bool>,
+    /// Whether this project's browsers keep sign-ins (`None` = Inherited, `Some("ask" | "keep" | "forget")`).
+    pub browser_sign_ins: Option<String>,
     /// Rules for this project's session titles, used instead of the ones for all projects.
     pub title_instructions: Option<String>,
     /// Instructions every agent in this project gets, instead of the ones for all projects.
@@ -62,6 +77,8 @@ pub struct ProjectDefaults {
     pub permission: PermissionPolicy,
     pub isolation: IsolationMode,
     pub branch_prefix: String,
+    pub worktree_cleanup: bool,
+    pub browser_sign_ins: String,
     pub title_instructions: String,
     pub agent_instructions: String,
     pub auto_pull: bool,
@@ -162,6 +179,8 @@ pub struct WorkspaceSettings {
     pub auto_compact_tokens: u64,
     /// OpenCode 2.0.18+ through its own `opencode serve` HTTP + SSE server (`ws.openCodeServer`, AG-22).
     pub open_code_server: bool,
+    /// Global browser sign-in retention policy (`ws.browserSignIns` on macOS: `"ask"`, `"keep"`, or `"forget"`).
+    pub browser_sign_in_policy: String,
 }
 
 impl Default for WorkspaceSettings {
@@ -204,6 +223,7 @@ impl Default for WorkspaceSettings {
             idle_compaction: true,
             auto_compact_tokens: super::token_savings::SizeCompaction::DEFAULT_TOKENS,
             open_code_server: true,
+            browser_sign_in_policy: "ask".into(),
         }
     }
 }
@@ -302,6 +322,7 @@ impl WorkspaceSettings {
         }
         value.name = value.name.filter(|n| !n.trim().is_empty());
         value.branch_prefix = value.branch_prefix.filter(|p| !p.trim().is_empty()).map(|p| super::models::normalized_branch_prefix(&p));
+        value.browser_sign_ins = value.browser_sign_ins.as_deref().and_then(normalize_browser_sign_in_policy);
         value.submodules = value.submodules.filter(|s| matches!(s.as_str(), "recursive" | "topLevel" | "skip"));
         value.icon = value.icon.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         value.agents_off.retain(|a| !a.trim().is_empty());
@@ -316,6 +337,11 @@ impl WorkspaceSettings {
 
     pub fn is_archived_project(&self, path: &str) -> bool {
         self.project(path).archived
+    }
+
+    /// Whether automatic worktree cleanup rules apply to `path` (enabled by default unless overridden to `false`).
+    pub fn worktree_cleanup_enabled(&self, path: &str) -> bool {
+        self.project(path).worktree_cleanup.unwrap_or(true)
     }
 
     /// Whether auto-pull is enabled for `path`, falling back to the global setting when inherited.
@@ -337,21 +363,27 @@ impl WorkspaceSettings {
                 own.push(name);
             }
         };
+        let normalized_browser_sign_ins = o.browser_sign_ins.as_deref().and_then(normalize_browser_sign_in_policy);
         pick(o.provider.is_some(), "provider");
         pick(o.mode.is_some(), "mode");
         pick(o.permission.is_some(), "permission");
         pick(o.isolation.is_some(), "isolation");
         pick(o.branch_prefix.is_some(), "branchPrefix");
+        pick(o.worktree_cleanup.is_some(), "worktreeCleanup");
+        pick(normalized_browser_sign_ins.is_some(), "browserSignIns");
         pick(o.title_instructions.is_some(), "titleInstructions");
         pick(o.agent_instructions.is_some(), "agentInstructions");
         pick(o.auto_pull.is_some(), "autoPull");
         pick(o.submodules.is_some(), "submodules");
+        let global_browser_sign_ins = normalize_browser_sign_in_policy(&self.browser_sign_in_policy).unwrap_or_else(|| "ask".into());
         ProjectDefaults {
             provider: o.provider.unwrap_or(self.default_provider),
             mode: o.mode.unwrap_or(self.default_mode),
             permission: o.permission.unwrap_or(self.default_permission),
             isolation: o.isolation.unwrap_or(self.default_isolation),
             branch_prefix: super::models::normalized_branch_prefix(o.branch_prefix.as_deref().unwrap_or(&self.branch_prefix)),
+            worktree_cleanup: o.worktree_cleanup.unwrap_or(true),
+            browser_sign_ins: normalized_browser_sign_ins.unwrap_or(global_browser_sign_ins),
             title_instructions: o.title_instructions.unwrap_or_default(),
             agent_instructions: o.agent_instructions.unwrap_or_else(|| self.agent_instructions.clone()),
             auto_pull: o.auto_pull.unwrap_or(worktrees.auto_pull_default_branch),
@@ -476,5 +508,38 @@ mod tests {
 
         s.forget_project("/app");
         assert!(s.folder_choices.is_empty());
+    }
+
+    #[test]
+    fn project_cleanup_and_browser_sign_ins_overrides() {
+        let mut s = WorkspaceSettings::default();
+        assert!(s.worktree_cleanup_enabled("/repo"));
+        let base = s.defaults_for("/repo");
+        assert!(base.worktree_cleanup);
+        assert_eq!(base.browser_sign_ins, "ask");
+        assert!(!base.own.contains(&"worktreeCleanup"));
+        assert!(!base.own.contains(&"browserSignIns"));
+
+        // Per-project overrides normalize macOS aliases ("on"/"off") and disable cleanup only for that project.
+        s.set_project(
+            "/repo/",
+            ProjectOverride { worktree_cleanup: Some(false), browser_sign_ins: Some("on".into()), ..Default::default() },
+        );
+        assert!(!s.worktree_cleanup_enabled("/repo"));
+        assert!(s.worktree_cleanup_enabled("/other"));
+        let overridden = s.defaults_for("/repo");
+        assert!(!overridden.worktree_cleanup);
+        assert_eq!(overridden.browser_sign_ins, "keep");
+        assert!(overridden.own.contains(&"worktreeCleanup"));
+        assert!(overridden.own.contains(&"browserSignIns"));
+
+        // Invalid browser policy values are ignored and fall back to global policy.
+        s.browser_sign_in_policy = "off".into();
+        s.set_project("/repo", ProjectOverride { browser_sign_ins: Some("maybe".into()), ..Default::default() });
+        assert!(s.project_overrides.is_empty(), "empty override after normalization is pruned");
+        let inherited = s.defaults_for("/repo");
+        assert!(inherited.worktree_cleanup);
+        assert_eq!(inherited.browser_sign_ins, "forget");
+        assert!(!inherited.own.contains(&"browserSignIns"));
     }
 }

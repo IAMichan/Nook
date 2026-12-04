@@ -221,11 +221,15 @@
         query = "";
         openChat(entry);
       } else {
-        // Not listed yet (the list is still loading): it opens once it is.
+        // Not listed yet (still loading or only in its app's history): bring it into the inbox and open once loaded.
         mode = "chats";
+        filter = null;
+        view = "all";
+        query = "";
         try { localStorage.setItem(LAST, key); } catch { /* not remembered */ }
         reopened = false;
         selected = null;
+        chatsApi.bringIn(key).then(() => load()).catch(() => {});
       }
     };
     window.addEventListener("nook-open-chat", opened);

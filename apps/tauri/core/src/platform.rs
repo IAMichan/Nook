@@ -40,6 +40,18 @@ pub struct Capture {
     pub height: u32,
 }
 
+/// The front window captured for a composer (SV-70): picture plus accessibility or OCR text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapturedWindow {
+    pub app: String,
+    pub title: String,
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub text: String,
+    pub source: crate::services::window_capture::TextSource,
+}
+
 /// Outcome of invoking a menu command in another app (`app_menu_command`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommandOutcome {
@@ -135,6 +147,10 @@ pub trait ScreenReader: Send + Sync {
     /// Een schermafbeelding van het scherm waar de muis is (voor een schermdeel).
     fn capture_screen(&self) -> Result<Capture, String> {
         Err("Een schermafbeelding maken kan op dit platform niet.".into())
+    }
+    /// Captures the front window: its picture plus its structured accessibility outline (or OCR fallback).
+    fn capture_front_window(&self) -> Result<Option<CapturedWindow>, String> {
+        Ok(None)
     }
     /// Seconden sinds de laatste muis- of toetsenbordinvoer.
     fn idle_seconds(&self) -> f64 {
@@ -232,6 +248,12 @@ pub trait SystemControl: Send + Sync {
     /// Zet een PNG op het klembord (schermdeel kopiëren).
     fn copy_image(&self, _png: &[u8]) -> Result<(), String> {
         Err("Een afbeelding kopiëren kan op dit platform niet.".into())
+    }
+    /// Puts a PNG on the clipboard, brings `target_pid` forward if known, and pastes it where the user was.
+    /// Returns `Ok(true)` if paste keys were sent, or `Ok(false)` when the image remains on the clipboard.
+    fn paste_image(&self, png: &[u8], _target_pid: Option<u32>, _target_app: Option<&str>) -> Result<bool, String> {
+        self.copy_image(png)?;
+        Ok(false)
     }
     /// Zoekt bestanden met de index van het systeem; `None` als die er niet is (dan zoekt de kern zelf).
     fn search_index(&self, _query: &str, _limit: usize) -> Option<Vec<PathBuf>> {

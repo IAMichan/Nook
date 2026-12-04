@@ -86,6 +86,8 @@ export interface Settings {
   shortcuts: Record<string, string>;
   /// GitHub organizations ("acme") and repositories ("acme/web") whose pull requests show under Agents › Pull requests.
   watchedPullRequests: string[];
+  /// Include open pull requests in every organization each connected GitHub account belongs to.
+  watchedPullRequestsIncludeOrganizations?: boolean;
   quietWhileSharing: QuietBehavior;
   quietInMeetings: QuietBehavior;
   quietUseCalendar: boolean;

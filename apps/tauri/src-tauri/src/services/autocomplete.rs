@@ -30,7 +30,7 @@ use nook_core::services::autocomplete::stats::{self, CompletionStats, SeenApp, S
 use nook_core::services::autocomplete::suggestion::{CompletionOptions, CompletionPolicy, CompletionSuggestion};
 use nook_core::services::autocomplete::{privacy, AutocompleteSettings};
 use nook_core::settings::Settings;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
@@ -213,6 +213,7 @@ pub struct Autocomplete {
     engine: Mutex<Option<EngineCache>>,
     paused_until: Mutex<Option<Instant>>,
     playground: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    composer: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// The emoji taken from the picker (emoji and counts only).
     emoji: Mutex<EmojiUsage>,
     /// Writing samples and learned phrases.
@@ -1173,6 +1174,7 @@ pub fn setup(app: &AppHandle, input: Arc<dyn TextInput>) {
         engine: Mutex::new(None),
         paused_until: Mutex::new(None),
         playground: Mutex::new(None),
+        composer: Mutex::new(None),
         emoji: Mutex::new(stats::load(&stats::emoji_file())),
         learning: Mutex::new(learning),
     });
@@ -1245,6 +1247,116 @@ pub fn cancel_playground(app: &AppHandle) {
     if let Some(task) = app.state::<Autocomplete>().playground.lock().unwrap_or_else(|e| e.into_inner()).take() {
         task.abort();
     }
+}
+
+/// What a session composer is writing in (`ComposerCompletion.Situation` on the Mac): agent, project, last reply, and field hint.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposerSituation {
+    pub recipient: Option<String>,
+    pub project: Option<String>,
+    pub last_answer: Option<String>,
+    pub hint: Option<String>,
+    pub after: Option<String>,
+}
+
+fn composer_window_title(situation: &ComposerSituation) -> Option<String> {
+    let recipient = situation.recipient.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let project = situation.project.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    match (recipient, project) {
+        (Some(r), Some(p)) => Some(format!("Message to {r} about {p}")),
+        (Some(r), None) => Some(format!("Message to {r}")),
+        (None, Some(p)) => Some(format!("Message about {p}")),
+        (None, None) => None,
+    }
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    text.chars().skip(count - max_chars).collect()
+}
+
+/// Inline completion for Nook's own session composers (#1522): cancels any previous request and runs against the configured autocomplete engine with the session's situation.
+pub async fn composer(
+    app: &AppHandle,
+    before: String,
+    continuing: bool,
+    situation: Option<ComposerSituation>,
+) -> Result<Option<PlaygroundResult>, String> {
+    let shared = app.state::<Autocomplete>();
+    if let Some(previous) = shared.composer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        previous.abort();
+    }
+    let handle = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = tx.send(composer_run(&handle, before, continuing, situation.unwrap_or_default()).await);
+    });
+    *shared.composer.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+    match rx.await {
+        Ok(result) => result.map(Some),
+        // Cancelled by a newer request.
+        Err(_) => Ok(None),
+    }
+}
+
+pub fn cancel_composer(app: &AppHandle) {
+    if let Some(task) = app.state::<Autocomplete>().composer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        task.abort();
+    }
+}
+
+async fn composer_run(app: &AppHandle, before: String, continuing: bool, situation: ComposerSituation) -> Result<PlaygroundResult, String> {
+    let settings = app.state::<AppState>().settings();
+    let engine = engine_for(app).await?;
+    let local = engine.target().is_local();
+    let ac = &settings.autocomplete;
+    let after = situation.after.clone().unwrap_or_default();
+    let screen_text = situation.last_answer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| tail_chars(s, 1_500)).map(|s| {
+        if local {
+            s
+        } else {
+            privacy::sanitize(&s)
+        }
+    });
+    let mut context = CompletionContext {
+        before: if local { before.clone() } else { privacy::sanitize(&before) },
+        instructions: ac.instructions_for(Some("nook"), None),
+        app_name: Some("Nook".into()),
+        window_title: composer_window_title(&situation),
+        field_hint: situation.hint.clone().filter(|s| !s.trim().is_empty()),
+        screen_text,
+        ..Default::default()
+    };
+    if ac.memory_context && settings.use_memory {
+        context.facts = facts(app, local);
+    }
+    if ac.learn && ac.personal_strength > 0.0 {
+        let (samples, phrases) = app.state::<Autocomplete>().prompt_learning("nook", &before, &before);
+        context.samples = samples;
+        context.phrases = phrases;
+    }
+    let prompt = PromptBuilder::default().build(&context);
+    let mut options = CompletionOptions::new(ac.max_words.clamp(1, 30), ac.eagerness);
+    if continuing {
+        options = options.continuing();
+    }
+    let output = engine.complete(&prompt, &options).await.map_err(|e| e.to_string())?;
+    let shown = output.result.as_ref().and_then(|r| {
+        CompletionSuggestion::make(&r.text, &before, &after, options.max_words, r.truncated, r.unfinished)
+            .map(|s| s.remaining().to_string())
+    });
+    Ok(PlaygroundResult {
+        raw: output.raw,
+        shown,
+        milliseconds: output.milliseconds,
+        prompt: output.prompt,
+        engine: engine.target().label(),
+        confidence: output.confidence,
+    })
 }
 
 async fn playground_run(app: &AppHandle, before: String, continuing: bool) -> Result<PlaygroundResult, String> {

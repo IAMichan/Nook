@@ -87,8 +87,14 @@ async fn read_list(app: &AppHandle) -> Vec<AccountPullRequests> {
         }
     }
     let Some(c) = app.try_state::<Connectors>() else { return Vec::new() };
-    let watching = app.try_state::<AppState>().map(|s| s.settings().watched_pull_requests).unwrap_or_default();
-    let accounts = c.github.pull_request_list(&watching).await.accounts;
+    let (watching, include_orgs) = app
+        .try_state::<AppState>()
+        .map(|s| {
+            let cfg = s.settings();
+            (cfg.watched_pull_requests, cfg.watched_pull_requests_include_organizations)
+        })
+        .unwrap_or_else(|| (Vec::new(), true));
+    let accounts = c.github.pull_request_list_with_options(&watching, include_orgs).await.accounts;
     *LIST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), accounts.clone()));
     accounts
 }

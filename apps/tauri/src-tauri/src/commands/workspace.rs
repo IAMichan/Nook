@@ -2293,7 +2293,8 @@ fn evaluate_worktree(
 pub async fn workspace_worktree_cleanup_status(app: AppHandle, state: State<'_, WorkspaceState>) -> Res<WorktreeCleanupStatus> {
     let m = state.manager.clone();
     let rules = app.state::<crate::state::AppState>().settings().worktrees;
-    let root = lock(&state.settings).worktree_root();
+    let ws = lock(&state.settings).clone();
+    let root = ws.worktree_root();
     blocking(move || {
         m.refresh_worktrees();
         let rows = m.worktree_rows();
@@ -2307,6 +2308,9 @@ pub async fn workspace_worktree_cleanup_status(app: AppHandle, state: State<'_, 
             known_paths.push(row.worktree.path.clone());
             if !row.worktree.is_main {
                 total_worktrees += 1;
+            }
+            if !ws.worktree_cleanup_enabled(&row.repo_root) {
+                continue;
             }
             if matches!(evaluate_worktree(row, &runs, &running, &rules, now), CleanupVerdict::Remove { .. }) {
                 stale_count += 1;
@@ -2329,7 +2333,8 @@ pub async fn workspace_worktree_cleanup_status(app: AppHandle, state: State<'_, 
 pub async fn workspace_worktree_cleanup_now(app: AppHandle, state: State<'_, WorkspaceState>) -> Res<WorktreeCleanupReport> {
     let m = state.manager.clone();
     let rules = app.state::<crate::state::AppState>().settings().worktrees;
-    let root = lock(&state.settings).worktree_root();
+    let ws = lock(&state.settings).clone();
+    let root = ws.worktree_root();
     let report = blocking(move || {
         m.refresh_worktrees();
         let rows = m.worktree_rows();
@@ -2340,6 +2345,9 @@ pub async fn workspace_worktree_cleanup_now(app: AppHandle, state: State<'_, Wor
         let mut bytes_freed = 0u64;
 
         for row in &rows {
+            if !ws.worktree_cleanup_enabled(&row.repo_root) {
+                continue;
+            }
             match evaluate_worktree(row, &runs, &running, &rules, now) {
                 CleanupVerdict::Skip => {}
                 CleanupVerdict::Keep { reason, title } => {

@@ -41,3 +41,4 @@ pub mod toast;
 pub mod transcribe;
 pub mod vad;
 pub mod wake_gate;
+pub mod window_capture;

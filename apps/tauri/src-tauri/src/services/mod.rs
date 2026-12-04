@@ -16,6 +16,7 @@ pub mod screen;
 pub mod speech;
 pub mod think;
 pub mod voice;
+pub mod window_capture;
 pub mod windows;
 
 use std::sync::{Arc, Mutex, RwLock};
@@ -48,6 +49,8 @@ pub struct Services {
     pub flow_state: flow::FlowState,
     pub note_session: notes::NoteSession,
     pub part: Mutex<Option<part::Pending>>,
+    /// Latest front-window capture waiting for the frontend window that opened to receive it (SV-70).
+    pub window_capture: Mutex<Option<window_capture::WindowCaptureDelivery>>,
     /// The energy plan every background worker follows.
     pub energy: energy::EnergyState,
     /// What Nook does in a meeting or while you share your screen.
@@ -101,6 +104,7 @@ pub fn setup(app: &AppHandle) {
         flow_state: Default::default(),
         note_session: Default::default(),
         part: Mutex::new(None),
+        window_capture: Mutex::new(None),
         energy: Default::default(),
         quiet: Default::default(),
         started: Instant::now(),
@@ -135,8 +139,8 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// De sneltoetsen van de diensten (Flow, schermdeel, Notetaker). `desktop::register_shortcuts` roept dit aan na
-/// zijn eigen toetsen, omdat die eerst alles wist.
+/// De sneltoetsen van de diensten (Flow, schermdeel, voorste venster, Notetaker). `desktop::register_shortcuts` roept
+/// dit aan na zijn eigen toetsen, omdat die eerst alles wist.
 #[cfg(desktop)]
 pub fn register_shortcuts(app: &AppHandle) {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -147,6 +151,9 @@ pub fn register_shortcuts(app: &AppHandle) {
     let mut keys: Vec<(String, &'static str)> = vec![];
     if !prefs.screen_part_shortcut.trim().is_empty() {
         keys.push((prefs.screen_part_shortcut.clone(), "screenPart"));
+    }
+    if !prefs.window_capture_shortcut.trim().is_empty() {
+        keys.push((prefs.window_capture_shortcut.clone(), "windowCapture"));
     }
     if !prefs.notes_shortcut.trim().is_empty() {
         keys.push((prefs.notes_shortcut.clone(), "notes"));
@@ -161,11 +168,13 @@ pub fn register_shortcuts(app: &AppHandle) {
             ("flow", ShortcutState::Pressed) => flow::key_down(app),
             ("flow", ShortcutState::Released) => flow::key_up(app),
             ("screenPart", ShortcutState::Pressed) => part::begin(app),
+            ("windowCapture", ShortcutState::Pressed) => window_capture::capture(app),
             ("notes", ShortcutState::Pressed) => notes::toggle(app),
             _ => {}
         });
         if let Err(e) = result {
             log::warn!("Sneltoets {accelerator} kon niet worden vastgelegd: {e}");
+            crate::platform::desktop::record_shortcut_problem(action);
         }
     }
 }

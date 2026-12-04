@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use nook_core::connectors::whatsapp::link::SettingsChat;
 use nook_core::connectors::whatsapp::{files, gowa_install, ChatMode, Conversation, Media};
@@ -16,16 +16,21 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use super::chat::{self, CardRun};
+use crate::chats::thumbnails;
 use crate::connectors::Connectors;
 use crate::state::AppState;
 
 type Res<T> = Result<T, String>;
 
-/// A file the card already has: a photo carries a small picture of itself.
+/// A file the card already has: a photo, video still or document first page, with optional video duration and excerpt.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -36,17 +41,37 @@ pub struct Card {
     previews: HashMap<String, Preview>,
 }
 
+fn preview_for(media: &Media, path: &Path) -> Preview {
+    match media {
+        Media::Image | Media::Sticker => Preview { image: thumbnails::photo(path), seconds: None, excerpt: None },
+        Media::Video => {
+            let still = thumbnails::video_still(path);
+            Preview { image: still.image, seconds: still.seconds, excerpt: None }
+        }
+        Media::Document { .. } => {
+            let doc = thumbnails::document_preview(path);
+            Preview { image: doc.image, seconds: None, excerpt: doc.excerpt }
+        }
+        _ => Preview { image: None, seconds: None, excerpt: None },
+    }
+}
+
 /// One chat for its card; `None` when Nook has nothing of it (any more).
 #[tauri::command]
 pub async fn whatsapp_card(c: State<'_, Connectors>, chat: String) -> Res<Option<Card>> {
-    let link = &c.wa(&chat);
+    let link = c.wa(&chat);
     let Some(conversation) = link.conversation(&chat) else { return Ok(None) };
-    let mut previews = HashMap::new();
-    for message in &conversation.messages {
-        let Some(path) = link.preview(&message.id) else { continue };
-        let image = if matches!(message.media, Media::Image | Media::Sticker) { photo(&path) } else { None };
-        previews.insert(message.id.clone(), Preview { image });
-    }
+    let items: Vec<(String, Media, PathBuf)> =
+        conversation.messages.iter().filter_map(|m| link.preview(&m.id).map(|path| (m.id.clone(), m.media.clone(), path))).collect();
+    let previews = tokio::task::spawn_blocking(move || {
+        let mut out = HashMap::new();
+        for (id, media, path) in items {
+            out.insert(id, preview_for(&media, &path));
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(Some(Card { conversation, previews }))
 }
 
@@ -57,6 +82,31 @@ pub async fn whatsapp_card_load(c: State<'_, Connectors>, chat: String) -> Res<b
     let history = link.load_history(&chat).await;
     let previews = link.load_previews(&chat).await;
     Ok(history || previews)
+}
+
+/// Warms a chat's newest media files and disk-cached thumbnails in the background (`ChatMediaWarmup` on the Mac).
+#[tauri::command]
+pub async fn whatsapp_warmup(c: State<'_, Connectors>, chat: String) -> Res<()> {
+    let link = c.wa(&chat);
+    let _ = link.load_previews(&chat).await;
+    let Some(conversation) = link.conversation(&chat) else { return Ok(()) };
+    let items: Vec<(Media, PathBuf)> = conversation
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m.media.is_previewed())
+        .take(8)
+        .filter_map(|m| link.preview(&m.id).map(|path| (m.media.clone(), path)))
+        .collect();
+    if !items.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for (media, path) in items {
+                let _ = preview_for(&media, &path);
+            }
+        })
+        .await;
+    }
+    Ok(())
 }
 
 /// Tells WhatsApp's gateway which chat is open in Nook (so it stays online and subscribes to private-chat typing),
@@ -133,6 +183,42 @@ pub async fn whatsapp_audio(c: State<'_, Connectors>, chat: String, message: Str
     };
     if bytes.len() > 25 * 1024 * 1024 {
         return Err("Dit geluid is te groot om hier af te spelen.".into());
+    }
+    Ok(Audio { mime: mime.into(), base64: base64::engine::general_purpose::STANDARD.encode(bytes) })
+}
+
+/// A video for the card's inline player: fetched (or served from the persisted media cache) and handed to the page as
+/// a data payload so it plays right inside the bubble without leaving Nook.
+#[tauri::command]
+pub async fn whatsapp_video(c: State<'_, Connectors>, chat: String, message: String) -> Res<Audio> {
+    use base64::Engine;
+    use nook_core::i18n::tr;
+    let link = c.wa(&chat);
+    let path = link.download(&message, &chat).await.map_err(|e| e.message)?;
+    if !link.owns_file(&path) {
+        return Err(tr("Nook speelt alleen bestanden die het zelf ophaalde.", "Nook only plays files it fetched itself.").into());
+    }
+    let bytes = std::fs::read(&path).map_err(|_| tr("Het bestand kon niet worden gelezen.", "The file could not be read.").to_string())?;
+    let extension = match path.extension() {
+        Some(e) => e.to_string_lossy().to_lowercase(),
+        None => files::sniff_extension(&bytes).unwrap_or_default().to_string(),
+    };
+    let mime = match extension.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/mp4",
+        "webm" => "video/webm",
+        "ogv" => "video/ogg",
+        "3gp" => "video/3gpp",
+        _ => {
+            return Err(tr(
+                "Deze video kan hier niet worden afgespeeld; open hem in je speler.",
+                "This video cannot be played here; open it in your player.",
+            )
+            .into());
+        }
+    };
+    if bytes.len() > 50 * 1024 * 1024 {
+        return Err(tr("Deze video is te groot om hier af te spelen.", "This video is too large to play here.").into());
     }
     Ok(Audio { mime: mime.into(), base64: base64::engine::general_purpose::STANDARD.encode(bytes) })
 }
@@ -236,47 +322,6 @@ fn prompt_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_control() || c == '"' { ' ' } else { c }).collect();
     let short: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
     format!("\"{short}\"")
-}
-
-/// A photo as a small data URL for its bubble (at most 480 px on its longest side), cached by file.
-fn photo(path: &Path) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
-        return hit.clone();
-    }
-    let made = thumbnail(path);
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.len() > 64 {
-        guard.clear();
-    }
-    guard.insert(path.to_path_buf(), made.clone());
-    made
-}
-
-#[cfg(desktop)]
-fn thumbnail(path: &Path) -> Option<String> {
-    use base64::Engine;
-    let image = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let small = image::DynamicImage::from(image.thumbnail(480, 480).to_rgb8());
-    let mut out = std::io::Cursor::new(vec![]);
-    small.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
-    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner())))
-}
-
-/// Without an image decoder on the phone, a photo that is small enough goes as it is.
-#[cfg(not(desktop))]
-fn thumbnail(path: &Path) -> Option<String> {
-    use base64::Engine;
-    let mime = match files::extension(&path.file_name()?.to_string_lossy())?.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    let data = std::fs::read(path).ok().filter(|d| d.len() <= 2 * 1024 * 1024)?;
-    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data)))
 }
 
 #[cfg(test)]
