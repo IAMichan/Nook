@@ -188,6 +188,15 @@ final class WorktreeReopenTests: XCTestCase {
         XCTAssertEqual(plan(exists: false, onRemote: true, merged: true), .newBranch("nook/next", base: "origin/main"))
     }
 
+    func testRetryReopensOnceTheBranchExists() {
+        // Retrying after the worktree was removed must not make an existing branch again ("already exists").
+        XCTAssertTrue(WorktreeCleanup.retryReopens(branchExists: true, remoteBranchExists: false, merged: false))
+        XCTAssertTrue(WorktreeCleanup.retryReopens(branchExists: false, remoteBranchExists: true, merged: false))
+        XCTAssertTrue(WorktreeCleanup.retryReopens(branchExists: false, remoteBranchExists: false, merged: true))
+        // A setup that failed before its branch was made tries again the way it started.
+        XCTAssertFalse(WorktreeCleanup.retryReopens(branchExists: false, remoteBranchExists: false, merged: false))
+    }
+
     func testUnfinishedWorkComesBackOnItsOwnBranch() {
         XCTAssertEqual(plan(), .branch("nook/feature"))
     }

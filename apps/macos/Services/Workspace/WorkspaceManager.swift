@@ -1314,6 +1314,16 @@ final class WorkspaceManager: ObservableObject {
         let lastPrompt = timeline(id).last { $0.kind == .user }?.text ?? run.task
         if run.isolation == .worktree, !worktreeExists(run), !run.isRemote,
            let root = run.repoRoot, let branch = run.branch, let executable = launchExecutable(run) {
+            // The worktree was removed after the session worked (its pull request merged, it settled, or by hand): its
+            // branch still exists, so it comes back the way a message to it would, never as a branch made again.
+            let merged = PullRequestSync.shared.merged(id) || run.prWatch?.state == "merged"
+            let local = gitService?.localBranchExists(branch, in: root) ?? false
+            let remote = !local && (gitService?.remoteBranchExists(branch, in: root) ?? false)
+            if needsWorktreeReopen(run),
+               WorktreeCleanup.retryReopens(branchExists: local, remoteBranchExists: remote, merged: merged) {
+                reopenWorktree(id, message: lastPrompt, shown: false)
+                return
+            }
             let prefix = settings.sessionDefaults(for: root).branchPrefix
             let reserved = Set(runs.filter { $0.id != id }.compactMap(\.worktreePath))
             let path = WorktreeNaming.worktreePath(
