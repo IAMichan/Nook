@@ -631,7 +631,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-145** Move a session to another project (row menu, palette) and *Locate folder…* for a project whose folder moved (`SessionRelocation`, `WorkspaceManager+Relocation`, `AppModel+Relocation`) · S
 
-- [ ] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
+- [x] **AG-146** Snooze until needed in the desktop app's own session menus (`SnoozePolicy.untilNeeded`, `liftSnoozeUntilNeeded`); the companion menus already offer it (`snoozeUntilNeeded`) · S
 
 - [ ] **AG-147** Next and previous terminal with Ctrl+Tab and Ctrl+Shift+Tab (`terminal.next` / `terminal.previous`, `TerminalCycle`) · S
 
