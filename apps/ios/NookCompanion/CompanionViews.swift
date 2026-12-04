@@ -647,29 +647,22 @@ struct SessionListView: View {
             && (!client.olderEnded || !client.olderSessions.isEmpty)
     }
 
-    /// The list as the Mac's sidebar draws it (`MacListLanes`), with the Working shelf on top so what runs now is the
-    /// first thing you see: then Pinned and Active without a header (Active under its projects when the Mac groups by
-    /// project), then the Snoozed and Settled shelves, with sub-threads under the session they came from.
+    /// The list as the Mac's sidebar holds it (`MacListLanes`), read top-down as what happens and what is left to do:
+    /// *Working* first, so what runs now is the first thing you see, then *Waiting on you* (answered right there), Pinned,
+    /// *Done* (finished and not settled yet, each with its own Settle and "Settle all" over the shelf; under its projects
+    /// when the Mac groups by project), then the Snoozed and Settled shelves, with sub-threads under the session they
+    /// came from. Every part has its own header, so work in progress never runs into what is done.
     @ViewBuilder
     private func macList(_ mac: MacListLanes) -> some View {
-        group(String(localized: "Working"), mac.working, open: $workingOpen)
-        // Pinned and Active have no header, so a hairline keeps them from reading as part of the Working shelf.
-        if !mac.working.isEmpty, !mac.pinned.isEmpty || !mac.active.isEmpty {
-            NookDivider(tint: Theme.hairline)
+        if mac.working.isEmpty, mac.waiting.isEmpty, !mac.active.isEmpty || !mac.pinned.isEmpty, query.isEmpty {
+            CalmLine()
                 .padding(.horizontal, Theme.Spacing.xl)
-                .padding(.vertical, Theme.Spacing.sm)
+                .padding(.top, Theme.Spacing.md)
         }
-        ForEach(mac.pinned) { session in sessionRow(session) }
-        if !mac.pinned.isEmpty, !mac.active.isEmpty {
-            NookDivider(tint: Theme.hairline)
-                .padding(.horizontal, Theme.Spacing.xl)
-                .padding(.vertical, Theme.Spacing.sm)
-        }
-        if mac.grouped {
-            projectShelves(mac.active)
-        } else {
-            ForEach(mac.active) { session in sessionRow(session) }
-        }
+        workingShelf(mac.working)
+        waitingShelf(mac.waiting)
+        group(String(localized: "Pinned"), mac.pinned, open: $pinnedOpen)
+        doneShelf(mac.active, grouped: mac.grouped)
         group(String(localized: "Snoozed"), mac.snoozed, open: $snoozedOpen)
         group(String(localized: "Settled"), mac.settled, open: $settledOpen)
     }
@@ -685,16 +678,8 @@ struct SessionListView: View {
                 .padding(.horizontal, Theme.Spacing.xl)
                 .padding(.top, Theme.Spacing.md)
         }
-        group(String(localized: "Working"), working, open: $workingOpen)
-        if !needsYou.isEmpty {
-            WaitingShelfTitle(count: needsYou.count)
-                .padding(.horizontal, Theme.Spacing.md)
-                .padding(.top, Theme.Spacing.md)
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                ForEach(needsYou) { session in SessionNotice(session: session) { path.append(session.id) } }
-            }
-            .padding(.horizontal, Theme.Spacing.xl)
-        }
+        workingShelf(working)
+        waitingShelf(needsYou)
         doneShelf(lanes.done)
         group(String(localized: "Pinned"), lanes.pinned, open: $pinnedOpen)
         if groupByProject {
@@ -897,7 +882,7 @@ struct SessionListView: View {
     /// The recent sessions under their project's folder, newest project first, as the Mac's list grouped by project:
     /// the header folds it (remembered), and its "+" starts a new session right in that project.
     @ViewBuilder
-    private func projectShelves(_ rest: [SessionDigest]) -> some View {
+    private func projectShelves(_ rest: [SessionDigest], settles: Bool = false) -> some View {
         // Worked out once for every shelf, not per header.
         let projects = startProjects
         let folded = foldedProjects
@@ -930,28 +915,37 @@ struct SessionListView: View {
             .padding(.top, Theme.Spacing.md)
             .padding(.horizontal, Theme.Spacing.md)
             if open {
-                ForEach(project.items) { session in sessionRow(session) }
+                ForEach(project.items) { session in sessionRow(session, settles: settles) }
             }
         }
     }
 
     /// One session in a shelf: a tap opens it, a swipe snoozes or archives it, and a long press offers what you do
-    /// with it most from here (write to it, stop it, start another in its folder) beside the rest.
-    private func sessionRow(_ session: SessionDigest) -> some View {
-        Button { path.append(session.id) } label: {
-            AgentRow(session: session, quietWorking: session.attention == "working" && !Self.needsYou(session))
-                .equatable().detailSelected(session.id)
-        }
-            .buttonStyle(RowPress())
-            .padding(.horizontal, Theme.Spacing.md)
-            // A sub-thread sits one step in under the session it came from, as in the Mac's list (`SessionListPlace.depth`).
-            .padding(.leading, CGFloat(session.place?.depth ?? 0) * Theme.Spacing.xl)
-            .contextMenu {
-                rowShortcuts(session)
-                // The Mac's row menu, in its order (`SessionMenu.row`).
-                SessionActionsMenu(session: session, place: .row)
+    /// with it most from here (write to it, stop it, start another in its folder) beside the rest. `settles`: a finished
+    /// session shows its Settle check at the end of the row, the Mac's checkmark under the pointer, in reach of a thumb.
+    private func sessionRow(_ session: SessionDigest, settles: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            Button { path.append(session.id) } label: {
+                AgentRow(session: session, quietWorking: session.attention == "working" && !Self.needsYou(session))
+                    .equatable().detailSelected(session.id)
             }
-            .sessionSwipeActions(session)
+            .buttonStyle(RowPress())
+            if settles, canSettle(session) {
+                SettleCheck {
+                    Haptics.success()
+                    Task { await client.manage(session, .settle) }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        // A sub-thread sits one step in under the session it came from, as in the Mac's list (`SessionListPlace.depth`).
+        .padding(.leading, CGFloat(session.place?.depth ?? 0) * Theme.Spacing.xl)
+        .contextMenu {
+            rowShortcuts(session)
+            // The Mac's row menu, in its order (`SessionMenu.row`).
+            SessionActionsMenu(session: session, place: .row)
+        }
+        .sessionSwipeActions(session)
     }
 
     @ViewBuilder
@@ -1019,18 +1013,51 @@ struct SessionListView: View {
         }
     }
 
-    /// What finished since you last looked, the Mac's green "Ready" rows: each reads as done until you open it, swipe
-    /// it read or settle it. "Settle all" handles the whole shelf at once, as a Settle sweep over the Mac's rows does.
+    /// What works right now: the shelf's header has the live dot, each row how long ago it last moved.
     @ViewBuilder
-    private func doneShelf(_ sessions: [SessionDigest]) -> some View {
+    private func workingShelf(_ sessions: [SessionDigest]) -> some View {
         if !sessions.isEmpty {
-            let settles = sessions.filter { ($0.actions ?? []).contains(SessionAction.settle.rawValue) }
+            NookShelfHeader(title: String(localized: "Working"), count: sessions.count, open: workingOpen) {
+                Haptics.tap()
+                withAnimation(Theme.reveal) { workingOpen.toggle() }
+            } accessory: {
+                PulseDot(color: Theme.color("working"), size: 6)
+            }
+            .padding(.top, Theme.Spacing.md)
+            .padding(.horizontal, Theme.Spacing.md)
+            if workingOpen {
+                ForEach(sessions) { session in sessionRow(session) }
+            }
+        }
+    }
+
+    /// What waits on you, never folded: each ask as a notice you answer right there.
+    @ViewBuilder
+    private func waitingShelf(_ sessions: [SessionDigest]) -> some View {
+        if !sessions.isEmpty {
+            WaitingShelfTitle(count: sessions.count)
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.top, Theme.Spacing.lg)
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                ForEach(sessions) { session in SessionNotice(session: session) { path.append(session.id) } }
+            }
+            .padding(.horizontal, Theme.Spacing.xl)
+        }
+    }
+
+    /// What finished and is not settled yet: each row settles with its own check (the Mac's checkmark on a row) or a
+    /// swipe, and "Settle all" handles the whole shelf at once, as a Settle sweep over the Mac's rows does. `grouped`
+    /// lays the rows out under their projects, as the Mac's list grouped by project.
+    @ViewBuilder
+    private func doneShelf(_ sessions: [SessionDigest], grouped: Bool = false) -> some View {
+        if !sessions.isEmpty {
+            let settles = sessions.filter(canSettle)
             HStack(spacing: 0) {
                 NookShelfHeader(title: String(localized: "Done"), count: sessions.count, open: doneOpen) {
                     Haptics.tap()
                     withAnimation(Theme.reveal) { doneOpen.toggle() }
                 }
-                if doneOpen, settles.count > 1, client.can(CompanionFeature.manage) {
+                if doneOpen, settles.count > 1 {
                     Button {
                         Haptics.success()
                         Task { for session in settles { await client.manage(session, .settle) } }
@@ -1045,12 +1072,22 @@ struct SessionListView: View {
                     .buttonStyle(PressFade())
                 }
             }
-            .padding(.top, Theme.Spacing.md)
+            .padding(.top, Theme.Spacing.lg)
             .padding(.horizontal, Theme.Spacing.md)
             if doneOpen {
-                ForEach(sessions) { session in sessionRow(session) }
+                if grouped {
+                    projectShelves(sessions, settles: true)
+                } else {
+                    ForEach(sessions) { session in sessionRow(session, settles: true) }
+                }
             }
         }
+    }
+
+    /// The Mac lists Settle for the session and this phone may manage sessions.
+    private func canSettle(_ session: SessionDigest) -> Bool {
+        client.can(CompanionFeature.manage) && client.allows(.operate)
+            && (session.actions ?? []).contains(SessionAction.settle.rawValue)
     }
 
     /// A shelf of sessions, as the Mac's Agents list: its header folds it; the rows stand without lines between them,
@@ -1098,6 +1135,26 @@ private struct CalmLine: View {
         .font(Theme.TextStyle.body)
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.opacity)
+    }
+}
+
+/// A finished row's Settle: a quiet check in a ring at the row's end, the Mac's
+/// checkmark among a row's buttons under the pointer.
+private struct SettleCheck: View {
+    let settle: () -> Void
+
+    var body: some View {
+        Button(action: settle) {
+            Image(icon: "checkmark")
+                .font(Theme.textFont(12, .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 1))
+                .frame(width: SharedMetrics.iconButton, height: SharedMetrics.iconButton)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
+        .accessibilityLabel(Text("Settle"))
     }
 }
 

@@ -7,14 +7,15 @@
   // One session on a shelf (`AgentRow`): the agent's logo, the title with its state or age in the corner, and the folder
   // and branch under it. Touch and hold for what you can do with it. With `left` and `right` it swipes as the iPhone's
   // row (`SessionSwipes`) and the Chats list: to the right one action (read or unread), to the left its buttons, the
-  // outermost of which a full swipe runs when `full` allows it.
+  // outermost of which a full swipe runs when `full` allows it. With `onsettle` a finished row shows its Settle check at
+  // its end, the Mac's checkmark under the pointer (`SettleCheck` on the iPhone).
   import { age, needsYouState, type SessionDigest } from "../../../lib/companion";
   import { SWIPE_BUTTON, swipeAxis, swipeOffset, swipeRelease } from "../../../lib/companion-nav";
   import { haptic } from "../../../lib/haptics";
   import AgentMark from "./AgentMark.svelte";
   import StatusPill from "../../../components/ui/StatusPill.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
-  let { session, onopen, onhold, left = [], right = null, full = false }: {
+  let { session, onopen, onhold, left = [], right = null, full = false, onsettle, settleLabel = "Settle" }: {
     session: SessionDigest;
     onopen: () => void;
     onhold?: (r: DOMRect) => void;
@@ -23,6 +24,9 @@
     right?: RowSwipe | null;
     /** A full swipe to the left runs the outermost button. */
     full?: boolean;
+    /** Settles the session from the check at the row's end. */
+    onsettle?: () => void;
+    settleLabel?: string;
   } = $props();
   const needs = $derived(session.items.length > 0 || needsYouState(session.attention));
   const done = $derived(session.attention === "ready");
@@ -106,6 +110,9 @@
         </span>
       </span>
     </button>
+    {#if onsettle}
+      <button class="settle press" aria-label={settleLabel} onclick={() => { haptic(); onsettle?.(); }}><span class="ring"><Ico name="check" size={14} stroke={2.4} /></span></button>
+    {/if}
   </div>
 </div>
 
@@ -113,6 +120,10 @@
   .swipe { position: relative; overflow: hidden; margin: 0 8px; }
   .slide { position: relative; background: var(--canvas); transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1); }
   .slide.dragging { transition: none; }
+  .slide:has(.settle) { display: flex; align-items: center; }
+  .slide:has(.settle) .row { flex: 1; min-width: 0; }
+  .settle { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--text2) !important; }
+  .ring { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--hairline); display: inline-flex; align-items: center; justify-content: center; }
   .under { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font: var(--pt-label); }
   .under.start { left: 0; right: 0; gap: 8px; padding-left: 20px; opacity: 0.7; transition: opacity 150ms; }
   .under.start.armed { opacity: 1; }

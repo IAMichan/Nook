@@ -41,15 +41,19 @@ enum ProjectGroups {
     }
 }
 
-/// The Agents list exactly as the Mac's sidebar draws it, from the place the Mac gives each session
-/// (`SessionDigest.place`): Pinned, Active (what needs you first, as the Mac sorts it; under their projects when the Mac
-/// groups by project), Working, Snoozed and Settled, each in the Mac's order, sub-threads under the session they came
-/// from. A session the Mac's list does not hold (an approval of an agent it only sees) goes on top of Active when it
-/// waits for you, else at its end.
+/// The Agents list as the Mac's sidebar holds it, from the place the Mac gives each session (`SessionDigest.place`),
+/// laid out so the phone reads at a glance what works and what is done: *Working* (every session at work that needs
+/// nothing from you, also a pinned one and one the Mac keeps in Active because its "Show working" is off), *Waiting on
+/// you* (what needs you, as the Mac sorts it), Pinned, *Done* (the rest of the Mac's Active: finished and not settled
+/// yet, under their projects when the Mac groups by project), then Snoozed and Settled, each in the Mac's order,
+/// sub-threads under the session they came from. A session the Mac's list does not hold (an approval of an agent it
+/// only sees) waits on top when it needs you, else goes at the end of Done.
 struct MacListLanes {
-    var pinned: [SessionDigest] = []
-    var active: [SessionDigest] = []
     var working: [SessionDigest] = []
+    var waiting: [SessionDigest] = []
+    var pinned: [SessionDigest] = []
+    /// The Mac's Active without what works or waits: finished sessions you have not settled yet.
+    var active: [SessionDigest] = []
     var snoozed: [SessionDigest] = []
     var settled: [SessionDigest] = []
     /// The Mac groups its Active sessions by project.
@@ -59,24 +63,32 @@ struct MacListLanes {
     static func place(_ sessions: [SessionDigest], needsYou: (SessionDigest) -> Bool) -> MacListLanes? {
         guard sessions.contains(where: { $0.place != nil }) else { return nil }
         var lanes = MacListLanes()
-        var waiting: [SessionDigest] = []
         var unplaced: [SessionDigest] = []
         let ranked = sessions.sorted { ($0.place?.rank ?? .max, -$0.updated) < ($1.place?.rank ?? .max, -$1.updated) }
         for session in ranked {
             guard let place = session.place else {
-                if needsYou(session) { waiting.append(session) } else { unplaced.append(session) }
+                if needsYou(session) { lanes.waiting.append(session) } else { unplaced.append(session) }
                 continue
             }
             if place.grouped == true { lanes.grouped = true }
             switch place.shelf {
-            case "pinned": lanes.pinned.append(session)
+            case "pinned":
+                // At work it shows with the rest of what works; the pin brings it back on top once it is done.
+                if !needsYou(session), session.attention == "working" { lanes.working.append(session) } else { lanes.pinned.append(session) }
             case "working": lanes.working.append(session)
             case "snoozed": lanes.snoozed.append(session)
             case "settled": lanes.settled.append(session)
-            default: lanes.active.append(session)
+            default:
+                if needsYou(session) {
+                    lanes.waiting.append(session)
+                } else if session.attention == "working" {
+                    lanes.working.append(session)
+                } else {
+                    lanes.active.append(session)
+                }
             }
         }
-        lanes.active = waiting + lanes.active + unplaced
+        lanes.active += unplaced
         return lanes
     }
 }
