@@ -293,13 +293,15 @@ struct PanelNoticeBar<Trailing: View>: View {
     /// Floats in the panel's top-right corner in the toast's bubble (`toastBubble`), as narrow as a toast and on top of
     /// them, instead of a bar under the tabs: a request or a note that comes in while you work elsewhere in the panel.
     var floating: Bool = false
+    /// How many lines of `detail` a floating notice shows; nil for all of it.
+    var detailLines: Int? = 4
     /// What a request that waits for you asks with (`NookNoticeActions`: Allow and Deny).
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         let notice = NookNotice(title: title, detail: detail, symbol: symbol, tone: tone ?? NookTheme.textSecondary,
                                 actions: actions, countdown: countdown, paused: paused, wraps: floating, onOK: onOK,
-                                trailing: trailing)
+                                detailLines: detailLines, trailing: trailing)
             .nookTip(help ?? "")
         if floating {
             notice

@@ -78,6 +78,147 @@ final class GitHubSnapshotBatcherTests: XCTestCase {
         XCTAssertEqual(variables["k2"] as? Int, 3)
     }
 
+    /// Answers both kinds of request: a fingerprint query (scalars and counts) or a full one.
+    private actor FakeGitHub {
+        var updated: [Int: String] = [:]
+        /// Check runs per state, by pull request.
+        var checks: [Int: [String: Int]] = [:]
+        var fingerprintRequests = 0
+        var fullRequests: [[Int]] = []
+        func set(_ number: Int, updated: String, checks: [String: Int] = ["SUCCESS": 2]) {
+            self.updated[number] = updated
+            self.checks[number] = checks
+        }
+        func answer(_ body: Data) -> [String: Any] {
+            let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+            let query = (object["query"] as? String) ?? ""
+            let variables = (object["variables"] as? [String: Any]) ?? [:]
+            let fingerprintOnly = !query.contains("fragment nookSnapshot")
+            var data: [String: Any] = [:]
+            var numbers: [Int] = []
+            for index in 0..<(variables.count / 3) {
+                guard let number = variables["k\(index)"] as? Int else { continue }
+                numbers.append(number)
+                let counts = (checks[number] ?? [:]).map { ["state": $0.key, "count": $0.value] as [String: Any] }
+                let running = (checks[number]?["IN_PROGRESS"] ?? 0) > 0
+                let rollup: [String: Any] = ["state": running ? "PENDING" : "SUCCESS",
+                                             "checkCounts": ["checkRunCountsByState": counts, "statusContextCountsByState": []]]
+                var pull: [String: Any] = ["state": "OPEN", "merged": false, "isDraft": false, "mergeable": "MERGEABLE",
+                                           "mergeStateStatus": "CLEAN", "updatedAt": updated[number] ?? "",
+                                           "headRefOid": "abc", "commentCount": ["totalCount": 0],
+                                           "reviewCount": ["totalCount": 0], "threadCount": ["totalCount": 0],
+                                           "commits": ["nodes": [["commit": ["statusCheckRollup": rollup]]]]]
+                if !fingerprintOnly { pull["title"] = "PR \(number) at \(updated[number] ?? "")" }
+                data["p\(index)"] = ["pullRequest": pull]
+            }
+            if fingerprintOnly { fingerprintRequests += 1 } else { fullRequests.append(numbers.sorted()) }
+            return ["data": data]
+        }
+    }
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = Date(timeIntervalSince1970: 1_000)
+        var now: Date { lock.withLock { value } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
+    }
+
+    private func title(_ answer: GitHubSnapshotBatcher.Answer) -> String? {
+        if case .snapshot(let snapshot) = answer { return snapshot.title }
+        return nil
+    }
+
+    func testUnchangedFingerprintsSkipTheFullRead() async {
+        let github = FakeGitHub()
+        let clock = Clock()
+        let batcher = GitHubSnapshotBatcher(window: .milliseconds(20), now: { clock.now }) { body, _ in await github.answer(body) }
+        await github.set(1, updated: "t1")
+        await github.set(2, updated: "t1")
+
+        // First look: nothing to compare with, so no fingerprint request, one full read of both.
+        async let a = batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        async let b = batcher.snapshot(repo: "o/r", number: 2, token: "t")
+        let first = await [a, b]
+        XCTAssertEqual(first.map(title), ["PR 1 at t1", "PR 2 at t1"])
+        var fingerprints = await github.fingerprintRequests
+        XCTAssertEqual(fingerprints, 0)
+
+        // Number 2 got a comment: only it is read in full.
+        await github.set(2, updated: "t2")
+        clock.advance(60)
+        async let c = batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        async let d = batcher.snapshot(repo: "o/r", number: 2, token: "t")
+        let second = await [c, d]
+        XCTAssertEqual(second.map(title), ["PR 1 at t1", "PR 2 at t2"])
+        fingerprints = await github.fingerprintRequests
+        XCTAssertEqual(fingerprints, 1)
+        var full = await github.fullRequests
+        XCTAssertEqual(full, [[1, 2], [2]])
+
+        // Nothing changed: the fingerprint request is the only one.
+        clock.advance(60)
+        async let e = batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        async let f = batcher.snapshot(repo: "o/r", number: 2, token: "t")
+        let third = await [e, f]
+        XCTAssertEqual(third.map(title), ["PR 1 at t1", "PR 2 at t2"])
+        full = await github.fullRequests
+        XCTAssertEqual(full.count, 2, "no full read when no fingerprint moved")
+        let skipped = await batcher.skippedFullReads
+        XCTAssertEqual(skipped, 3)
+    }
+
+    func testACheckThatFailsWhileOthersRunIsSeenAndOldReadsAreReadInFull() async {
+        let github = FakeGitHub()
+        let clock = Clock()
+        let batcher = GitHubSnapshotBatcher(window: .milliseconds(20), maxAge: 300, now: { clock.now }) { body, _ in
+            await github.answer(body)
+        }
+        await github.set(1, updated: "t1", checks: ["IN_PROGRESS": 3])
+        _ = await batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        clock.advance(10)
+        // Still running, nothing moved: the fingerprint answers.
+        _ = await batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        var full = await github.fullRequests
+        XCTAssertEqual(full, [[1]])
+        // One check failed while two still run: the rollup still says PENDING, the counts do not.
+        await github.set(1, updated: "t1", checks: ["IN_PROGRESS": 2, "FAILURE": 1])
+        clock.advance(10)
+        _ = await batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        full = await github.fullRequests
+        XCTAssertEqual(full, [[1], [1]])
+        // An unchanged one is read in full again once its read is older than maxAge, without asking its fingerprint.
+        clock.advance(400)
+        _ = await batcher.snapshot(repo: "o/r", number: 1, token: "t")
+        full = await github.fullRequests
+        XCTAssertEqual(full, [[1], [1], [1]])
+        let fingerprints = await github.fingerprintRequests
+        XCTAssertEqual(fingerprints, 2)
+    }
+
+    func testFingerprintReadsCountsNotLists() throws {
+        let body = try XCTUnwrap(GitHubPullRequestSnapshotQuery.fingerprintBody([("a/b", 1)]))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let query = try XCTUnwrap(object["query"] as? String)
+        XCTAssertTrue(query.contains("...nookFingerprint"))
+        XCTAssertFalse(query.contains("fragment nookSnapshot"))
+        XCTAssertFalse(query.contains("body"), "no comment or review text in the cheap read")
+        XCTAssertTrue(query.contains("checkRunCountsByState"))
+        // The full read spreads the fingerprint (aliased where its fields take other arguments), so it leaves one behind.
+        let full = try XCTUnwrap(GitHubPullRequestSnapshotQuery.batchBody([("a/b", 1)]))
+        let fullQuery = try XCTUnwrap((try JSONSerialization.jsonObject(with: full) as? [String: Any])?["query"] as? String)
+        XCTAssertTrue(fullQuery.contains("...nookFingerprint"))
+        XCTAssertTrue(fullQuery.contains("fragment nookFingerprint on PullRequest"))
+        XCTAssertTrue(fullQuery.contains("commentCount: comments"))
+        // The same counts in another order are the same fingerprint.
+        func pull(_ counts: [[String: Any]]) -> [String: Any] {
+            ["updatedAt": "t", "commits": ["nodes": [["commit": ["statusCheckRollup": ["checkCounts": ["checkRunCountsByState": counts]]]]]]]
+        }
+        let a = GitHubPullRequestSnapshotQuery.fingerprint(pull: pull([["state": "SUCCESS", "count": 1], ["state": "FAILURE", "count": 2]]))
+        let b = GitHubPullRequestSnapshotQuery.fingerprint(pull: pull([["state": "FAILURE", "count": 2], ["state": "SUCCESS", "count": 1]]))
+        XCTAssertEqual(a, b)
+        XCTAssertNil(GitHubPullRequestSnapshotQuery.fingerprint(pull: [:]), "no updatedAt: nothing safe to compare")
+    }
+
     func testBadgesWakeOnTheSameBeat() {
         let now = Date(timeIntervalSince1970: 1_000.3)
         XCTAssertEqual(PullRequestStatusStore.aligned(30, now: now), 39.7, accuracy: 0.001)

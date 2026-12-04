@@ -500,6 +500,7 @@ targets:
       - path: Services/Workspace/WorkspaceModels.swift
       - path: Services/Workspace/RunChangeKeys.swift
       - path: Services/Workspace/SessionProjects.swift
+      - path: Services/Workspace/SessionRepoWorktrees.swift
       - path: Services/Workspace/AgentAttention.swift
       - path: Services/Workspace/Delegation.swift
       - path: Services/Workspace/Rewind.swift

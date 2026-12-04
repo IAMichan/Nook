@@ -49,7 +49,7 @@ extension WorkspaceManager {
             // A rollback of Claude Code's conversation: this turn resumes a copy at the last message that stays.
             rollback = takeClaudeRollback(id)
             noteConversationTurn(id)
-        case .none:
+        case .freshWithHistory, .none:
             break
         }
         // The lines above changed the stored session; carry on with that.

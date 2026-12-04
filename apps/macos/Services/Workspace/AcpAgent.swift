@@ -428,7 +428,8 @@ enum AcpRPC {
         if mode == .plan, !["read", "search", "think", "fetch"].contains(call.kind) { return false }
         switch permission {
         case .bypass: return true
-        // No ACP agent offers "auto" (see `RunProvider.capabilities`); an old setting allows edits only.
+        // "Auto": Antigravity's own reviewer asks only for what it leaves open; for those, and for every other ACP agent
+        // (none has a reviewer, see `RunProvider.capabilities`), edits are allowed and the rest asks.
         case .acceptEdits, .auto: return ["read", "search", "think", "fetch", "edit", "move"].contains(call.kind)
         case .ask: return ["read", "search", "think"].contains(call.kind)
         }
@@ -866,6 +867,11 @@ enum AcpSessionSettings {
 
     private static func values(_ option: [String: Any]) -> [String] {
         options(option).compactMap { $0["value"] as? String }
+    }
+
+    /// Whether the session lists `mode`, as a mode config option's value or one of its modes.
+    static func offers(mode: String, info: [String: Any]) -> Bool {
+        (values(modeOption(info) ?? [:]) + modeIDs(info)).contains(mode)
     }
 
     private static func modeIDs(_ info: [String: Any]) -> [String] {
