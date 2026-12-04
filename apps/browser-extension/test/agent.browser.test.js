@@ -238,3 +238,37 @@ Thanks for your mail.</textarea>
     await browser.close();
   }
 });
+
+test('the page agent sees and chooses in a select a page built from plain elements', { skip: !chromium && 'Playwright is not installed' }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage({ viewport: { width: 900, height: 640 } });
+    await tab.goto('file://' + fileURLToPath(new URL('./fixtures/custom-select.html', import.meta.url)));
+    await tab.evaluate((nl) => {
+      window.chrome = window.chrome || {};
+      window.chrome.i18n = { getMessage: (key, subs) => (nl[key] || '').replace('$1', (subs || [])[0] || '') };
+    }, texts);
+    await tab.addScriptTag({ content: agentSource });
+    const run = (method, params = {}) => tab.evaluate(([m, p]) => window.__nookAgent.run(m, p), [method, params]);
+    const chosen = () => tab.textContent('#chosen');
+
+    const listed = await run('find');
+    assert.match(listed.text, /\[e\d+\] clickable "A"/, 'the custom select is listed');
+    assert.doesNotMatch(listed.text, /clickable "TXT"/, 'the closed list is not');
+
+    const picked = await run('type', { text: 'A', value: 'TXT' });
+    assert.equal(picked.ok, true, picked.error);
+    assert.equal(await chosen(), 'TXT');
+    assert.equal(await tab.evaluate(() => location.hash), '', 'the "Apps" link was not clicked for the text "A"');
+
+    assert.equal((await run('click', { text: 'TXT' })).ok, true, 'the custom select by its value');
+    assert.equal((await run('click', { text: 'CNAME' })).ok, true, 'an item of the open list');
+    assert.equal(await chosen(), 'CNAME');
+
+    const missing = await run('type', { text: 'CNAME', value: 'SRV' });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /opened no option "SRV"/);
+  } finally {
+    await browser.close();
+  }
+});

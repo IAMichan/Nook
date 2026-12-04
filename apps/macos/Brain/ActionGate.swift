@@ -72,8 +72,12 @@ enum ActionGate {
         return (lead, body)
     }
 
-    /// Actions safe to repeat without deduplication checks.
-    static let repeatable: Set<String> = ["media_control", "set_volume", "open_app", "open_url", "change_setting", "open_settings", "control_ui"]
+    /// Actions safe to repeat without deduplication checks. The browser's steps are clicks and key presses on a page that
+    /// changes under them, like `control_ui`: the same click on "Add record" after a reload is a new step, not a repeat.
+    static let repeatable: Set<String> = [
+        "chrome_click", "chrome_close", "chrome_key", "chrome_open", "chrome_type",
+        "change_setting", "control_ui", "media_control", "open_app", "open_settings", "open_url", "set_volume"
+    ]
     /// Window duration within which an action is considered a duplicate.
     static let duplicateWindow: TimeInterval = 12 * 3600
 

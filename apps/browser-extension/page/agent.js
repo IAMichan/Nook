@@ -205,6 +205,48 @@
     return box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
   }
 
+  // Controls a page builds from plain elements: a div that opens a list (a custom select, a dropdown) and the items in
+  // that list. They have no role, but the page marks them as something to click: a pointer cursor, a tab stop, a popup
+  // they open. Without them Nook cannot see or choose the "Type" of a DNS record in many control panels.
+  const MARKED = '[tabindex]:not([tabindex="-1"]),[aria-haspopup],[aria-expanded],[data-toggle],[data-bs-toggle]';
+  const SKIP = 'html,body,script,style,noscript,svg *,option,label';
+  const CUSTOM_LIMIT = 400;
+  const custom = new WeakSet();
+
+  /**
+   * The custom controls on the page: the outermost element with a pointer cursor (the cursor is inherited, so its
+   * children have one too) or a control's marks, not a real control itself, not inside one and not around one, and not
+   * a large area such as a whole card.
+   */
+  function customControls() {
+    const found = [];
+    const area = innerWidth * innerHeight;
+    for (const element of deepAll('body *')) {
+      if (found.length >= CUSTOM_LIMIT) break;
+      if (element.matches(SKIP) || element.matches(INTERACTIVE)) continue;
+      const marked = element.matches(MARKED);
+      if (!marked) {
+        if (getComputedStyle(element).cursor !== 'pointer') continue;
+        const parent = element.parentElement;
+        if (parent && getComputedStyle(parent).cursor === 'pointer') continue;
+      }
+      if (element.parentElement?.closest(INTERACTIVE) || element.querySelector(INTERACTIVE)) continue;
+      if (!shown(element)) continue;
+      const box = element.getBoundingClientRect();
+      if (box.width * box.height > area / 3) continue;
+      if (!nameOf(element) && !marked) continue;
+      custom.add(element);
+      found.push(element);
+    }
+    return found;
+  }
+
+  /** Elements in the order the page shows them. */
+  function inOrder(elements) {
+    return Array.from(new Set(elements)).sort((a, b) => (a === b ? 0
+      : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  }
+
   /** What a screen reader would call the element: its label first, then its text. */
   function nameOf(element) {
     const labelledBy = element.getAttribute('aria-labelledby');
@@ -239,6 +281,7 @@
     if (tag === 'textarea') return 'textbox';
     if (tag === 'select') return 'combobox';
     if (element.isContentEditable) return 'textbox';
+    if (custom.has(element)) return 'clickable';
     return tag;
   }
 
@@ -283,7 +326,7 @@
   function find(params = {}) {
     const limit = Math.max(1, Math.min(Number(params.limit) || 150, 400));
     const query = clean(params.query).toLowerCase();
-    const nodes = deepAll(INTERACTIVE + ',' + HEADINGS);
+    const nodes = inOrder([...deepAll(INTERACTIVE + ',' + HEADINGS), ...customControls()]);
     const onlyInView = !!params.inView;
     const lines = [];
     let more = 0;
@@ -353,7 +396,7 @@
     if (!want) return null;
     let best = null;
     let bestScore = 0;
-    for (const candidate of deepAll(INTERACTIVE + ',label,option')) {
+    for (const candidate of [...deepAll(INTERACTIVE + ',label,option'), ...customControls()]) {
       const name = nameOf(candidate).toLowerCase();
       if (!name.includes(want)) continue;
       let score = name === want ? 60 : name.startsWith(want) ? 40 : 20;
@@ -468,6 +511,54 @@
   }
 
   /**
+   * A control to choose in rather than type in: not a field, a select or editable text, and without a value of its own
+   * to set (a button or list item has one, but it is not what the user sees).
+   */
+  function choosable(field) {
+    if (field.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(field.tagName)) return false;
+    return !('value' in field) || ['BUTTON', 'LI'].includes(field.tagName);
+  }
+
+  const OPTIONS = '[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],li';
+
+  /** The item named `want` in a list that is open now, other than the control that opened it: exact name first. */
+  function openOption(want, control) {
+    const items = [...deepAll(OPTIONS), ...customControls()]
+      .filter((item) => item !== control && !item.contains(control) && !control.contains(item) && shown(item));
+    const item = items.find((each) => nameOf(each).toLowerCase() === want)
+      || items.find((each) => nameOf(each).toLowerCase().startsWith(want));
+    // A list item that holds a link or button: the page listens on that one.
+    return item ? (item.tagName === 'LI' && item.querySelector(INTERACTIVE)) || item : null;
+  }
+
+  /**
+   * Chooses `value` in a list the page built itself (a custom select or dropdown): opens it with a click on the
+   * control, waits for the item to show, and clicks the item. What it chose shows on the control afterwards.
+   */
+  async function choose(control, value, params) {
+    const want = clean(value).toLowerCase();
+    if (!want) return { ok: false, error: `Say which option to choose in ${describe(control)}.` };
+    const opened = await click({ ref: refFor(control), _from: params._from });
+    if (!opened.ok) return opened;
+    let option = null;
+    for (let tries = 0; tries < 20 && !option; tries += 1) {
+      await sleep(50);
+      option = openOption(want, control);
+    }
+    if (!option) {
+      const seen = [...deepAll(OPTIONS), ...customControls()].filter((item) => shown(item) && item !== control)
+        .map((item) => clean(nameOf(item))).filter(Boolean).slice(0, 15);
+      return {
+        ok: false, cursor: where(),
+        error: `${describe(control)} opened no option "${value}".` + (seen.length ? ` On the page now: ${seen.join(', ')}.` : '')
+      };
+    }
+    const picked = await click({ ref: refFor(option) });
+    if (!picked.ok) return picked;
+    return { ok: true, element: describe(control), cursor: where(), text: `Chose "${clean(nameOf(option))}" in ${describe(control)}.` };
+  }
+
+  /**
    * Types into a field. Short text goes in a few quick steps, as a person types, so search fields and suggestions react
    * as they do for the user; long text goes at once. Never into a password field.
    */
@@ -480,6 +571,7 @@
     }
     if (field.disabled || field.readOnly) return { ok: false, error: `${describe(field)} cannot be edited.` };
     const value = String(params.value ?? '');
+    if (choosable(field)) return choose(field, value, params);
     await reveal(field);
     const at = centerOf(field);
     const isSelect = field.tagName === 'SELECT';
