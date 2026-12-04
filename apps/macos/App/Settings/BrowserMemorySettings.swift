@@ -15,6 +15,8 @@ struct BrowserHistoryRow: View {
                 enabled = $0
                 if !$0 { clear() }
             }))
+        // On the switch's own row: an empty view of its own would be an empty row in the Settings card.
+        .task { count = await Task.detached { BrowserHistory.shared.count }.value }
         if enabled && count > 0 {
             HStack {
                 SettingLabel(tr("settings.browser.history.kept"), detail: tr("settings.browser.history.count", count))
@@ -23,8 +25,6 @@ struct BrowserHistoryRow: View {
                                 detail: tr("confirm.clearBrowserHistory.detail")) { clear() }
             }
         }
-        Color.clear.frame(height: 0)
-            .task { count = await Task.detached { BrowserHistory.shared.count }.value }
     }
 
     private func clear() {

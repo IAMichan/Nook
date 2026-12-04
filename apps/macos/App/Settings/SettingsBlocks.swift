@@ -202,11 +202,25 @@ struct SettingRowText: View {
             Text(title)
                 .foregroundStyle(NookTheme.paper)
             if !detail.isEmpty {
-                Text(detail)
-                    .font(NookTheme.TextStyle.detail)
-                    .foregroundStyle(NookTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsExplanation(text: detail)
             }
+        }
+    }
+}
+
+/// The explanation under a setting or a section's title, in smaller, softer text. A long one keeps its first sentence
+/// in sight with the whole of it behind an ⓘ (`SettingsInfoText.lead`), so a page reads as names and short lines.
+struct SettingsExplanation: View {
+    let text: String
+
+    var body: some View {
+        let lead = SettingsInfoText.lead(of: text)
+        HStack(alignment: .firstTextBaseline, spacing: NookTheme.Spacing.xs) {
+            Text(lead)
+                .font(NookTheme.TextStyle.detail)
+                .foregroundStyle(NookTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if lead != text { SettingsInfoButton(text: text) }
         }
     }
 }
@@ -227,13 +241,18 @@ struct SettingsSectionTitle: View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
             Text(title)
             if let info, !info.isEmpty {
-                Text(info)
-                    .font(NookTheme.TextStyle.detail)
-                    .foregroundStyle(NookTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsExplanation(text: info)
             }
         }
         .settingsAnchor(title)
+    }
+}
+
+extension View {
+    /// A row that only applies while the switch above it is on (shown only then, or dimmed while it is off): set in
+    /// under that switch, so it reads as part of it rather than as a setting of its own.
+    func settingsDependent() -> some View {
+        padding(.leading, NookTheme.Spacing.xl)
     }
 }
 
@@ -501,21 +520,25 @@ struct WorkspaceSettingsSection: View {
         Section {
             Toggle(tr("sched.settings.enable"), isOn: $ws.scheduledTasksEnabled)
             if ws.scheduledTasksEnabled {
-                TextField(tr("sched.settings.port"), value: $ws.scheduledWebhookPort, format: .number.grouping(.never))
-                if ws.scheduledWebhookPort != 0, !(1024...65535).contains(ws.scheduledWebhookPort) {
-                    SettingNote(tr("sched.settings.portInvalid"), tone: .warning)
-                } else if case .listening(let port) = webhook.state {
-                    SettingNote(tr("sched.settings.listening", Int(port)), tone: .success)
-                } else if case .failed(let message) = webhook.state {
-                    SettingNote(tr("sched.webhook.failed", message), tone: .warning)
+                // What only applies with the switch on, set in under it.
+                Group {
+                    TextField(tr("sched.settings.port"), value: $ws.scheduledWebhookPort, format: .number.grouping(.never))
+                    if ws.scheduledWebhookPort != 0, !(1024...65535).contains(ws.scheduledWebhookPort) {
+                        SettingNote(tr("sched.settings.portInvalid"), tone: .warning)
+                    } else if case .listening(let port) = webhook.state {
+                        SettingNote(tr("sched.settings.listening", Int(port)), tone: .success)
+                    } else if case .failed(let message) = webhook.state {
+                        SettingNote(tr("sched.webhook.failed", message), tone: .warning)
+                    }
+                    Toggle(isOn: $ws.scheduledWebhooksPublic) {
+                        SettingInfoLabel(tr("sched.public.toggle"), info: tr("sched.public.help"))
+                    }
+                    if ws.scheduledWebhooksPublic {
+                        SettingNote(tr("sched.public.readable"), tone: .warning)
+                        if relay.state == .noRelay { SettingNote(tr("sched.public.noRelay"), tone: .warning) }
+                    }
                 }
-                Toggle(isOn: $ws.scheduledWebhooksPublic) {
-                    SettingInfoLabel(tr("sched.public.toggle"), info: tr("sched.public.help"))
-                }
-                if ws.scheduledWebhooksPublic {
-                    SettingNote(tr("sched.public.readable"), tone: .warning)
-                    if relay.state == .noRelay { SettingNote(tr("sched.public.noRelay"), tone: .warning) }
-                }
+                .settingsDependent()
             }
             // Nook's own tasks (made in the chat or here) run without the switch for agent tasks, so the list is always there.
             Button(tr("sched.settings.open")) { showScheduled = true }
@@ -1278,6 +1301,8 @@ private struct DefaultBrowserSection: View {
                 SettingInfoLabel(info: tr("browserDefault.target.help")) { SettingText("browserDefault.target") }
             }
             if let error { SettingNote(error, tone: .error) }
+        } header: {
+            SettingsSectionTitle(tr("browserDefault.section"))
         }
         .onAppear {
             DefaultBrowser.refresh()

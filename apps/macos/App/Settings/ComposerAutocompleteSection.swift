@@ -25,50 +25,55 @@ struct ComposerAutocompleteSection: View {
             if brain.suggestChatActions {
                 TextGeneratorRow(label: "suggestActions.model", agentOption: "suggestActions.model.brain",
                                  generator: $brain.actionSuggestionModel)
+                    .settingsDependent()
             }
             SettingToggle(tr("autocomplete.composer.enable"), detail: tr("autocomplete.composer.enableDetail"),
                           isOn: $store.prefs.composerSuggestions)
             if store.prefs.composerSuggestions {
-                Picker(selection: pickerSelection) {
-                    Text(sameLabel).tag("")
-                    Section(tr("autocomplete.composer.local")) {
-                        ForEach(autocomplete.brainModels, id: \.id) { model in
-                            Text("\(model.title) · \(tr("autocomplete.source.brain"))")
-                                .tag(ComposerCompletion.Choice.local(CompletionSource.brainPrefix + model.id).stored)
+                // The model and what it needs, set in under the switch they belong to.
+                Group {
+                    Picker(selection: pickerSelection) {
+                        Text(sameLabel).tag("")
+                        Section(tr("autocomplete.composer.local")) {
+                            ForEach(autocomplete.brainModels, id: \.id) { model in
+                                Text("\(model.title) · \(tr("autocomplete.source.brain"))")
+                                    .tag(ComposerCompletion.Choice.local(CompletionSource.brainPrefix + model.id).stored)
+                            }
+                            ForEach(autocomplete.candidates) { model in
+                                Text("\(model.title) · \(model.sizeText)").tag(ComposerCompletion.Choice.local(model.url.path).stored)
+                            }
+                            if case .local(let identity) = choice, !knownLocal(identity) {
+                                Text((identity as NSString).lastPathComponent).tag(choice.stored)
+                            }
                         }
-                        ForEach(autocomplete.candidates) { model in
-                            Text("\(model.title) · \(model.sizeText)").tag(ComposerCompletion.Choice.local(model.url.path).stored)
+                        Section(tr("autocomplete.composer.subscription")) {
+                            Text(tr("autocomplete.composer.agent")).tag(ComposerCompletion.Choice.agent.stored)
                         }
-                        if case .local(let identity) = choice, !knownLocal(identity) {
-                            Text((identity as NSString).lastPathComponent).tag(choice.stored)
+                        Section(tr("autocomplete.composer.api")) {
+                            ForEach(TextGenerator.apiProviders) { provider in
+                                Text(apiLabel(provider)).tag(ComposerCompletion.Choice.api(provider: provider.rawValue, model: "").stored)
+                            }
                         }
+                    } label: {
+                        SettingText("autocomplete.composer.model")
                     }
-                    Section(tr("autocomplete.composer.subscription")) {
-                        Text(tr("autocomplete.composer.agent")).tag(ComposerCompletion.Choice.agent.stored)
-                    }
-                    Section(tr("autocomplete.composer.api")) {
-                        ForEach(TextGenerator.apiProviders) { provider in
-                            Text(apiLabel(provider)).tag(ComposerCompletion.Choice.api(provider: provider.rawValue, model: "").stored)
+                    if case .api(let raw, _) = choice, let provider = AIProvider(rawValue: raw) {
+                        TextField(tr("textgen.model"), text: $modelDraft,
+                                  prompt: Text(provider.defaultModel.isEmpty ? tr("textgen.model.loaded") : provider.defaultModel))
+                            .onSubmit { saveModel(provider) }
+                            .onAppear { modelDraft = currentModel }
+                            .onChange(of: store.prefs.composerModel) { _, _ in modelDraft = currentModel }
+                        if provider.needsKey && !brain.hasKey(for: provider) {
+                            SettingNote(tr("autocomplete.composer.keyMissing", name(provider)), tone: .warning)
                         }
+                        SettingNote(tr("autocomplete.composer.apiNote", name(provider)))
+                    } else if case .agent = choice {
+                        SettingNote(tr("autocomplete.composer.agentNote"))
+                    } else if autocomplete.brainModels.isEmpty, autocomplete.candidates.isEmpty {
+                        SettingNote(tr("autocomplete.composer.noLocal"), tone: .warning)
                     }
-                } label: {
-                    SettingText("autocomplete.composer.model")
                 }
-                if case .api(let raw, _) = choice, let provider = AIProvider(rawValue: raw) {
-                    TextField(tr("textgen.model"), text: $modelDraft,
-                              prompt: Text(provider.defaultModel.isEmpty ? tr("textgen.model.loaded") : provider.defaultModel))
-                        .onSubmit { saveModel(provider) }
-                        .onAppear { modelDraft = currentModel }
-                        .onChange(of: store.prefs.composerModel) { _, _ in modelDraft = currentModel }
-                    if provider.needsKey && !brain.hasKey(for: provider) {
-                        SettingNote(tr("autocomplete.composer.keyMissing", name(provider)), tone: .warning)
-                    }
-                    SettingNote(tr("autocomplete.composer.apiNote", name(provider)))
-                } else if case .agent = choice {
-                    SettingNote(tr("autocomplete.composer.agentNote"))
-                } else if autocomplete.brainModels.isEmpty, autocomplete.candidates.isEmpty {
-                    SettingNote(tr("autocomplete.composer.noLocal"), tone: .warning)
-                }
+                .settingsDependent()
             }
         } header: {
             SettingsSectionTitle(tr("autocomplete.composer.section"), info: tr("autocomplete.composer.info"))

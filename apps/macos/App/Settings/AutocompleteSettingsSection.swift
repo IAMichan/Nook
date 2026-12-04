@@ -174,7 +174,10 @@ struct AutocompleteSettingsSection: View {
                 StatusRow(title: tr("autocomplete.hint.instructions"), detail: tr("autocomplete.hint.instructionsDetail"), state: .todo) {
                     HStack {
                         if store.prefs.learn {
-                            Button(tr("autocomplete.hint.notNow")) { store.prefs.personalHintsDismissed = true }
+                            Group {
+                                Button(tr("autocomplete.hint.notNow")) { store.prefs.personalHintsDismissed = true }
+                            }
+                            .settingsDependent()
                         }
                         Button(tr("autocomplete.hint.instructionsAdd")) {
                             app.openSettings(section: .autocompleteStyle, highlight: "autocomplete.instructions")
@@ -255,33 +258,50 @@ struct AutocompleteSettingsSection: View {
 
     // MARK: Downloading
 
+    /// Once a model is on this Mac, the catalog of others folds away under "More models": what you have stays in sight,
+    /// and eight Download buttons do not fill the page for a choice already made.
+    @ViewBuilder
     private var downloadSection: some View {
+        let catalog = CompletionCatalogModel.catalog
+        let here = catalog.filter { presentFile($0) != nil || downloads.downloading == $0 }
+        let others = catalog.filter { !here.contains($0) }
+        let found = autocomplete.candidates.filter { file in !catalog.contains { $0.fileName == file.url.lastPathComponent } }
+        let hasModel = !found.isEmpty || !here.isEmpty
         Section {
             // What is already on this Mac comes first: no need to download it again.
-            ForEach(autocomplete.candidates.filter { file in !CompletionCatalogModel.catalog.contains { $0.fileName == file.url.lastPathComponent } }) { file in
-                presentRow(file)
-            }
-            ForEach(CompletionCatalogModel.catalog) { model in downloadRow(model) }
-            // The explanation goes above the field: inside a Form a text field's title becomes its label, and the field itself
-            // was left with no room.
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
-                Text(tr("autocomplete.download.linkPlaceholder"))
-                HStack {
-                    TextField("", text: $customLink, prompt: Text(verbatim: "https://huggingface.co/…/model.gguf").foregroundStyle(NookTheme.textTertiary))
-                        .labelsHidden()
-                        .settingsField()
-                        .frame(maxWidth: .infinity)
-                        .onSubmit(downloadLink)
-                    Button(tr("autocomplete.download"), action: downloadLink)
-                        .disabled(CompletionCatalogModel.custom(from: customLink) == nil || downloads.downloading != nil)
-                }
-            }
-            if let model = downloads.downloading, !CompletionCatalogModel.catalog.contains(model) { downloadRow(model) }
+            ForEach(found) { file in presentRow(file) }
+            ForEach(hasModel ? here : catalog) { model in downloadRow(model) }
+            if !hasModel { linkRow }
+            if let model = downloads.downloading, !catalog.contains(model) { downloadRow(model) }
             if let error = downloads.error { SettingNote(error, tone: .error) }
         } header: {
             SettingsSectionTitle(tr("autocomplete.section.download"), info: tr("autocomplete.download.footer"))
         }
         .id(downloads.changes)
+        if hasModel {
+            SettingsFold(tr("autocomplete.download.more"), summary: tr("autocomplete.download.moreSummary", others.count),
+                         keys: ["autocomplete.download.more"]) {
+                ForEach(others) { model in downloadRow(model) }
+                linkRow
+            }
+        }
+    }
+
+    /// A link to any .gguf file. The explanation goes above the field: inside a Form a text field's title becomes its
+    /// label, and the field itself was left with no room.
+    private var linkRow: some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            Text(tr("autocomplete.download.linkPlaceholder"))
+            HStack {
+                TextField("", text: $customLink, prompt: Text(verbatim: "https://huggingface.co/…/model.gguf").foregroundStyle(NookTheme.textTertiary))
+                    .labelsHidden()
+                    .settingsField()
+                    .frame(maxWidth: .infinity)
+                    .onSubmit(downloadLink)
+                Button(tr("autocomplete.download"), action: downloadLink)
+                    .disabled(CompletionCatalogModel.custom(from: customLink) == nil || downloads.downloading != nil)
+            }
+        }
     }
 
     /// A GGUF model that is already here (found on this Mac or in Nook's folder): use it, or see that it is in use.
@@ -736,8 +756,11 @@ struct AutocompleteSettingsSection: View {
                               isOn: $store.prefs.smallerModelOnBattery)
                 SettingToggle(tr("autocomplete.battery.onDemand"), detail: tr("autocomplete.battery.onDemandDetail"), isOn: $store.prefs.onDemandOnBattery)
                 if store.prefs.onDemandOnBattery {
-                    CompletionKeyRecorder(title: tr("autocomplete.key.suggestNow"), shortcut: $store.prefs.suggestNow, fallback: nil, allowsOff: true)
-                    if store.prefs.suggestNow == nil { SettingNote(tr("autocomplete.battery.onDemandNoKey"), tone: .warning) }
+                    Group {
+                        CompletionKeyRecorder(title: tr("autocomplete.key.suggestNow"), shortcut: $store.prefs.suggestNow, fallback: nil, allowsOff: true)
+                        if store.prefs.suggestNow == nil { SettingNote(tr("autocomplete.battery.onDemandNoKey"), tone: .warning) }
+                    }
+                    .settingsDependent()
                 }
             }
         } header: {
@@ -751,31 +774,40 @@ struct AutocompleteSettingsSection: View {
         Section {
             SettingToggle(tr("autocomplete.emoji"), detail: tr("autocomplete.emojiDetail"), isOn: $store.prefs.emoji)
             if store.prefs.emoji {
-                Picker(tr("autocomplete.skinTone"), selection: $store.prefs.skinTone) {
-                    ForEach(0...5, id: \.self) { tone in
-                        Text(CompletionEmojiCatalog.render(CompletionEmoji(character: "👍", shortcodes: [], toneable: true), skinTone: tone)).tag(tone)
+                Group {
+                    Picker(tr("autocomplete.skinTone"), selection: $store.prefs.skinTone) {
+                        ForEach(0...5, id: \.self) { tone in
+                            Text(CompletionEmojiCatalog.render(CompletionEmoji(character: "👍", shortcodes: [], toneable: true), skinTone: tone)).tag(tone)
+                        }
                     }
-                }
-                if store.prefs.skinTone > 0 { Toggle(tr("autocomplete.neutralEmoji"), isOn: $store.prefs.neutralEmoji) }
-                Picker(tr("autocomplete.emojiGender"), selection: $store.prefs.emojiGender) {
-                    ForEach(0...2, id: \.self) { gender in
-                        Text(CompletionEmojiCatalog.render(CompletionEmoji(character: "🤷", shortcodes: [], toneable: true), skinTone: store.prefs.skinTone,
-                                                           gender: gender) + "  " + tr("autocomplete.emojiGender.\(gender)")).tag(gender)
+                    if store.prefs.skinTone > 0 { Toggle(tr("autocomplete.neutralEmoji"), isOn: $store.prefs.neutralEmoji) }
+                    Picker(tr("autocomplete.emojiGender"), selection: $store.prefs.emojiGender) {
+                        ForEach(0...2, id: \.self) { gender in
+                            Text(CompletionEmojiCatalog.render(CompletionEmoji(character: "🤷", shortcodes: [], toneable: true), skinTone: store.prefs.skinTone,
+                                                               gender: gender) + "  " + tr("autocomplete.emojiGender.\(gender)")).tag(gender)
+                        }
                     }
+                    Toggle(tr("autocomplete.emoticons"), isOn: $store.prefs.emoticons)
                 }
-                Toggle(tr("autocomplete.emoticons"), isOn: $store.prefs.emoticons)
+                .settingsDependent()
             }
             SettingToggle(tr("autocomplete.typos"), detail: tr("autocomplete.typosDetail"), isOn: $store.prefs.typos)
             if store.prefs.typos {
-                Toggle(tr("autocomplete.typoFixes"), isOn: $store.prefs.showTypoFixes)
-                Toggle(tr("autocomplete.holdOnTypo"), isOn: $store.prefs.holdOnTypo)
+                Group {
+                    Toggle(tr("autocomplete.typoFixes"), isOn: $store.prefs.showTypoFixes)
+                    Toggle(tr("autocomplete.holdOnTypo"), isOn: $store.prefs.holdOnTypo)
+                }
+                .settingsDependent()
             }
             SettingToggle(tr("autocomplete.matchSpelling"), detail: tr("autocomplete.matchSpellingDetail"), isOn: $store.prefs.matchSpelling)
             SettingToggle(tr("autocomplete.agentPrompts"), detail: tr("autocomplete.agentPromptsDetail"), isOn: $store.prefs.agentPromptsInTerminals)
             SettingToggle(tr("autocomplete.alternatives"), detail: tr("autocomplete.alternativesDetail"), isOn: $store.prefs.wordAlternatives)
             if store.prefs.wordAlternatives {
-                Toggle(tr("autocomplete.alternativesAuto"), isOn: $store.prefs.autoAlternatives)
-                CompletionKeyRecorder(title: tr("autocomplete.key.alternatives"), shortcut: $store.prefs.alternatives, fallback: nil, allowsOff: true)
+                Group {
+                    Toggle(tr("autocomplete.alternativesAuto"), isOn: $store.prefs.autoAlternatives)
+                    CompletionKeyRecorder(title: tr("autocomplete.key.alternatives"), shortcut: $store.prefs.alternatives, fallback: nil, allowsOff: true)
+                }
+                .settingsDependent()
             }
         } header: {
             SettingText("autocomplete.section.extras")

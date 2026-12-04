@@ -239,9 +239,14 @@ struct ConnectionListAddLabel: View {
     let symbol: String
 
     var body: some View {
-        Label(title, icon: symbol)
-            .font(NookTheme.TextStyle.control)
-            .foregroundStyle(NookTheme.textStrong)
+        // Icon and title drawn side by side rather than as a `Label`: a menu's button shows only a Label's title, so
+        // "+ Add code host" would lose its "+" beside "+ Add machine".
+        HStack(spacing: NookTheme.Spacing.xs) {
+            Image(icon: symbol).accessibilityHidden(true)
+            Text(title)
+        }
+        .font(NookTheme.TextStyle.control)
+        .foregroundStyle(NookTheme.textStrong)
     }
 }
 
