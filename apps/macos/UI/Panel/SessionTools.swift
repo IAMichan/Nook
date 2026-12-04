@@ -674,11 +674,7 @@ struct SessionWorkbench<Conversation: View>: View {
     /// The real diff of these files in this turn (or in all turns), from the session's git snapshots.
     private func gitDiff(_ id: UUID, turn: TurnDiff, files: [TurnDiff.File], options: DiffReadOptions) async throws -> String {
         guard let start = turn.start, let end = turn.end else { return "" }
-        var parts: [String] = []
-        for file in files {
-            parts.append(try await workspace.turnDiff(id, path: file.path, start: start, end: end, options: options))
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
+        return try await workspace.turnDiff(id, paths: files.map(\.path), start: start, end: end, options: options)
     }
 
     /// Opens the most recently closed tab again (with its pull request), skipping tools that are open again or that

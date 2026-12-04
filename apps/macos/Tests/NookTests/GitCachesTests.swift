@@ -104,4 +104,104 @@ final class GitCachesTests: XCTestCase {
         XCTAssertEqual(try resolve(second), again)
         XCTAssertEqual(try resolve(again + "^{tree}"), try resolve(commit + "^{tree}"))
     }
+
+    // MARK: Diffs in one pass
+
+    func testRawNumstatParser() {
+        let text = ":100644 100644 aaa bbb M\0a.txt\0:000000 100644 000 ccc A\0new file.txt\0"
+            + ":100644 100644 ddd ddd R100\0old.txt\0moved.txt\0:100644 000000 eee 000 D\0gone.bin\0"
+            + "2\t1\ta.txt\0" + "3\t0\tnew file.txt\0" + "0\t0\t\0old.txt\0moved.txt\0" + "-\t-\tgone.bin\0"
+        let files = GitService.parseRawNumstat(text)
+        XCTAssertEqual(files.map(\.path), ["a.txt", "new file.txt", "moved.txt", "gone.bin"])
+        XCTAssertEqual(files.map(\.kind), [.modified, .added, .renamed, .deleted])
+        XCTAssertEqual(files[2].oldPath, "old.txt")
+        XCTAssertEqual(files[0].added, 2)
+        XCTAssertEqual(files[0].removed, 1)
+        XCTAssertEqual(files[1].added, 3)
+        XCTAssertNil(files[3].added, "binary")
+        XCTAssertTrue(GitService.parseRawNumstat("").isEmpty)
+    }
+
+    func testChangesSinceAReadTakeOneDiff() throws {
+        let base = try resolve("HEAD")
+        try write("a.txt", "one\ntwo\n")
+        try write("b.txt", "b\n")
+        try git.run(["mv", "a.txt", "c.txt"], in: repo.path)
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "b"], in: repo.path)
+        try write("b.txt", "b\nmore\n")
+        try write("untracked.txt", "u\n")
+        let status = try git.status(repo.path)
+        _ = commands()
+
+        let files = try counted.changes(repo.path, since: base, status: status)
+        XCTAssertEqual(commands().count, 1, "before: --name-status and --numstat, two processes")
+        // The same as the two separate reads gave.
+        var expected = GitService.parseNameStatus(try git.run(["diff", "--name-status", "-z", "-M", base], in: repo.path))
+        let counts = GitService.parseNumstat(try git.run(["diff", "--numstat", "-z", "-M", base], in: repo.path))
+        for index in expected.indices {
+            expected[index].added = counts[expected[index].path]?.added
+            expected[index].removed = counts[expected[index].path]?.removed
+        }
+        expected += status.files.filter { $0.kind == .untracked && !expected.map(\.path).contains($0.path) }
+        XCTAssertEqual(files, expected)
+        XCTAssertTrue(files.contains { $0.kind == .renamed && $0.path == "c.txt" && $0.oldPath == "a.txt" })
+    }
+
+    func testTurnDiffOfManyFilesIsOneBatch() throws {
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("sub/deep"), withIntermediateDirectories: true)
+        for name in ["sub/keep.txt", "sub/edit.txt", "sub/gone.txt", "sub/old.txt", "sub/with space.txt", "sub/caf\u{e9}.txt",
+                     "sub/deep/x.txt", "top.txt"] {
+            try write(name, "\(name)\nline\n")
+        }
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "files"], in: repo.path)
+        let before = GitService.checkpointRef(session: UUID(), index: 0)
+        try git.checkpoint(repo.path, ref: before)
+        try write("sub/edit.txt", "changed\n")
+        try FileManager.default.removeItem(at: repo.appendingPathComponent("sub/gone.txt"))
+        try git.run(["mv", "sub/old.txt", "sub/new.txt"], in: repo.path)
+        try write("sub/with space.txt", "spaced\n")
+        try write("sub/caf\u{e9}.txt", "accent\n")
+        try write("sub/deep/x.txt", "deeper\n")
+        try write("sub/added.txt", "fresh\n")
+        try write("top.txt", "top\n")
+        let after = GitService.checkpointRef(session: UUID(), index: 1)
+        try git.checkpoint(repo.path, ref: after)
+
+        let directory = repo.appendingPathComponent("sub").path
+        let paths = ["edit.txt", "keep.txt", "gone.txt", "old.txt", "new.txt", "with space.txt", "caf\u{e9}.txt", "deep",
+                     "added.txt", "../top.txt", directory + "/edit.txt", "missing.txt"]
+        // Names git quotes and folders make the batch unsure: what it cannot place is read on its own.
+        let plain = paths.filter { $0 != "deep" && !GitService.needsQuoting($0) }
+        for to in [after, nil] as [String?] {
+            // Unsure: the quoted name, the folder, and the files without a section (unchanged, missing, and against the
+            // files as they are now the untracked new one); each of those is read alone.
+            for (list, expected) in [(paths, to == nil ? 7 : 6), (plain, 2)] {
+                let one = try list.map { try git.diff(directory, path: $0, from: before, to: to) }
+                _ = commands()
+                let batch = try counted.diffs(directory, paths: list, from: before, to: to)
+                let used = commands().count
+                XCTAssertEqual(batch, one, "each file exactly as read alone (to: \(to ?? "now"))")
+                XCTAssertEqual(used, expected, "before: \(list.count) git processes, after: \(used)")
+            }
+        }
+        XCTAssertEqual(try git.diffs(directory, paths: ["edit.txt"], from: before, to: after),
+                       [try git.diff(directory, path: "edit.txt", from: before, to: after)])
+    }
+
+    func testPlacingDiffSections() {
+        let batch = "diff --git a/a b/a\nindex 1..2\n-x\n+y\ndiff --git a/b b/b\n-1\n+2\n"
+        XCTAssertEqual(GitService.diffSections(batch).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"])
+        XCTAssertEqual(GitService.diffSections(batch).map(\.body).joined(), batch, "every byte kept")
+        XCTAssertEqual(GitService.placeDiffSections(batch, paths: ["b", "a", "c", nil]),
+                       ["diff --git a/b b/b\n-1\n+2\n", "diff --git a/a b/a\nindex 1..2\n-x\n+y\n", "", nil])
+        // A section nobody claims (a folder asked for): what has none is read on its own.
+        XCTAssertEqual(GitService.placeDiffSections(batch, paths: ["a", "dir"]), ["diff --git a/a b/a\nindex 1..2\n-x\n+y\n", nil])
+        XCTAssertEqual(GitService.repositoryPath("x/../y.txt", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/y.txt")
+        XCTAssertEqual(GitService.repositoryPath("/r/sub/z", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/z")
+        XCTAssertEqual(GitService.repositoryPath("/link/sub/z", directory: "/link/sub", toplevel: "/r", prefix: "sub/"), "sub/z")
+        XCTAssertNil(GitService.repositoryPath("../../out", directory: "/r/sub", toplevel: "/r", prefix: "sub/"))
+        XCTAssertNil(GitService.repositoryPath("/elsewhere/z", directory: "/r/sub", toplevel: "/r", prefix: "sub/"))
+    }
 }

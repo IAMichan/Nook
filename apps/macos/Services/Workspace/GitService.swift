@@ -346,14 +346,8 @@ struct GitService: Sendable {
     /// Everything that differs from `ref` (a commit the branch grew from): committed or not, plus untracked files from
     /// `status`. So work the agent already committed still shows up as a change of the branch.
     func changes(_ directory: String, since ref: String, status: GitStatus) throws -> [GitFileChange] {
-        var files = Self.parseNameStatus(try run(["diff", "--name-status", "-z", "-M", ref], in: directory))
-        let counts = Self.parseNumstat((try? run(["diff", "--numstat", "-z", "-M", ref], in: directory)) ?? "")
-        for index in files.indices {
-            if let count = counts[files[index].path] {
-                files[index].added = count.added
-                files[index].removed = count.removed
-            }
-        }
+        // The files and their lines from one diff (`--raw --numstat`), not two.
+        var files = Self.parseRawNumstat(try run(["diff", "--raw", "--numstat", "-z", "-M", ref], in: directory))
         let known = Set(files.map(\.path))
         files += status.files.filter { $0.kind == .untracked && !known.contains($0.path) }
         return files
@@ -409,15 +403,7 @@ struct GitService: Sendable {
     /// The files one commit changed, with their lines, against its first parent (the empty tree for the first commit).
     func changes(_ directory: String, commit: GitCommitSummary) throws -> [GitFileChange] {
         let parent = commit.parent ?? Self.emptyTree
-        var files = Self.parseNameStatus(try run(["diff", "--name-status", "-z", "-M", parent, commit.id], in: directory))
-        let counts = Self.parseNumstat((try? run(["diff", "--numstat", "-z", "-M", parent, commit.id], in: directory)) ?? "")
-        for index in files.indices {
-            if let count = counts[files[index].path] {
-                files[index].added = count.added
-                files[index].removed = count.removed
-            }
-        }
-        return files
+        return Self.parseRawNumstat(try run(["diff", "--raw", "--numstat", "-z", "-M", parent, commit.id], in: directory))
     }
 
     /// Fields of `git log`, split by the unit separator, one commit per record separator: hash, parents, subject,
