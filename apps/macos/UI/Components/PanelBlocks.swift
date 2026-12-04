@@ -163,8 +163,6 @@ struct NookSearchLauncher: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        // Only the bare magnifier needs a name; the full field shows its prompt.
-        .nookTip(help ?? prompt, enabled: compact)
         .accessibilityLabel(help ?? prompt)
     }
 }
@@ -254,7 +252,6 @@ struct PanelNewButton: View {
     var body: some View {
         Button(action: action) { PanelHeaderIcon(symbol: "square.and.pencil", active: active) }
             .buttonStyle(.nookPlain)
-            .nookTip(label)
             .accessibilityLabel(label)
     }
 }

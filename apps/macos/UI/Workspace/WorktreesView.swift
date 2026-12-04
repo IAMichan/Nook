@@ -25,7 +25,6 @@ struct WorktreesView: View {
                 }
                 // Only the arrow, so the title keeps the room in a narrow tab.
                 Button { workspace.refreshWorktrees(force: true) } label: { Image(icon: "arrow.clockwise") }
-                    .nookTip(tr("ws.git.refresh"))
                     .accessibilityLabel(tr("ws.git.refresh"))
                     .keyboardShortcut("r", modifiers: .command)
             }
@@ -123,12 +122,12 @@ struct WorktreesView: View {
         let active = row.runIDs.compactMap { workspace.run($0) }.contains { $0.status.isActive }
         return HStack(spacing: NookTheme.Spacing.xs) {
             Button { workspace.openInEditor(row.worktree.path) } label: { Image(icon: "chevron.left.forwardslash.chevron.right") }
-                .nookTip(tr("ws.action.openEditor"))
             Button { workspace.openTerminal(row.worktree.path) } label: { Image(icon: "terminal") }
-                .nookTip(tr("ws.action.openTerminal"))
+                .accessibilityLabel(tr("ws.action.openTerminal"))
             if !row.worktree.isMain {
                 Button(role: .destructive) { confirm = row } label: { Image(icon: "trash") }
-                    .nookTip(active ? tr("ws.error.busy") : tr("ws.worktree.remove"))
+                    .nookTip(tr("ws.error.busy"), enabled: active)
+                    .accessibilityLabel(tr("ws.worktree.remove"))
                     .disabled(active || row.worktree.locked)
             }
         }

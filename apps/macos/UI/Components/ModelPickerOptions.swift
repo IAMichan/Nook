@@ -141,7 +141,6 @@ private struct ModelPickerPermissions: View {
                     }
                     .buttonStyle(.nookPlain)
                     .onHover { hovered = $0 ? policy : nil }
-                    .nookTip(policy.label)
                     .accessibilityLabel(policy.label)
                 }
             }

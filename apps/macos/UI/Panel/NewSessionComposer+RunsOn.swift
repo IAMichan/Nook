@@ -100,7 +100,7 @@ struct RunsOnPicker: View {
                 // Opening the menu asks the machines whose answer is older than two minutes; nothing polls.
                 .onAppear { reachability.refresh(machines) }
         }
-        .composerTip(tr("ws.remote.runsOnHelp"))
+        .accessibilityLabel(tr("ws.remote.runsOnHelp"))
     }
 
     /// The machine's address, then how it answered.

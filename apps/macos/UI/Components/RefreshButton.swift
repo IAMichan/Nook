@@ -40,7 +40,6 @@ struct RefreshIconButton: View {
         }
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
-        .nookTip(label)
         .accessibilityLabel(label)
         .accessibilityValue(turning || clicks > acknowledged ? tr("a11y.loading") : "")
     }

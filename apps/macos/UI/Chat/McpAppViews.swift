@@ -498,7 +498,7 @@ private struct McpAppFullscreenView: View {
                 Spacer()
                 Button { session.exitFullscreen() } label: { Image(icon: "arrow.down.right.and.arrow.up.left") }
                     .buttonStyle(.nookBorderless)
-                    .nookTip(tr("ws.mcpApp.exitFullscreen"))
+                    .accessibilityLabel(tr("ws.mcpApp.exitFullscreen"))
                     .keyboardShortcut(.cancelAction)
             }
             .foregroundStyle(NookTheme.textSecondary)

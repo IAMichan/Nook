@@ -607,7 +607,6 @@ struct PullRequestDetailView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("agents.pr.write.open"))
             .accessibilityLabel(tr("agents.pr.write.open"))
             Rectangle().fill(NookTheme.line2).frame(width: 1, height: 18)
             ComposerDropdown(width: 220) {
@@ -622,7 +621,6 @@ struct PullRequestDetailView: View {
                                 title: tr(PullRequestActionPanel.verdictKey(verdict))) { openWriter(detail, review: verdict) }
                 }
             }
-            .nookTip(tr("agents.pr.write.choose"))
             .accessibilityLabel(tr("agents.pr.write.choose"))
         }
         .background(NookTheme.shape(NookTheme.Radius.control).fill(NookTheme.smoke))

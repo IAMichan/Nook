@@ -767,7 +767,6 @@ private struct ChatBubbleView: View, Equatable {
                     Button { showingInfo = true } label: { MessageTicksMark(ticks: ticks) }
                         .buttonStyle(.nookPlain)
                         .pointerStyle(.link)
-                        .nookTip(tr("chat.info.title"))
                         .accessibilityLabel(tr("chat.info.title"))
                 }
             }
@@ -1231,7 +1230,6 @@ private struct MessageMenuButton: View {
         }
         .composerMenu()
         .onHover { hovering = $0 }
-        .nookTip(tr("chat.moreActions"))
         .accessibilityLabel(tr("chat.moreActions"))
     }
 }
@@ -1262,7 +1260,6 @@ private struct ChatJumpButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .animation(NookTheme.hover, value: hovering)
-        .nookTip(tr("chat.jumpToNewest"))
         .accessibilityLabel(tr("chat.jumpToNewest"))
     }
 }
@@ -1327,7 +1324,7 @@ struct QuotedMessage: View {
         if let onShow {
             Button(action: onShow) { label }
                 .buttonStyle(.nookPlain)
-                .nookTip(tr("chat.quote.show"))
+                .accessibilityLabel(tr("chat.quote.show"))
                 .accessibilityHint(tr("chat.quote.show"))
         } else {
             label
@@ -1510,7 +1507,6 @@ private struct BubbleActionButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .hoverLift(hovering, scale: 1.03)
-        .nookTip(label)
         .accessibilityLabel(label)
     }
 }
@@ -1585,7 +1581,6 @@ private struct MoreEmojiButton: View {
         .buttonStyle(.nookPlain)
         .onHover { hovering = $0 }
         .hoverLift(hovering, scale: 1.03)
-        .nookTip(tr("chat.react.more"))
         .accessibilityLabel(tr("chat.react.more"))
     }
 }

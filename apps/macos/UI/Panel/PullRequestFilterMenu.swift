@@ -444,7 +444,6 @@ private struct FilterChoiceRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.nookPlain)
-                .nookTip(hidden ? tr("agents.pulls.repo.show") : tr("agents.pulls.repo.hide"))
                 .accessibilityLabel(hidden ? tr("agents.pulls.repo.show") : tr("agents.pulls.repo.hide"))
             }
         }

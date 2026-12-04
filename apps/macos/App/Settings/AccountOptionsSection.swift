@@ -89,7 +89,6 @@ struct AccountOptionsSection: View {
                         .nookTip(tr("accounts.variables.secret"))
                     Button { rows.removeAll { $0.id == row.id }; saveVariables() } label: { Image(icon: "minus.circle") }
                         .buttonStyle(.nookPlain)
-                        .nookTip(tr("accounts.variables.remove"))
                         .accessibilityLabel(tr("accounts.variables.remove"))
                 }
                 .onSubmit(saveVariables)

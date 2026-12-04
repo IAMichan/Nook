@@ -136,7 +136,6 @@ private struct EmojiGroupTab: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
-        .nookTip(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

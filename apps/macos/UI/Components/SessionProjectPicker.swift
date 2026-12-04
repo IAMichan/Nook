@@ -142,7 +142,7 @@ struct SessionProjectChip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.nookPlain)
-            .nookTip(tr("ws.projects.removeHelp", name))
+            .accessibilityLabel(tr("ws.projects.removeHelp", name))
         }
         .padding(.horizontal, NookTheme.Spacing.md)
         .padding(.vertical, NookTheme.Spacing.xs)

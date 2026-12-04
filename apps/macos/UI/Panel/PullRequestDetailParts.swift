@@ -132,7 +132,6 @@ struct PullRequestCommitEntry: View {
                             .contentShape(NookTheme.shape(NookTheme.Radius.control))
                     }
                     .buttonStyle(.nookPlain)
-                    .nookTip(tr("agents.pr.timeline.commitDetails"))
                     .accessibilityLabel(tr("agents.pr.timeline.commitDetails"))
                     .accessibilityValue(expanded ? tr("compose.queue.expanded") : "")
                 }

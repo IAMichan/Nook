@@ -134,7 +134,6 @@ extension AgentRunPanel {
         } content: {
             sessionActions(run)
         }
-        .nookTip(tr("chat.more"))
         .accessibilityLabel(tr("chat.more"))
     }
 

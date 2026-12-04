@@ -171,7 +171,6 @@ struct BrowserDownloadsButton: View {
                     .roundedBackground(hovering ? WS.subtle : Color.clear, radius: NookTheme.Radius.control)
                     .contentShape(Rectangle())
                     .onHover { hovering = $0 }
-                    .nookTip(tr("browser.downloads.title"))
                     .accessibilityLabel(tr("browser.downloads.title"))
             } content: {
                 DropdownHeader(title: tr("browser.downloads.title"))
