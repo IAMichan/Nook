@@ -8,6 +8,30 @@ final class AgentCommandTests: XCTestCase {
                            resumeSessionID: resume, accountEnvironment: ["CLAUDE_CONFIG_DIR": "/Users/x/.claude-werk"], runID: UUID())
     }
 
+    /// A main thread's agent launches without its own subagent tools, so its sub-agents are delegated tasks the user sees
+    /// in the Agents list; an agent without such a switch launches as before.
+    func testMainThreadTakesTheAgentsOwnSubagentsAway() {
+        var claude = input(.claude)
+        XCTAssertFalse(AgentCommand.spec(claude).arguments.contains("--disallowedTools"))
+        claude.ownSubagentsOff = true
+        let arguments = AgentCommand.spec(claude).arguments
+        guard let flag = arguments.firstIndex(of: "--disallowedTools") else { return XCTFail("no --disallowedTools") }
+        XCTAssertEqual(Array(arguments[(flag + 1)...].prefix(3)), ["Agent", "Task", "Workflow"])
+        XCTAssertTrue(arguments[flag + 4].hasPrefix("--"), "the tool list ends at the next flag")
+
+        var codex = input(.codex)
+        codex.ownSubagentsOff = true
+        let exec = AgentCommand.spec(codex).arguments
+        XCTAssertTrue(zip(exec, exec.dropFirst()).contains { $0 == "-c" && $1 == "features.multi_agent=false" })
+        XCTAssertLessThan(exec.firstIndex(of: "features.multi_agent=false")!, exec.firstIndex(of: "--")!)
+
+        for provider in RunProvider.allCases where provider.capabilities.ownSubagentsOff == .instructionOnly {
+            var plain = input(provider)
+            plain.ownSubagentsOff = true
+            XCTAssertEqual(AgentCommand.spec(plain).arguments, AgentCommand.spec(input(provider)).arguments, "\(provider)")
+        }
+    }
+
     func testClaudeArguments() {
         let spec = AgentCommand.spec(input(.claude, model: "opus", resume: "sess-1", instructions: "Gebruik tabs"))
         let args = spec.arguments

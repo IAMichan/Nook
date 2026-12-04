@@ -991,6 +991,11 @@ struct HomeDigest: Codable, Equatable, Sendable {
         var icon: String
         /// "iris", "mint", "amber" or "coral".
         var tone: String
+        /// What a tap opens on the phone: the session (its `SessionDigest.id`) or the chat (its `InboxChatDigest.id`)
+        /// the row is about; nil from an older Mac or for a row about neither (the phone then opens Agents for an
+        /// agent's row).
+        var session: String? = nil
+        var chat: String? = nil
     }
 
     struct Event: Codable, Equatable, Identifiable, Sendable {
