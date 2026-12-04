@@ -89,6 +89,8 @@ struct ChatTranscript: View, Equatable {
     /// Your fingers or the wheel move the chat (or it still glides from that): nothing else moves it meanwhile.
     /// Read only by the handlers: as state, each start and stop of a scroll drew every message again.
     @State private var interacting = Unobserved(false)
+    /// A glide of the chat's own runs (to a new message, the end, a quote): where it passes is not where it rests.
+    @State private var gliding = Unobserved(false)
     /// When this chat was opened: what comes in the first moments (its newest messages, its pictures) is simply there,
     /// without the chat sliding past everything to reach it.
     @State private var openedAt = Date()
@@ -239,9 +241,7 @@ struct ChatTranscript: View, Equatable {
                 // The button's own animation: on the scroll view it animated whatever else changed in that moment.
                 ZStack {
                     if !atBottom, let last = bubbles.last?.id {
-                        ChatJumpButton(missed: missed) {
-                            withAnimation(NookTheme.scroll) { proxy.scrollTo(last, anchor: .bottom) }
-                        }
+                        ChatJumpButton(missed: missed) { glide(proxy, to: last) }
                         .padding(NookTheme.Spacing.md)
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
@@ -282,6 +282,11 @@ struct ChatTranscript: View, Equatable {
                     }
                     return
                 }
+                // Resting just short of the end while following it: near enough to count as there (`nearBottom`), so
+                // nothing above put it right, and the newest message (or whoever is typing) stayed half out of view.
+                if new.offEnd > 1, new.nearBottom, following, !gliding.value {
+                    settle(proxy)
+                }
                 if new.nearTop, scrolledByUser { loadOlder(proxy, automatic: true) }
                 // Too few messages to scroll: there is no top to reach, so the older ones come in until the chat fills
                 // its room (or its start is there).
@@ -302,6 +307,9 @@ struct ChatTranscript: View, Equatable {
             .onScrollPhaseChange { _, phase in
                 let moving = phase == .interacting || phase == .decelerating
                 interacting.value = moving
+                gliding.value = phase == .animating
+                // Come to rest: at the end, if it still follows it.
+                if phase == .idle { settle(proxy) }
                 if phase == .interacting || phase == .decelerating, !scrolledByUser { userScrolled() }
             }
             // An open gallery of this chat follows its messages: older ones fetched for it, a new photo coming in.
@@ -331,9 +339,7 @@ struct ChatTranscript: View, Equatable {
                     }
                     // Once the new message is laid out: scrolled to in the same update, it is not there yet and the
                     // chat stays where it was.
-                    DispatchQueue.main.async {
-                        withAnimation(NookTheme.scroll) { proxy.scrollTo(last, anchor: .bottom) }
-                    }
+                    DispatchQueue.main.async { glide(proxy, to: last) }
                 } else {
                     var jump = Transaction()
                     jump.disablesAnimations = true
@@ -390,7 +396,7 @@ struct ChatTranscript: View, Equatable {
             .onChange(of: typing != nil) { _, shown in
                 // Only while you are at the newest message: reading back, someone typing does not pull you down.
                 guard shown, atBottom, !interacting.value else { return }
-                withAnimation(NookTheme.scroll) { proxy.scrollTo(ChatTypingBubble.id, anchor: .bottom) }
+                glide(proxy, to: ChatTypingBubble.id)
             }
             // Another chat starts at its newest message again: reaching its top counts only once you scroll there. The
             // Chats tab makes a new transcript for each chat, so a change of the name there is the same chat renamed
@@ -407,6 +413,36 @@ struct ChatTranscript: View, Equatable {
                 drawnFrom = nil
                 drawsAll = false
             }
+        }
+    }
+
+    /// Glides down to a message that came in (or whoever is typing), then settles exactly at the end. The glide aims at
+    /// where the message was when it started: the read strip that comes up above the field with the same message (or the
+    /// field growing) shrinks the chat meanwhile, and the glide then ended with the new message half under that strip,
+    /// near enough to the end (`nearBottom`) that nothing put it right.
+    private func glide(_ proxy: ScrollViewProxy, to id: String) {
+        withAnimation(NookTheme.scroll) {
+            proxy.scrollTo(id, anchor: .bottom)
+        } completion: {
+            settle(proxy)
+        }
+    }
+
+    /// The chat follows its newest message: at it, with no step of yours up, your fingers off, and nothing older being
+    /// drawn or fetched above.
+    private var following: Bool {
+        atBottom && !steppedUp.value && !interacting.value && !loadingOlder && !drawingOlder
+    }
+
+    /// Puts the chat exactly at its end while it follows it, a moment later: a scroll made inside a geometry report is
+    /// put back by SwiftUI. Nothing moves when it is there already.
+    private func settle(_ proxy: ScrollViewProxy) {
+        guard following else { return }
+        DispatchQueue.main.async {
+            guard following, !gliding.value else { return }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
     }
 
@@ -2461,6 +2497,8 @@ private struct TranscriptScrollGeometry: Equatable {
     /// The newest message is in view, give or take a line.
     /// Counts from under the room above (`insetTop`), as the scroll view's end does: `content - container - insetTop`.
     var nearBottom: Bool { content <= container || offset + insetTop + container >= content - 60 }
+    /// How far the view stands above the end (0 at it, or when everything fits).
+    var offEnd: Double { max(content - container - insetTop - offset, 0) }
 }
 
 /// "Deleted" beside the time of a message its writer deleted for everyone that still shows what it said, as "Edited"
