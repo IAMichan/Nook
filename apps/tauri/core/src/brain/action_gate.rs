@@ -9,8 +9,10 @@ use serde_json::{Map, Value};
 use super::command_risk::{self, Level};
 use crate::nooks::StepState;
 
-/// Acties die zonder controle op dubbel uitvoeren herhaald mogen worden.
-pub const REPEATABLE: [&str; 4] = ["media_control", "set_volume", "open_app", "open_url"];
+/// Steps that may run again without the duplicate check. The browser's steps act on a page that changes under them: the
+/// same click after a reload is a new step, not a repeat.
+pub const REPEATABLE: [&str; 9] =
+    ["chrome_click", "chrome_close", "chrome_key", "chrome_open", "chrome_type", "media_control", "open_app", "open_url", "set_volume"];
 /// Hoe lang een actie als dubbel geldt.
 pub const DUPLICATE_WINDOW_SECS: i64 = 12 * 3600;
 
@@ -584,6 +586,9 @@ mod tests {
         let repeatable =
             run_plan(&duplicate, &[Step { tool: "media_control".into(), input: json!({"action": "next"}) }], &[], &[true], &[]).await;
         assert!(matches!(repeatable[0], StepState::Done(_)));
+        let click = Step { tool: "chrome_click".into(), input: json!({"text": "Add record"}) };
+        let again = run_plan(&duplicate, &[click], &[], &[true], &[]).await;
+        assert!(matches!(again[0], StepState::Done(_)), "the same click on a changed page is a new step");
         let blocked = Fake { blocked: Some("send_to_source".into()), ..Fake::new() };
         let plan =
             vec![Step { tool: "send_to_source".into(), input: json!({}) }, Step { tool: "create_reminder".into(), input: json!({}) }];

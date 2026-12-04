@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Fixed
+
+- Nook can click the same button in your browser again (after a reload, or when a form closed) instead of refusing it
+  as a step it already ran, and it now sees and chooses in lists a site builds itself, such as the record type in a
+  hosting panel's DNS settings.
+
 ## [0.1.6-beta.1] - 2026-12-04
 
 Only internal changes; the release page lists them.

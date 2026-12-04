@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom select</title>
+<style>
+  .picker { cursor: pointer; display: inline-block; padding: 4px 8px; border: 1px solid #888; }
+  .menu { position: absolute; display: none; margin: 0; padding: 0; list-style: none; border: 1px solid #888; }
+  .menu.open { display: block; }
+  .menu div { cursor: pointer; padding: 2px 8px; }
+</style>
+</head>
+<body>
+  <!-- A select built from divs, as control panels such as Webbie draw the type of a DNS record: no role, no tab stop. -->
+  <a href="#apps">Apps</a>
+  <p>Type</p>
+  <div class="picker" id="type"><span id="chosen">A</span> <svg width="8" height="8"><path d="M0 0 L8 0 L4 8z"/></svg></div>
+  <div class="menu" id="menu"><div>A</div><div>AAAA</div><div>CNAME</div><div>TXT</div></div>
+  <input id="host" placeholder="host">
+  <script>
+    const menu = document.getElementById('menu');
+    document.getElementById('type').addEventListener('click', () => menu.classList.toggle('open'));
+    for (const item of menu.children) {
+      item.addEventListener('click', () => {
+        document.getElementById('chosen').textContent = item.textContent;
+        menu.classList.remove('open');
+      });
+    }
+  </script>
+</body>
+</html>

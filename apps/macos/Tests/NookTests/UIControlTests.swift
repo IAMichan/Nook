@@ -100,6 +100,13 @@ final class UIControlTests: XCTestCase {
         XCTAssertTrue(ActionGate.repeatable.contains("control_ui"), "the same switch may be flipped twice in a day")
     }
 
+    func testBrowserStepsMayRepeat() {
+        // The same click on a page that changed (a form that closed, a reload) is a new step, never a duplicate.
+        for tool in ["chrome_click", "chrome_type", "chrome_key", "chrome_open", "chrome_close"] {
+            XCTAssertTrue(ActionGate.repeatable.contains(tool), tool)
+        }
+    }
+
     // MARK: Apps and shortcuts that are off limits
 
     func testBlockedApps() {
