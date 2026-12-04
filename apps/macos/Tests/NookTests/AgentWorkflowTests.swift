@@ -263,6 +263,15 @@ final class AgentWorkflowTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(old.id).path))
     }
 
+    func testAScheduledTaskCanStartAWorkflow() throws {
+        let target = ScheduledTaskTarget.workflow(name: "Ship it", projectPath: "/p")
+        let decoded = try JSONDecoder().decode(ScheduledTaskTarget.self, from: JSONEncoder().encode(target))
+        XCTAssertEqual(decoded, target)
+        XCTAssertEqual(decoded.workflowName, "Ship it")
+        XCTAssertFalse(decoded.isNook)
+        XCTAssertNil(decoded.sessionID)
+    }
+
     func testTheLibraryKeepsYourWorkflows() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("workflows-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
