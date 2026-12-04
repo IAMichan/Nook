@@ -478,6 +478,12 @@ extension AppModel {
             let terminal = TerminalStore.shared.open(in: folder, command: command, title: title)
             return { [weak terminal] in terminal?.running ?? false }
         }
+        // Your answer to nook.json commands that waited for you goes to the activity log, with the exact commands.
+        ProjectScriptApprovals.shared.onDecision = { [weak self] request, decision in
+            let commands = request.scripts.map(\.command).joined(separator: " ; ")
+            self?.store.audit(tool: "project_scripts_" + request.purpose.rawValue,
+                              args: "\(request.folder) · \(commands)", result: String(describing: decision))
+        }
         workspace.openTerminalFolders = { TerminalStore.shared.sessions.map(\.directory) }
         workspace.onLowDiskSpace = { [weak self] free, freed, worktrees in self?.warnLowDiskSpace(free: free, freed: freed, worktrees: worktrees) }
         BrowserProfiles.project = { [weak self] key in

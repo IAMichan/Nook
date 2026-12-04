@@ -263,6 +263,7 @@ targets:
       - path: Core/I18n+AgentLifecycle.swift
       - path: Core/I18n+WorktreeCleanup.swift
       - path: Core/I18n+WorktreeSetup.swift
+      - path: Core/I18n+ScriptTrust.swift
       - path: Core/I18n+Automation.swift
       - path: Core/I18n+ChatCompose.swift
       - path: Core/I18n+PullRequests.swift
@@ -711,6 +712,8 @@ targets:
       - path: Services/Workspace/MachineBalance.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
+      - path: Services/Workspace/ProjectScriptTrust.swift
+      - path: Services/Workspace/ProjectScriptApprovals.swift
       - path: Services/Workspace/SettleActions.swift
       - path: Services/Workspace/ProcessTree.swift
       - path: Services/Workspace/TerminalTitle.swift

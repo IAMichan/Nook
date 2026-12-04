@@ -275,9 +275,14 @@ extension WorkspaceManager {
             if let submoduleProblem { self.append(id, RunEvent(kind: .error, text: tr("sc.submodules.failed", submoduleProblem))) }
             // The project's setup (nook.json `runOnWorktreeCreate`). One with `"async": false` holds the first turn until
             // it ended; meanwhile the session stays preparing, and stopping it stops the wait.
-            let setup = ProjectScripts.setup(await Task.detached(priority: .userInitiated) { ProjectScripts.load(folder: path) }.value)
+            let found = await Task.detached(priority: .userInitiated) {
+                (ProjectScripts.load(folder: path), ProjectScriptTrust.projectKey(folder: path))
+            }.value
+            let setup = ProjectScripts.setup(found.0)
+            let project = found.1
             guard !Task.isCancelled, self.run(id)?.status == .preparing else { return }
             let holds = setup.holdsAgent && !prompt.isEmpty
+            let asking = ProjectScriptTrust.shared.untrusted(setup.scripts, project: project)
             self.setupStep(id) {
                 if setup.scripts.isEmpty {
                     $0.skip(.runSetup)
@@ -287,8 +292,12 @@ extension WorkspaceManager {
                     for script in setup.scripts {
                         $0.note(.runSetup, script.async ? tr("ws.setup.note.scriptBackground", script.name) : tr("ws.setup.note.scriptWaits", script.name))
                     }
+                    if !asking.isEmpty { $0.note(.runSetup, tr("ws.setup.note.scriptApproval")) }
                 }
             }
+            // A command from the repository that you have not allowed in this project waits for your yes; the request
+            // shows while the checkpoint is made, and skipping goes on without it (`ProjectScriptApprovals`).
+            async let approval = self.approvedSetupScripts(id, path: path, project: project, scripts: setup.scripts)
             if !holds {
                 self.prepareTasks[id] = nil
                 self.startFirstTurn(id, prompt: prompt, executable: executable)
@@ -301,8 +310,9 @@ extension WorkspaceManager {
             if made {
                 self.recordInitialCheckpoint(id, RunCheckpoint(ref: ref, date: Date(), conversation: .empty))
             }
+            let allowed = await approval
             guard !Task.isCancelled, self.run(id) != nil else { return }
-            let failure = await self.startSetupScripts(id, path: path, scripts: setup.scripts)
+            let failure = await self.startSetupScripts(id, path: path, scripts: allowed)
             self.setupStep(id) {
                 guard $0.isRunning(.runSetup) else { return }
                 if let failure { $0.fail(.runSetup, failure) } else { $0.finish(.runSetup) }
@@ -330,6 +340,18 @@ extension WorkspaceManager {
             setupStep(id) { $0.begin(.startAgent) }
             launchTurn(id, prompt: prompt, executable: executable, showPrompt: false)
         }
+    }
+
+    /// The setup scripts that may run: the commands you allowed in this project at once, the others once you said yes
+    /// (`ProjectScriptApprovals`). A skipped one is named in the conversation.
+    func approvedSetupScripts(_ id: UUID, path: String, project: String, scripts: [ProjectScript]) async -> [ProjectScript] {
+        guard !scripts.isEmpty else { return [] }
+        let answer = await ProjectScriptApprovals.shared.allowed(scripts, folder: path, project: project, purpose: .setup,
+                                                                 runID: id, sessionKey: "run:" + id.uuidString)
+        for script in answer.skipped {
+            append(id, RunEvent(kind: .system, text: tr("ws.event.setupScriptSkipped", script.name)))
+        }
+        return answer.run
     }
 
     /// Starts the project's setup scripts in terminals next to the session, and returns once the ones with

@@ -598,6 +598,8 @@ struct WorkspaceSettingsSection: View {
         } header: {
             SettingsSectionTitle(tr("settings.ws.newSession"), info: tr("settings.scope.footer"))
         }
+        // The nook.json commands this project may run by itself, to see and take back.
+        if !shown.isEmpty { ProjectScriptTrustSection(path: shown) }
         ArchivedProjectsSection(scope: $scope)
     }
 
