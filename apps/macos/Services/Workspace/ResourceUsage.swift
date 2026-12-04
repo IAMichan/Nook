@@ -81,10 +81,50 @@ struct ResourceMeter: Sendable {
     }
 }
 
+/// One reading handed to every reader that asks within `maxAge`, with the moment it was taken. Readers that ask at the
+/// same time wait for a single reading instead of each making their own.
+final class SharedReading<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: (value: Value, time: TimeInterval)?
+    private let maxAge: TimeInterval
+    private let read: () -> Value
+    private let now: () -> TimeInterval
+    /// How many readings were taken (for tests).
+    private(set) var reads = 0
+
+    init(maxAge: TimeInterval, now: @escaping () -> TimeInterval = { Date().timeIntervalSinceReferenceDate },
+         read: @escaping () -> Value) {
+        self.maxAge = maxAge
+        self.now = now
+        self.read = read
+    }
+
+    func value() -> (value: Value, time: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        let time = now()
+        if let last, time >= last.time, time - last.time < maxAge { return last }
+        let reading = (value: read(), time: time)
+        reads += 1
+        last = reading
+        return reading
+    }
+}
+
 #if os(macOS)
 /// Reads every process on this Mac with libproc: parent, start time, CPU time and physical footprint. Processes of other
 /// users that cannot be read are skipped.
 enum ProcessTable {
+    /// The table every view that watches processes reads (each session's usage badge and command dock, every three
+    /// seconds): one walk over all processes serves all of them within the same tick, instead of one walk per view.
+    /// Under three seconds, so each view still gets a fresh reading every tick.
+    static let reading = SharedReading<[ProcessSample]>(maxAge: 2.5) { read() }
+
+    /// The shared reading and when it was taken (`reading`).
+    static func shared() -> (value: [ProcessSample], time: TimeInterval) {
+        reading.value()
+    }
+
     static func read() -> [ProcessSample] {
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return [] }

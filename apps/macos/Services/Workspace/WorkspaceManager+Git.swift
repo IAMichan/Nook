@@ -128,6 +128,20 @@ extension WorkspaceManager {
         }.value
     }
 
+    /// What one turn did to several files, joined as one diff (the files without changes left out): the same as
+    /// `turnDiff` for each file in turn, read in one git pass instead of one process per file.
+    func turnDiff(_ id: UUID, paths: [String], start: Date, end: Date, options: DiffReadOptions = .standard) async throws -> String {
+        guard let run = run(id), let git = sessionGit(for: run) else { throw StartError.noGit }
+        let directory = run.workingDirectory
+        let around = TurnChanges.checkpoints(run.checkpoints ?? [], start: start, end: end)
+        let from = around?.before.ref ?? "HEAD"
+        let to = around?.after?.ref
+        let parts = try await Task.detached(priority: .userInitiated) {
+            try git.diffs(directory, paths: paths, from: from, to: to, ignoreWhitespace: options.ignoreWhitespace)
+        }.value
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     /// The lines one turn added and removed per file (between the same snapshots as `turnDiff`), keyed by the path
     /// relative to the session's folder. Binary files count as nothing. With a snapshot on both sides of the turn these
     /// are all the files it changed, also by a command or script (`sed`, a formatter) that no edit of the agent shows;

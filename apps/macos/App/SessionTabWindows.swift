@@ -348,10 +348,6 @@ private struct SessionTabWindowView: View {
     /// The real diff of these files in this turn, from the session's git snapshots, as the side panel reads it.
     private func gitDiff(_ id: UUID, turn: TurnDiff, files: [TurnDiff.File], options: DiffReadOptions) async throws -> String {
         guard let start = turn.start, let end = turn.end else { return "" }
-        var parts: [String] = []
-        for file in files {
-            parts.append(try await workspace.turnDiff(id, path: file.path, start: start, end: end, options: options))
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
+        return try await workspace.turnDiff(id, paths: files.map(\.path), start: start, end: end, options: options)
     }
 }

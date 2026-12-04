@@ -33,4 +33,24 @@ final class ResourceUsageTests: XCTestCase {
         XCTAssertEqual(ResourceUsage(cpuPercent: 4.25, memoryBytes: 340 << 20, processes: 1).label, "4.2 % · 340 MB")
         XCTAssertEqual(ResourceUsage(cpuPercent: 212.6, memoryBytes: 3 << 30, processes: 9).label, "213 % · 3.0 GB")
     }
+
+    func testOneProcessReadingServesEveryViewInATick() {
+        var clock: TimeInterval = 100
+        var value = 0
+        let reading = SharedReading<Int>(maxAge: 2.5, now: { clock }) { value += 1; return value }
+        // A badge and a dock of two windows ask within the same tick: one walk over the processes.
+        for _ in 0..<4 { XCTAssertEqual(reading.value().value, 1) }
+        XCTAssertEqual(reading.reads, 1, "before: 4 readings, after: 1")
+        XCTAssertEqual(reading.value().time, 100, "measured at the moment it was read, not when it was asked")
+        clock = 102.4
+        XCTAssertEqual(reading.value().value, 1)
+        // The next tick, three seconds on: a fresh reading.
+        clock = 103
+        XCTAssertEqual(reading.value().value, 2)
+        XCTAssertEqual(reading.value().time, 103)
+        // A clock that went back never hands out a reading from the future.
+        clock = 50
+        XCTAssertEqual(reading.value().value, 3)
+        XCTAssertEqual(reading.reads, 3)
+    }
 }

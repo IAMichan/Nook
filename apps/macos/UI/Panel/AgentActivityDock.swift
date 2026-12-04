@@ -463,7 +463,7 @@ struct AgentActivityDock: View {
                 var probes = before
                 var read: [UUID: BackgroundCommandActivity] = [:]
                 var ended: [UUID] = []
-                let table = ProcessTable.read()
+                let table = ProcessTable.shared().value
                 let now = Date().timeIntervalSinceReferenceDate
                 for command in running {
                     var probe = probes[command.id] ?? BackgroundCommandProbe()

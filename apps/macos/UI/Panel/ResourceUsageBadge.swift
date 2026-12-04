@@ -27,12 +27,14 @@ struct ResourceUsageBadge: View {
                 if pids.isEmpty {
                     usage = nil
                 } else {
-                    let tree = await Task.detached(priority: .utility) { () -> [ProcessSample] in
-                        let table = ProcessTable.read()
+                    let (tree, time) = await Task.detached(priority: .utility) { () -> ([ProcessSample], TimeInterval) in
+                        // Shared with the other views that watch processes this tick; measured at the moment it was read.
+                        let table = ProcessTable.shared()
                         var seen = Set<String>()
-                        return pids.flatMap { ResourceMeter.tree(root: $0, in: table) }.filter { seen.insert($0.identity).inserted }
+                        let tree = pids.flatMap { ResourceMeter.tree(root: $0, in: table.value) }.filter { seen.insert($0.identity).inserted }
+                        return (tree, table.time)
                     }.value
-                    if let measured = meter.measure(tree, at: Date().timeIntervalSinceReferenceDate) { usage = measured }
+                    if let measured = meter.measure(tree, at: time) { usage = measured }
                 }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
