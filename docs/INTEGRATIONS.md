@@ -49,6 +49,7 @@ needs a column in that matrix.
 | Chat helper networks | every bridge in `apps/chatd` | `apps/chatd` (bridgev2 `MatrixAPI` in `matrix.go`, the `/v1` API, the `/v1/ws` live line) → `ChatServiceData` |
 | Coding agents | Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity, Cursor, Grok, OpenCode, Pi, the ACP agents you add, Copilot CLI, Muse Code, Amp, Hermes ([`AGENTS.md`](AGENTS.md)) | `ProviderCapabilities` (`WorkspaceModels.swift`), `AgentModelMenu` (models, aliases, levels and effort per agent; an ACP agent you added by its profile), `AcpSessionSettings` and `AcpSessionCapabilities` (`AcpAgent.swift`), `AgentConfigInstaller`, the hook event protocol, the session rows in the notch; for sessions Nook runs, `AgentSignal`/`AgentTimeline` (`AgentTimeline.swift`); for sessions in a terminal, `AgentChatMessage`/`AgentToolStep` (`AgentTranscript.swift`) |
 | Connectors | everything registered with `SourceCatalog.register` | `SourceCatalog` (metadata, tools, aliases, intents) |
+| Issue sources | GitHub (its accounts), GitLab and Gitea/Forgejo/Codeberg (their code-host tokens), Linear (an API key), Jira Cloud (site, email and API token) | `TrackedIssue`, `IssueFilter`, `IssueSavedView` (`IssueModels.swift`); a parser per source in `IssueParsing.swift`; the reads in `IssueSources.swift`; `IssueStore`, `IssueSessionLinks`, `IssueClosingReference` (see *Issues* below) |
 | AI providers | the providers behind the Brain | `AIProvider`, the single `prepareRun` pipeline |
 | Platforms | `apps/macos`, `apps/ios`, `apps/linux`, `apps/windows`, `apps/android`, `apps/tauri` | `packages/protocol`, the companion protocol ([`COMPANION.md`](COMPANION.md)) |
 | Browsers (Nook's extension) | Google Chrome (and Beta, Canary), Chromium, Brave, Microsoft Edge, Arc, Vivaldi. Not Safari (needs an app extension built with Xcode) or Firefox (other native messaging locations and manifest keys); their tabs are read with `read_browser_tab` | `apps/browser-extension` (one extension for every Chromium browser), `BrowserExtensionHost.browsers` (where each browser looks for the host), `BrowserExtensionTools` (the `chrome_*` tools for Nook Chat and every coding agent through `nook_use`, or `browser_*` with `in: "user"`) ([`BROWSER-EXTENSION.md`](BROWSER-EXTENSION.md)) |
@@ -121,6 +122,40 @@ member cannot do:
   folder or on another machine stays where it is.
 - The other platform apps (`apps/tauri`, `apps/ios`, `apps/android`, `apps/windows`, `apps/linux`) have no session side
   panel with a pull request tab, so there is nothing there to change.
+
+## Issues
+
+The Issues page (Agents › Issues, beside Pull requests; `IssuesPanel`) lists the issues assigned to you, mentioning you
+or written by you, from every issue source that is set up. Each source only translates its own answer into
+`TrackedIssue` (`IssueParsing.swift`, tested with fixtures in `IssueParsingTests`); the list, the filters (state, your
+part in it, source, repository or project, label, assignee), the saved views, the notice for a newly assigned issue
+(`IssueAssignments`, Settings › Pull requests › Issues, on by default) and "Start session from issue" are one code for
+all of them. The companion carries the same list (`IssueDigest`, `CompanionFeature.issues`).
+
+| | GitHub | GitLab | Gitea / Forgejo | Linear | Jira |
+|---|---|---|---|---|---|
+| Credentials | the GitHub accounts | the code host's token | the code host's token | API key (Keychain) | site + email:token (Keychain) |
+| Assigned to you | `assignee:@me` | `scope=assigned_to_me` | `assigned=true` | `assignedIssues` | `assignee = currentUser()` |
+| Mentioning you | `mentions:@me` | to-dos with `action=mentioned` | `mentioned=true` | no | no |
+| Written by you | `author:@me` | `scope=created_by_me` | `created=true` | `createdIssues` | `reporter = currentUser()` |
+| Pull request names it | `Closes #12` / `Closes owner/name#12` | `Closes #12` / `Closes group/project#12` | `Closes #12` / `Closes owner/name#12` | `Fixes ENG-42` | `Resolves PROJ-7` |
+
+- **Linear and Jira** have no search for the issues that mention you, so their Mentioned chip stays empty for them.
+- **Bitbucket, Azure DevOps and GitCafe** are not issue sources yet: Bitbucket Cloud and GitCafe have no search for your
+  issues across repositories (only per repository, where the issue tracker is turned on), and Azure DevOps keeps work
+  items per organization, which its code-host token in `ForgeCredentials` does not name. Their pull requests work as
+  before.
+- **Start session from issue** opens the new-session composer on the issue's project (the folder whose remote is its
+  repository, or the folder last used for a tracker's project) with the issue's title, link and description as the
+  prompt; nothing is sent until you press send. With "In a new worktree" the branch is named after the issue
+  (`IssueSessionStart.branchName`, `nook/12-fix-login-crash-3fa2`). The session that starts takes the issue along
+  (`IssueSessionLinks.claim`): its header shows it as a chip (`LinkedIssueChip`), and the pull request opened from its
+  branch carries the closing line in its description (`SourceForge.create` and `newRequestPage` through
+  `IssueClosingReference`, under `## Related issues` when the template has one). This works for every coding agent alike:
+  it lives in the composer and the forge, not in an agent. A model comparison started from an issue does not take the
+  link along yet.
+- **On the phone** the list is read-only (an issue opens in the browser); starting a session from an issue is a Mac
+  action.
 
 ## Chat feature matrix
 

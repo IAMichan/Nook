@@ -38,7 +38,7 @@ enum CompanionScopes {
         // Only a computer paired as a machine gets an answer (checked where they are handled, `PairedDevice.machine`).
         .machine: .always, .tunnel: .always,
         .timeline: .scope(.read), .home: .scope(.read), .usage: .scope(.read), .watch: .scope(.read), .diff: .scope(.read),
-        .pulls: .scope(.read), .pull: .scope(.read), .history: .scope(.read), .entry: .scope(.read),
+        .pulls: .scope(.read), .pull: .scope(.read), .issues: .scope(.read), .history: .scope(.read), .entry: .scope(.read),
         .decide: .scope(.approve), .answer: .scope(.approve),
         .send: .scope(.operate), .stop: .scope(.operate), .options: .scope(.operate), .start: .scope(.operate),
         .manage: .scope(.operate),
@@ -79,7 +79,7 @@ enum CompanionScopes {
         CompanionFeature.liveActivity: .read, CompanionFeature.pullRequests: .read, CompanionFeature.attachments: .operate,
         CompanionFeature.history: .read, CompanionFeature.filePreview: .operate, CompanionFeature.fullTranscript: .read,
         CompanionFeature.chat: .nookChat, CompanionFeature.music: .music, CompanionFeature.inbox: .chats,
-        CompanionFeature.liveChats: .chats, CompanionFeature.avatars: .chats, CompanionFeature.appIcons: .chats, CompanionFeature.chatActions: .chats, CompanionFeature.pullActions: .read, CompanionFeature.notifySettings: .read,
+        CompanionFeature.liveChats: .chats, CompanionFeature.avatars: .chats, CompanionFeature.appIcons: .chats, CompanionFeature.chatActions: .chats, CompanionFeature.pullActions: .read, CompanionFeature.issues: .read, CompanionFeature.notifySettings: .read,
         CompanionFeature.liveConversation: .nookChat, CompanionFeature.nookChats: .nookChat,
         CompanionFeature.nookComposer: .nookChat, CompanionFeature.actionSuggestions: .operate,
         CompanionFeature.gitQuick: .operate, CompanionFeature.scheduledTasks: .read, CompanionFeature.preview: .operate,
@@ -116,6 +116,7 @@ enum CompanionScopes {
             response.home = nil
             response.usage = nil
             response.pulls = nil
+            response.issues = nil
             response.pull = nil
             response.notify = nil
             response.cursor = nil

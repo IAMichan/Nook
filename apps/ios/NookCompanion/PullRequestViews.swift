@@ -24,6 +24,8 @@ struct PullRequestListView: View {
     @AppStorage("pulls.sort") private var sortRaw = PullList.Sort.attention.rawValue
     @AppStorage("pulls.grouping") private var groupingRaw = PullList.Grouping.involvement.rawValue
     @State private var asking: PullQuickAsk?
+    /// The Mac's issues, one tap from its pull requests (`IssueListView`).
+    @State private var showsIssues = false
 
     private var list: [PullDigest] { session.map { client.linkedPulls[$0] ?? [] } ?? client.pulls }
     private var full: Bool { session == nil && client.can(CompanionFeature.pullActions) }
@@ -43,6 +45,9 @@ struct PullRequestListView: View {
                 if !barTitled {
                     PanelHeader(title: "Pull requests", showsSettings: false)
                         .padding(.horizontal, -Theme.Spacing.xl)
+                }
+                if session == nil, client.can(CompanionFeature.issues) {
+                    IssuesLinkRow { showsIssues = true }
                 }
                 if client.phase != .connected, let at = session == nil ? client.pullsAt : nil {
                     Label("As of \(at.formatted(date: .omitted, time: .shortened)) · not connected", systemImage: "wifi.slash")
@@ -89,6 +94,7 @@ struct PullRequestListView: View {
         .toolbar(barTitled ? .automatic : .hidden, for: .navigationBar)
         .screen()
         .navigationDestination(item: $opened) { route in PullRequestDetailView(url: route.url) }
+        .navigationDestination(isPresented: $showsIssues) { IssueListView() }
         .confirmationDialog(asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible, presenting: asking) { ask in
             Button(ask.button, role: ask.kind.isDestructive && ask.kind != .merge ? .destructive : nil) {

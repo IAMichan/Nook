@@ -553,6 +553,7 @@ targets:
       - path: ../../packages/protocol/Sources/CompanionDiagnosticsLog.swift
       - path: ../../packages/protocol/Sources/CompanionResilience.swift
       - path: ../../packages/protocol/Sources/CompanionPullRequests.swift
+      - path: ../../packages/protocol/Sources/CompanionIssues.swift
       - path: ../../packages/protocol/Sources/CompanionShare.swift
       - path: ../../packages/protocol/Sources/CompanionWire.swift
       - path: ../../packages/protocol/Sources/CompanionHistory.swift

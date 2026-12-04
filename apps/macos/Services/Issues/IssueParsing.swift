@@ -184,8 +184,8 @@ enum LinearIssues {
         let key = item.text("identifier")
         guard !key.isEmpty, let url = item["url"] as? String else { return nil }
         let state = item.object("state")
-        // Linear's state types: backlog, unstarted, started, completed, canceled (and triage).
-        let closed = ["completed", "canceled"].contains(state.text("type"))
+        // Linear's state types: triage, backlog, unstarted, started, completed, canceled, duplicate.
+        let closed = ["completed", "canceled", "duplicate"].contains(state.text("type"))
         let assignee = person(item.object("assignee"))
         return TrackedIssue(source: .linear, host: "linear.app",
                             container: item.object("team").text("key").isEmpty ? (key.components(separatedBy: "-").first ?? "") : item.object("team").text("key"),
