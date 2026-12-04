@@ -258,18 +258,14 @@
     if (titleDraft.trim()) await workspace.act(() => workspaceApi.rename(runId, titleDraft.trim()));
   }
 
-  let regeneratingTitle = $state(false);
+  const regeneratingTitle = $derived(workspace.isRegeneratingTitle(runId));
   async function regenerateTitle() {
     if (regeneratingTitle) return;
-    regeneratingTitle = true;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await workspace.act(() => invoke<string>("workspace_regenerate_title", { run: runId }));
+      await workspace.regenerateTitle(runId);
       toast.success(tr("Titel bijgewerkt", "Title updated"));
     } catch (e) {
       toast.error(tr("Kon de titel niet opnieuw genereren", "Could not regenerate title"), e);
-    } finally {
-      regeneratingTitle = false;
     }
   }
 
@@ -499,7 +495,15 @@
         <input class="title-input" bind:value={titleDraft} placeholder={tr("Naam van de sessie", "Session name")} autofocus
           onkeydown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") renaming = false; }} onblur={rename} />
       {:else}
-        <span class="title" role="button" tabindex="-1" title={tr("Dubbelklik om de naam te wijzigen", "Double-click to rename")} ondblclick={() => { titleDraft = run.title; renaming = true; }}>{run.title}</span>
+        {#if regeneratingTitle}
+          <span
+            class="title regenerating"
+            title={tr("Nieuwe titel schrijven…", "Writing a new title…")}
+            aria-label={tr("{title}, nieuwe titel wordt geschreven", "{title}, writing a new title", { title: run.title })}
+          >{run.title}</span>
+        {:else}
+          <span class="title" role="button" tabindex="-1" title={tr("Dubbelklik om de naam te wijzigen", "Double-click to rename")} ondblclick={() => { titleDraft = run.title; renaming = true; }}>{run.title}</span>
+        {/if}
         <Dropdown width={264} below label={tr("Meer", "More")}>
           {#snippet trigger({ toggle, open })}
             <button class="head-chev" class:lit={open} onclick={toggle} aria-expanded={open} title={tr("Meer", "More")} aria-label={tr("Meer", "More")}><Ico name="chevron-down" size={11} stroke={2.6} /></button>
@@ -689,6 +693,9 @@
   .crumb:hover { background: none; color: var(--paper); }
   .slash { color: var(--text3); }
   .title { font: var(--text-emphasis); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .title.regenerating { background: linear-gradient(90deg, var(--text3) 0%, var(--paper) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: title-shimmer 1.8s linear infinite; }
+  @keyframes title-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .title.regenerating { animation: none; background: none; color: var(--text2); } }
   .head-chev { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; margin: 0; border: 0; border-radius: var(--radius-chip); background: none; color: var(--text3); }
   .head-chev:hover, .head-chev.lit { color: var(--paper); background: none; }
   .resources { font: var(--text-label); font-variant-numeric: tabular-nums; color: var(--text3); white-space: nowrap; }
