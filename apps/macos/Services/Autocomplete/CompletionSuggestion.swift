@@ -209,6 +209,9 @@ struct CompletionContext {
     /// The text of the window around the field (Nook's screen reading).
     var screenText: String?
     var clipboard: String?
+    /// The selected word the user wants another word for (see `AutocompleteController.showAlternatives`): without it the model
+    /// only knows what may come here, and offers words of any meaning ("tired" for "happy"); with it, words that mean the same.
+    var replacing: String?
 
     /// What the writing is about, to pick the memories and earlier writing that fit it: where it is written, the newest text on
     /// screen around the field (what it answers) and the text so far. Read whatever the window settings allow; `windowTitle`,
@@ -295,6 +298,10 @@ struct PromptBuilder {
         }
         if let clipboard = cleaned(input.clipboard) { sections.append("Clipboard:\n" + clip(clipboard, to: maxContextLength / 2)) }
         if let after = cleaned(input.after) { sections.append("The author's text goes on after the cursor with:\n" + clip(after, to: maxAfterLength)) }
+        if let word = cleaned(input.replacing) {
+            sections.append("At the cursor the author selected “" + clip(word, to: 40)
+                + "” and wants another word with the same meaning that fits the sentence.")
+        }
         var place: [String] = []
         if let app = cleaned(input.appName) { place.append(app) }
         if let site = cleaned(input.site) { place.append(site) }

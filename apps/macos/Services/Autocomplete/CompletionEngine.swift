@@ -26,7 +26,8 @@ protocol CompletionEngine: AnyObject, Sendable {
     /// Reads `prompt` into the model's cache ahead of the next key, without writing anything or stopping the running request.
     func warm(prompt: CompletionPrompt)
     /// Words that could come next, most likely first, each with the space before it when the model would put one there.
-    func alternatives(prompt: CompletionPrompt, excluding: String, count: Int) async -> [String]
+    /// With `followedBy` (the text after a selected word), the words after which that text reads most naturally first.
+    func alternatives(prompt: CompletionPrompt, excluding: String, followedBy: String, count: Int) async -> [String]
     /// Leans generation toward words the user writes often. Strength 0 turns it off.
     func setPersonalization(words: [String: Double], strength: Double)
 }
@@ -38,6 +39,10 @@ extension CompletionEngine {
 }
 
 enum CompletionWords {
+    /// How many tokens of the text after a selected word rank its alternatives: enough to tell whether the sentence still
+    /// reads on (agreement, a fixed preposition), few enough to stay quick for ten candidates.
+    static let fitTokens = 6
+
     /// Whether a generated piece of word is fine as an alternative: letters, an apostrophe or a hyphen, at least two letters,
     /// not the word it replaces, not one already listed.
     static func acceptable(_ raw: String, excluding: String, among results: [String]) -> String? {

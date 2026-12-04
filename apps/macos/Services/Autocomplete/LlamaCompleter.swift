@@ -251,11 +251,15 @@ final class LlamaCompleter: CompletionEngine, @unchecked Sendable {
     }
 
     /// Words that could come next after `prompt`, most likely first, each with the space before it when the model would put
-    /// one there. For other words for a selected word, and alternatives to the next suggested word.
-    func alternatives(prompt: CompletionPrompt, excluding: String, count: Int) async -> [String] {
+    /// one there. For other words for a selected word, and alternatives to the next suggested word. With `followedBy` (the
+    /// text after a selected word), ranked by how well that text goes on after each word (see `CompletionWords.fitTokens`).
+    func alternatives(prompt: CompletionPrompt, excluding: String, followedBy: String, count: Int) async -> [String] {
         let id = begin()
         return await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.rankedWords(prompt: prompt, excluding: excluding, count: count) { self.superseded(id) }) }
+            queue.async {
+                let words = self.rankedWords(prompt: prompt, excluding: excluding, followedBy: followedBy, count: count) { self.superseded(id) }
+                continuation.resume(returning: words)
+            }
         }
     }
 
@@ -626,13 +630,16 @@ final class LlamaCompleter: CompletionEngine, @unchecked Sendable {
         }
     }
 
-    private func rankedWords(prompt: CompletionPrompt, excluding: String, count: Int, isCancelled: () -> Bool) -> [String] {
+    private func rankedWords(prompt: CompletionPrompt, excluding: String, followedBy: String, count: Int, isCancelled: () -> Bool) -> [String] {
         var text = prompt
         while text.text.last == " " { text.text.removeLast() }
-        guard !isCancelled(), let length = prime(text, reserve: 8, isCancelled: isCancelled), let logits = llama_get_logits_ith(context, -1) else { return [] }
-        let candidates = topTokens(logits, count: count * 4)
-        var results: [String] = []
-        for candidate in candidates {
+        guard !isCancelled(), let length = prime(text, reserve: 8 + CompletionWords.fitTokens, isCancelled: isCancelled),
+              let logits = llama_get_logits_ith(context, -1) else { return [] }
+        let following = Array(tokenize(followedBy, special: false).prefix(CompletionWords.fitTokens))
+        let top = sampler.maximum(logits)
+        let candidates = topTokens(logits, count: count * 4).map { ($0, logProbability(of: $0, in: logits, maximum: top)) }
+        var results: [(word: String, score: Float)] = []
+        for (candidate, candidateScore) in candidates {
             if isCancelled() { return [] }
             if results.count == count { break }
             if llama_vocab_is_eog(vocab, candidate) || llama_vocab_is_control(vocab, candidate) { continue }
@@ -641,19 +648,69 @@ final class LlamaCompleter: CompletionEngine, @unchecked Sendable {
             cached = Array(cached.prefix(length))
             var bytes = piece(candidate)
             var next = [candidate]
+            var score = candidateScore
+            var spelled = false
             for _ in 0..<4 {
-                guard decode(next), let logits = llama_get_logits_ith(context, -1) else { break }
-                let token = mostLikely(logits).0
+                // A failed read empties the cache (see `decode`): nothing after it would be read after the prompt.
+                guard decode(next) else { return Self.ordered(results, byFit: !following.isEmpty) }
+                guard let logits = llama_get_logits_ith(context, -1) else { break }
+                spelled = true
+                let (token, probability) = mostLikely(logits)
                 let piece = self.piece(token)
-                guard let first = piece.first, Character(UnicodeScalar(first)).isLetter || first >= 0x80 || first == UInt8(ascii: "'") else { break }
+                guard let first = piece.first, Character(UnicodeScalar(first)).isLetter || first >= 0x80 || first == UInt8(ascii: "'") else {
+                    next = []
+                    break
+                }
                 bytes += piece
+                score += log(max(probability, .leastNormalMagnitude))
                 next = [token]
             }
-            if let entry = CompletionWords.acceptable(String(decoding: bytes, as: UTF8.self), excluding: excluding, among: results) {
-                results.append(entry)
+            guard let entry = CompletionWords.acceptable(String(decoding: bytes, as: UTF8.self), excluding: excluding, among: results.map(\.word)) else { continue }
+            // How well the rest of the sentence goes on after this word: a filler ("very", "please") that fits what comes
+            // before but not what comes after ranks low.
+            if !following.isEmpty {
+                guard spelled else { continue }
+                guard let fit = fit(of: following, after: next) else { return Self.ordered(results, byFit: true) }
+                score += fit
             }
+            results.append((entry, score))
         }
-        return results
+        return Self.ordered(results, byFit: !following.isEmpty)
+    }
+
+    /// The words of `rankedWords`, by score when it measured the fit with the text after them, else as the model listed them.
+    private static func ordered(_ results: [(word: String, score: Float)], byFit: Bool) -> [String] {
+        guard byFit else { return results.map(\.word) }
+        return results.enumerated().sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }.map(\.element.word)
+    }
+
+    /// The summed log probability of `following` after the word just spelled. `pending` is the word's last piece when it is
+    /// not read yet; empty when the cache already ends with the word and holds the logits after it. What still has to be
+    /// read goes in as one batch with logits for each token.
+    private func fit(of following: [llama_token], after pending: [llama_token]) -> Float? {
+        var score: Float = 0
+        var scored = 0
+        if pending.isEmpty {
+            guard let logits = llama_get_logits_ith(context, -1) else { return nil }
+            score += logProbability(of: following[0], in: logits, maximum: sampler.maximum(logits))
+            scored = 1
+        }
+        let read = pending + following.dropLast()
+        guard scored < following.count, !read.isEmpty else { return score }
+        guard decodeAll(read) else { return nil }
+        // Batch index i holds the logits for what comes after read[i]; following[k] comes after read[k + pending.count - 1].
+        for index in scored..<following.count {
+            guard let logits = llama_get_logits_ith(context, Int32(index + pending.count - 1)) else { return nil }
+            score += logProbability(of: following[index], in: logits, maximum: sampler.maximum(logits))
+        }
+        return score
+    }
+
+    /// The log probability of `token` under `logits`, from their maximum and the sum of their exponents (see
+    /// `CompletionSampler.maximum`).
+    private func logProbability(of token: llama_token, in logits: UnsafeMutablePointer<Float>,
+                                maximum: (index: Int, value: Float, sum: Float)) -> Float {
+        logits[Int(token)] - maximum.value - log(maximum.sum)
     }
 
     /// Reads `tokens` (at most `readChunk`) into the active slot's sequence, after what it holds; logits for the last one.
@@ -666,6 +723,27 @@ final class LlamaCompleter: CompletionEngine, @unchecked Sendable {
             batch.n_seq_id[index] = 1
             batch.seq_id[index]![0] = seq
             batch.logits[index] = index == tokens.count - 1 ? 1 : 0
+        }
+        batch.n_tokens = Int32(tokens.count)
+        guard llama_decode(context, batch) == 0 else {
+            llama_memory_clear(llama_get_memory(context), true)
+            slots = Array(repeating: Slot(), count: slots.count)
+            return false
+        }
+        cached += tokens
+        return true
+    }
+
+    /// Reads `tokens` (at most `readChunk`) as `decode` does, with logits for every one of them, at their index in `tokens`.
+    private func decodeAll(_ tokens: [llama_token]) -> Bool {
+        guard !tokens.isEmpty, tokens.count <= Self.readChunk else { return false }
+        let start = cached.count
+        for (index, token) in tokens.enumerated() {
+            batch.token[index] = token
+            batch.pos[index] = llama_pos(start + index)
+            batch.n_seq_id[index] = 1
+            batch.seq_id[index]![0] = seq
+            batch.logits[index] = 1
         }
         batch.n_tokens = Int32(tokens.count)
         guard llama_decode(context, batch) == 0 else {
