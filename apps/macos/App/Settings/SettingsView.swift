@@ -286,6 +286,7 @@ struct SettingsView: View {
         case .pullRequests:
             WatchedPullRequestsSection()
             ForgeHostsSection()
+            IssueSettingsSection()
             WorkspaceSettingsSection(part: .commits, scope: $sessionScope)
         case .privacy: privacySection(.level)
         case .permissions: privacySection(.access)

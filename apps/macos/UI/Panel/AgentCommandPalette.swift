@@ -263,6 +263,9 @@ struct AgentCommandPalette: View {
             Entry(id: "n:pulls", group: .navigation, symbol: PullRequestIcon.generic, title: tr("agents.footer.pullRequests")) {
                 viewModel.selectedAgentID = AgentsPage.pullRequests; return false
             },
+            Entry(id: "n:issues", group: .navigation, symbol: "smallcircle.filled.circle", title: tr("issues.title"), detail: tr("issues.footerHint")) {
+                viewModel.selectedAgentID = AgentsPage.issues; return false
+            },
             Entry(id: "n:actions", group: .navigation, symbol: "play.circle", title: tr("actions.title"), detail: tr("actions.footerHint")) {
                 viewModel.selectedAgentID = AgentsPage.actions; return false
             },

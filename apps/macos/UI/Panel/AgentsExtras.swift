@@ -5,6 +5,8 @@ import AppKit
 /// under the list; usage opens as a modal), and the tools that are not tied to one session: every terminal, the browser, every worktree.
 enum AgentsPage {
     static let pullRequests = "pulls"
+    /// The issues that need you, from the forges and trackers (`IssuesPanel`).
+    static let issues = "issues"
     /// A repository's GitHub Actions: its workflow runs (CI, a promote, a release) and their jobs and logs.
     static let actions = "actions"
     static let terminals = "terminals"
@@ -12,7 +14,7 @@ enum AgentsPage {
     static let worktrees = "worktrees"
     static let simulator = "simulator"
     /// The pages the footer opens: on them a back button in the footer returns to what was open before.
-    static let footerPages: Set<String> = [pullRequests, actions]
+    static let footerPages: Set<String> = [pullRequests, issues, actions]
     /// The pages that are a tool you work in: the panel widens for them and stays open.
     static let tools: Set<String> = [terminals, browser, worktrees, simulator]
 }
@@ -62,6 +64,8 @@ struct PanelFooter: View {
                        action: openSettings) { _ in ToolGlyph(symbol: "gearshape") }
             FooterIcon(label: tr("agents.footer.pullRequests"), active: selected == AgentsPage.pullRequests,
                        action: { open(AgentsPage.pullRequests) }) { _ in PullRequestGlyph() }
+            FooterIcon(label: tr("issues.title"), hint: tr("issues.footerHint"), active: selected == AgentsPage.issues,
+                       action: { open(AgentsPage.issues) }) { _ in ToolGlyph(symbol: "smallcircle.filled.circle") }
             FooterIcon(label: tr("actions.title"), hint: tr("actions.footerHint"), active: selected == AgentsPage.actions,
                        action: { open(AgentsPage.actions) }) { _ in ToolGlyph(symbol: "play.circle") }
             // Usage opens as a modal over whatever is open, not as a page.

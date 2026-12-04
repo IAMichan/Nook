@@ -45,6 +45,7 @@
     { "name": "pull", "core": false, "json": { "id": "R26", "sent": 1700000034, "op": "pull", "item": "https://github.com/o/r/pull/1" } },
     { "name": "pullActMerge", "core": false, "json": { "id": "R27", "sent": 1700000035, "op": "pullAct", "item": "https://github.com/o/r/pull/1", "pullAction": { "kind": "merge", "method": "squash", "head": "abc123" } } },
     { "name": "pullWork", "core": false, "json": { "id": "R28", "sent": 1700000036, "op": "pullWork", "pullWork": { "url": "https://github.com/o/r/pull/1", "agent": "claude", "task": "Fix the review comments" } } },
+    { "name": "issues", "core": false, "json": { "id": "R33", "sent": 1700000040, "op": "issues" } },
     { "name": "history", "core": false, "json": { "id": "R29", "sent": 1700000037, "op": "history", "text": "checkout", "item": "cursor-2" } },
     { "name": "fileData", "core": false, "json": { "id": "R30", "sent": 1700000038, "op": "fileData", "session": "S1", "item": "README.md", "text": "0" } },
     { "name": "entry", "core": false, "json": { "id": "R31", "sent": 1700000039, "op": "entry", "session": "S1", "item": "E7" } },
