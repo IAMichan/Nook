@@ -59,6 +59,18 @@ final class GitCachesTests: XCTestCase {
                                                 last: .init(head: nil, tree: "t1", commit: "c0")), "c0", "before the first commit")
     }
 
+    func testHeadAndItsTreeComeFromOneReadingOfHead() throws {
+        let parsed = GitService.headAndTree("commit aaa111\nbbb222\n")
+        XCTAssertEqual(parsed.head, "aaa111")
+        XCTAssertEqual(parsed.tree, "bbb222")
+        XCTAssertNil(GitService.headAndTree("").head, "unborn HEAD")
+        XCTAssertNil(GitService.headAndTree("aaa111\nbbb222\n").tree, "not rev-list's shape")
+        let output = try git.run(["rev-list", "--max-count=1", "--format=%T", "HEAD", "--"], in: repo.path)
+        let real = GitService.headAndTree(output)
+        XCTAssertEqual(real.head, try resolve("HEAD"))
+        XCTAssertEqual(real.tree, try resolve("HEAD^{tree}"))
+    }
+
     func testATurnThatChangedNothingMakesNoNewCommit() throws {
         let session = UUID()
         try write("a.txt", "two\n")
