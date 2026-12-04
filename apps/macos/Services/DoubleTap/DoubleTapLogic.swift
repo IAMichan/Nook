@@ -228,8 +228,13 @@ enum DoubleTapLogic {
     code fences). Plain text with line breaks; it is pasted as is.
 
     Rules:
-    - When text is selected, your text replaces the selection: rewrite, translate or fix exactly that, as asked.
+    - When text is selected, your text replaces the selection: rewrite, translate or fix exactly that, as asked. A \
+    request that only says how ("shorter", "more formal", "in English", "fix the typos") is about the selection. Keep \
+    its meaning, its facts and its line breaks unless the request changes them.
     - Otherwise your text goes in at the cursor: make it follow on from the text before the cursor, without repeating it.
+    - When the cursor is in an empty message or reply box and the request says what to answer ("say I'll come \
+    tomorrow", "yes, at three"), write that message as the user would send it: in the language of the conversation on \
+    screen, in their tone, short and natural, addressed to the person they are talking to.
     - Write in the language of the request, unless the request or the document asks for another one; match the tone of \
     the document.
     - Never invent facts about the user (names, addresses, numbers, dates) that are not in what Nook knows or on screen.
@@ -239,8 +244,13 @@ enum DoubleTapLogic {
     """
 
     /// The question for writing at the cursor. `before`/`after`: the text around the cursor; `selected`: the selection.
+    /// `budget`: characters the whole prompt may take on the brain it goes to (`promptBudget`): the selection and the
+    /// text around the cursor come first, then what Nook knows, then the screen in what is left.
     static func writePrompt(request: String, app: String, window: String, before: String, after: String, selected: String,
-                            facts: [String], screen: String, contextLimit: Int = 4_000, screenLimit: Int = 4_000) -> String {
+                            facts: [String], screen: String, contextLimit: Int = 4_000, screenLimit: Int = 4_000,
+                            budget: Int = unlimited) -> String {
+        let contextLimit = min(contextLimit, max(400, budget / 4))
+        let facts = budget >= unlimited ? facts : fittedFacts(facts, limit: budget / 5)
         var lines: [String] = []
         lines.append("The user's request: \(String(request.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1_000)))")
         lines.append("")
@@ -269,12 +279,7 @@ enum DoubleTapLogic {
         } else {
             lines.append(contentsOf: facts.map { "- \($0)" })
         }
-        let shown = screen.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !shown.isEmpty {
-            lines.append("")
-            lines.append("Text on screen:")
-            lines.append(String(shown.prefix(screenLimit)))
-        }
+        appendScreen(screen, to: &lines, budget: budget, cap: screenLimit)
         return lines.joined(separator: "\n")
     }
 
@@ -343,19 +348,20 @@ enum DoubleTapLogic {
     /// itself shows through the accessibility layer, and what Nook read in a picture of it (a screenshot, a scan, a PDF has
     /// no text of its own). In a browser with Nook's extension, `page` is the page's own text, also the part below the
     /// fold, which then stands in for what the window shows. Empty when none has any.
-    static func windowText(shown: String, recognized: String, page: String = "") -> String {
+    /// `limit`: characters per part, less for a small brain.
+    static func windowText(shown: String, recognized: String, page: String = "", limit: Int = maxWindowText) -> String {
         let shown = shown.trimmingCharacters(in: .whitespacesAndNewlines)
         let recognized = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
         let page = page.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts: [String] = []
         if !page.isEmpty {
-            parts.append("Text of the page (the whole page, read by Nook's browser extension):\n" + String(page.prefix(maxWindowText)))
+            parts.append("Text of the page (the whole page, read by Nook's browser extension):\n" + String(page.prefix(limit)))
         } else if !shown.isEmpty {
-            parts.append("Text of the window:\n" + String(shown.prefix(maxWindowText)))
+            parts.append("Text of the window:\n" + String(shown.prefix(limit)))
         }
         // The same text read twice tells the brain nothing new.
         if !recognized.isEmpty, recognized != shown {
-            parts.append("Text Nook read in a picture of the window (OCR, may contain small errors):\n" + String(recognized.prefix(maxWindowText)))
+            parts.append("Text Nook read in a picture of the window (OCR, may contain small errors):\n" + String(recognized.prefix(limit)))
         }
         return parts.joined(separator: "\n\n")
     }
@@ -417,8 +423,12 @@ enum DoubleTapLogic {
     /// The question for one double tap. `facts`: what Nook remembers about the user (already filtered for this brain);
     /// `screen`: the text of the window in front (already shielded), may be empty; `request`: what the user typed in the
     /// notch, may be empty.
+    /// `budget`: characters the whole prompt may take on the brain it goes to (`promptBudget`): the fields come first,
+    /// then the form's own text, what Nook knows, and the screen in what is left.
     static func prompt(app: String, window: String, fields: [DoubleTapField], facts: [String], screen: String,
-                       request: String = "", form: String = "", screenLimit: Int = 6_000) -> String {
+                       request: String = "", form: String = "", screenLimit: Int = 6_000, budget: Int = unlimited) -> String {
+        let facts = budget >= unlimited ? facts : fittedFacts(facts, limit: budget / 4)
+        let formLimit = budget >= unlimited ? Int.max : max(300, budget * 3 / 10)
         var lines: [String] = []
         let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
         if !asked.isEmpty {
@@ -440,7 +450,7 @@ enum DoubleTapLogic {
         if !reads.isEmpty {
             lines.append("")
             lines.append("The form as it reads (fields marked [number]):")
-            lines.append(reads)
+            lines.append(String(reads.prefix(formLimit)))
         }
         lines.append("")
         lines.append("What Nook knows about the user:")
@@ -449,12 +459,7 @@ enum DoubleTapLogic {
         } else {
             lines.append(contentsOf: facts.map { "- \($0)" })
         }
-        let shown = screen.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !shown.isEmpty {
-            lines.append("")
-            lines.append("Text on screen:")
-            lines.append(String(shown.prefix(screenLimit)))
-        }
+        appendScreen(screen, to: &lines, budget: budget, cap: screenLimit)
         return lines.joined(separator: "\n")
     }
 

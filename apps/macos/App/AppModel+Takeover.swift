@@ -185,24 +185,31 @@ extension AppModel {
         guard !request.isEmpty else { return }
         DoubleTap.shared.remember(request)
         viewModel.show(.idle)
-        // "Punt 5 moet dit worden", "verwijder de laatste zin": the part is changed in the document in front, selected and
-        // typed over like a person would. Without a document there, it is a chat message, and a task Nook can take over.
-        if DoubleTapLogic.asksToEdit(request) {
-            DoubleTap.shared.edit(request: request, after: 0.3) { [weak self] in self?.askInNotch(request) }
-            return
+        Task { @MainActor [weak self] in
+            // Where it goes depends on the words and on what is in front: with text selected, "korter" rewrites it; in an
+            // empty reply box, "zeg dat ik morgen kom" is the reply (`DoubleTapLogic.route`).
+            let scene = await DoubleTap.shared.currentScene()
+            self?.carryOut(request, route: DoubleTapLogic.route(request, scene: scene))
         }
-        // "Vul het formulier in": Double Tap fills the form in front, once the app you were in has the keyboard back.
-        if DoubleTapLogic.asksToFill(request) {
-            DoubleTap.shared.fill(request: request, after: 0.3)
-            return
+    }
+
+    /// Starts what the Double Tap field asked, the way `route` says. Writing and editing wait until the app you were in has
+    /// the keyboard back (at most a second); without a cursor or document there, the request goes to the chat after all.
+    private func carryOut(_ request: String, route: DoubleTapRoute) {
+        switch route {
+        case .edit:
+            // "Punt 5 moet dit worden", "verwijder de laatste zin": the part is changed in the document in front,
+            // selected and typed over like a person would.
+            DoubleTap.shared.edit(request: request, after: 1) { [weak self] in self?.askInNotch(request) }
+        case .fill:
+            // "Vul het formulier in": the empty fields of the form in front.
+            DoubleTap.shared.fill(request: request, after: 1)
+        case .write:
+            // "Schrijf een sollicitatiebrief", "vertaal dit", "korter" over a selection: typed where your cursor is.
+            DoubleTap.shared.write(request: request, after: 1) { [weak self] in self?.askInNotch(request) }
+        case .ask:
+            askInNotch(request)
         }
-        // "Schrijf een sollicitatiebrief", "vertaal dit": typed where your cursor is, in Word or any other app. Without a
-        // cursor in a text, it is a chat message after all.
-        if DoubleTapLogic.asksToWrite(request) {
-            DoubleTap.shared.write(request: request, after: 0.3) { [weak self] in self?.askInNotch(request) }
-            return
-        }
-        askInNotch(request)
     }
 
     /// A new conversation in the Nook chat for what was asked in the notch, followed there: its steps in the slim line,
@@ -249,7 +256,13 @@ extension AppModel {
             image = await Task.detached(priority: .userInitiated) { [cg = shot.image] in ChatImage.encode(cg) }.value
             recognized = (try? await ScreenReader.recognize(shot.image)) ?? ""
         }
-        let text = DoubleTapLogic.windowText(shown: window?.text ?? "", recognized: recognized, page: await page ?? "")
+        // A small brain on this Mac reads only so much: the window's text takes a part of what fits, not all of it.
+        let profile = ScreenBrain.$routed.withValue(settings.screenWorker) { settings.brainProfile }
+        let limit = profile.isSmall
+            ? DoubleTapLogic.promptBudget(contextTokens: profile.contextTokens, outputTokens: profile.maxOutputTokens, systemChars: 0) / 4
+            : DoubleTapLogic.maxWindowText
+        let text = DoubleTapLogic.windowText(shown: window?.text ?? "", recognized: recognized, page: await page ?? "",
+                                             limit: limit)
         guard !text.isEmpty || image != nil else { return "" }
         let appName = app.localizedName ?? bundle
         let title = window?.title ?? ""

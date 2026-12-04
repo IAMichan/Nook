@@ -808,6 +808,7 @@ targets:
       - path: Services/DoubleTap/DoubleTapBrowserLogic.swift
       - path: Services/DoubleTap/DoubleTapSuggest.swift
       - path: Services/DoubleTap/DoubleTapEditLogic.swift
+      - path: Services/DoubleTap/DoubleTapRoute.swift
       - path: Services/DoubleTap/DoubleTapRun.swift
       - path: Brain/SettingsPanes.swift
       - path: Services/Autocomplete/GGUFReader.swift

@@ -97,6 +97,18 @@ enum AppleIntelligence {
         throw NookError(unavailableReason)
     }
 
+    /// Loads the model's assets ahead of a request (the Double Tap field just opened), so the first answer does not wait
+    /// for them. Does nothing when the model is not available.
+    @MainActor
+    static func prewarm() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26, *) {
+            guard SystemLanguageModel.default.availability == .available else { return }
+            LanguageModelSession().prewarm()
+        }
+        #endif
+    }
+
     @MainActor
     static func test() async throws -> String {
         #if canImport(FoundationModels)
