@@ -181,6 +181,7 @@ private struct TaskRow: View {
             parts.append(tr(task.target.freshConversation ? "automation.sched.fresh" : "automation.sched.continue"))
         }
         if task.target.isNook { parts.append(tr("automation.sched.destination.nook")) }
+        if let name = task.target.workflowName { parts.append(tr("automation.sched.workflowNamed", name)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -294,7 +295,7 @@ struct ScheduledTaskEditor: View {
     /// Where the runs go: each one a new session in a project, all of them into one session, or Nook Chat itself (each run
     /// a conversation of its own, with drafts and plans that wait for the user).
     private enum Destination: String, CaseIterable, Identifiable {
-        case newSession, session, nook
+        case newSession, session, nook, workflow
         var id: String { rawValue }
 
         var titleKey: String {
@@ -302,6 +303,7 @@ struct ScheduledTaskEditor: View {
             case .newSession: return "automation.sched.destination.new"
             case .session: return "automation.sched.destination.session"
             case .nook: return "automation.sched.destination.nook"
+            case .workflow: return "automation.sched.destination.workflow"
             }
         }
 
@@ -310,6 +312,7 @@ struct ScheduledTaskEditor: View {
             case .newSession: return "plus.bubble"
             case .session: return "square.stack"
             case .nook: return "sparkles"
+            case .workflow: return "list.number"
             }
         }
     }
@@ -331,6 +334,8 @@ struct ScheduledTaskEditor: View {
     @State private var permission: PermissionPolicy
     @State private var onceAt: Date
     @State private var destination: Destination
+    /// The workflow each run starts (`ScheduledTaskTarget.workflow`).
+    @State private var workflowName: String
     @State private var sessionID: UUID?
     @State private var fresh: Bool
     /// Nook Chat only speaks up when something new needs the user.
@@ -361,6 +366,11 @@ struct ScheduledTaskEditor: View {
             destination = .session; sessionID = id; fresh = isFresh
         }
         if existing?.target.isNook == true || (existing == nil && forNook) { destination = .nook }
+        var workflowName = ""
+        if case .workflow(let name, let p)? = existing?.target {
+            destination = .workflow; workflowName = name; path = p
+        }
+        _workflowName = State(initialValue: workflowName)
         _destination = State(initialValue: destination)
         _sessionID = State(initialValue: sessionID)
         _fresh = State(initialValue: fresh)
@@ -420,7 +430,7 @@ struct ScheduledTaskEditor: View {
                         .roundedBackground(NookTheme.field, radius: NookTheme.Radius.control)
                 }
                 field(tr("automation.sched.destination")) { destinationPicker }
-                if destination == .newSession {
+                if destination == .newSession || destination == .workflow {
                 field(tr("sched.field.project")) {
                     HStack(spacing: NookTheme.Spacing.md) {
                         Text(path.isEmpty ? tr("sched.field.noProject") : AgentPathFormat.tilde(path))
@@ -433,12 +443,23 @@ struct ScheduledTaskEditor: View {
                         SmallGhostButton(title: tr("sched.field.choose"), action: chooseFolder)
                     }
                 }
+                if destination == .workflow {
+                    field(tr("automation.sched.field.workflow")) {
+                        Picker("", selection: $workflowName) {
+                            Text(tr("automation.sched.field.noWorkflow")).tag("")
+                            ForEach(workflowNames, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 300, alignment: .leading)
+                    }
+                } else {
                 field(tr("sched.field.agent")) {
                     Picker("", selection: $provider) {
                         ForEach(providers) { Text($0.displayName).tag($0) }
                     }
                     .labelsHidden()
                     .frame(maxWidth: 240, alignment: .leading)
+                }
                 }
                 } else if destination == .session {
                     sessionPicker
@@ -871,8 +892,16 @@ struct ScheduledTaskEditor: View {
 
     // MARK: Actions
 
+    /// Your workflows and the chosen project's nook.json ones, by name.
+    private var workflowNames: [String] {
+        let runner = AgentWorkflowRunner.shared
+        var seen: Set<String> = []
+        return (runner.workflows + runner.projectWorkflows(folder: path)).map(\.name).filter { seen.insert($0).inserted }
+    }
+
     private var problem: String? {
-        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tr("sched.invalid.prompt") }
+        // A workflow's prompt is only its {{input}}, which it may not need.
+        if destination != .workflow, prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tr("sched.invalid.prompt") }
         switch destination {
         case .newSession:
             if path.isEmpty || !FileManager.default.fileExists(atPath: path) { return tr("sched.invalid.project") }
@@ -880,6 +909,9 @@ struct ScheduledTaskEditor: View {
             if sessionID == nil { return tr("automation.sched.invalid.session") }
         case .nook:
             if kind == .interval, minutes < NookSchedule.minimumMinutes { return tr("automation.sched.invalid.nookInterval", NookSchedule.minimumMinutes) }
+        case .workflow:
+            if path.isEmpty || !FileManager.default.fileExists(atPath: path) { return tr("sched.invalid.project") }
+            if workflowName.isEmpty { return tr("automation.sched.invalid.workflow") }
         }
         // A once-task whose moment passed is fine when it is unchanged (it ran, or runs when the Mac wakes).
         if kind == .once, onceAt <= Date(), existing?.rule != .once(at: onceAt) { return tr("automation.sched.invalid.past") }
@@ -922,7 +954,7 @@ struct ScheduledTaskEditor: View {
         }
         var profileID: String?
         if case .newSession(_, let name, let id)? = existing?.target, name == provider.rawValue { profileID = id }
-        let firstLine = prompt.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
+        let firstLine = prompt.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? workflowName
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let task = ScheduledTask(
             id: existing?.id ?? UUID(),
@@ -949,6 +981,7 @@ struct ScheduledTaskEditor: View {
         case .newSession: return .newSession(projectPath: path, provider: provider.rawValue, profileID: profileID)
         case .session: return .existingSession(id: sessionID ?? UUID(), fresh: fresh)
         case .nook: return .nook
+        case .workflow: return .workflow(name: workflowName, projectPath: path)
         }
     }
 }

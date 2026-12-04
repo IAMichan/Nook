@@ -86,6 +86,8 @@ enum AgentCommand {
         var ownSubagentsOff = false
         /// Nook's MCP servers and the skills chosen for the session (`SessionMCP`), the way this agent takes them at launch.
         var sessionMCP: SessionMCPLaunch? = nil
+        /// The schema of a typed result the session still owes (`ProviderCapabilities.structuredOutput`); nil for none.
+        var outputSchema: String? = nil
     }
 
     static func spec(_ input: Input) -> LaunchSpec {
@@ -119,6 +121,7 @@ enum AgentCommand {
             arguments += effortArguments(input.provider, effort: input.effort)
             arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             arguments += ownSubagentsArguments(input)
+            arguments += input.provider.capabilities.structuredOutput.launchArguments(schema: input.outputSchema)
             if let resume = input.resumeSessionID, !resume.isEmpty {
                 arguments += ["--resume", resume]
                 if input.forkSession { arguments.append("--fork-session") }

@@ -268,17 +268,26 @@ enum ScheduledTaskTarget: Equatable, Sendable, Codable {
     /// check my mail and draft the replies". Nook only reads and proposes there; whatever it would send or change waits
     /// in that conversation for the user's own click (a mail draft's Send, a plan's Run), as any chat answer does.
     case nook
+    /// Each run starts the saved (or the project's nook.json) workflow of this name in this folder, with the prompt as its
+    /// `{{input}}` (`AgentWorkflowRunner`).
+    case workflow(name: String, projectPath: String)
 
-    private enum CodingKeys: String, CodingKey { case type, projectPath, provider, profileID, id, fresh }
+    private enum CodingKeys: String, CodingKey { case type, projectPath, provider, profileID, id, fresh, name }
 
     var sessionID: UUID? { if case .existingSession(let id, _) = self { return id }; return nil }
     var freshConversation: Bool { if case .existingSession(_, let fresh) = self { return fresh }; return false }
     var isNook: Bool { if case .nook = self { return true }; return false }
+    var workflowName: String? { if case .workflow(let name, _) = self { return name }; return nil }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if (try? c.decode(String.self, forKey: .type)) == "nook" {
             self = .nook
+            return
+        }
+        if (try? c.decode(String.self, forKey: .type)) == "workflow" {
+            self = .workflow(name: (try? c.decode(String.self, forKey: .name)) ?? "",
+                             projectPath: (try? c.decode(String.self, forKey: .projectPath)) ?? "")
             return
         }
         if let id = try? c.decode(UUID.self, forKey: .id), (try? c.decode(String.self, forKey: .type)) == "existingSession" {
@@ -304,6 +313,10 @@ enum ScheduledTaskTarget: Equatable, Sendable, Codable {
             if fresh { try c.encode(true, forKey: .fresh) }
         case .nook:
             try c.encode("nook", forKey: .type)
+        case .workflow(let name, let path):
+            try c.encode("workflow", forKey: .type)
+            try c.encode(name, forKey: .name)
+            try c.encode(path, forKey: .projectPath)
         }
     }
 }

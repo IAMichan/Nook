@@ -7,6 +7,8 @@ struct ProjectScriptRequest: Identifiable, Equatable, Sendable {
         case setup
         /// The cleanup of a settled session's worktree (`runOnSettle`).
         case settle
+        /// A shell step of a workflow from the project's nook.json or from an agent (`AgentWorkflowRunner`).
+        case workflow
     }
 
     let id: UUID

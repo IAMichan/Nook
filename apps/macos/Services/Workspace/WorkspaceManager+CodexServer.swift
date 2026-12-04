@@ -141,6 +141,8 @@ extension WorkspaceManager {
                                               effort: run.effort,
                                               additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects))
         params.merge(SpeedTiers.codexTurnParam(tier: run.speedTier, offered: speedTiers(for: run))) { $1 }
+        // A typed result the session still owes: Codex holds this turn's final message to the schema.
+        params.merge(run.provider.capabilities.structuredOutput.turnParameters(schema: owedSchema(run))) { $1 }
         // What MCP apps told the agent: text an MCP server wrote, so it goes in as untrusted context.
         let appContexts = takeMcpAppContexts(id)
         if !appContexts.isEmpty {

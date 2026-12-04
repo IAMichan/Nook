@@ -955,6 +955,9 @@ final class WorkspaceManager: ObservableObject {
         // turn after its last line, or for the monitor to end.
         if run.status == .completed, WakeCompletion.holds(timeline(id)) {
             heldWakeCompletions.insert(id)
+        } else if run.status == .completed, retryTypedResult(id) {
+            // A typed result that did not match goes back to the agent once, before anyone hears the turn ended.
+            heldWakeCompletions.remove(id)
         } else {
             heldWakeCompletions.remove(id)
             // A session snoozed until it needs you wakes for good once its turn ended.

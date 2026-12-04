@@ -97,8 +97,27 @@ struct AgentCommandPalette: View {
         if !parsed.actionsOnly { out += recentEntries(parsed) }
         out += filtered(sessionEntries, parsed)
         out += filtered(navigationEntries, parsed)
+        out += filtered(workflowEntries, parsed)
         out += filtered(settingsEntries, parsed)
         return out
+    }
+
+    /// "Run workflow: …" for each of your workflows and the open project's nook.json ones, in the open session's folder
+    /// (else your last project), with nothing for `{{input}}`; Settings › Automation › Workflows asks for input.
+    private var workflowEntries: [Entry] {
+        let folder = current?.folder.isEmpty == false ? current!.folder : WorkspaceSettings.shared.lastProject
+        guard !folder.isEmpty else { return [] }
+        let runner = AgentWorkflowRunner.shared
+        let own = runner.workflows
+        let project = runner.projectWorkflows(folder: folder).filter { flow in !own.contains { $0.name == flow.name } }
+        return (own + project).map { workflow in
+            Entry(id: "w:" + workflow.id.uuidString, group: .navigation, symbol: "list.number",
+                  title: tr("palette.workflow.run", workflow.name), detail: AgentPathFormat.tilde(folder)) {
+                try? AgentWorkflowLaunch.start(workflow, input: "", folder: folder)
+                viewModel.show(.panel(.agents))
+                return false
+            }
+        }
     }
 
     /// Keeps the entries that match every word, the best match first, in their order otherwise.

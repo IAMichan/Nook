@@ -23,6 +23,12 @@ extension WorkspaceBridge {
         case .success(let value): plan = value
         case .failure(let error): return .error(error.message)
         }
+        // A typed result for every session of the call: its last message must end with JSON matching the schema.
+        let contract: OutputContract?
+        switch OutputSchema.parse(arguments["output_schema"]) {
+        case .failure(let failure): return .error(failure.message)
+        case .success(let schema): contract = schema.map { OutputContract(schema: OutputSchema.text($0)) }
+        }
         var folder = ""
         if let path = plan.folderPath {
             folder = WorkspacePathPolicy.normalize((path as NSString).expandingTildeInPath)
@@ -82,7 +88,7 @@ extension WorkspaceBridge {
                 var started: [[String: Any]] = []
                 for ((session, provider), choice) in zip(zip(plan.sessions, providers), choices) {
                     started.append(await startOne(session, provider: provider, choice: choice, place: plan.place, folder: folder,
-                                                  caller: caller, parent: parent, app: app))
+                                                  caller: caller, parent: parent, contract: contract, app: app))
                 }
                 let ok = started.contains { $0["sessionId"] != nil }
                 let data = try? JSONSerialization.data(withJSONObject: ["sessions": started],
@@ -115,7 +121,7 @@ extension WorkspaceBridge {
 
     private func startOne(_ session: BridgeSessionArguments.Start.Session, provider: RunProvider, choice: StartChoice,
                           place: BridgeSessionArguments.Start.Place, folder: String, caller: BridgeCaller,
-                          parent: WorkspaceRun?, app: AppModel) async -> [String: Any] {
+                          parent: WorkspaceRun?, contract: OutputContract?, app: AppModel) async -> [String: Any] {
         let workspace = app.workspace
         let name = session.task.isEmpty ? session.title : session.task
         var config = NewRunConfig()
@@ -128,6 +134,10 @@ extension WorkspaceBridge {
         config.mode = session.plan && provider.capabilities.planMode ? .plan : .agent
         config.startedBy = Self.startedBy(caller)
         config.starter = RunStarter(caller)
+        if let contract {
+            config.outputContract = contract
+            if !session.task.isEmpty { config.task += "\n\n" + OutputSchema.instruction(contract.schema) }
+        }
         var projectPath = folder
         switch place {
         case .yours, .folder(_, worktree: false):

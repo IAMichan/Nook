@@ -52,6 +52,7 @@ extension WorkspaceBridge {
             case .existingSession(let id, _): return id == session
             // Nook's own tasks belong to no folder or session: an agent sees them only when it asks for all.
             case .nook: return false
+            case .workflow(_, let path): return !folder.isEmpty && WorkspacePathPolicy.normalize(path) == folder
             }
         }
         var lines = [store.isEnabled ? "Scheduled tasks are switched on."
@@ -222,6 +223,8 @@ extension WorkspaceBridge {
                 + tr(fresh ? "automation.sched.fresh" : "automation.sched.continue") + ")"
         case .nook:
             place = tr("automation.sched.destination.nook")
+        case .workflow(let name, let path):
+            place = tr("automation.sched.workflowNamed", name) + " · " + AgentPathFormat.tilde(path)
         }
         return [scheduleText(task.rule), place, permission.rawValue, tr(task.enabled ? "bridge.schedule.on" : "bridge.schedule.off")]
             .joined(separator: " · ")

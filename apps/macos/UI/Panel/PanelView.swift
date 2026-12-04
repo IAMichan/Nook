@@ -413,6 +413,7 @@ struct PanelApprovalBar: View {
     @ObservedObject private var scripts = ProjectScriptApprovals.shared
     /// The nook.json request whose commands are all shown (Show all), if any.
     @State private var expandedScriptRequest: UUID?
+    @ObservedObject private var workflows = AgentWorkflowRunner.shared
     @EnvironmentObject private var app: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -421,6 +422,7 @@ struct PanelApprovalBar: View {
         if let approval = app.approvals.pending.first(where: { !onScreen($0) }) { return "approval-\(approval.id)" }
         if !app.demoMode, let question = hub.questions.first(where: { !onScreen($0) }) { return "question-\(question.id)" }
         if let request = scripts.pending.first(where: { !onScreen($0) }) { return "scripts-\(request.id)" }
+        if let question = workflowQuestion { return "workflow-\(question.run.questionID(step: question.step))" }
         if let incident = storage.shown.first { return "storage-\(incident.id)" }
         return viewModel.panelNotice.map { "notice-\($0.id)" }
     }
@@ -454,6 +456,8 @@ struct PanelApprovalBar: View {
             questionBar(question, more: hub.questions.count - 1)
         } else if let request = scripts.pending.first(where: { !onScreen($0) }) {
             scriptBar(request)
+        } else if let question = workflowQuestion {
+            workflowBar(question.run, step: question.step)
         } else if let incident = storage.shown.first {
             storageBar(incident)
         } else if let notice = viewModel.panelNotice {
@@ -538,6 +542,30 @@ struct PanelApprovalBar: View {
                               detailLines: expanded || !folds ? nil : ProjectScriptPreview.limit) {
             ProjectScriptApprovalActions(request: request, more: view.map { [$0] } ?? [])
                 .fixedSize()
+        }
+        .transition(.nookToast(reduceMotion: reduceMotion))
+    }
+
+    /// A workflow's question, while the Agents list (whose run card shows it) is not on screen.
+    private var workflowQuestion: (run: AgentWorkflowRun, step: Int)? {
+        if tab == .agents, sheet == nil { return nil }
+        return workflows.pendingQuestions.first
+    }
+
+    /// A workflow asks you something (`AgentWorkflowRunner`): the question, its answers, and View for the run's card.
+    private func workflowBar(_ run: AgentWorkflowRun, step: Int) -> some View {
+        let spec = run.workflow.steps[step]
+        let view = NookNoticeAction(tr("button.view")) { viewModel.show(.panel(.agents)) }
+        return PanelNoticeBar(title: tr("workflow.asks", run.workflow.name), detail: spec.text,
+                              symbol: "questionmark.circle.fill", tone: NookTheme.amber, help: spec.text, floating: true) {
+            Group {
+                if spec.options.count >= 2 {
+                    AgentWorkflowAnswerActions(run: run, index: step, step: spec, more: [view])
+                } else {
+                    NookNoticeActions(primary: view)
+                }
+            }
+            .fixedSize()
         }
         .transition(.nookToast(reduceMotion: reduceMotion))
     }

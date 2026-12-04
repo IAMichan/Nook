@@ -689,6 +689,12 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-132** Remote machines over SSH (`RemoteMachines`, `RemoteBridge`, `RemoteHostDiscovery`, `RemoteMachinesSettings`, #1533) · L Update 2026-11-27: machines (alias or user@host, port, key file) are kept in `machines.json` with a connection test that lists the agents found there (Settings › Devices › Machines), and a new session picks where it runs under the composer ("Runs on": this computer or a machine); the agent then runs there through `ssh` in a folder there, which Nook checks first (`core/src/workspace/remote.rs`, `manager_remote.rs`). Password logins (`remote_passwords.rs`, Nook as its own askpass program), worktrees and git over ssh (`Git::on`), hosts from `~/.ssh/config`, `known_hosts` and the tailnet (`remote_discovery.rs`), and Nook's browser/page/own-session tools forwarded over SSH with a per-session token (`remote_bridge.rs`, `src-tauri/src/workspace/bridge.rs`) are all in.
 
+- [ ] **AG-175** Durable workflows: saved steps (agent prompt, wait, question, shell, fan-out with a concurrency limit, join) carried out by Nook, saved after every step and resumed after a restart; Settings › Automation › Workflows, *Run workflow* in the palette, a workflow as a scheduled task's destination, `"workflows"` in nook.json, the run cards above the Agents list and their questions in the panel's corner (`AgentWorkflow`, `AgentWorkflowRunner`, `AgentWorkflowViews`, `AgentWorkflowsSection`) · L
+
+- [ ] **AG-176** `workflow_run` bridge tool: inline or named workflows, outline on the approval card, the caller told when the run ends, `run_id` to read a run (`WorkspaceBridge+Workflows`) · M
+
+- [ ] **AG-177** Typed turn results: `output_schema` on `delegate_task` and `session_start` (and workflow steps), the reply validated against the schema with one retry carrying the problems, `result` / `resultError` in task and session results; Claude Code `--json-schema` and Codex `outputSchema` where present (`OutputSchema`, `OutputContract`, `ProviderCapabilities.structuredOutput`) · M
+
 - [ ] **AG-133** Nook as a remote MCP server with tunnel and grants (`RemoteMCP*`, `RemoteMCPSettings`) · L
 
 - [x] **AG-134** Stop a dev server the session started, also on settle · S Done (2026-11-23): `core/src/workspace/dev_stop.rs` tracks dev servers by process ancestry from Nook's terminals and spawned agents, re-verifies the PID before stopping, and exposes `workspace_dev_servers` and `workspace_stop_dev_server` in `views/workspace/Terminals.svelte`.

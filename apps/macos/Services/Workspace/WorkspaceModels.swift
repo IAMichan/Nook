@@ -49,7 +49,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         additionalDirectories: .launchFlag("--add-dir"),
                                         ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
                                         conversationImport: .claudeProjects,
-                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeSettings, exclusiveMCP: .claudeStrict)
+                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeSettings, exclusiveMCP: .claudeStrict,
+                                        structuredOutput: .launchFlag("--json-schema"))
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -62,7 +63,8 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         promptSuggestions: .threadSample,
                                         additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
                                         conversationImport: .codexRollouts,
-                                        sessionMCP: .codexConfig, skillsOff: .codexConfig)
+                                        sessionMCP: .codexConfig, skillsOff: .codexConfig,
+                                        structuredOutput: .turnParameter("outputSchema"))
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it. No conversation
@@ -239,6 +241,8 @@ struct ProviderCapabilities: Equatable, Sendable {
     var skillsOff: SkillsOffDelivery = .instructionOnly
     /// How "only these servers" leaves the agent's own MCP servers out, if it can.
     var exclusiveMCP: ExclusiveMCPDelivery = .none
+    /// How a typed result (`output_schema`, `OutputSchema`) reaches the agent besides the instruction every agent gets.
+    var structuredOutput: StructuredOutputRoute = .instruction
 }
 
 /// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a
@@ -654,6 +658,8 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var lineage: RunLineage? = nil
     /// Another agent started it (`session_start`, a suggestion card): the Agents list and header say which one.
     var starter: RunStarter? = nil
+    /// The caller asked for a typed result (`output_schema`): the schema, its retry, and the parsed result (`OutputSchema`).
+    var outputContract: OutputContract? = nil
     /// Reasoning effort for the next turns ("low", "medium", "high"); nil is the agent's own default.
     var effort: String? = nil
     /// The speed tier for the next turns (`SpeedTiers`); nil is the agent's standard speed.
@@ -1278,6 +1284,8 @@ struct NewRunConfig: Equatable, Sendable {
     var instructions = ""
     /// Set for a task that another session delegated.
     var delegation: DelegationLink? = nil
+    /// The caller wants a typed result: the last message must end with JSON that matches this schema (`OutputSchema`).
+    var outputContract: OutputContract? = nil
     /// Run on another machine over SSH, in this folder there (or a new worktree of it there).
     var remote: RemoteTarget? = nil
     /// Set for a session of a model comparison after its first one (see `ModelComparison`).

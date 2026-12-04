@@ -180,6 +180,7 @@ extension WorkspaceManager {
         run.ultracode = config.ultracode
         run.mainThread = config.mainThread
         run.mainThreadTold = MainThread.toldAtStart(config)
+        run.outputContract = config.outputContract
         run.extraProjects = extraProjects.isEmpty ? nil : extraProjects
         run.extraProjectsTold = (hasTask && !extraProjects.isEmpty) ? extraProjects : nil
         // What the composer chose, or else what the project's sessions start with (Settings › Projects).

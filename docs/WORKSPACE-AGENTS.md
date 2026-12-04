@@ -433,6 +433,7 @@ How Nook makes worktrees and handles the repositories behind sessions (`Workspac
 | `session_wait` | Waits for up to eight sessions until any one (`mode: any`) or all of them are done with their turn or ask the user something, at most `timeout_seconds` (default 45, at most 840); returns each session's state and last answer. | Immediate |
 | `orchestrator_capabilities` | Lists which agents Nook can spawn for delegated subtasks, available models, and current session permissions. | Immediate |
 | `delegate_task` | Delegates a focused subtask (`research`, `review`, `design`, `test`, `implementation`) to a child agent session visible beside the parent. | Requires approval (unless session has full access); disabled in Plan mode |
+| `workflow_run` | Starts a durable workflow (saved, from nook.json, or inline steps) in the caller's folder and returns its progress; `run_id` alone reads a run. Takes `output_schema` per agent step (see Workflows). | Requires approval (unless session has full access); disabled in Plan mode |
 | `task_status` | Returns status (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`) and latest output of a delegated task. | Immediate |
 | `task_wait` | Waits for up to eight delegated tasks until any one (`mode: any`) or all of them (`mode: all`) have finished or ask a question, at most `timeout_seconds` (default 45, at most 840). Returns each task's state and which are settled; tasks keep running after a timeout and wake the parent when done. | Immediate |
 | `task_cancel` | Cancels a delegated task and any subtasks it spawned. | Immediate (disabled in Plan mode) |
@@ -493,6 +494,73 @@ Delegation rules are implemented in `Delegation.swift` (pure Foundation, tested 
 - **Results and questions come back:** A task the parent did not wait for sends its result to the parent as a message when it ends (with the branch to merge for a worktree task), and a question it asks once, so the parent answers it with `session_questions` or asks you. Agents are told not to poll.
 - **Main thread:** The **Main thread** switch in the composer (new and running sessions) makes the session an orchestrator: it hands self-contained work to delegated tasks, starts independent ones together and combines their reports, so its own conversation stays small. The agent hears of the switch once, with your next message; its system prompt does not change, so the prompt cache stays warm. Tasks at work, asking something, or ended since your last message show above the composer; click one to open it. After a compaction your next message tells the agent again. On the iPhone a new session can start as a main thread, and a session's menu turns it on or off.
 - **No two writers in one folder:** A child in Plan mode always shares the parent's folder. A child that may change files shares it too, unless another such child of the same parent is already working there: then it gets a git worktree of its own, on a branch from the parent's branch (`DelegationPolicy.placement`). The parent can choose with `isolation` (`shared` or `worktree`). The result of a worktree task names its `worktree` and `branch` and tells the parent to merge that branch.
+
+## Typed results (`output_schema`)
+
+`delegate_task`, `session_start` and a workflow's agent, fan-out and join steps take an `output_schema` (a JSON Schema
+object, at most 16 KB). The child is told to end its final message with one ```json block that matches it
+(`OutputSchema.instruction`). When a turn ends well, Nook checks the last message (`OutputContract.evaluate`, called from
+`turnDidFinish` before anyone hears the turn ended): the last fenced block that parses, else the whole reply, else the
+last balanced `{…}`/`[…]`. The supported keywords are `type` (also a list), `properties`, `required`,
+`additionalProperties`, `items`, `enum`, `const`, `minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`,
+`anyOf`, `oneOf`, `allOf`; others are ignored. A reply that does not match goes back to the child **once** with every
+problem by path (`$.issues[0].file: missing…`) and the schema, queued for right after the turn, so the task still reads
+as working and a delegating parent hears only of the corrected answer. The caller then gets `result` (the parsed value)
+in `task_status`, `task_wait`, `session_wait`, the wake message and the workflow step, or `resultError` with the problems
+after the retry also missed. The contract is kept on the session (`WorkspaceRun.outputContract`), so it survives a
+restart.
+
+Where the agent has a native option it is used as well (`ProviderCapabilities.structuredOutput`): Claude Code starts with
+`--json-schema` (checked with Claude Code 2.x: it works with `-p` and stream-json input, and the value comes back as the
+result's `structured_output`, which Nook writes into the timeline when the reply lacks it); Codex app-server gets
+`outputSchema` on each `turn/start` while the result is owed. It holds the final message to the schema; `codex exec`
+(the fallback transport) relies on the instruction. Gemini CLI, OpenCode, Cursor, Grok, Antigravity, Pi and the ACP
+agents have no schema option for a coding session: the instruction and Nook's check carry it. Claude Code's flag lasts as
+long as its process, so a session that owes a result keeps answering in that shape until its process restarts.
+
+## Workflows (`workflow_run`)
+
+A workflow is a saved list of steps that Nook carries out by itself and keeps on disk after every step, so it goes on
+after Nook restarts (`AgentWorkflow`, `AgentWorkflowEngine` in `AgentWorkflow.swift`, Foundation only and tested in
+`AgentWorkflowTests`; `AgentWorkflowRunner` drives it in the app). The step model follows t3code's durable workflows,
+kept small for v1: linear steps, a fan-out with its join, and questions.
+
+| Step | JSON | What it does |
+|------|------|--------------|
+| Agent prompt | `{"id": "plan", "prompt": "Plan {{input}}"}` | A new session in the workflow's folder; `worktree: true` gives it a new worktree, `session: "<earlier step id>"` goes on in that step's session; `agent`, `model`, `plan`, `output_schema`. It waits for the session's turn to end unless `no_wait: true` |
+| Wait | `{"wait": ["a", "b"]}` | Waits for the named earlier steps (empty: every earlier step that did not wait) |
+| Question | `{"ask": "Ship it?", "options": ["Yes", "No"], "stop_on": ["No"]}` | Asks you; the answer is the step's result. An answer in `stop_on` ends the workflow there. No options: a free answer |
+| Shell | `{"shell": "make test"}` | Runs in a visible terminal in the workflow's folder; its output (the last 8,000 characters) is the result, a non-zero exit fails the step. Never filled in from earlier results |
+| Fan-out | `{"fan_out": ["security", "speed"], "prompt": "Review {{item}}", "concurrency": 2}` | One session per item (at most 12), at most `concurrency` (1–4, default 2) at a time; a free place starts the next item. The result is a JSON array when every item returned a typed result |
+| Join | `{"join": "Combine: {{results}}"}` | The results of the fan-out before it; with text, an agent combines them |
+
+Prompts take `{{input}}`, `{{item}}` and `{{steps.<id>.result}}`. A step fails the run (the rest is skipped) when its
+session fails, is stopped, returns no matching typed result, or its command fails.
+
+**Durability.** The run (the workflow as it was when it started, every step's state, session ids and results) is written
+to `~/Library/Application Support/Nook/workflows/runs/<id>.json` after every change. After a restart
+(`AgentWorkflowEngine.resume`) sessions that run are followed again, a session that was asked for but never got an id
+starts again (a fan-out item goes back in its pool), a question shows again, and a command whose terminal went with the
+last Nook reports its exit code if it wrote one, else fails with a note rather than running twice. Finished runs are kept
+for 14 days (at most 50). The runner looks at its sessions every 1.5 s only while a run is active.
+
+**Starting one.** Settings › Automation › Workflows (saved in `workflows/library.json`, edited as JSON, with an example),
+**Run workflow: …** in the command palette (your workflows and the open project's), a scheduled task whose destination
+is a workflow (the prompt is its `{{input}}`, `ScheduledTaskTarget.workflow`), and `workflow_run` for agents. A project
+can bring its own in `nook.json` under `"workflows"` (same shape, plus `name`).
+
+**Attention.** Runs that are active or ended today show above the Agents list (`AgentWorkflowRunsStrip`): name, state,
+"3/7", the step it is at; opened, every step with its state, result, the sessions it started (a click opens one), and
+Stop or Remove. A question shows on its card with its answers and, while the Agents list is not on screen, in the
+panel's corner (`PanelApprovalBar`).
+
+**Rights and trust.** A workflow's sessions use the folder's default agent (or the step's) with at most the starter's
+rights: yours from the folder's defaults, the task's for a scheduled task (from outside: ask), the caller's for
+`workflow_run`. `workflow_run` shows the whole outline on the approval card unless the caller has full rights, belongs to
+the delegation group in Tools per agent, and tells the calling session when the run ends (`AgentWorkflowReport.wakeMessage`),
+or waits with `wait: true`; `run_id` alone reads a run. Shell commands of your own workflows run as written; those of a
+project's nook.json or an agent's workflow pass the nook.json trust gate command by command (`ProjectScriptApprovals`,
+purpose `workflow`). Every start, answer, command and end goes to the activity log.
 
 ## Security Guarantees
 

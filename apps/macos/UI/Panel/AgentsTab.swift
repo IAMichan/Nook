@@ -591,6 +591,8 @@ struct AgentsTab: View {
         // An open sub-thread has no row: its parent's row is the one that shows as open.
         let current = entries.rowID(selectedID(selection))
         return VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            // Workflows that run or ended today, with their steps and questions.
+            AgentWorkflowRunsStrip { open($0) }
             TimelineView(.nookTicks(every: 30)) { context in
                 AgentInboxList(items: entries.running, past: entries.earlier, current: current, now: context.date,
                                headerActions: sidebar == nil ? nil : AnyView(listActions(selection, isNew: current == "new"))) { open($0) }

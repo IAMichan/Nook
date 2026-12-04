@@ -506,6 +506,7 @@ struct WorkspaceSettingsSection: View {
         case .automation:
             // What runs by itself, then what agents may use. The raw traffic log is under Maintenance.
             scheduled
+            AgentWorkflowsSection()
             bridge
             SecretProvidersSection()
             RemoteMCPSettingsSection(ws: ws)
