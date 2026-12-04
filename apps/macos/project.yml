@@ -222,6 +222,7 @@ targets:
       - path: Core/I18n+SettingsHub.swift
       - path: Core/I18n+Workspace.swift
       - path: Core/I18n+Energy.swift
+      - path: Core/I18n+SettingsTools.swift
       - path: Core/I18n+AutoModel.swift
       - path: Core/I18n+SessionTidy.swift
       - path: Core/I18n+ThinkingPower.swift
