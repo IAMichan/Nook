@@ -38,22 +38,26 @@ final class ChatHistoryScrollsSmoothly: Scenario {
             var jumps: [String] = []
             var steps = 0
             var stuck = 0
+            // One walk of the accessibility tree per step (it is what costs, hundreds of times): the walk after a step
+            // also gives the message in view for the next one, unless the run loop turned in between.
+            screen.refresh()
+            var elements = screen.elements()
             // Up through every page drawn here and every one the app sends, until the chat's start.
             while steps < 1500, stuck < 40 {
-                screen.refresh()
                 if ProcessInfo.processInfo.environment["CHAT_SCROLL_TRACE"] != nil {
                     log(String(format: "step %d: offset %.0f, content %.0f, clip %.0f, first %@", steps,
                                scrollView.contentView.bounds.origin.y, scrollView.documentView?.frame.height ?? 0,
-                               scrollView.contentView.bounds.height, Self.messageInView(screen)?.id ?? "-"))
+                               scrollView.contentView.bounds.height, Self.messageInView(elements, screen)?.id ?? "-"))
                 }
-                guard let before = Self.messageInView(screen) else {
+                guard let before = Self.messageInView(elements, screen) else {
                     throw ScenarioFailure.couldNotRun("no message in view after \(steps) steps")
                 }
                 let offset = scrollView.contentView.bounds.origin.y
                 wheel.step(deltaY: Self.step)
                 steps += 1
                 screen.refresh()
-                guard let after = Self.position(of: before.id, screen) else {
+                elements = screen.elements()
+                guard let after = Self.position(of: before.id, in: elements) else {
                     jumps.append("step \(steps): \(before.id) left the view in one step")
                     continue
                 }
@@ -62,7 +66,11 @@ final class ChatHistoryScrollsSmoothly: Scenario {
                 let moved = before.y - after
                 let moves = abs(scrollView.contentView.bounds.origin.y - offset) > 0.5 || abs(moved) > 0.5
                 stuck = moves ? 0 : stuck + 1
-                if !moves { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                if !moves {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    screen.refresh()
+                    elements = screen.elements()
+                }
                 // Where the view stood above its top less than a step, it could move only that far.
                 let room = Double(offset) + Double(scrollView.contentView.contentInsets.top)
                 let expected = min(Self.step, max(room, 0))
@@ -74,7 +82,7 @@ final class ChatHistoryScrollsSmoothly: Scenario {
             log("\(steps) steps, \(model.fetches) fetch(es) from the app, \(model.bubbles.count) messages")
             log("jumps: \(jumps.isEmpty ? "none" : jumps.prefix(12).joined(separator: "; "))")
             guard model.fetches > 0 else { throw ScenarioFailure.couldNotRun("never reached the messages the app sends") }
-            guard Self.position(of: model.bubbles[0].id, screen) != nil else {
+            guard Self.position(of: model.bubbles[0].id, in: screen.elements()) != nil else {
                 throw ScenarioFailure.couldNotRun("never reached the start of the chat")
             }
             if !jumps.isEmpty {
@@ -84,9 +92,9 @@ final class ChatHistoryScrollsSmoothly: Scenario {
     }
 
     /// The first message whose text is in view, and its top on screen.
-    private static func messageInView(_ screen: Screen) -> (id: String, y: Double)? {
+    private static func messageInView(_ elements: [ScreenElement], _ screen: Screen) -> (id: String, y: Double)? {
         let frame = screen.window.map { $0.convertToScreen($0.contentLayoutRect) } ?? .zero
-        return screen.elements()
+        return elements
             .compactMap { element -> (id: String, y: Double)? in
                 guard let id = element.texts.lazy.compactMap(ChatHistoryModel.id(in:)).first,
                       element.frame.minY > frame.minY + 60, element.frame.maxY < frame.maxY - 60 else { return nil }
@@ -95,8 +103,8 @@ final class ChatHistoryScrollsSmoothly: Scenario {
             .max { $0.y < $1.y }
     }
 
-    private static func position(of id: String, _ screen: Screen) -> Double? {
-        screen.elements().first { $0.texts.contains { ChatHistoryModel.id(in: $0) == id } }.map { Double($0.frame.maxY) }
+    private static func position(of id: String, in elements: [ScreenElement]) -> Double? {
+        elements.first { $0.texts.contains { ChatHistoryModel.id(in: $0) == id } }.map { Double($0.frame.maxY) }
     }
 
     private static func scrollView(in root: NSView) -> NSScrollView? {

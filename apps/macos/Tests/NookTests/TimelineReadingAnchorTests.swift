@@ -106,9 +106,20 @@ final class TimelineReadingAnchorTests: XCTestCase {
         let anchor = reading()
         var clock = Date(timeIntervalSince1970: 0)
         anchor.now = { clock }
-        anchor.growsAbove(for: 0.5)
-        clock = clock.addingTimeInterval(1)
+        anchor.growsAbove()
+        clock = clock.addingTimeInterval(3)
         XCTAssertFalse(anchor.takesGrowthAbove(), "a page that drew nothing promises nothing to a picture loading later")
+    }
+
+    /// On a busy Mac the page came in more than half a second after the promise, which had run out, and the chat jumped
+    /// a whole page.
+    func testAPromiseOfGrowthAboveWaitsForASlowPage() {
+        let anchor = reading()
+        var clock = Date(timeIntervalSince1970: 0)
+        anchor.now = { clock }
+        anchor.growsAbove()
+        clock = clock.addingTimeInterval(1.2)
+        XCTAssertTrue(anchor.takesGrowthAbove())
     }
 
     func testEarlierTurnsDrawnAboveKeepTheRowInPlace() {

@@ -448,11 +448,16 @@ struct ChatTranscript: View, Equatable {
         Button {
             load()
         } label: {
-            HStack(spacing: NookTheme.Spacing.sm) {
-                if loadingOlder { ProgressView().controlSize(.small) }
-                Text(tr("chat.loadOlder"))
-                    .font(NookTheme.TextStyle.label)
-                    .foregroundStyle(NookTheme.blue)
+            // As tall with the spinner as without it (a hidden one keeps its room): the spinner made the row 2 pt taller
+            // when a fetch started and shorter when it ended, and what you read moved by that for a frame each time.
+            ZStack {
+                ProgressView().controlSize(.small).hidden()
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    if loadingOlder { ProgressView().controlSize(.small) }
+                    Text(tr("chat.loadOlder"))
+                        .font(NookTheme.TextStyle.label)
+                        .foregroundStyle(NookTheme.blue)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, NookTheme.Spacing.md)
