@@ -227,12 +227,23 @@
     }
   }
 
-  // Listen for `"nook-agents-snooze"` dispatched by `Timeline.svelte`'s "Snooze until reset" button (AG-80).
+  // Listen for `"nook-agents-snooze"` dispatched by `Timeline.svelte`'s "Snooze until reset" button (AG-80),
+  // `CommandPalette.svelte`, and session header actions (AG-146).
   $effect(() => {
     const onSnooze = (e: Event) => {
-      const detail = (e as CustomEvent<{ id: string; until: number }>).detail;
-      if (!detail?.id || !(detail.until > Date.now())) return;
-      update(inbox.snooze(inboxState, detail.id, detail.until));
+      const detail = (e as CustomEvent<{ id?: string; until?: number; untilNeeded?: boolean; wake?: boolean }>).detail;
+      if (!detail?.id) return;
+      if (detail.wake) {
+        update(inbox.wake(inboxState, detail.id));
+        return;
+      }
+      if (detail.untilNeeded) {
+        update(inbox.snoozeUntilNeeded(inboxState, detail.id, Date.now()));
+        return;
+      }
+      if (detail.until && detail.until > Date.now()) {
+        update(inbox.snooze(inboxState, detail.id, detail.until, Date.now()));
+      }
     };
     window.addEventListener("nook-agents-snooze", onSnooze);
     return () => window.removeEventListener("nook-agents-snooze", onSnooze);
@@ -299,6 +310,10 @@
     root: string;
     /** Other repository roots edited during this session (`SessionProjects`, #1549). */
     otherProjects: string[];
+    /** When the last turn finished (ms), if not currently active. */
+    finishedAt?: number;
+    /** When a usage limit stopped this session (ms), if any. */
+    limitedAt?: number;
   }
 
   // Een proces dat Nook alleen ziet, staat er als zijn gesprek te lezen is; koppelen gaat via Instellingen › Agents.
@@ -357,6 +372,8 @@
       scratch: isScratch(r.projectPath),
       root: r.repoRoot ?? r.projectPath,
       otherProjects: allOtherProjects(r.extraProjects, r.otherProjects),
+      finishedAt: r.status === "completed" ? (Date.parse(r.updatedAt) || undefined) : undefined,
+      limitedAt: r.limitedAt ? (Date.parse(r.limitedAt) || undefined) : undefined,
     };
   }
 
@@ -383,6 +400,7 @@
       scratch: isScratch(s.cwd),
       root: s.cwd,
       otherProjects: [],
+      finishedAt: s.status === "done" && s.updated ? (Date.parse(s.updated) || undefined) : undefined,
     };
   }
 
@@ -413,8 +431,13 @@
   const hitIds = $derived(new Set(hits.map((h) => `run:${h.runId}`)));
   const allRows = $derived(all.map((i): inbox.InboxRow => ({
     id: i.id, title: i.title, project: i.folder, attention: i.unseen && i.status === "idle" ? "ready" : attentionOf[i.status],
-    lastActivity: Date.parse(i.started ?? "") || 0, unread: i.unseen,
+    lastActivity: Date.parse(i.started ?? "") || 0, finishedAt: i.finishedAt, limitedAt: i.limitedAt, unread: i.unseen,
   })));
+  // Permanently lift "until needed" snoozes the first time a session needs you, fails, hits a new limit, or finishes a turn (`liftSnoozeUntilNeeded`).
+  $effect(() => {
+    const lifted = inbox.liftSnoozeUntilNeeded(allRows, inboxState, now);
+    if (lifted !== inboxState) untrack(() => update(lifted, false));
+  });
   // Settings › Sessions › Tidying up (`AutoSettlePolicy` on the Mac, `lib/auto-settle.ts`): quiet sessions move to Done
   // by themselves; checked as the list changes and every 30 s with `now`, so a change in Settings counts soon.
   $effect(() => {
@@ -801,7 +824,7 @@
                 <span class="spacer"></span>
                 <span class="slot">
                   {#if dropTarget === i.id}<span class="status blue"><Ico name="file" size={11} stroke={2.5} />{tr("Zet neer", "Drop here")}</span>
-                  {:else if kind === "snoozed"}<span class="status muted"><Ico name="bell-off" size={11} stroke={2.5} />{tr("tot {time}", "until {time}", { time: new Date(inboxState.snoozed[i.id]).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
+                  {:else if kind === "snoozed"}<span class="status muted"><Ico name="bell-off" size={11} stroke={2.5} />{inbox.isSnoozeUntilNeeded(inboxState.snoozed[i.id]) ? tr("tot nodig", "until needed") : tr("tot {time}", "until {time}", { time: new Date(inboxState.snoozed[i.id]).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
                   {:else if entry.woke}<span class="status amber"><Ico name="alarm-clock" size={11} stroke={2.5} />{tr("Wakker", "Awake")}</span>
                   {:else if badge}<span class="status {badge.tone}">{#if badge.icon}<Ico name={badge.icon} size={11} stroke={2.5} />{:else}<span class="pulse"></span>{/if}{badge.word}{#if badge.detail}<span class="num">{badge.detail}</span>{/if}</span>
                   {:else}<span class="ago">{ago(i.started, now)}</span>{/if}
@@ -836,6 +859,12 @@
             </span>
             {#if menuFor === i.id}
               <div class="menu" role="menu">
+                <!-- "Until it needs me" (`SnoozePolicy.untilNeeded`, AG-146): wakes on question, approval, failure, or finished turn. -->
+                <button role="menuitem" class="pick-time" onclick={() => update(inbox.snoozeUntilNeeded(inboxState, i.id, now))}>
+                  <Ico name="bell" size={13} />
+                  {tr("Tot hij me nodig heeft", "Until it needs me")}
+                </button>
+                <hr />
                 <!-- Your snooze options (Settings › Notifications), the ones still ahead now. -->
                 {#each snoozeMenu(loadOptions(), new Date(now)) as c (optionId(c.option))}
                   <button role="menuitem" onclick={() => update(inbox.snooze(inboxState, i.id, c.end.getTime()))}>{optionLabel(c.option)}</button>
@@ -974,7 +1003,13 @@
       <button role="menuitem" onclick={() => { projectMenu = null; permissionsSheet = { project: pm.root, tab: "rules" }; }}>{tr("Opgeslagen regels…", "Granted rules…")}</button>
       <button role="menuitem" onclick={() => { projectMenu = null; openProjectSettings(); }}>{tr("Projectinstellingen…", "Project settings…")}</button>
       {#if pm.rowId}
+        {@const rowItem = allRows.find((r) => r.id === pm.rowId)}
         <hr />
+        {#if rowItem && inbox.isSnoozed(rowItem, inboxState, now)}
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; projectMenu = null; update(inbox.wake(inboxState, id)); }}>{tr("Wakker maken", "Wake up")}</button>
+        {:else if rowItem && !needsYou(rowItem.attention)}
+          <button role="menuitem" onclick={() => { const id = pm.rowId!; projectMenu = null; update(inbox.snoozeUntilNeeded(inboxState, id, now)); }}>{tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")}</button>
+        {/if}
         <button role="menuitem" onclick={() => { projectMenu = null; selecting = true; picked = new Set([pm.rowId!]); }}>{tr("Selecteer…", "Select…")}</button>
       {/if}
     </div>
@@ -991,7 +1026,15 @@
   <section class="main" class:thread={selected.kind === "run" || selected.kind === "live" || selected.kind === "past"} class:page={selected.kind === "page" && selected.page !== "browser" && selected.page !== "worktrees"}>
     {#if agents.error}<p class="err">{agents.error} <button class="ghost" onclick={() => (agents.error = null)}>✕</button></p>{/if}
     {#if selected.kind === "run"}
-      {#key selected.id}<RunPanel runId={selected.id} ongone={() => agents.select(null)} />{/key}
+      {@const runRowId = `run:${selected.id}`}
+      {@const runRow = allRows.find((r) => r.id === runRowId)}
+      {#key selected.id}<RunPanel
+        runId={selected.id}
+        snoozedUntil={runRow && inbox.isSnoozed(runRow, inboxState, now) ? (inboxState.snoozed[runRowId] ?? null) : null}
+        onsnoozeuntilneeded={() => update(inbox.snoozeUntilNeeded(inboxState, runRowId, Date.now()))}
+        onwake={() => update(inbox.wake(inboxState, runRowId))}
+        ongone={() => agents.select(null)}
+      />{/key}
     {:else if selected.kind === "live"}
       {#key selected.live.id}<LiveDetail session={selected.live} ontakeover={takeover} />{/key}
     {:else if selected.kind === "past"}

@@ -17,10 +17,24 @@ export interface InboxRow {
   attention: Attention;
   /// Milliseconds since the epoch of the newest activity.
   lastActivity: number;
+  /// Milliseconds since the epoch when the last turn finished (completed/done), if not currently active.
+  finishedAt?: number;
+  /// Milliseconds since the epoch when a usage limit stopped this session, if any.
+  limitedAt?: number;
   /// A turn ended but background work (subagents) goes on.
   hasBackgroundWork?: boolean;
   /// Changed since the user last looked.
   unread?: boolean;
+}
+
+/// "Until needed": a snooze without a time (`SnoozePolicy.untilNeeded` on macOS, 2100-01-01T00:00:00Z).
+/// Saved as a far-off timestamp so anything checking `until > now` treats it as snoozed, and lifted
+/// permanently the first time the session needs you, fails, hits a new limit, or finishes a turn.
+export const SNOOZE_UNTIL_NEEDED = 4_102_444_800_000;
+
+/// Whether a snooze end timestamp represents "until the session needs me" rather than a clock time.
+export function isSnoozeUntilNeeded(until: number | null | undefined): boolean {
+  return until !== undefined && until !== null && until >= SNOOZE_UNTIL_NEEDED;
 }
 
 /// What the user decided about the list. Stored, so it survives a restart.
@@ -30,11 +44,58 @@ export interface InboxState {
   settled: string[];
   /// Snoozed ids with the moment they wake up (ms).
   snoozed: Record<string, number>;
+  /// When each snooze began (ms), used to wake when a turn finishes or a new limit starts after snoozing.
+  snoozedAt?: Record<string, number>;
   groupByProject: boolean;
   collapsedProjects: string[];
 }
 
-export const emptyState = (): InboxState => ({ pinned: [], settled: [], snoozed: {}, groupByProject: true, collapsedProjects: [] });
+export const emptyState = (): InboxState => ({ pinned: [], settled: [], snoozed: {}, snoozedAt: {}, groupByProject: true, collapsedProjects: [] });
+
+/// Still hidden at `now` (`SnoozePolicy.isSnoozed` on macOS)? A snooze ends at its time, or earlier when
+/// the session needs you, failed, or finished a turn after the snooze began. A usage limit wakes it too,
+/// unless the limit was already there when you snoozed (`limitedAt <= since`, i.e. "until the limit resets").
+export function isSnoozed(row: InboxRow, state: InboxState, now: number): boolean {
+  const until = state.snoozed[row.id];
+  if (until === undefined || until <= now) return false;
+  const since = state.snoozedAt?.[row.id];
+  if (row.attention === "limited") {
+    if (row.limitedAt !== undefined && since !== undefined) {
+      if (row.limitedAt > since) return false;
+    } else if (isSnoozeUntilNeeded(until)) {
+      return false;
+    }
+  }
+  if (needsYou(row.attention) || row.attention === "failed") return false;
+  if (since !== undefined) {
+    const finished = row.finishedAt ?? (row.attention === "ready" ? row.lastActivity : undefined);
+    if (finished !== undefined && finished > since && (row.attention === "ready" || row.attention === "idle")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Should an "until needed" snooze permanently end now (`SnoozePolicy.liftsUntilNeeded` on macOS)?
+/// Unlike a timed snooze (which only steps aside while the session needs you), an "until needed" snooze
+/// is cleared the first time the session needs you, fails, hits a new limit, or finishes a turn.
+export function liftsUntilNeeded(row: InboxRow, state: InboxState, now: number): boolean {
+  const until = state.snoozed[row.id];
+  if (!isSnoozeUntilNeeded(until)) return false;
+  return !isSnoozed(row, state, now);
+}
+
+/// Clears any "until needed" snoozes whose session now needs you (`WorkspaceManager.liftSnoozeUntilNeeded`).
+/// Returns the original `state` reference when nothing changed.
+export function liftSnoozeUntilNeeded(rows: readonly InboxRow[], state: InboxState, now: number): InboxState {
+  let next = state;
+  for (const row of rows) {
+    if (liftsUntilNeeded(row, next, now)) {
+      next = wake(next, row.id);
+    }
+  }
+  return next;
+}
 
 export type SectionKind = "pinned" | "active" | "working" | "snoozed" | "settled";
 
@@ -85,7 +146,7 @@ export function sections(rows: InboxRow[], state: InboxState, opts: { showWorkin
     const isPinned = pinRank.has(row.id);
     const until = state.snoozed[row.id];
     // What waits for you is never hidden: a snoozed session wakes when something needs you.
-    const hidden = until !== undefined && until > opts.now && !needsYou(row.attention);
+    const hidden = isSnoozed(row, state, opts.now);
     const woke = until !== undefined && !hidden;
     const entry = (w = false): InboxEntry => ({ row, receded: receded(row, w, row.id === opts.selectedId), woke: w });
     if (isPinned) pinned.push(entry(woke));
@@ -160,12 +221,20 @@ export function settle(state: InboxState, id: string): InboxState {
 export function unsettle(state: InboxState, id: string): InboxState {
   return { ...state, settled: state.settled.filter((x) => x !== id) };
 }
-export function snooze(state: InboxState, id: string, until: number): InboxState {
-  return { ...state, snoozed: { ...state.snoozed, [id]: until } };
+export function snooze(state: InboxState, id: string, until: number, now = Date.now()): InboxState {
+  return {
+    ...state,
+    snoozed: { ...state.snoozed, [id]: until },
+    snoozedAt: { ...(state.snoozedAt ?? {}), [id]: now },
+  };
+}
+export function snoozeUntilNeeded(state: InboxState, id: string, now = Date.now()): InboxState {
+  return snooze(state, id, SNOOZE_UNTIL_NEEDED, now);
 }
 export function wake(state: InboxState, id: string): InboxState {
   const { [id]: _gone, ...rest } = state.snoozed;
-  return { ...state, snoozed: rest };
+  const { [id]: _sinceGone, ...restAt } = state.snoozedAt ?? {};
+  return { ...state, snoozed: rest, snoozedAt: restAt };
 }
 export function toggleProject(state: InboxState, project: string): InboxState {
   const folded = state.collapsedProjects.includes(project);

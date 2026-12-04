@@ -118,6 +118,20 @@
   const actions = $derived.by((): Action[] => [
     { id: "newChat", title: tr("Nieuw gesprek met Nook", "New conversation with Nook"), icon: "square-pen", also: "New Nook Nieuwe Nook", run: async () => { await nook.newNook(); onnavigate("chat"); } },
     { id: "newSession", title: tr("Nieuwe sessie", "New session"), icon: "message-square-plus", run: () => openAgents("new") },
+    ...(agents.selectedId && (agents.selectedId.startsWith("run:") || agents.sessions.some((s) => s.id === agents.selectedId))
+      ? [{
+          id: "snoozeUntilNeeded",
+          title: tr("Snooze: Tot hij me nodig heeft", "Snooze: Until it needs me"),
+          icon: "bell",
+          also: "snooze sluimer until needed",
+          run: () => {
+            const id = agents.selectedId;
+            if (!id) return;
+            window.dispatchEvent(new CustomEvent("nook-agents-snooze", { detail: { id, untilNeeded: true } }));
+            onnavigate("agents");
+          },
+        }]
+      : []),
     { id: "pulls", title: "Pull requests", icon: "nook-pr-open", run: () => openAgents("pulls") },
     { id: "actions", title: "Actions", icon: "play", run: () => openAgents("actions") },
     { id: "usage", title: tr("Gebruik", "Usage"), icon: "chart-column", run: () => openAgents("usage") },

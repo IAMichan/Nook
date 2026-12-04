@@ -41,7 +41,19 @@
   import SessionAnnouncer from "../../../components/SessionAnnouncer.svelte";
   import { live as liveStep } from "../../../lib/workspace/timeline";
 
-  let { runId, ongone }: { runId: string; ongone: () => void } = $props();
+  let {
+    runId,
+    snoozedUntil = null,
+    onsnoozeuntilneeded,
+    onwake,
+    ongone,
+  }: {
+    runId: string;
+    snoozedUntil?: number | null;
+    onsnoozeuntilneeded?: () => void;
+    onwake?: () => void;
+    ongone: () => void;
+  } = $props();
 
   let renaming = $state(false);
   let titleDraft = $state("");
@@ -510,6 +522,11 @@
             <DropdownRow symbol="git-branch" title={tr("Vork maken", "Fork")} disabledReason={busy} onclick={() => { close(); fork(); }} />
             <DropdownRow symbol="pencil" title={tr("Wijzig naam", "Rename")} onclick={() => { close(); titleDraft = run.title; renaming = true; }} />
             <DropdownRow symbol="sparkles" title={tr("Titel opnieuw genereren", "Regenerate title")} disabledReason={regeneratingTitle ? tr("Bezig…", "Working…") : undefined} onclick={() => { close(); regenerateTitle(); }} />
+            {#if snoozedUntil && onwake}
+              <DropdownRow symbol="alarm-clock" title={tr("Niet meer sluimeren", "Stop snoozing")} onclick={() => { close(); onwake(); }} />
+            {:else if !approvals.length && !question && onsnoozeuntilneeded}
+              <DropdownRow symbol="bell" title={tr("Sluimer tot hij me nodig heeft", "Snooze until it needs me")} onclick={() => { close(); onsnoozeuntilneeded(); }} />
+            {/if}
             {#if guestShares.isShared(runId)}
               <DropdownRow symbol="user-x" title={tr("Stop met delen", "Stop sharing")} onclick={() => { close(); guestShares.stop(runId); }} />
             {:else if guestShares.canShare && !run.archived}
