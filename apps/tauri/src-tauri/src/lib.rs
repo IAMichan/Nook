@@ -324,6 +324,8 @@ pub fn run() {
             chats::inbox::chat_inbox_vote,
             chats::gifs::chat_gifs,
             chats::gifs::chat_gif_file,
+            chats::gifs::chat_stickers,
+            chats::gifs::chat_sticker_file,
             chats::gifs::chat_giphy_key_set,
             chats::gifs::chat_giphy_key_save,
             chats::gifs::chat_giphy_key_remove,

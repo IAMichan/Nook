@@ -16,8 +16,8 @@ export type ChatView = "all" | "unread" | "readInNook" | "read";
 export type ReadMark = "unread" | "readInNook" | "read";
 
 /** Outgoing attachment kinds a chat can accept besides plain text (`OutgoingKind` in core/chats/abilities.rs). */
-export type OutgoingKind = "photo" | "video" | "gif" | "audio" | "voice" | "file";
-export const ALL_OUTGOING_KINDS: OutgoingKind[] = ["photo", "video", "gif", "audio", "voice", "file"];
+export type OutgoingKind = "photo" | "video" | "gif" | "sticker" | "audio" | "voice" | "file";
+export const ALL_OUTGOING_KINDS: OutgoingKind[] = ["photo", "video", "gif", "sticker", "audio", "voice", "file"];
 
 /** Per-chat capabilities (`ChatAbilities` in core/chats/abilities.rs, CH-58). */
 export interface ChatAbilities {
@@ -953,6 +953,8 @@ export function outgoingKindOfMedia(media: { kind: string; name?: string | null 
       return "audio";
     case "voice":
       return "voice";
+    case "sticker":
+      return "sticker";
     case "document":
       return "file";
     default:

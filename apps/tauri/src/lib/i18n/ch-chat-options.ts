@@ -22,6 +22,7 @@ export const table: Table = {
   "Search GIPHY": { de: "Auf GIPHY suchen", fr: "Rechercher sur GIPHY", es: "Buscar en GIPHY" },
   "No stickers or GIFs yet. Pick one from a file; the ones you send show here next time.": { de: "Noch keine Sticker oder GIFs. Wähle einen aus einer Datei; was du sendest, steht beim nächsten Mal hier.", fr: "Pas encore de stickers ni de GIF. Choisissez-en un depuis un fichier ; ceux que vous envoyez apparaîtront ici la prochaine fois.", es: "Todavía no hay stickers ni GIF. Elige uno de un archivo; los que envíes aparecerán aquí la próxima vez." },
   "Add GIPHY key": { de: "GIPHY-Schlüssel hinzufügen", fr: "Ajouter une clé GIPHY", es: "Añadir clave de GIPHY" },
+  "Sticker from file…": { de: "Sticker aus Datei…", fr: "Sticker depuis un fichier…", es: "Sticker desde archivo…" },
   "GIF from file…": { de: "GIF aus Datei…", fr: "GIF depuis un fichier…", es: "GIF desde archivo…" },
   "Powered by GIPHY": { de: "Powered by GIPHY", fr: "Powered by GIPHY", es: "Powered by GIPHY" },
   "Attach": { de: "Anhängen", fr: "Joindre", es: "Adjuntar" },

@@ -24,6 +24,7 @@ pub mod picture_disk;
 pub mod poll;
 pub mod priority;
 pub mod profile;
+pub mod stickers;
 pub mod store;
 pub mod system_notices;
 pub mod tools;

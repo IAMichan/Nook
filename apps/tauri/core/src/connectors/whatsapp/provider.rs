@@ -29,6 +29,10 @@ pub type WaResult<T> = Result<T, WaError>;
 pub enum FileKind {
     Photo,
     Video,
+    /// A GIF: GOWA sends it to `/send/video` with `gif_playback=true`; OpenWA sends it to `/messages/send-video`.
+    Gif,
+    /// A sticker: GOWA sends it to `/send/sticker` (no caption, no reply); OpenWA sends it to `/messages/send-sticker`.
+    Sticker,
     Audio,
     /// A recorded voice note: WhatsApp plays it as one.
     Voice,
@@ -38,12 +42,36 @@ pub enum FileKind {
 impl FileKind {
     /// By its MIME type; `voice` for a recorded note.
     pub fn of(mime: &str, voice: bool) -> Self {
-        match mime.split('/').next().unwrap_or_default() {
-            _ if voice => Self::Voice,
-            "image" if mime != "image/svg+xml" => Self::Photo,
+        if voice {
+            return Self::Voice;
+        }
+        let base = mime.split(';').next().unwrap_or_default().trim();
+        if base.eq_ignore_ascii_case("image/gif") {
+            return Self::Gif;
+        }
+        match base.split('/').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+            "image" if !base.eq_ignore_ascii_case("image/svg+xml") => Self::Photo,
             "video" => Self::Video,
             "audio" => Self::Audio,
             _ => Self::File,
+        }
+    }
+
+    /// Resolves an explicit [`crate::chats::OutgoingKind`] when given, falling back to [`Self::of`].
+    pub fn resolve(mime: &str, kind: Option<crate::chats::OutgoingKind>, voice: bool) -> Self {
+        use crate::chats::OutgoingKind;
+        if voice {
+            return Self::Voice;
+        }
+        match kind {
+            Some(OutgoingKind::Photo) => Self::Photo,
+            Some(OutgoingKind::Video) => Self::Video,
+            Some(OutgoingKind::Gif) => Self::Gif,
+            Some(OutgoingKind::Sticker) => Self::Sticker,
+            Some(OutgoingKind::Audio) => Self::Audio,
+            Some(OutgoingKind::Voice) => Self::Voice,
+            Some(OutgoingKind::File) => Self::File,
+            None => Self::of(mime, false),
         }
     }
 }
@@ -1110,24 +1138,31 @@ impl Provider {
         }
     }
 
-    /// Sends a file (`WASend` on the Mac): GOWA as a multipart form to `/send/image|video|audio|file`, OpenWA as JSON
-    /// with the file in base64. The caption goes with a photo, a video or a file; a voice note is sent as one (`ptt`).
+    /// Sends a file (`WASend` on the Mac): GOWA as a multipart form to `/send/image|video|audio|sticker|file`, OpenWA as
+    /// JSON with the file in base64. The caption goes with a photo, a video, a GIF or a file; a GIF sets `gif_playback`
+    /// on GOWA; a voice note is sent as one (`ptt`); a sticker carries no caption and no reply on GOWA.
     pub async fn send_file(&self, chat: &str, file: &OutgoingFile<'_>, reply_to: Option<&str>) -> WaResult<Option<String>> {
         let caption = file.caption.trim();
         match self.kind {
             GatewayKind::Gowa => {
-                let (path, field, captioned) = match file.kind {
-                    FileKind::Photo => ("/send/image", "image", true),
-                    FileKind::Video => ("/send/video", "video", true),
-                    FileKind::Audio | FileKind::Voice => ("/send/audio", "audio", false),
-                    FileKind::File => ("/send/file", "file", true),
+                let (path, field, captioned, allows_reply) = match file.kind {
+                    FileKind::Photo => ("/send/image", "image", true, true),
+                    FileKind::Video | FileKind::Gif => ("/send/video", "video", true, true),
+                    FileKind::Sticker => ("/send/sticker", "sticker", false, false),
+                    FileKind::Audio | FileKind::Voice => ("/send/audio", "audio", false, true),
+                    FileKind::File => ("/send/file", "file", true, true),
                 };
                 let mut fields: Vec<(&str, String)> = vec![("phone", chat.to_string())];
                 if captioned && !caption.is_empty() {
                     fields.push(("caption", caption.to_string()));
                 }
-                if let Some(id) = reply_to {
-                    fields.push(("reply_message_id", id.to_string()));
+                if allows_reply {
+                    if let Some(id) = reply_to {
+                        fields.push(("reply_message_id", id.to_string()));
+                    }
+                }
+                if file.kind == FileKind::Gif {
+                    fields.push(("gif_playback", "true".into()));
                 }
                 if file.kind == FileKind::Voice {
                     fields.push(("ptt", "true".into()));
@@ -1146,7 +1181,8 @@ impl Provider {
                 use base64::Engine;
                 let path = match file.kind {
                     FileKind::Photo => "/messages/send-image",
-                    FileKind::Video => "/messages/send-video",
+                    FileKind::Video | FileKind::Gif => "/messages/send-video",
+                    FileKind::Sticker => "/messages/send-sticker",
                     FileKind::Audio | FileKind::Voice => "/messages/send-audio",
                     FileKind::File => "/messages/send-document",
                 };
@@ -1156,7 +1192,7 @@ impl Provider {
                     "mimetype": file.mime,
                     "filename": file.name,
                 });
-                if !caption.is_empty() && !matches!(file.kind, FileKind::Audio | FileKind::Voice) {
+                if !caption.is_empty() && !matches!(file.kind, FileKind::Sticker | FileKind::Audio | FileKind::Voice) {
                     body["caption"] = json!(caption.chars().take(1024).collect::<String>());
                 }
                 if file.kind == FileKind::Voice {
@@ -1547,7 +1583,63 @@ mod tests {
         assert!(form.body.contains("name=\"reply_message_id\"\r\n\r\nM1"));
         assert!(form.body.contains("name=\"image\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA"));
         assert_eq!(FileKind::of("audio/ogg", true), FileKind::Voice);
+        assert_eq!(FileKind::of("image/gif", false), FileKind::Gif);
         assert_eq!(FileKind::of("application/pdf", false), FileKind::File);
+    }
+
+    #[tokio::test]
+    async fn gif_sets_playback_flag_and_sticker_uses_sticker_route() {
+        let gowa = TestServer::start(vec![
+            ("GET /devices", 200, r#"{"results":[{"id":"nook","state":"logged_in"}]}"#.into()),
+            ("POST /send/video", 200, r#"{"results":{"message_id":"G1"}}"#.into()),
+            ("POST /send/sticker", 200, r#"{"results":{"message_id":"S1"}}"#.into()),
+        ])
+        .await;
+        let provider = Provider::new(GatewayKind::Gowa, &gowa.url(""), None).unwrap();
+
+        let gif = OutgoingFile {
+            kind: FileKind::resolve("video/mp4", Some(crate::chats::OutgoingKind::Gif), false),
+            name: "GIF.mp4",
+            mime: "video/mp4",
+            bytes: b"MP4DATA",
+            caption: "Party",
+        };
+        assert_eq!(provider.send_file("31622222222@s.whatsapp.net", &gif, Some("M2")).await.unwrap().as_deref(), Some("G1"));
+
+        let sticker = OutgoingFile {
+            kind: FileKind::resolve("image/webp", Some(crate::chats::OutgoingKind::Sticker), false),
+            name: "cat.webp",
+            mime: "image/webp",
+            bytes: b"WEBPDATA",
+            caption: "Ignored",
+        };
+        assert_eq!(provider.send_file("31622222222@s.whatsapp.net", &sticker, Some("M2")).await.unwrap().as_deref(), Some("S1"));
+
+        let sent = gowa.requests();
+        let gif_req = sent.iter().find(|r| r.path.starts_with("/send/video")).unwrap();
+        assert!(gif_req.body.contains("name=\"gif_playback\"\r\n\r\ntrue\r\n"), "{}", gif_req.body);
+        assert!(gif_req.body.contains("name=\"caption\"\r\n\r\nParty\r\n"), "{}", gif_req.body);
+        assert!(gif_req.body.contains("name=\"reply_message_id\"\r\n\r\nM2\r\n"), "{}", gif_req.body);
+
+        let sticker_req = sent.iter().find(|r| r.path.starts_with("/send/sticker")).unwrap();
+        assert!(sticker_req.body.contains("name=\"sticker\"; filename=\"cat.webp\""), "{}", sticker_req.body);
+        assert!(!sticker_req.body.contains("name=\"caption\""), "{}", sticker_req.body);
+        assert!(!sticker_req.body.contains("name=\"reply_message_id\""), "{}", sticker_req.body);
+
+        let openwa = TestServer::start(vec![
+            ("GET /api/sessions", 200, r#"[{"id":"s1","name":"nook","status":"ready"}]"#.into()),
+            ("POST /api/sessions/s1/messages/send-sticker", 200, r#"{"messageId":"OS1"}"#.into()),
+            ("POST /api/sessions/s1/messages/send-video", 200, r#"{"messageId":"OG1"}"#.into()),
+        ])
+        .await;
+        let openwa_provider = Provider::new(GatewayKind::Openwa, &openwa.url(""), Some("secret")).unwrap();
+        assert_eq!(openwa_provider.send_file("31622222222@s.whatsapp.net", &sticker, None).await.unwrap().as_deref(), Some("OS1"));
+        assert_eq!(openwa_provider.send_file("31622222222@s.whatsapp.net", &gif, None).await.unwrap().as_deref(), Some("OG1"));
+        let openwa_sent = openwa.requests();
+        let ow_sticker = openwa_sent.iter().find(|r| r.path == "/api/sessions/s1/messages/send-sticker").unwrap();
+        assert!(!ow_sticker.body.contains("\"caption\""));
+        let ow_gif = openwa_sent.iter().find(|r| r.path == "/api/sessions/s1/messages/send-video").unwrap();
+        assert!(ow_gif.body.contains("\"caption\":\"Party\""));
     }
 
     #[tokio::test]

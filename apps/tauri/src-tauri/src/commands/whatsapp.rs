@@ -493,6 +493,7 @@ fn mime_for_forward(path: &Path, kind: nook_core::chats::OutgoingKind) -> &'stat
         _ => match kind {
             OutgoingKind::Photo => "image/jpeg",
             OutgoingKind::Gif => "image/gif",
+            OutgoingKind::Sticker => "image/webp",
             OutgoingKind::Video => "video/mp4",
             OutgoingKind::Voice => "audio/ogg; codecs=opus",
             OutgoingKind::Audio => "audio/mpeg",
@@ -609,13 +610,18 @@ pub async fn chat_forward(
                     let is_voice = att.kind == OutgoingKind::Voice;
                     if target_app == whatsapp::APP {
                         use nook_core::connectors::whatsapp::provider::{FileKind, OutgoingFile};
-                        let file =
-                            OutgoingFile { kind: FileKind::of(mime, is_voice), name: &name, mime, bytes: &bytes, caption: &att.caption };
+                        let file = OutgoingFile {
+                            kind: FileKind::resolve(mime, Some(att.kind), is_voice),
+                            name: &name,
+                            mime,
+                            bytes: &bytes,
+                            caption: &att.caption,
+                        };
                         if let Err(e) = c.wa(&target_id).send_file(&target_id, &file, None).await {
                             step_err = Some(e.message);
                         }
                     } else if let Some(client) = c.chat_helper.bridge.client() {
-                        if let Err(e) = client.send_file(&target_id, &name, mime, &bytes, &att.caption, is_voice).await {
+                        if let Err(e) = client.send_file(&target_id, &name, mime, &bytes, &att.caption, Some(att.kind), None).await {
                             step_err = Some(e);
                         } else {
                             c.chat_helper.bridge.changed(&target_id, None);

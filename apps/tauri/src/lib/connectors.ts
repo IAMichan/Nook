@@ -546,8 +546,16 @@ export const chatsApi = {
   /** Pin, mute or archive the chat in its app itself (the chat helper's apps). */
   inApp: (key: string, change: { pinned?: boolean; muted?: boolean; archived?: boolean }) =>
     invoke<void>("chat_inbox_in_app", { key, pinned: change.pinned ?? null, muted: change.muted ?? null, archived: change.archived ?? null }),
-  sendFile: (key: string, name: string, mime: string, base64: string, caption: string, replyTo: string | null = null, voice = false) =>
-    invoke<void>("chat_inbox_send_file", { key, name, mime, base64, caption, replyTo, voice }),
+  sendFile: (
+    key: string,
+    name: string,
+    mime: string,
+    base64: string,
+    caption: string,
+    replyTo: string | null = null,
+    voice = false,
+    kind: "photo" | "video" | "gif" | "sticker" | "audio" | "voice" | "file" | null = null,
+  ) => invoke<void>("chat_inbox_send_file", { key, name, mime, base64, caption, replyTo, voice, kind }),
   /** A group's people by name, for "@" in the field. */
   people: (key: string) => invoke<string[]>("chat_inbox_people", { key }),
   /** "@nook …": the message Nook writes for the field (never sent). */

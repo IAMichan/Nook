@@ -12,13 +12,14 @@ pub enum OutgoingKind {
     Photo,
     Video,
     Gif,
+    Sticker,
     Audio,
     Voice,
     File,
 }
 
 impl OutgoingKind {
-    pub const ALL: [Self; 6] = [Self::Photo, Self::Video, Self::Gif, Self::Audio, Self::Voice, Self::File];
+    pub const ALL: [Self; 7] = [Self::Photo, Self::Video, Self::Gif, Self::Sticker, Self::Audio, Self::Voice, Self::File];
 }
 
 /// What Nook can do in a chat, the same for every app (`ChatAbilities` on the Mac).

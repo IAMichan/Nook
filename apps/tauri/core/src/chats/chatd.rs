@@ -657,9 +657,45 @@ impl ChatdClient {
         Ok(answer.get("pendingMessageID").and_then(Value::as_str).map(str::to_string))
     }
 
-    /// Sends a file (a photo, a video, a sound or any file) with an optional caption: uploaded to the helper first, then
-    /// sent as the chat's app sends that kind.
-    pub async fn send_file(&self, chat: &str, name: &str, mime: &str, bytes: &[u8], caption: &str, voice: bool) -> Result<(), String> {
+    /// Maps an explicit [`super::OutgoingKind`] or MIME type to the helper's `attachment.type` string (`WASend.serviceType`).
+    pub fn attachment_type(mime: &str, kind: Option<super::OutgoingKind>) -> &'static str {
+        use super::OutgoingKind;
+        if let Some(kind) = kind {
+            return match kind {
+                OutgoingKind::Photo => "image",
+                OutgoingKind::Video => "video",
+                OutgoingKind::Gif => "gif",
+                OutgoingKind::Sticker => "sticker",
+                OutgoingKind::Audio => "audio",
+                OutgoingKind::Voice => "voice-note",
+                OutgoingKind::File => "file",
+            };
+        }
+        let base = mime.split(';').next().unwrap_or_default().trim();
+        if base.eq_ignore_ascii_case("image/gif") {
+            return "gif";
+        }
+        match base.split('/').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+            "image" => "image",
+            "video" => "video",
+            "audio" => "audio",
+            _ => "file",
+        }
+    }
+
+    /// Sends a file (a photo, a sticker, a GIF, a video, a sound or any file) with an optional caption: uploaded to the
+    /// helper first, then sent as the chat's app sends that kind.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_file(
+        &self,
+        chat: &str,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+        caption: &str,
+        kind: Option<super::OutgoingKind>,
+        reply_to: Option<&str>,
+    ) -> Result<(), String> {
         use base64::Engine;
         let content = base64::engine::general_purpose::STANDARD.encode(bytes);
         let uploaded = self
@@ -671,15 +707,12 @@ impl ChatdClient {
             )
             .await?;
         let upload = uploaded.get("uploadID").and_then(Value::as_str).ok_or("the helper took no file")?;
-        let kind = match mime.split('/').next().unwrap_or_default() {
-            _ if voice => "voice-note",
-            "image" if mime == "image/gif" => "gif",
-            "image" => "image",
-            "video" => "video",
-            "audio" => "audio",
-            _ => "file",
-        };
-        let body = json!({"text": caption, "attachment": {"uploadID": upload, "type": kind, "fileName": name, "mimeType": mime}});
+        let kind_str = Self::attachment_type(mime, kind);
+        let text = if kind_str == "sticker" { "" } else { caption };
+        let mut body = json!({"text": text, "attachment": {"uploadID": upload, "type": kind_str, "fileName": name, "mimeType": mime}});
+        if let Some(reply) = reply_to.filter(|r| !r.is_empty()) {
+            body["replyToMessageID"] = json!(reply);
+        }
         self.call(reqwest::Method::POST, &format!("{}/messages", Self::path(chat)), &[], Some(body)).await.map(|_| ())
     }
 
@@ -1308,5 +1341,16 @@ mod tests {
         let r = list[0].reactions.clone().unwrap();
         assert_eq!((r[0].emoji.as_str(), r[0].from.clone(), r[0].mine), ("👍", vec!["Eva".to_string(), String::new()], true));
         assert_eq!((r[1].emoji.as_str(), r[1].mine), ("😂", false));
+    }
+
+    #[test]
+    fn attachment_type_maps_sticker_gif_and_voice() {
+        use super::super::OutgoingKind;
+        assert_eq!(ChatdClient::attachment_type("image/png", Some(OutgoingKind::Sticker)), "sticker");
+        assert_eq!(ChatdClient::attachment_type("video/mp4", Some(OutgoingKind::Gif)), "gif");
+        assert_eq!(ChatdClient::attachment_type("audio/ogg", Some(OutgoingKind::Voice)), "voice-note");
+        assert_eq!(ChatdClient::attachment_type("image/gif", None), "gif");
+        assert_eq!(ChatdClient::attachment_type("image/png", None), "image");
+        assert_eq!(ChatdClient::attachment_type("application/pdf", None), "file");
     }
 }
