@@ -243,6 +243,37 @@ pub fn is_off_by_default(app: &str) -> bool {
     })
 }
 
+/// Normalizes a typed host or URL ("https://www.Mail.Google.com/mail/u/0" -> "mail.google.com"),
+/// matching `AutocompleteSettingsSection.cleanedSite` on the Mac. Returns `None` if it is not a domain host.
+pub fn clean_site(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let after_scheme = match trimmed.find("://") {
+        Some(pos) => &trimmed[pos + 3..],
+        None => trimmed,
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        return None;
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let lower = host.trim_end_matches('.').to_lowercase();
+    let bare = lower.strip_prefix("www.").unwrap_or(&lower);
+    if !bare.contains('.')
+        || bare.starts_with('.')
+        || bare.ends_with('.')
+        || bare.contains("..")
+        || !bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return None;
+    }
+    Some(bare.to_string())
+}
+
 impl AutocompleteSettings {
     /// The rule for an app, whatever spelling its id has in the map.
     pub fn app(&self, app: &str) -> AppRule {
@@ -270,8 +301,16 @@ impl AutocompleteSettings {
         rule.enabled.resolved(self.enabled_by_default && !is_off_by_default(app))
     }
 
+    /// The rule for a website, ignoring case, scheme, path or leading "www.".
+    pub fn site(&self, host: &str) -> Option<&SiteRule> {
+        let wanted = clean_site(host)?;
+        self.sites
+            .get(&wanted)
+            .or_else(|| self.sites.iter().find(|(k, _)| clean_site(k).as_deref() == Some(wanted.as_str())).map(|(_, r)| r))
+    }
+
     pub fn is_enabled_on_site(&self, host: Option<&str>) -> bool {
-        host.and_then(|h| self.sites.get(h)).map(|r| r.enabled.resolved(true)).unwrap_or(true)
+        host.and_then(|h| self.site(h)).map(|r| r.enabled.resolved(true)).unwrap_or(true)
     }
 
     pub fn mid_line_in_app(&self, app: &str) -> bool {
@@ -283,7 +322,7 @@ impl AutocompleteSettings {
         vec![
             self.instructions.clone(),
             app.map(|a| self.app(a).instructions).unwrap_or_default(),
-            site.and_then(|s| self.sites.get(s)).map(|r| r.instructions.clone()).unwrap_or_default(),
+            site.and_then(|s| self.site(s)).map(|r| r.instructions.clone()).unwrap_or_default(),
         ]
     }
 
@@ -411,6 +450,23 @@ mod tests {
         assert!(!s.is_enabled_on_site(Some("mail.example.com")));
         assert!(s.is_enabled_on_site(Some("other.example")));
         assert!(s.is_enabled_on_site(None));
+    }
+
+    #[test]
+    fn site_rules_and_clean_site() {
+        assert_eq!(clean_site("https://www.Mail.Google.com/mail/u/0?tab=rm"), Some("mail.google.com".into()));
+        assert_eq!(clean_site("www.github.com:443/IAMichan/Nook"), Some("github.com".into()));
+        assert_eq!(clean_site("  docs.rs  "), Some("docs.rs".into()));
+        assert_eq!(clean_site("localhost"), None);
+        assert_eq!(clean_site("not a site.com"), None);
+        assert_eq!(clean_site(""), None);
+
+        let mut s = AutocompleteSettings::default();
+        s.sites.insert("mail.google.com".into(), SiteRule { enabled: TriState::Off, instructions: "Formal".into() });
+        assert!(!s.is_enabled_on_site(Some("www.MAIL.GOOGLE.com")));
+        assert!(!s.is_enabled_on_site(Some("https://mail.google.com/mail")));
+        assert!(s.is_enabled_on_site(Some("docs.google.com")));
+        assert_eq!(s.instructions_for(None, Some("www.mail.google.com")), vec!["", "", "Formal"]);
     }
 
     #[test]

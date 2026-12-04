@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { appRule, nextChunk, normalizeApp, offByDefault, withAppRule, type AutocompleteSettings } from "./autocomplete";
+import {
+  appRule, cleanSite, nextChunk, normalizeApp, offByDefault, siteEnabled, siteRule,
+  withAppRule, withSiteRule, withoutSiteRule, type AutocompleteSettings,
+} from "./autocomplete";
 
-const base = { apps: {} } as unknown as AutocompleteSettings;
+const base = { apps: {}, sites: {} } as unknown as AutocompleteSettings;
 
 describe("autocomplete helpers", () => {
   it("takes the next word like the Mac", () => {
@@ -29,5 +32,25 @@ describe("autocomplete helpers", () => {
     expect(appRule(s, "slack").learn).toBe(false);
     s = withAppRule(s, "SLACK", { enabled: "inherit", midLine: "inherit", leaveTab: false, learn: true, instructions: " " });
     expect(Object.keys(s.apps)).toEqual([]);
+  });
+
+  it("cleans website hosts and manages per-website rules", () => {
+    expect(cleanSite("https://www.Mail.Google.com/mail/u/0?tab=rm")).toBe("mail.google.com");
+    expect(cleanSite("www.github.com:443/IAMichan/Nook")).toBe("github.com");
+    expect(cleanSite("  docs.rs  ")).toBe("docs.rs");
+    expect(cleanSite("localhost")).toBeNull();
+    expect(cleanSite("not a site.com")).toBeNull();
+    expect(cleanSite("")).toBeNull();
+
+    let s = withSiteRule(base, "https://www.Mail.Google.com/mail", { enabled: "off", instructions: "Formal" });
+    expect(Object.keys(s.sites)).toEqual(["mail.google.com"]);
+    expect(siteEnabled(s, "www.mail.google.com")).toBe(false);
+    expect(siteRule(s, "MAIL.GOOGLE.COM").instructions).toBe("Formal");
+
+    s = withSiteRule(s, "mail.google.com", { enabled: "inherit", instructions: "Formal" });
+    expect(siteEnabled(s, "mail.google.com")).toBe(true);
+
+    s = withoutSiteRule(s, "www.mail.google.com");
+    expect(Object.keys(s.sites)).toEqual([]);
   });
 });

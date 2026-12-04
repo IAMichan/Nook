@@ -95,6 +95,7 @@ export interface AutocompleteView {
   status: AutocompleteStatus;
   stats: StatsSummary;
   seenApps: SeenApp[];
+  lastSite?: string | null;
   offByDefault: string[];
   acceptKeys: string[];
   paused: boolean;
@@ -214,4 +215,55 @@ export function nextChunk(remaining: string, attachedPunctuation = false, traili
   }
   if (trailingSpace && remaining.slice(chunk.length).startsWith(" ")) chunk += " ";
   return chunk;
+}
+
+/** Normalizes a typed host or URL ("https://www.Mail.Google.com/mail" -> "mail.google.com"), matching Mac `cleanedSite` and Rust `clean_site`. */
+export function cleanSite(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || /[\s\u0000-\u001f]/.test(trimmed)) return null;
+  let host = trimmed.toLowerCase();
+  try {
+    const parsed = new URL(host.includes("://") ? host : `https://${host}`);
+    if (parsed.hostname) host = parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  host = host.replace(/\.$/, "");
+  if (host.startsWith("www.")) host = host.slice(4);
+  if (!host.includes(".") || host.startsWith(".") || host.endsWith(".") || host.includes("..") || !/^[a-z0-9.-]+$/.test(host)) {
+    return null;
+  }
+  return host;
+}
+
+/** The rule for a website, ignoring case, scheme, path or leading "www.". */
+export function siteRule(settings: AutocompleteSettings, site: string): SiteRule {
+  const wanted = cleanSite(site);
+  const sites = settings.sites ?? {};
+  if (!wanted) return { enabled: "inherit", instructions: "" };
+  const key = Object.keys(sites).find((k) => cleanSite(k) === wanted);
+  if (!key) return { enabled: "inherit", instructions: "" };
+  const rule = sites[key];
+  return { enabled: rule.enabled ?? "inherit", instructions: rule.instructions ?? "" };
+}
+
+/** Whether autocomplete is enabled on this website (default on unless the site rule turns it off). */
+export function siteEnabled(settings: AutocompleteSettings, site: string): boolean {
+  return siteRule(settings, site).enabled !== "off";
+}
+
+/** Returns settings with a website's rule updated under its normalized host name. */
+export function withSiteRule(settings: AutocompleteSettings, site: string, rule: SiteRule): AutocompleteSettings {
+  const host = cleanSite(site);
+  if (!host) return settings;
+  const sites = Object.fromEntries(Object.entries(settings.sites ?? {}).filter(([k]) => cleanSite(k) !== host));
+  sites[host] = { enabled: rule.enabled, instructions: rule.instructions };
+  return { ...settings, sites };
+}
+
+/** Returns settings with a website's rule removed. */
+export function withoutSiteRule(settings: AutocompleteSettings, site: string): AutocompleteSettings {
+  const host = cleanSite(site) ?? site;
+  const sites = Object.fromEntries(Object.entries(settings.sites ?? {}).filter(([k]) => (cleanSite(k) ?? k) !== host));
+  return { ...settings, sites };
 }

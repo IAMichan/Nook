@@ -4,9 +4,12 @@
   // computer.
   import { nook } from "../../lib/state.svelte";
   import {
-    autocomplete, autocompleteEvents, appRule, offByDefault, withAppRule,
-    type AutocompleteSettings, type AutocompleteStatus, type AutocompleteView, type AppRule, type TriState, type WritingSample,
+    autocomplete, autocompleteEvents, appRule, cleanSite, offByDefault, siteEnabled, siteRule,
+    withAppRule, withSiteRule, withoutSiteRule,
+    type AutocompleteSettings, type AutocompleteStatus, type AutocompleteView, type AppRule, type SiteRule, type TriState, type WritingSample,
   } from "../../lib/autocomplete";
+  import Ico from "../../components/ui/Ico.svelte";
+  import { tip } from "../../components/ui/tip";
   import Playground from "./AutocompletePlayground.svelte";
   import StatusRow from "./StatusRow.svelte";
   import { locale, tr } from "../../lib/i18n.svelte";
@@ -34,6 +37,9 @@
   let confirmBrain = $state(false);
   let openApp = $state<string | null>(null);
   let newApp = $state("");
+  let openSite = $state<string | null>(null);
+  let newSite = $state("");
+  let confirmRemoveSite = $state<string | null>(null);
   let confirmReset = $state(false);
   let confirmForgetAll = $state(false);
   let showSamples = $state(false);
@@ -83,6 +89,16 @@
     await nook.saveSettings({ autocomplete: withAppRule(ac, id, { ...appRule(ac, id), ...patch }) });
   }
 
+  async function saveSiteRule(site: string, patch: Partial<SiteRule>) {
+    await nook.saveSettings({ autocomplete: withSiteRule(ac, site, { ...siteRule(ac, site), ...patch }) });
+  }
+
+  async function removeSite(site: string) {
+    await nook.saveSettings({ autocomplete: withoutSiteRule(ac, site) });
+    if (openSite === site) openSite = null;
+    if (confirmRemoveSite === site) confirmRemoveSite = null;
+  }
+
   // Nooit stilletjes naar de cloud: het externe brein kies je pas na een tweede klik.
   async function chooseEngine(engine: "local" | "brain") {
     if (engine === "brain" && !nook.info?.brainLocal && !confirmBrain) {
@@ -118,6 +134,24 @@
     saveRule(name, { enabled: "off" });
     newApp = "";
   }
+
+  function addSite(raw?: string) {
+    const host = cleanSite(raw ?? newSite);
+    if (!host) return;
+    if (!Object.keys(ac.sites ?? {}).some((k) => cleanSite(k) === host)) {
+      saveSiteRule(host, { enabled: "inherit", instructions: "" });
+    }
+    openSite = host;
+    if (raw === undefined) newSite = "";
+  }
+
+  const listedSites = $derived(Object.keys(ac.sites ?? {}).sort());
+  const cleanedNewSite = $derived(cleanSite(newSite));
+  const quickLastSite = $derived.by(() => {
+    const last = view?.lastSite ? cleanSite(view.lastSite) : null;
+    if (!last) return null;
+    return Object.keys(ac.sites ?? {}).some((k) => cleanSite(k) === last) ? null : last;
+  });
 
   const ruleApps = $derived(Object.keys(ac.apps));
   const listedApps = $derived.by(() => {
@@ -383,7 +417,70 @@
       { apps: (view?.offByDefault ?? []).join(", ") },
     )}
   </p>
-  <p class="faint note">{tr("Websites: eigen regels per website komen nog; Nook ziet op Windows het adres van de browser nog niet.", "Websites: rules per website are coming; on Windows Nook can't see the browser's address yet.")}</p>
+
+  <h3>{tr("Websites", "Websites")}</h3>
+  <p class="section-info">{tr("Zet aanvullen uit op een website of geef er eigen uitleg aan (bijvoorbeeld formeel op mail.google.com).", "Turn off autocomplete on a website, or give it its own instructions (for example, formal on mail.google.com).")}</p>
+  <div class="group">
+    {#each listedSites as site (site)}
+      {@const rule = siteRule(ac, site)}
+      <div class="row">
+        <button
+          type="button"
+          class="ghost appname"
+          onclick={() => { openSite = openSite === site ? null : site; confirmRemoveSite = null; }}
+        >
+          <span class="site-head">
+            <Ico name="globe" size={14} />
+            <span>{site}</span>
+          </span>
+          {#if rule.instructions.trim()}
+            <small class="faint">{tr("Met eigen uitleg", "With its own instructions")}</small>
+          {/if}
+        </button>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={siteEnabled(ac, site)}
+          onchange={(e) => saveSiteRule(site, { enabled: e.currentTarget.checked ? "inherit" : "off" })}
+        />
+      </div>
+      {#if openSite === site}
+        <div class="detail">
+          <label class="column">
+            <span>{tr("Extra uitleg voor deze website (bijv. formeel op mail.google.com)", "Extra instructions for this website (e.g. formal on mail.google.com)")}</span>
+            <textarea rows="2" value={rule.instructions} onchange={(e) => saveSiteRule(site, { instructions: e.currentTarget.value })}></textarea>
+          </label>
+          {#if confirmRemoveSite === site}
+            <div class="row">
+              <span>{tr("Website verwijderen?", "Remove website?")}</span>
+              <span class="inline">
+                <button type="button" class="primary" onclick={() => removeSite(site)}>{tr("Verwijder", "Remove")}</button>
+                <button type="button" onclick={() => (confirmRemoveSite = null)}>{tr("Nee", "No")}</button>
+              </span>
+            </div>
+          {:else}
+            <button type="button" onclick={() => (confirmRemoveSite = site)}>{tr("Verwijder", "Remove")}</button>
+          {/if}
+        </div>
+      {/if}
+    {/each}
+    <div class="row site-add">
+      <input
+        placeholder={tr("Website toevoegen, bijv. mail.google.com", "Add a website, e.g. mail.google.com")}
+        bind:value={newSite}
+        onkeydown={(e) => e.key === "Enter" && addSite()}
+      />
+      <button type="button" disabled={!cleanedNewSite} onclick={() => addSite()}>{tr("Voeg toe", "Add")}</button>
+      {#if quickLastSite}
+        <button
+          type="button"
+          class="ghost"
+          use:tip={tr("De website waar je het laatst typte toevoegen", "Add the website you last typed on")}
+          onclick={() => addSite(quickLastSite)}
+        >{quickLastSite}</button>
+      {/if}
+    </div>
+  </div>
 {:else if tab === "style"}
   <h3>{tr("Wat het model weet", "What the model knows")}</h3>
   <div class="group">
@@ -576,4 +673,8 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
   .tile { display: flex; flex-direction: column; gap: 2px; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   .tile strong { font: var(--text-heading); }
+  .site-head { display: inline-flex; align-items: center; gap: var(--space-6); }
+  .site-add { flex-wrap: wrap; gap: var(--space-6); }
+  .site-add input { flex: 1; min-width: 180px; }
+  .inline { display: inline-flex; gap: var(--space-6); }
 </style>

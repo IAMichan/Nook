@@ -427,13 +427,14 @@ impl WindowsTextInput {
                     .GetCurrentPropertyValue(UIA_IsTextEditPatternAvailablePropertyId)
                     .is_ok_and(|v| bool::try_from(&v).unwrap_or(false));
             let (app_id, app_name) = self.app(pid);
+            let site = super::browser::focused_site(&automation, hwnd, &app_id);
             let field = element.CurrentBoundingRectangle().ok().map(|r| ScreenRect {
                 x: r.left as f64,
                 y: r.top as f64,
                 width: (r.right - r.left) as f64,
                 height: (r.bottom - r.top) as f64,
             });
-            let mut result = FocusedField { app_id, app_name, window_title: title(hwnd), field, ..Default::default() };
+            let mut result = FocusedField { app_id, app_name, window_title: title(hwnd), site, field, ..Default::default() };
 
             let text2 = element.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id).ok();
             let text = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok();

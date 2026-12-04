@@ -70,6 +70,7 @@ pub struct View {
     pub status: Status,
     pub stats: StatsSummary,
     pub seen_apps: Vec<SeenApp>,
+    pub last_site: Option<String>,
     pub off_by_default: Vec<String>,
     pub accept_keys: Vec<String>,
     pub paused: bool,
@@ -210,6 +211,7 @@ pub struct Autocomplete {
     stats: Mutex<CompletionStats>,
     stats_dirty: std::sync::atomic::AtomicBool,
     seen: Mutex<Vec<SeenApp>>,
+    last_site: Mutex<Option<String>>,
     engine: Mutex<Option<EngineCache>>,
     paused_until: Mutex<Option<Instant>>,
     playground: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
@@ -315,6 +317,7 @@ impl Autocomplete {
             status: self.status(),
             stats: self.stats.lock().unwrap_or_else(|e| e.into_inner()).summary(chrono::Local::now().date_naive()),
             seen_apps: self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            last_site: self.last_site.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             off_by_default: nook_core::services::autocomplete::prefs::OFF_BY_DEFAULT.iter().map(|s| s.to_string()).collect(),
             accept_keys: nook_core::services::autocomplete::prefs::ACCEPT_KEYS.iter().map(|s| s.to_string()).collect(),
             paused: self.is_paused(),
@@ -393,6 +396,12 @@ impl Autocomplete {
         }
         stats::remember_app(&mut seen, id, name, 40);
         let _ = stats::save(&*seen, &stats::apps_file());
+    }
+
+    fn remember_site(&self, site: &str) {
+        if let Some(clean) = nook_core::services::autocomplete::prefs::clean_site(site) {
+            *self.last_site.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean);
+        }
     }
 }
 
@@ -864,7 +873,7 @@ impl Controller {
         if self.app_paused.get(&field.app_id).is_some_and(|until| *until > Instant::now()) {
             return false;
         }
-        settings.is_enabled_in_app(&field.app_id)
+        settings.is_enabled_in_app(&field.app_id) && settings.is_enabled_on_site(field.site.as_deref())
     }
 
     fn record_sample(&mut self, field: &FocusedField, key: &str) {
@@ -930,6 +939,9 @@ impl Controller {
             return;
         };
         self.shared().remember_app(&field.app_id, &field.app_name);
+        if let Some(site) = field.site.as_deref() {
+            self.shared().remember_site(site);
+        }
         if !self.eligible(&field) {
             if self.pending_sample.as_ref().is_some_and(|p| p.app != field.app_id) {
                 self.commit_sample();
@@ -956,7 +968,7 @@ impl Controller {
             self.session.dismiss();
             return;
         }
-        let key = field_key(Some(&field.app_id), None, None, Some(&field.window_title));
+        let key = field_key(Some(&field.app_id), field.site.as_deref(), None, Some(&field.window_title));
         self.record_sample(&field, &key);
         match self.session.on_read(&key, &field.before) {
             ReadOutcome::Kept => {
@@ -991,7 +1003,8 @@ impl Controller {
             }
         }
         let settings = &self.settings.autocomplete;
-        let mut context = CompletionContext { instructions: settings.instructions_for(Some(&field.app_id), None), ..Default::default() };
+        let mut context =
+            CompletionContext { instructions: settings.instructions_for(Some(&field.app_id), field.site.as_deref()), ..Default::default() };
         if settings.memory_context && self.settings.use_memory {
             context.facts = facts(&self.app, local);
         }
@@ -1171,6 +1184,7 @@ pub fn setup(app: &AppHandle, input: Arc<dyn TextInput>) {
         stats: Mutex::new(stats::load(&stats::stats_file())),
         stats_dirty: Default::default(),
         seen: Mutex::new(stats::load(&stats::apps_file())),
+        last_site: Mutex::new(None),
         engine: Mutex::new(None),
         paused_until: Mutex::new(None),
         playground: Mutex::new(None),
