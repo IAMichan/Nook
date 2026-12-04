@@ -47,12 +47,19 @@ struct PullRequestCodeTab: View {
     @State private var commitError: String?
     /// Opened once per head: later polls leave what you folded alone.
     @State private var openedFor: String?
+    /// "Hide viewed files": the files you marked viewed leave the list (the whole change only; a commit shows all of
+    /// its files). Kept between pull requests, like the diff's other display choices.
+    @AppStorage("agents.pr.files.hideViewed") private var hidesViewed = false
+
+    /// Viewed files can be hidden: on the whole change, on a forge that keeps viewed marks.
+    private var canHideViewed: Bool { commit == nil && detail.features.viewedFiles }
 
     private var key: String { PullRequestViewedFiles.key(repo: detail.repo, number: detail.number) }
     private var files: [PullRequestFile] {
         if let commit { return commitFiles[commit] ?? [] }
         let byPath = Dictionary(detail.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        return PullRequestFileOrder.ordered(detail.files.map(\.path)).compactMap { byPath[$0] }
+        let ordered = PullRequestFileOrder.ordered(detail.files.map(\.path)).compactMap { byPath[$0] }
+        return hidesViewed && canHideViewed ? viewed.unviewed(ordered, in: key) : ordered
     }
 
     var body: some View {
@@ -78,6 +85,7 @@ struct PullRequestCodeTab: View {
                     scopeMenu
                     pendingBar
                     Spacer(minLength: NookTheme.Spacing.sm)
+                    hideViewedButton
                     StackedDiffToolbar(files: stacked, expanded: $expanded, showsTree: $showsTree, hidesWhitespace: false)
                 }
                 VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
@@ -85,6 +93,7 @@ struct PullRequestCodeTab: View {
                         scopeMenu
                         Spacer(minLength: NookTheme.Spacing.sm)
                         pendingBar
+                        hideViewedButton
                     }
                     StackedDiffToolbar(files: stacked, expanded: $expanded, showsTree: $showsTree, hidesWhitespace: false)
                 }
@@ -96,6 +105,8 @@ struct PullRequestCodeTab: View {
                 StackedDiffNote(text: commitError)
             } else if commit != nil, commit.flatMap({ commitFiles[$0] }) == nil {
                 PatientSpinner()
+            } else if files.isEmpty, hidesViewed, canHideViewed, !detail.files.isEmpty {
+                ListEmptyNote(tr("agents.pr.files.allViewed"))
             } else if files.isEmpty {
                 ListEmptyNote(tr("agents.pr.files.none"))
             } else {
@@ -183,6 +194,17 @@ struct PullRequestCodeTab: View {
         .frame(maxWidth: 220, alignment: .leading)
         .fixedSize(horizontal: commit == nil, vertical: false)
         .accessibilityLabel(tr("agents.pr.code.scope"))
+    }
+
+    /// "Hide viewed files": lit while on, with how many files it hides in its tip.
+    @ViewBuilder
+    private var hideViewedButton: some View {
+        if canHideViewed {
+            let hidden = viewed.viewedCount(detail.files, in: key)
+            ToolbarIconButton(hidesViewed ? "eye.slash" : "eye",
+                              hidesViewed ? tr("agents.pr.files.showViewed", hidden) : tr("agents.pr.files.hideViewed"),
+                              height: 28, width: 28, selected: hidesViewed, symbolSize: 13) { hidesViewed.toggle() }
+        }
     }
 
     /// "2 comments · Finish review", while comments wait for their review.

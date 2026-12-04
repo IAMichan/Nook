@@ -674,6 +674,8 @@ struct AgentListItem: Identifiable, Equatable {
     var subThreadsWorking = 0
     /// The names of the other projects it changed files in (`SessionProjects`): the row says "Nook + monorepo".
     var otherProjects: [String] = []
+    /// "Regenerate title" is writing a new title for it (a session Nook runs): its title shimmers meanwhile.
+    var retitling = false
 
     /// Busy or waiting for you: it cannot be marked as finished yet.
     var isBusy: Bool { status == .working || status == .waiting || status == .input }
@@ -760,6 +762,8 @@ struct AgentRowActions {
     /// Snoozes until a moment (a snooze option's end, the limit's reset); snoozing and waking are for sessions Nook runs.
     var onSnoozeUntil: ((Date) -> Void)? = nil
     var onSnoozeCustom: (() -> Void)? = nil
+    /// Snoozes until the session needs you again (`SnoozePolicy.untilNeeded`).
+    var onSnoozeUntilNeeded: (() -> Void)? = nil
     /// Settle (or Un-settle) and Wake pressed and dragged up or down: the same for every row swept (`SessionSweep`).
     var onSettleSweep: (([String]) -> Void)? = nil
     var onWakeSweep: (([String]) -> Void)? = nil
@@ -898,7 +902,7 @@ struct AgentListRow: View, Equatable {
                 }
                 if let onSnooze = actions.onSnoozeUntil {
                     SnoozeMenuItems(now: now, limitResetsAt: actions.limitResetsAt, onUntil: onSnooze,
-                                    onCustom: actions.onSnoozeCustom)
+                                    onCustom: actions.onSnoozeCustom, onUntilNeeded: actions.onSnoozeUntilNeeded)
                 }
             }
         }
@@ -990,8 +994,19 @@ struct AgentListRow: View, Equatable {
         project == nil && InboxProject.key(folder: item.folder, path: item.path) == InboxProject.none
     }
 
+    @ViewBuilder
     private var title: some View {
-        AgentRowTitle(title: item.title, receded: receded, dimmed: dimmed)
+        if item.retitling {
+            // A new title is being written: the old one shimmers until it comes (`ShimmerText`, run by Core Animation).
+            ShimmerText(text: item.title)
+                .font(receded ? NookTheme.TextStyle.body : NookTheme.TextStyle.strong)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .nookTip(tr("ws.title.regenerating"))
+                .accessibilityLabel(tr("ws.title.regenerating.accessibility", item.title))
+        } else {
+            AgentRowTitle(title: item.title, receded: receded, dimmed: dimmed)
+        }
     }
 
     private func logo(size: CGFloat) -> some View {
@@ -1181,7 +1196,7 @@ struct AgentListRow: View, Equatable {
             if let onSnooze = actions.onSnoozeUntil, !compactStatus {
                 Menu {
                     SnoozeMenuItems(now: now, limitResetsAt: actions.limitResetsAt, onUntil: onSnooze,
-                                    onCustom: actions.onSnoozeCustom)
+                                    onCustom: actions.onSnoozeCustom, onUntilNeeded: actions.onSnoozeUntilNeeded)
                 } label: {
                     rowIcon("clock", tr("agents.snooze.menu"))
                 }

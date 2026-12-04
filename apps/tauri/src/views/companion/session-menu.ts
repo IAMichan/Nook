@@ -52,6 +52,7 @@ function rows(entry: MenuEntry, s: SessionDigest, offered: Set<string>, h: Sessi
         ...(offered.has("snoozeTomorrow") ? [{ label: tr("Morgenochtend", "Tomorrow morning"), icon: "clock", onselect: () => h.run("snoozeTomorrow") }] : []),
         ...(offered.has("snoozeLimitReset") && s.limitResetsAt ? [{ label: tr("Tot de limiet reset", "Until the limit resets"), icon: "gauge", onselect: () => h.run("snoozeLimitReset") }] : []),
         ...(offered.has("snoozeUntil") ? [{ label: tr("Kies een moment…", "Pick a time…"), icon: "calendar-clock", onselect: h.pickTime }] : []),
+        ...(offered.has("snoozeUntilNeeded") ? [{ label: tr("Tot hij me nodig heeft", "Until it needs me"), icon: "bell", onselect: () => h.run("snoozeUntilNeeded") }] : []),
       ];
     default: return [];
   }

@@ -45,7 +45,7 @@ extension AppModel {
             runs: workspace.runs, live: live, past: past, transcripts: transcripts,
             approvals: workspace.approvals.mapValues(\.count), questions: workspace.questions.mapValues(\.count),
             subagentsWorking: workspace.subagentsWorking, idleCompacting: workspace.idleCompacting,
-            demoMode: demoMode, generation: agentListGeneration,
+            regeneratingTitles: workspace.regeneratingTitles, demoMode: demoMode, generation: agentListGeneration,
             period: Int(Date().timeIntervalSince1970 / AgentListMemo.period))
         if let memo = agentListMemo, memo.key == key { return memo.entries.seen(selected: selected, demoMode: demoMode) }
         let entries = AgentListBuilder(app: self).entries(live: live, past: past, transcripts: transcripts)
@@ -71,6 +71,8 @@ struct AgentListMemo {
         let questions: [UUID: Int]
         let subagentsWorking: Set<UUID>
         let idleCompacting: Set<UUID>
+        /// The sessions whose title is being written again (`WorkspaceManager.regeneratingTitles`).
+        let regeneratingTitles: Set<UUID>
         let demoMode: Bool
         /// `AppModel.agentListGeneration`: history, accounts, settled marks and project names.
         let generation: Int
@@ -239,7 +241,9 @@ private struct AgentListBuilder {
             changedFiles: run.changedFiles,
             // Its own turn ended while sub-threads it delegated still work: busy through them.
             subThreadsWorking: run.status == .completed && attention == .working ? app.workspace.workingSubThreads(of: run.id) : 0,
-            otherProjects: projectNames(run.allOtherProjects, own: run.projectPath)
+            otherProjects: projectNames(run.allOtherProjects, own: run.projectPath),
+            // "Regenerate title" is writing a new one: the row's title shimmers until it is there.
+            retitling: app.workspace.regeneratingTitles.contains(run.id)
         )
     }
 

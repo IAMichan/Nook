@@ -101,6 +101,14 @@ extension AgentRunPanel {
                 .onExitCommand { renaming = false }
                 .focused($titleFocused)
                 .focusOnAppear($titleFocused)
+        } else if workspace.regeneratingTitles.contains(runID) {
+            // "Regenerate title" is writing a new one: the old title shimmers until it is there.
+            ShimmerText(text: run.title)
+                .font(NookTheme.TextStyle.strong)
+                .lineLimit(1)
+                .nookTip(tr("ws.title.regenerating"))
+                .accessibilityLabel(tr("ws.title.regenerating.accessibility", run.title))
+            sessionMenu(run)
         } else {
             Text(run.title)
                 .font(NookTheme.TextStyle.strong)
@@ -171,6 +179,10 @@ extension AgentRunPanel {
         DropdownRow(symbol: "pencil", title: tr("agents.run.rename")) {
             titleDraft = run.title
             renaming = true
+        }
+        if workspace.folderGone(runID) {
+            // The folder moved or was renamed: point the session (and its project) at the new place.
+            DropdownRow(symbol: "folder.badge.questionmark", title: tr("session.locateFolder")) { app.locateFolder(forRun: runID) }
         }
         // A new written title from the first message and the latest ones, with your title rules.
         DropdownRow(symbol: "sparkles", title: tr("ws.title.regenerate")) { workspace.regenerateTitle(runID) }
