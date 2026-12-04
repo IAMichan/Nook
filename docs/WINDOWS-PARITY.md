@@ -980,7 +980,7 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 
 ### 6.5 Autocomplete
 
-- [ ] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
+- [x] **SV-60** Autocomplete in Nook's own composers, model warm-up on focus (`ComposerCompleter`, `ComposerAutocompleteSection`; 1b9370040, def79d3fa, e7928b73e) · M
 
 - [ ] **SV-61** Chat context in autocomplete, reply suggestion in an empty chat field (a2de49d80, 372f2bdba; with CH-61) · M
 

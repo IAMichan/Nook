@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  appRule, cleanSite, nextChunk, normalizeApp, offByDefault, siteEnabled, siteRule,
+  appRule, cleanSite, composerCompletionDelay, formatComposerModelChoice, nextChunk, normalizeApp, offByDefault,
+  parseComposerModelChoice, siteEnabled, siteRule,
   withAppRule, withSiteRule, withoutSiteRule, type AutocompleteSettings,
 } from "./autocomplete";
 
@@ -52,5 +53,38 @@ describe("autocomplete helpers", () => {
 
     s = withoutSiteRule(s, "www.mail.google.com");
     expect(Object.keys(s.sites)).toEqual([]);
+  });
+
+  it("parses and formats composer model choices", () => {
+    expect(parseComposerModelChoice("")).toEqual({ kind: "same" });
+    expect(parseComposerModelChoice(undefined)).toEqual({ kind: "same" });
+    expect(parseComposerModelChoice("brain")).toEqual({ kind: "brain" });
+    expect(parseComposerModelChoice("local:qwen2.5:3b")).toEqual({ kind: "local", model: "qwen2.5:3b" });
+    expect(parseComposerModelChoice("local:   ")).toEqual({ kind: "same" });
+    expect(parseComposerModelChoice("api:openai:gpt-4.1-mini")).toEqual({
+      kind: "api",
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    });
+    expect(parseComposerModelChoice("api:claude:")).toEqual({ kind: "api", provider: "claude", model: "" });
+    expect(parseComposerModelChoice("api::model")).toEqual({ kind: "same" });
+
+    expect(formatComposerModelChoice({ kind: "same" })).toBe("");
+    expect(formatComposerModelChoice({ kind: "brain" })).toBe("brain");
+    expect(formatComposerModelChoice({ kind: "local", model: " llama3.2 " })).toBe("local:llama3.2");
+    expect(formatComposerModelChoice({ kind: "api", provider: "openrouter", model: " openai/gpt-4o-mini " })).toBe(
+      "api:openrouter:openai/gpt-4o-mini",
+    );
+  });
+
+  it("uses short debounce for local composer models and longer pause for remote APIs", () => {
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "" }, false, false)).toBe(120);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "" }, false, true)).toBe(90);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 10, composerModel: "local:qwen" }, false, false)).toBe(40);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "api:ollama:qwen" }, false, false)).toBe(120);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "api:openai:gpt-4o-mini" }, false, false)).toBe(450);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "api:openai:gpt-4o-mini" }, false, true)).toBe(250);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "brain" }, false, false)).toBe(450);
+    expect(composerCompletionDelay({ engine: "local", delayMilliseconds: 120, composerModel: "brain" }, true, false)).toBe(120);
   });
 });
