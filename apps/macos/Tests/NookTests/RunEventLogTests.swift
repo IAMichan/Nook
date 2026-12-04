@@ -145,6 +145,10 @@ final class RunEventLogTests: XCTestCase {
             try store.saveEvents(id, events)
         }
         XCTAssertGreaterThan(try rows(id).count, RunStore.compactionMinimumRows)
+        // The first open starts the one-time search index build in the background, which ends with a vacuum. Under a busy
+        // suite it could still hold the database when the store below compacts, past the busy timeout, and the snapshot
+        // write was dropped. Waiting for it makes the test about compaction alone.
+        store.flush()
         let loaded = RunStore(directory: folder).loadEvents(id)
         XCTAssertEqual(loaded, events)
         XCTAssertEqual(try rows(id).map(\.kind), [.snapshot])
