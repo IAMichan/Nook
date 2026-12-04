@@ -26,14 +26,23 @@ struct ChatForward: Equatable, Sendable {
     static let captioned: Set<ChatMedia.Kind> = [.photo, .video, .gif, .file]
 
     /// What goes to a chat that takes `sends` besides text: the file (with the text as its caption where its kind has one)
-    /// and the text still to go after it. Nil when the chat cannot take the file, or it is no longer on this Mac.
+    /// and the text still to go after it. A kind the chat does not take goes as the nearest it does (a sticker as a
+    /// photo, a voice message as audio, anything as a document: `ChatAttachment.fitting`). Nil when the chat takes no
+    /// such file at all, or it is no longer on this Mac.
     func parts(sends: Set<ChatOutgoing.Kind>) -> (attachment: ChatAttachment?, text: String)? {
         guard let file else { return (nil, text) }
-        guard var attachment = ChatAttachment(url: file, as: kind),
-              sends.contains(ChatOutgoing.Kind(attachment.kind)) else { return nil }
+        guard var attachment = ChatAttachment(url: file, as: kind)?.fitting(sends) else { return nil }
         guard Self.captioned.contains(attachment.kind), !text.isEmpty else { return (attachment, text) }
         attachment.caption = text
         return (attachment, "")
+    }
+
+    /// What the file goes as in a chat that takes `sends`, when that is not what it is; nil when it goes as itself, or
+    /// there is no file.
+    func goesAs(_ sends: Set<ChatOutgoing.Kind>) -> ChatMedia.Kind? {
+        guard let file, let own = ChatAttachment(url: file, as: kind), let fitting = own.fitting(sends),
+              fitting.kind != own.kind else { return nil }
+        return fitting.kind
     }
 
     /// Whether a chat that takes `sends` can get this message.

@@ -50,7 +50,16 @@ extension ChatBubble {
     static func quote(of quote: InboxQuote, in byID: [String: InboxMessage], chat: String) -> BubbleQuote? {
         if let id = quote.id, let answered = byID[id] {
             let sender = answered.isMine ? tr("chat.you") : (answered.sender.isEmpty ? chat : answered.sender)
-            return BubbleQuote(sender: sender, text: answered.summary, mine: answered.isMine, id: answered.id)
+            var shown = BubbleQuote(sender: sender, text: answered.summary, mine: answered.isMine, id: answered.id)
+            // A photo, video, GIF or sticker shows small at the quote's end, in every app (`QuotedMessage`).
+            if let media = answered.media, let url = media.url {
+                switch media.shownKind {
+                case .photo, .gif, .sticker: shown.picture = url
+                case .video: shown.picture = url; shown.pictureIsVideo = true
+                case .audio, .voice, .file: break
+                }
+            }
+            return shown
         }
         let text = quote.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }

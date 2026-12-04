@@ -204,8 +204,15 @@ struct ChatQuote: View {
     let mine: Bool
     /// The widest it gets in a wide chat (the Mac's photo width); nil fills the bubble.
     var maxWidth: CGFloat? = nil
+    /// The quoted message's picture (a photo, a video's first frame, a GIF or sticker), small at the end; nil for none.
+    var thumbnail: Image? = nil
+    /// The quoted message is a video: a play mark sits on its picture.
+    var thumbnailIsVideo = false
 
     private var tint: Color { mine ? NookTheme.mint : NookTheme.blue }
+
+    /// The picture's side: the height of a quote with a name and two lines.
+    static let thumbnailSide: CGFloat = 48
 
     var body: some View {
         HStack(spacing: 0) {
@@ -222,16 +229,38 @@ struct ChatQuote: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: NookTheme.Spacing.md)
         }
         .padding(.vertical, NookTheme.Spacing.xs)
         .padding(.leading, NookTheme.Spacing.lg)
-        .padding(.trailing, NookTheme.Spacing.md)
+        .padding(.trailing, thumbnail == nil ? NookTheme.Spacing.md : Self.thumbnailSide)
+        .frame(minHeight: thumbnail == nil ? nil : Self.thumbnailSide)
+        .overlay(alignment: .trailing) {
+            if let thumbnail {
+                // Flush with the quote's end, as WhatsApp and Telegram show the photo an answer quotes.
+                thumbnail
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: Self.thumbnailSide)
+                    .frame(maxHeight: .infinity)
+                    .clipped()
+                    .overlay {
+                        if thumbnailIsVideo {
+                            Image(icon: "play.fill")
+                                .font(NookTheme.TextStyle.caption)
+                                .foregroundStyle(NookTheme.paper)
+                                .shadow(radius: 2)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .leading) {
             Capsule().fill(tint).frame(width: 3).padding(.vertical, NookTheme.Spacing.xs).padding(.leading, NookTheme.Spacing.xs)
         }
         .frame(maxWidth: maxWidth, alignment: .leading)
         .roundedBackground(NookTheme.paper.opacity(0.05), radius: NookTheme.Radius.chip)
+        .clipShape(NookTheme.shape(NookTheme.Radius.chip))
         .accessibilityElement(children: .combine)
     }
 }

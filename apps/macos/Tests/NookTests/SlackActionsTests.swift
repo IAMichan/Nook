@@ -114,6 +114,9 @@ final class SlackActionsTests: XCTestCase {
         XCTAssertEqual(fields["thread_ts"], "1700000010.000100")
         XCTAssertEqual(fields["files"], #"[{"id":"F1","title":"plan.pdf"}]"#)
         XCTAssertNil(SlackData.completeFields(channel: "D1", file: "F1", title: "a", caption: "", thread: nil)["initial_comment"])
+        let several = SlackData.completeFields(channel: "D1", files: [("F1", "a.jpg"), ("F2", "b.pdf")], caption: "both", thread: nil)
+        XCTAssertEqual(several["files"], #"[{"id":"F1","title":"a.jpg"},{"id":"F2","title":"b.pdf"}]"#)
+        XCTAssertEqual(several["initial_comment"], "both")
     }
 
     func testNewestTimestampAndMissingScope() {

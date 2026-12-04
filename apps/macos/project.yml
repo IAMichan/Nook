@@ -340,6 +340,7 @@ targets:
       - path: Services/EmbeddedApps/EmbeddedAppCatalog.swift
       - path: Services/EmbeddedApps/WhatsAppWeb.swift
       - path: Services/Messages/ChatInbox.swift
+      - path: Services/Messages/ChatAlbums.swift
       - path: Services/Messages/ChatAgentHandoff.swift
       - path: Services/Messages/ChatActionSuggestion.swift
       - path: Services/Messages/ChatHistorySearch.swift

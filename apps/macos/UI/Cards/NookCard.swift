@@ -128,6 +128,20 @@ struct BubbleQuote: Equatable {
     var mine = false
     /// The answered message itself, when the chat has it: a click on the quote scrolls to it.
     var id: String? = nil
+    /// The answered message's photo, video, GIF or sticker on this Mac, shown small at the quote's end as the chat apps
+    /// do; nil for text, other files, or a picture Nook does not have yet.
+    var picture: URL? = nil
+    /// `picture` is a video: its first frame shows.
+    var pictureIsVideo = false
+
+    /// The picture of a message's file, for a quote of it: a photo, video, GIF or sticker Nook has; nil otherwise.
+    static func picture(of media: BubbleMedia) -> (url: URL, video: Bool)? {
+        switch media {
+        case .photo(let url), .gif(let url), .sticker(let url): return (url, false)
+        case .video(let url): return (url, true)
+        case .file, .photoComing, .audio: return nil
+        }
+    }
 }
 
 /// One emoji on a message, with how many people put it there and whether you are one of them.
@@ -160,7 +174,13 @@ extension ChatBubble {
 
     /// This message as an answer quotes it: who wrote it (`contact` in a private chat) and its text.
     func quote(contact: String) -> BubbleQuote {
-        BubbleQuote(sender: fromMe ? tr("chat.you") : (sender.isEmpty ? contact : sender), text: copyText, mine: fromMe, id: id)
+        var quote = BubbleQuote(sender: fromMe ? tr("chat.you") : (sender.isEmpty ? contact : sender), text: copyText,
+                                mine: fromMe, id: id)
+        if let picture = BubbleQuote.picture(of: media) {
+            quote.picture = picture.url
+            quote.pictureIsVideo = picture.video
+        }
+        return quote
     }
 
     /// The message's own text, or the file's name when it came without one.

@@ -479,7 +479,13 @@ enum SlackData {
     /// What files.completeUploadExternal gets: the uploaded file shared in the conversation (in the thread of `thread`
     /// when it answers a message), with your caption as its message.
     static func completeFields(channel: String, file: String, title: String, caption: String, thread: String?) -> [String: String] {
-        let files = [["id": file, "title": title]]
+        completeFields(channel: channel, files: [(file, title)], caption: caption, thread: thread)
+    }
+
+    /// The same for several files shared in one message (`ChatGrouping.anyFiles`), the caption above them all.
+    static func completeFields(channel: String, files uploaded: [(id: String, title: String)], caption: String,
+                               thread: String?) -> [String: String] {
+        let files = uploaded.map { ["id": $0.id, "title": $0.title] }
         let json = (try? JSONSerialization.data(withJSONObject: files, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         var fields = ["files": json, "channel_id": channel]
         let comment = caption.trimmingCharacters(in: .whitespacesAndNewlines)

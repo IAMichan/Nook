@@ -140,7 +140,7 @@ struct ChatAttachmentReview: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 HStack(spacing: NookTheme.Spacing.xs) {
-                    ChatAttachmentKindMenu(file: file, kinds: file.alternatives.filter { sends.contains(ChatOutgoing.Kind($0)) }) {
+                    ChatAttachmentKindMenu(file: file, kinds: file.alternatives(sends: sends, rules: model.rules)) {
                         model.change(file.id, to: $0)
                     }
                     Text(ChatAttachment.size(file.bytes))

@@ -133,6 +133,18 @@ extension AppModel {
     /// What can go to a chat besides text.
     func chatSends(_ route: ChatRoute?) -> Set<ChatOutgoing.Kind> { chatAbilities(route).sends }
 
+    /// Which files the chat's app takes as they are (`ChatFileRules`); nil for an app that takes every file as it is
+    /// (Messages, Mail) or a chat Nook cannot write in.
+    func chatFileRules(_ route: ChatRoute?) -> ChatFileRules? {
+        switch route {
+        case .whatsApp: return .whatsApp
+        case .telegram: return .telegram
+        case .teams, .slack, .linked: return .web
+        case .snapchat: return .snapchat
+        case .messages, .mail, nil: return nil
+        }
+    }
+
     /// The one way every action in a chat goes, whatever its app: the checks every app shares (`ChatAction.refusal`:
     /// the app takes it, there is text, the message is yours), then the app's own bridge (`work`, which only
     /// translates), then the chat is read again from its app, and the action is logged under one name. A refusal or a
@@ -237,6 +249,10 @@ extension AppModel {
         let capture = ChatCaptureService.shared
         let replyTo = chatAbilities(route).reply ? replyTo : nil
         try await runInChat(.sendItem(outgoing.kind), route: route, name: name) {
+            if case .file(let file) = outgoing, file.tooLarge { throw NookError(tr("chat.compose.tooLarge", file.name)) }
+            // Each file is made to fit its app first, the same way for every app (WhatsApp's link does it itself, as
+            // it also sends for Nook's tools).
+            let outgoing = route.isWhatsApp ? outgoing : try await ChatSendPrep.prepare(outgoing, rules: chatFileRules(route))
             switch route {
             case .whatsApp(let key):
                 let (link, jid) = WhatsAppAccounts.shared.route(key)
@@ -254,6 +270,122 @@ extension AppModel {
             ChatStickers.remember(file.url, gif: file.kind == .gif)
         }
         await answeredInChat(route, name: name, thread: thread)
+    }
+
+    /// Which files sent together go as one message in the chat's app (`ChatGrouping`).
+    func chatGrouping(_ route: ChatRoute?) -> ChatGrouping {
+        switch route {
+        case .telegram: return .telegram
+        case .slack, .mail: return .anyFiles
+        case .teams: return .pictures
+        case .whatsApp, .messages, .snapchat, .linked, nil: return .single
+        }
+    }
+
+    /// Several files as one message (an album) in an app that groups them (`chatGrouping`), after your own click: each
+    /// made to fit its app first, the caption of the first as the album's. One file goes as `sendChatItem` sends it.
+    func sendChatAlbum(_ files: [ChatAttachment], route: ChatRoute, chat name: String, replyTo: String? = nil) async throws {
+        guard files.count > 1, let first = files.first else {
+            if let file = files.first { try await sendChatItem(.file(file), route: route, chat: name, replyTo: replyTo) }
+            return
+        }
+        let capture = ChatCaptureService.shared
+        let replyTo = chatAbilities(route).reply ? replyTo : nil
+        try await runInChat(.sendItem(ChatOutgoing.Kind(first.kind)), route: route, name: name) {
+            let sends = chatSends(route)
+            guard files.allSatisfy({ sends.contains(ChatOutgoing.Kind($0.kind)) }) else {
+                throw NookError(tr("chat.compose.unsupported"))
+            }
+            if let large = files.first(where: \.tooLarge) { throw NookError(tr("chat.compose.tooLarge", large.name)) }
+            var ready: [ChatAttachment] = []
+            for file in files {
+                guard let rules = chatFileRules(route) else { ready.append(file); continue }
+                ready.append(try await ChatSendPrep.prepare(file, rules: rules))
+            }
+            switch route {
+            case .telegram(let id): try capture.telegramBridge.sendAlbum(ready, to: id, replyTo: replyTo)
+            case .slack(let chat): try await capture.slackBridge.sendFiles(ready, to: chat, replyTo: replyTo)
+            case .teams(let chat): try await capture.teamsBridge.sendPictures(ready, to: chat)
+            case .mail(let chat): try await capture.mailBridge.sendFiles(ready, to: chat)
+            case .whatsApp, .messages, .snapchat, .linked:
+                throw NookError(tr("chat.compose.unsupported"))
+            }
+        }
+        for file in files where file.kind == .sticker || file.kind == .gif {
+            ChatStickers.remember(file.url, gif: file.kind == .gif)
+        }
+    }
+
+    /// What came of sending several files at once (`sendChatFiles`).
+    struct ChatFilesOutcome {
+        /// The files that did not go, each with why, in the order they were added.
+        var failed: [(file: ChatAttachment, error: Error)] = []
+        /// The typed words, when they went with none of the files and not after them either.
+        var unsentText = ""
+        /// Why the words after the files did not go.
+        var textError: Error?
+        var allSent: Bool { failed.isEmpty && textError == nil }
+    }
+
+    /// Several files and the words typed with them, after your own Return or click, the same for the Chats tab and the
+    /// companion: each file in the order added, as the nearest kind the chat takes (`ChatAttachment.fitting`), files next
+    /// to each other as one album where the app groups them (`chatGrouping`), the words as the caption of the first file
+    /// (or album) that carries one, else as a message after them; only the first answers `replyTo`. A file or album that
+    /// fails does not stop the others: it comes back in the outcome with why, and a caption it carried goes with the
+    /// next one or after them. `progress` hears each step (`ChatSendBatch.Step`), a video's conversion too.
+    func sendChatFiles(_ files: [ChatAttachment], text: String, route: ChatRoute, chat name: String,
+                       replyTo: String? = nil, thread: String? = nil,
+                       progress: @escaping @MainActor (ChatSendBatch.Step) -> Void = { _ in }) async -> ChatFilesOutcome {
+        let sends = chatSends(route)
+        var outcome = ChatFilesOutcome()
+        var caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var answers = replyTo
+        var fitting: [ChatAttachment] = []
+        for file in files {
+            if let fits = file.fitting(sends) {
+                fitting.append(fits)
+            } else {
+                outcome.failed.append((file, NookError(tr("chat.compose.unsupported"))))
+                progress(.finished(1))
+            }
+        }
+        let converting: @Sendable (Double) -> Void = { fraction in Task { @MainActor in progress(.converting(fraction)) } }
+        for var group in chatGrouping(route).groups(fitting) {
+            progress(.started(group[0].name))
+            let captioned = !caption.isEmpty && ChatForward.captioned.contains(group[0].kind)
+            if captioned { group[0].caption = caption }
+            do {
+                try await ChatSendPrep.$progress.withValue(converting) {
+                    if group.count == 1 {
+                        try await sendChatItem(.file(group[0]), route: route, chat: name, replyTo: answers)
+                    } else {
+                        try await sendChatAlbum(group, route: route, chat: name, replyTo: answers)
+                    }
+                }
+                answers = nil
+                if captioned { caption = "" }
+            } catch {
+                for file in group {
+                    let original = files.first { $0.id == file.id } ?? file
+                    outcome.failed.append((original, error))
+                }
+            }
+            progress(.finished(group.count))
+        }
+        let order = files.map(\.id)
+        outcome.failed.sort { (order.firstIndex(of: $0.file.id) ?? 0) < (order.firstIndex(of: $1.file.id) ?? 0) }
+        // Answering reads the chat, once for the whole send.
+        if !caption.isEmpty {
+            do {
+                try await sendChatText(caption, route: route, chat: name, replyTo: answers, thread: thread)
+            } catch {
+                outcome.unsentText = caption
+                outcome.textError = error
+            }
+        } else if outcome.failed.count < files.count {
+            await answeredInChat(route, name: name, thread: thread)
+        }
+        return outcome
     }
 
     /// A message forwarded to another chat, after your own click: its file (with its text as the caption where that

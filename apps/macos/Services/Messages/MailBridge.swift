@@ -279,11 +279,11 @@ final class MailBridge: ChatBridge, ObservableObject {
     }
 
     /// What Mail sends besides text: any file, attached to the answer (a photo, a video, a voice message, a document),
-    /// and a place or a contact as text. Mail has no polls.
-    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.noPolls }
+    /// and a poll, a place or a contact as text. Mail has no polls of its own.
+    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.everything }
 
-    /// A file as an answer to the chat's newest mail, attached, with its caption as the text; a place or a contact as
-    /// text. From the account the chat is in, after your own click.
+    /// A file as an answer to the chat's newest mail, attached, with its caption as the text; a poll, a place or a
+    /// contact as text. From the account the chat is in, after your own click.
     func send(_ outgoing: ChatOutgoing, to chatID: String) async throws {
         guard let target = targets[chatID] else { throw NookError(tr("chats.mail.notFound")) }
         var attachments: [String] = []
@@ -307,6 +307,19 @@ final class MailBridge: ChatBridge, ObservableObject {
     private func changedInMail() {
         lastFullRead = nil
         MailChangeMark.invalidate()
+    }
+
+    /// Several files as one answer with all of them attached (`ChatGrouping.anyFiles`), the first one's caption as the
+    /// text, as you would attach a drop of several in Mail itself.
+    func sendFiles(_ files: [ChatAttachment], to chatID: String) async throws {
+        guard let target = targets[chatID] else { throw NookError(tr("chats.mail.notFound")) }
+        guard !files.isEmpty else { return }
+        let body = files[0].caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        var draft = MailDraft(to: target.address, cc: "", subject: MailChatData.replySubject(target.subject), body: body,
+                              from: target.from, attachments: files.map(\.path))
+        draft.replyTo = replyID(target)
+        try await MailSender.deliver(draft, send: true)
+        changedInMail()
     }
 
     /// Marks the chat's unread mail read in Mail, which tells the server, so it is read on your other devices too.

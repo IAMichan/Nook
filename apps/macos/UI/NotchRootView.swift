@@ -169,7 +169,10 @@ struct NotchRootView: View {
             momentStrip(moment, nh: nh)
         case .card(let card):
             expanded(nh: nh, mood: card.mood) {
-                NotchCard(viewModel: viewModel, card: card, paused: viewModel.pointerInside)
+                // A stage of its own, as the panel's: a chat card's pictures open in the gallery over the card.
+                NotchPanelStage {
+                    NotchCard(viewModel: viewModel, card: card, paused: viewModel.pointerInside)
+                }
             }
         case .panel(let tab):
             expanded(nh: nh, mood: .rest, tab: tab, ring: true) {

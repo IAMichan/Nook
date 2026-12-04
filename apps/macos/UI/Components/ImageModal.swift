@@ -17,6 +17,8 @@ struct ImageModal: View {
     var fills = false
     let onClose: () -> Void
     let onOpen: () -> Void
+    /// ← and → step through a gallery around the photo (`ChatMediaGallery`); nil on a photo of its own.
+    var onStep: ((Int) -> Void)? = nil
     @State private var sharp: NSImage?
 
     var body: some View {
@@ -48,6 +50,7 @@ struct ImageModal: View {
         .onWindowKeyDown { event in
             let plain = event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
             if event.keyCode == 53, plain { onClose() }
+            if plain, let onStep, event.keyCode == 123 || event.keyCode == 124 { onStep(event.keyCode == 123 ? -1 : 1) }
             return !event.modifierFlags.contains(.command)
         }
         .task(id: url) {

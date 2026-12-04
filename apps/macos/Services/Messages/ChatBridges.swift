@@ -115,7 +115,7 @@ final class MessagesBridge: ChatHistoryBridge, ChatSearchBridge {
     private(set) var isWorking = false
     /// What goes besides text: every file as itself (a sticker as its picture, a voice message as an audio file), a
     /// place or a contact as text. Messages has no polls another app can send.
-    let sends = ChatOutgoing.Kind.noPolls
+    let sends = ChatOutgoing.Kind.everything
 
     /// Chats and messages per chat on the first read.
     private static let chats = 30
@@ -639,8 +639,8 @@ final class MessagesBridge: ChatHistoryBridge, ChatSearchBridge {
         try await deliver([.text(text)], to: name)
     }
 
-    /// A file (with its caption after it, as Messages shows one), or a place or a contact card as text. Messages has no
-    /// polls another app can send.
+    /// A file (with its caption after it, as Messages shows one), or a poll, a place or a contact card as text: Messages
+    /// has no polls another app can send.
     func send(_ outgoing: ChatOutgoing, to name: String) async throws {
         switch outgoing {
         case .file(let file):
@@ -650,10 +650,8 @@ final class MessagesBridge: ChatHistoryBridge, ChatSearchBridge {
             let caption = file.caption.trimmingCharacters(in: .whitespacesAndNewlines)
             if !caption.isEmpty { items.append(.text(caption)) }
             try await deliver(items, to: name)
-        case .location, .contact:
+        case .poll, .location, .contact:
             try await deliver([.text(outgoing.text)], to: name)
-        case .poll:
-            throw NookError(tr("chat.compose.unsupported"))
         }
     }
 
@@ -1698,8 +1696,8 @@ final class ChatServiceBridge: ObservableObject, ChatBridge {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// What every app the helper links can take from Nook: text and files; a place or a contact goes as text.
-    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.noPolls }
+    /// What every app the helper links can take from Nook: text and files; a poll, a place or a contact goes as text.
+    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.everything }
 
     /// Sends what you typed, or a file, a place or a contact card, to a chat the helper brought in (Instagram, Signal,
     /// Messenger…), as an answer to `replyTo` (a message's id in Nook) when set. The helper hands it to the app; the
@@ -1710,7 +1708,8 @@ final class ChatServiceBridge: ObservableObject, ChatBridge {
         let answered = replyTo.flatMap { ChatServiceData.networkID($0, chat: chat) }
         var request: WASendRequest
         if let outgoing {
-            if case .poll = outgoing { throw NookError(tr("chat.compose.unsupported")) }
+            // The helper's networks take no poll from Nook: it goes as text, with numbered options.
+            if case .poll = outgoing { return try await send(text: outgoing.text, to: chat, replyTo: replyTo) }
             var uploadID: String?
             if case .file(let file) = outgoing {
                 guard !file.tooLarge, let data = try? Data(contentsOf: file.url, options: .mappedIfSafe) else {
@@ -2448,9 +2447,9 @@ final class SlackBridge: ChatHistoryBridge, ChatSearchBridge {
     /// Whether Nook can write in the chat it shows as `name`: one of the conversations it reads from Slack.
     func canSend(name: String) -> Bool { isReady && conversation(name) != nil }
 
-    /// What can go besides text: every kind of file (Slack keeps each as a file), and a place or a contact card as
-    /// text. Slack has no polls of its own.
-    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.noPolls }
+    /// What can go besides text: every kind of file (Slack keeps each as a file), and a poll, a place or a contact card
+    /// as text. Slack has no polls of its own.
+    var sends: Set<ChatOutgoing.Kind> { ChatOutgoing.Kind.everything }
 
     /// Sends what you typed to the chat Nook shows as `name`; as an answer to `replyTo` (a message's id in Nook) it goes
     /// in that message's thread and to the conversation too, so it shows there as an answer. The chat shows it at the
@@ -2467,36 +2466,47 @@ final class SlackBridge: ChatHistoryBridge, ChatSearchBridge {
     }
 
     /// Sends a file (with its caption) as Slack's own app does: Slack gives an address for its bytes, they go there,
-    /// and Slack then shares it in the conversation (in the thread of `replyTo` when it answers a message). A place or
-    /// a contact card goes as text; a poll cannot go.
+    /// and Slack then shares it in the conversation (in the thread of `replyTo` when it answers a message). A poll, a
+    /// place or a contact card goes as text.
     func send(_ outgoing: ChatOutgoing, to name: String, replyTo: String? = nil) async throws {
         let file: ChatAttachment
         switch outgoing {
         case .file(let attachment): file = attachment
-        case .poll: throw NookError(tr("chat.compose.unsupported"))
-        case .location, .contact:
+        case .poll, .location, .contact:
             try await send(text: outgoing.text, to: name, replyTo: replyTo)
             return
         }
-        guard !file.tooLarge, let data = try? Data(contentsOf: file.url, options: .mappedIfSafe) else {
-            throw NookError(tr("chat.compose.tooLarge", file.name))
-        }
+        try await sendFiles([file], to: name, replyTo: replyTo)
+    }
+
+    /// Several files shared in one message (`ChatGrouping.anyFiles`), with the first file's caption above them, as
+    /// Slack's own app shares a drop of several files: each one's bytes go to the address Slack gives for it, then
+    /// Slack shares them all at once.
+    func sendFiles(_ files: [ChatAttachment], to name: String, replyTo: String? = nil) async throws {
+        guard let first = files.first else { return }
         let (auth, conversation) = try target(name)
         let thread = replyTo.flatMap { threadTS(answering: $0, in: conversation, name: name) }
-        let ticket = try await post("files.getUploadURLExternal", ["filename": file.name, "length": String(data.count)], auth: auth)
-        guard let upload = SlackData.uploadTarget(ticket) else { throw NookError(tr("chat.compose.notSent")) }
-        var request = Self.request(upload.url, auth: auth)
-        request.httpMethod = "POST"
-        request.httpBody = data
-        request.setValue(file.mimeType, forHTTPHeaderField: "Content-Type")
-        request.setValue("Nook", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 120
-        let (_, response) = try await ConnectorHTTP.session(timeout: request.timeoutInterval).data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 429 { throw NookError(tr("chats.slack.rateLimited"), kind: .rateLimited) }
-        guard (200..<300).contains(code) else { throw NookError(tr("chats.slack.refused", "HTTP \(code)")) }
+        var uploaded: [(id: String, title: String)] = []
+        for file in files {
+            guard !file.tooLarge, let data = try? Data(contentsOf: file.url, options: .mappedIfSafe) else {
+                throw NookError(tr("chat.compose.tooLarge", file.name))
+            }
+            let ticket = try await post("files.getUploadURLExternal", ["filename": file.name, "length": String(data.count)], auth: auth)
+            guard let upload = SlackData.uploadTarget(ticket) else { throw NookError(tr("chat.compose.notSent")) }
+            var request = Self.request(upload.url, auth: auth)
+            request.httpMethod = "POST"
+            request.httpBody = data
+            request.setValue(file.mimeType, forHTTPHeaderField: "Content-Type")
+            request.setValue("Nook", forHTTPHeaderField: "User-Agent")
+            request.timeoutInterval = 120
+            let (_, response) = try await ConnectorHTTP.session(timeout: request.timeoutInterval).data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 429 { throw NookError(tr("chats.slack.rateLimited"), kind: .rateLimited) }
+            guard (200..<300).contains(code) else { throw NookError(tr("chats.slack.refused", "HTTP \(code)")) }
+            uploaded.append((upload.file, file.name))
+        }
         _ = try await post("files.completeUploadExternal", SlackData.completeFields(
-            channel: conversation.id, file: upload.file, title: file.name, caption: file.caption, thread: thread), auth: auth)
+            channel: conversation.id, files: uploaded, caption: first.caption, thread: thread), auth: auth)
         changed(conversation)
     }
 

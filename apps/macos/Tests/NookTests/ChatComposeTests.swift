@@ -145,8 +145,129 @@ final class ChatComposeTests: XCTestCase {
         XCTAssertEqual(ChatOutgoing.file(file("plan.pdf", .file, caption: "voor morgen")).line, "plan.pdf: voor morgen")
         XCTAssertEqual(ChatOutgoing.poll(ChatPollDraft(question: "Lunch?", options: ["A", "B"])).kind, .poll)
         XCTAssertEqual(ChatOutgoing.file(file("a.gif", .gif)).kind, .gif)
-        XCTAssertFalse(ChatOutgoing.Kind.noPolls.contains(.poll))
-        XCTAssertTrue(ChatOutgoing.Kind.noPolls.contains(.voice))
+    }
+
+    func testAPollPlaceOrContactGoesAsTextWhereTheAppHasNoneOfItsOwn() {
+        let poll = ChatOutgoing.poll(ChatPollDraft(question: " Lunch? ", options: ["Pizza", " ", "Sushi", "pizza"]))
+        XCTAssertEqual(poll.text, "📊 Lunch?\n1\u{FE0F}\u{20E3} Pizza\n2\u{FE0F}\u{20E3} Sushi")
+        XCTAssertEqual(ChatOutgoing.number(10), "🔟")
+        XCTAssertEqual(ChatOutgoing.number(12), "12.")
+        XCTAssertTrue(ChatOutgoing.contact(ChatContactCard(name: "Anna", phone: "+31612345678")).text.contains("+31612345678"))
+    }
+
+    /// Every chat app Nook writes in sends GIFs, stickers, photos, polls, places and contacts (Messages, Slack, Mail and
+    /// the helper's networks send `everything`); only files an app's service does not take are left out.
+    func testEveryChatAppSendsGIFsStickersAndPolls() {
+        let shared: Set<ChatOutgoing.Kind> = [.photo, .gif, .sticker, .poll, .location, .contact]
+        XCTAssertTrue(shared.isSubset(of: ChatOutgoing.Kind.teams))
+        XCTAssertTrue(shared.isSubset(of: ChatOutgoing.Kind.snapchat))
+        XCTAssertTrue(ChatOutgoing.Kind.snapchat.contains(.video))
+        XCTAssertEqual(ChatOutgoing.Kind.everything, Set(ChatOutgoing.Kind.allCases))
+    }
+
+    // MARK: Fitting each app
+
+    func testAFileWaitsAsTheNearestKindTheChatTakes() {
+        XCTAssertEqual(file("cat.png", .sticker).fitting([.photo, .file])?.kind, .photo)
+        XCTAssertEqual(file("note.m4a", .voice).fitting([.audio])?.kind, .audio)
+        XCTAssertEqual(file("plan.pdf", .file).fitting([.file])?.kind, .file)
+        XCTAssertNil(file("plan.pdf", .file).fitting(ChatOutgoing.Kind.teams))
+        XCTAssertNil(file("clip.mp4", .video).fitting(ChatOutgoing.Kind.teams))
+        XCTAssertEqual(file("beach.jpg", .photo).fitting(ChatOutgoing.Kind.everything)?.kind, .photo)
+    }
+
+    func testAVideoGoesAsAGIFOnlyWhereTheAppLoopsOne() {
+        let clip = file("clip.mp4", .video)
+        XCTAssertTrue(clip.alternatives(sends: ChatOutgoing.Kind.everything, rules: .whatsApp).contains(.gif))
+        XCTAssertTrue(clip.alternatives(sends: ChatOutgoing.Kind.everything, rules: .telegram).contains(.gif))
+        XCTAssertFalse(clip.alternatives(sends: ChatOutgoing.Kind.everything, rules: .web).contains(.gif))
+        XCTAssertEqual(clip.alternatives(sends: ChatOutgoing.Kind.snapchat, rules: .snapchat), [.video])
+    }
+
+    func testEachAppGetsFilesInATypeItTakes() {
+        let heic = file("IMG_1.heic", .photo)
+        XCTAssertEqual(ChatFileRules.whatsApp.conversion(for: heic), .jpeg)
+        XCTAssertEqual(ChatFileRules.telegram.conversion(for: heic), .jpeg)
+        XCTAssertEqual(ChatFileRules.web.conversion(for: heic), .jpeg)
+        XCTAssertEqual(ChatFileRules.snapchat.conversion(for: heic), .jpeg)
+        XCTAssertNil(ChatFileRules.web.conversion(for: heic.sent(as: .file)), "a document goes as it is")
+
+        XCTAssertNil(ChatFileRules.web.conversion(for: file("beach.jpg", .photo)))
+        var huge = file("scan.png", .photo)
+        huge.bytes = 30_000_000
+        XCTAssertEqual(ChatFileRules.web.conversion(for: huge), .jpeg, "a photo too large for the app is made smaller")
+
+        let mov = file("clip.mov", .video)
+        XCTAssertEqual(ChatFileRules.whatsApp.conversion(for: mov), .mp4)
+        XCTAssertNil(ChatFileRules.telegram.conversion(for: mov))
+        XCTAssertEqual(ChatFileRules.snapchat.conversion(for: mov), .mp4)
+        XCTAssertEqual(ChatFileRules.web.conversion(for: file("clip.webm", .video)), .mp4)
+
+        let gif = file("party.gif", .gif)
+        XCTAssertEqual(ChatFileRules.whatsApp.conversion(for: gif), .gifVideo)
+        XCTAssertNil(ChatFileRules.telegram.conversion(for: gif))
+        XCTAssertNil(ChatFileRules.web.conversion(for: gif))
+
+        XCTAssertEqual(ChatFileRules.web.conversion(for: file("cat.heic", .sticker)), .png)
+        XCTAssertNil(ChatFileRules.web.conversion(for: file("cat.webp", .sticker)))
+    }
+
+    func testASendBatchCountsTheFilesAsTheyGo() {
+        var batch = ChatSendBatch()
+        XCTAssertFalse(batch.isActive)
+        batch.add(3)
+        batch.current = "a.jpg"
+        XCTAssertTrue(batch.isActive)
+        batch.finish()
+        XCTAssertEqual(batch.fraction, 1.0 / 3.0, accuracy: 0.001)
+        batch.add(2)
+        XCTAssertEqual(batch.total, 5, "a second send while the first still goes adds to it")
+        batch.finish(4)
+        XCTAssertFalse(batch.isActive)
+        XCTAssertNil(batch.current)
+        batch.add(1)
+        XCTAssertEqual(batch.total, 1, "a new send after the last one finished starts afresh")
+        XCTAssertEqual(batch.done, 0)
+    }
+
+    func testFilesNextToEachOtherGroupAsTheAppGroupsThem() {
+        let photo = file("a.jpg", .photo), video = file("b.mp4", .video), gif = file("c.gif", .gif)
+        let doc = file("d.pdf", .file), doc2 = file("e.pdf", .file), song = file("f.mp3", .audio)
+        let files = [photo, video, gif, doc, doc2, song]
+        func names(_ groups: [[ChatAttachment]]) -> [[String]] { groups.map { $0.map(\.name) } }
+
+        XCTAssertEqual(names(ChatGrouping.telegram.groups(files)), [["a.jpg", "b.mp4"], ["c.gif"], ["d.pdf", "e.pdf"], ["f.mp3"]])
+        XCTAssertEqual(names(ChatGrouping.anyFiles.groups(files)), [files.map(\.name)])
+        XCTAssertEqual(names(ChatGrouping.pictures.groups([photo, gif, video, photo])), [["a.jpg", "c.gif"], ["b.mp4"], ["a.jpg"]])
+        XCTAssertEqual(ChatGrouping.single.groups(files).count, files.count)
+
+        let many = (0..<13).map { file("p\($0).jpg", .photo) }
+        XCTAssertEqual(ChatGrouping.telegram.groups(many).map(\.count), [10, 3], "at most ten in one album")
+    }
+
+    func testASendBatchCountsAConversionAsFarAsItGot() {
+        var batch = ChatSendBatch()
+        batch.add(2)
+        batch.apply(.started("clip.mov"))
+        batch.apply(.converting(0.5))
+        XCTAssertEqual(batch.current, "clip.mov")
+        XCTAssertEqual(batch.fraction, 0.25, accuracy: 0.001)
+        batch.apply(.finished(1))
+        XCTAssertNil(batch.converting)
+        XCTAssertEqual(batch.fraction, 0.5, accuracy: 0.001)
+        batch.apply(.finished(1))
+        XCTAssertFalse(batch.isActive)
+    }
+
+    func testTelegramSendsAnAlbumInOneRequest() {
+        let contents = [TelegramData.content(.file(file("a.jpg", .photo, caption: "Beach"))),
+                        TelegramData.content(.file(file("b.mp4", .video)))]
+        let request = TelegramData.sendAlbum(chat: 42, contents: contents, replyTo: 7, extra: "send:1")
+        XCTAssertEqual(request["@type"] as? String, "sendMessageAlbum")
+        XCTAssertEqual(request["chat_id"] as? Int64, 42)
+        XCTAssertEqual((request["input_message_contents"] as? [[String: Any]])?.count, 2)
+        XCTAssertEqual((request["reply_to"] as? [String: Any])?["message_id"] as? Int64, 7)
+        XCTAssertNil(TelegramData.sendAlbum(chat: 42, contents: contents, replyTo: nil, extra: "send:2")["reply_to"])
     }
 
     // MARK: GOWA
