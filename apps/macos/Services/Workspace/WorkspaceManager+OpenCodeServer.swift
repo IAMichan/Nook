@@ -259,7 +259,8 @@ extension WorkspaceManager {
             grants: link?.grants ?? [],
             bridgeServer: link?.bridgeServer,
             additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
-            sessionServers: link?.sessionServers.isEmpty == false ? SessionMCP.openCodePrefix(runID: id) : nil
+            sessionServers: link?.sessionServers.isEmpty == false ? SessionMCP.openCodePrefix(runID: id) : nil,
+            skillsOff: run.sessionMCP?.skillsOff ?? []
         )
     }
 

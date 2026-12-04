@@ -657,6 +657,16 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-150** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M
 
+- [ ] **AG-170** Nook's MCP servers per session: the Tools pill in the session options (new and running), project defaults, and delivery per agent (`SessionMCP`, `WorkspaceManager+SessionMCP`, `SessionMCPMenu`, `ProviderCapabilities.sessionMCP`) · L
+
+- [ ] **AG-171** Skills off per session and "only these servers" (`SessionMCP.claudeSettings`, `codexSkills`, OpenCode `skill` deny rules, `exclusiveArguments`) · M
+
+- [ ] **AG-172** Pull request bridge tools for sessions on another machine and for assistants through the remote MCP (`RemoteBridge.allows`, `RemoteAccessLevel`, `BridgePullRequestOwnership.readsLocalFolder`) · S
+
+- [ ] **AG-173** Events for outside agents: the remote MCP's `nook://events` resource (`NookEventsResource`, `BridgeRPC.Resources`) · S
+
+- [ ] **AG-174** Outgoing webhooks with HMAC signatures, retries and a delivery log in Settings › Automation (`NookEventCenter`, `OutgoingWebhookSigning`, `OutgoingWebhookRetry`, `OutgoingWebhooksSection`) · M
+
 ### 4.9 Automation and remote
 
 - [x] **AG-130** Scheduled tasks that act on their own without a session (#1676); Nook Chat as a target is BR-15…BR-17 · M

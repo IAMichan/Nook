@@ -9,7 +9,7 @@ final class NookEventCenter: ObservableObject {
     static let shared = NookEventCenter()
 
     @Published private(set) var hooks: [OutgoingWebhook] = []
-    @Published private(set) var deliveries = WebhookDeliveryLog()
+    @Published private(set) var deliveries = OutgoingDeliveryLog()
     private(set) var log = NookEventLog()
     /// `store.audit` of the app.
     var audit: ((_ tool: String, _ args: String, _ result: String) -> Void)?
@@ -34,7 +34,7 @@ final class NookEventCenter: ObservableObject {
            let saved = try? JSONDecoder().decode([OutgoingWebhook].self, from: data) {
             hooks = saved
         }
-        if let data = try? Data(contentsOf: logFile), let saved = try? Self.decoder.decode(WebhookDeliveryLog.self, from: data) {
+        if let data = try? Data(contentsOf: logFile), let saved = try? Self.decoder.decode(OutgoingDeliveryLog.self, from: data) {
             deliveries = saved
         }
     }
@@ -156,7 +156,7 @@ final class NookEventCenter: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             let wait = OutgoingWebhookRetry.delay(afterAttempt: attempt, status: status, retryAfter: retryAfter)
             let now = Date()
-            self.deliveries.add(WebhookDeliveryRecord(id: UUID().uuidString.lowercased(), webhookID: hook.id, delivery: delivery,
+            self.deliveries.add(OutgoingDeliveryRecord(id: UUID().uuidString.lowercased(), webhookID: hook.id, delivery: delivery,
                                                       kind: event.kind, at: now, attempt: attempt, status: status, error: failure,
                                                       retryAt: wait.map { now.addingTimeInterval($0) }))
             self.saveLog()

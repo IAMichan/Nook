@@ -48,7 +48,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
                                         additionalDirectories: .launchFlag("--add-dir"),
                                         ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
-                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeDisallowedTools, exclusiveMCP: .claudeStrict)
+                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeSettings, exclusiveMCP: .claudeStrict)
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -60,7 +60,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
                                         additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
-                                        sessionMCP: .codexConfig)
+                                        sessionMCP: .codexConfig, skillsOff: .codexConfig)
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
             // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
@@ -103,7 +103,7 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         policies: [.ask, .acceptEdits, .bypass], pastSessions: .agent, liveSettings: true,
                                         denyReason: .inResponse, effort: .sessionOption, idleConnection: .acpSession,
                                         serverTransport: .openCodeServe,
-                                        additionalDirectories: .openCodeRules)
+                                        additionalDirectories: .openCodeRules, skillsOff: .openCodeRules)
         case .grok, .acp:
             // No "auto" for any ACP agent (Gemini CLI, Antigravity and Cursor above too): none offers a reviewer that approves
             // routine actions itself. Gemini CLI's modes are default/auto_edit/yolo/plan, Antigravity's the same, Cursor's

@@ -125,14 +125,14 @@ private struct OutgoingWebhookRow: View {
         }
     }
 
-    private func summary(_ last: WebhookDeliveryRecord?) -> String {
+    private func summary(_ last: OutgoingDeliveryRecord?) -> String {
         guard hook.enabled else { return tr("webhooks.off") }
         guard let last else { return tr("webhooks.events", hook.events.count) }
         return last.delivered ? tr("webhooks.lastDelivered", last.at.formatted(date: .omitted, time: .shortened))
             : tr("webhooks.lastFailed", last.at.formatted(date: .omitted, time: .shortened))
     }
 
-    private func line(_ record: WebhookDeliveryRecord) -> String {
+    private func line(_ record: OutgoingDeliveryRecord) -> String {
         let time = record.at.formatted(date: .abbreviated, time: .shortened)
         let outcome = record.delivered ? tr("webhooks.log.delivered", record.status ?? 200)
             : record.error ?? tr("webhooks.log.failed")

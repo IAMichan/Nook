@@ -68,8 +68,13 @@ enum SessionMCPDelivery: Equatable, Sendable {
 
 /// How skills turned off for a session are kept from its agent (`ProviderCapabilities.skillsOff`).
 enum SkillsOffDelivery: Equatable, Sendable {
-    /// Claude Code: a `Skill(name)` rule in `--disallowedTools`, so the Skill tool refuses them.
-    case claudeDisallowedTools
+    /// Claude Code: `skillOverrides` set to "off" in its `--settings` layer, which outranks your own and the project's
+    /// settings files, so the skill leaves the model's list and the `/` menu.
+    case claudeSettings
+    /// Codex: `skills.config` entries with `enabled = false` in the thread config (app-server) or as `-c` (`codex exec`).
+    case codexConfig
+    /// OpenCode's own server: a `skill` deny rule per name in the session's rules; over ACP it falls back to the note.
+    case openCodeRules
     /// The agent has no switch for one skill: the session's instructions ask it to leave them alone.
     case instructionOnly
 }
@@ -176,11 +181,27 @@ enum SessionMCP {
             arguments += ["--mcp-config", file]
         }
         if launch.exclusive, provider.capabilities.exclusiveMCP == .claudeStrict { arguments.append("--strict-mcp-config") }
-        let skills = cleanSkills(launch.skillsOff)
-        if !skills.isEmpty, provider.capabilities.skillsOff == .claudeDisallowedTools {
-            arguments += ["--disallowedTools", skills.map { "Skill(\($0))" }.joined(separator: ",")]
-        }
         return arguments
+    }
+
+    /// Claude Code's `--settings` entries for the skills off in the session (merged with Nook's other settings).
+    static func claudeSettings(skillsOff: [String], provider: RunProvider) -> [String: Any] {
+        let skills = cleanSkills(skillsOff)
+        guard !skills.isEmpty, provider.capabilities.skillsOff == .claudeSettings else { return [:] }
+        return ["skillOverrides": Dictionary(uniqueKeysWithValues: skills.map { ($0, "off") })]
+    }
+
+    /// Codex's thread config for the skills off in the session (app-server).
+    static func codexSkills(_ skillsOff: [String]) -> [[String: Any]] {
+        cleanSkills(skillsOff).map { ["name": $0, "enabled": false] }
+    }
+
+    /// `codex exec`: the same as a `-c` override (an inline TOML array of tables).
+    static func codexExecSkillArguments(_ skillsOff: [String]) -> [String] {
+        let skills = cleanSkills(skillsOff)
+        guard !skills.isEmpty else { return [] }
+        return ["-c", "skills.config=[" + skills.map { "{ name = \(BridgeLaunch.toml($0)), enabled = false }" }
+            .joined(separator: ", ") + "]"]
     }
 
     // MARK: Codex
@@ -214,7 +235,7 @@ enum SessionMCP {
             switch server.transport {
             case .stdio(let command, let args):
                 let run = launch.envFiles[server.name].map { envWrapper(command: command, arguments: args, file: $0) }
-                    ?? (command, args)
+                    ?? (command: command, arguments: args)
                 arguments += ["-c", "\(prefix).command=\(BridgeLaunch.toml(run.command))",
                               "-c", "\(prefix).args=[" + run.arguments.map(BridgeLaunch.toml).joined(separator: ", ") + "]"]
             case .http(let url):
@@ -303,7 +324,8 @@ enum SessionMCP {
     /// takes them away itself.
     static func skillsNote(_ skillsOff: [String], provider: RunProvider) -> String? {
         let skills = cleanSkills(skillsOff)
-        guard !skills.isEmpty, provider.capabilities.skillsOff == .instructionOnly else { return nil }
+        // OpenCode over its own server also gets deny rules; over ACP (an older OpenCode) only this note reaches it.
+        guard !skills.isEmpty, [.instructionOnly, .openCodeRules].contains(provider.capabilities.skillsOff) else { return nil }
         return "The user turned these skills off for this session; do not use them: " + skills.joined(separator: ", ") + "."
     }
 }

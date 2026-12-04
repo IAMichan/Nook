@@ -226,7 +226,7 @@ enum OutgoingWebhookRetry {
 }
 
 /// One try of one delivery, for the hook's log in Settings.
-struct WebhookDeliveryRecord: Codable, Equatable, Identifiable, Sendable {
+struct OutgoingDeliveryRecord: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var webhookID: String
     var delivery: String
@@ -244,11 +244,11 @@ struct WebhookDeliveryRecord: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The delivery logs of every hook, the newest first, capped per hook.
-struct WebhookDeliveryLog: Codable, Equatable, Sendable {
+struct OutgoingDeliveryLog: Codable, Equatable, Sendable {
     static let perHook = 50
-    private(set) var records: [WebhookDeliveryRecord] = []
+    private(set) var records: [OutgoingDeliveryRecord] = []
 
-    mutating func add(_ record: WebhookDeliveryRecord) {
+    mutating func add(_ record: OutgoingDeliveryRecord) {
         records.insert(record, at: 0)
         var kept: [String: Int] = [:]
         records = records.filter { record in
@@ -259,5 +259,5 @@ struct WebhookDeliveryLog: Codable, Equatable, Sendable {
 
     mutating func forget(_ webhookID: String) { records.removeAll { $0.webhookID == webhookID } }
 
-    func records(for webhookID: String) -> [WebhookDeliveryRecord] { records.filter { $0.webhookID == webhookID } }
+    func records(for webhookID: String) -> [OutgoingDeliveryRecord] { records.filter { $0.webhookID == webhookID } }
 }

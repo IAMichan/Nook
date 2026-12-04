@@ -66,7 +66,10 @@ final class SessionMCPTests: XCTestCase {
             case .gemini, .antigravity, .opencode, .cursor, .grok, .acp: XCTAssertEqual(delivery, .acpSession)
             }
         }
-        XCTAssertEqual(RunProvider.claude.capabilities.skillsOff, .claudeDisallowedTools)
+        XCTAssertEqual(RunProvider.claude.capabilities.skillsOff, .claudeSettings)
+        XCTAssertEqual(RunProvider.codex.capabilities.skillsOff, .codexConfig)
+        XCTAssertEqual(RunProvider.opencode.capabilities.skillsOff, .openCodeRules)
+        XCTAssertEqual(RunProvider.gemini.capabilities.skillsOff, .instructionOnly)
         XCTAssertEqual(RunProvider.claude.capabilities.exclusiveMCP, .claudeStrict)
         XCTAssertEqual(RunProvider.gemini.capabilities.exclusiveMCP, .geminiAllowList)
         XCTAssertEqual(RunProvider.codex.capabilities.exclusiveMCP, .none)
@@ -76,8 +79,11 @@ final class SessionMCPTests: XCTestCase {
         let launch = SessionMCPLaunch(servers: [program], skillsOff: ["deploy", "bad name"], exclusive: true,
                                       claudeConfigFile: "/s/claude/run")
         XCTAssertEqual(SessionMCP.claudeArguments(launch, provider: .claude),
-                       ["--mcp-config", "/s/claude/run", "--strict-mcp-config", "--disallowedTools", "Skill(deploy)"])
+                       ["--mcp-config", "/s/claude/run", "--strict-mcp-config"])
         XCTAssertEqual(SessionMCP.claudeArguments(launch, provider: .codex), [], "only Claude Code takes these")
+        XCTAssertEqual(SessionMCP.claudeSettings(skillsOff: launch.skillsOff, provider: .claude)["skillOverrides"] as? [String: String],
+                       ["deploy": "off"])
+        XCTAssertTrue(SessionMCP.claudeSettings(skillsOff: ["deploy"], provider: .codex).isEmpty)
         let config = json(SessionMCP.claudeConfig([program, remote, oauth]))["mcpServers"] as? [String: [String: Any]] ?? [:]
         XCTAssertEqual(config["github"]?["type"] as? String, "stdio")
         XCTAssertEqual(config["github"]?["env"] as? [String: String], ["GITHUB_TOKEN": "s3cr'et"])
@@ -185,8 +191,20 @@ final class SessionMCPTests: XCTestCase {
 
     func testSkillsOffGoInTheInstructionsOfAgentsWithoutASwitch() {
         XCTAssertNil(SessionMCP.skillsNote(["deploy"], provider: .claude), "Claude Code takes them away itself")
-        XCTAssertEqual(SessionMCP.skillsNote(["deploy", "a b"], provider: .codex),
+        XCTAssertNil(SessionMCP.skillsNote(["deploy"], provider: .codex), "so does Codex")
+        XCTAssertEqual(SessionMCP.skillsNote(["deploy", "a b"], provider: .gemini),
                        "The user turned these skills off for this session; do not use them: deploy.")
+        XCTAssertNotNil(SessionMCP.skillsNote(["deploy"], provider: .opencode), "for OpenCode over ACP")
         XCTAssertNil(SessionMCP.skillsNote([], provider: .gemini))
+    }
+
+    func testCodexAndOpenCodeTurnSkillsOff() {
+        let params = CodexRPC.threadParams(cwd: "/w", model: "", mcpServers: nil, resumeID: nil, skillsOff: ["deploy"])
+        let skills = ((params["config"] as? [String: Any])?["skills"] as? [String: Any])?["config"] as? [[String: Any]]
+        XCTAssertEqual(skills?.first?["name"] as? String, "deploy")
+        XCTAssertEqual(skills?.first?["enabled"] as? Bool, false)
+        XCTAssertEqual(SessionMCP.codexExecSkillArguments(["deploy"]), ["-c", #"skills.config=[{ name = "deploy", enabled = false }]"#])
+        let rules = OpenCodeServe.rules(permission: .bypass, mode: .agent, grants: [], bridgeServer: nil, skillsOff: ["deploy"])
+        XCTAssertEqual(rules.last, OpenCodeServe.Rule(action: "skill", resource: "deploy", effect: "deny"))
     }
 }

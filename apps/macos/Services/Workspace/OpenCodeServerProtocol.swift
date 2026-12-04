@@ -108,7 +108,7 @@ enum OpenCodeServe {
     /// `sessionServers`: the name prefix of the MCP servers chosen for this session (`SessionMCP.openCodePrefix`); like the
     /// bridge, only this session's own, and asked about unless the session has every right.
     static func rules(permission: PermissionPolicy, mode: ExecutionMode, grants: [Rule], bridgeServer: String?,
-                      additionalDirectories: [String] = [], sessionServers: String? = nil) -> [Rule] {
+                      additionalDirectories: [String] = [], sessionServers: String? = nil, skillsOff: [String] = []) -> [Rule] {
         var rules: [Rule]
         switch permission {
         case .bypass:
@@ -136,6 +136,8 @@ enum OpenCodeServe {
             rules.append(Rule(action: sessionServers + "*", resource: "*",
                               effect: permission == .bypass && mode != .plan ? "allow" : "ask"))
         }
+        // Skills turned off for the session follow every allow, saved grants too.
+        rules += SessionMCP.cleanSkills(skillsOff).map { Rule(action: "skill", resource: $0, effect: "deny") }
         return rules
     }
 

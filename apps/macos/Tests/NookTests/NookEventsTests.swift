@@ -139,14 +139,14 @@ final class NookEventsTests: XCTestCase {
     }
 
     func testTheDeliveryLogKeepsTheNewestPerHook() {
-        var log = WebhookDeliveryLog()
-        for attempt in 1...(WebhookDeliveryLog.perHook + 3) {
-            log.add(WebhookDeliveryRecord(id: "a\(attempt)", webhookID: "a", delivery: "d", kind: .sessionFinished, at: now,
+        var log = OutgoingDeliveryLog()
+        for attempt in 1...(OutgoingDeliveryLog.perHook + 3) {
+            log.add(OutgoingDeliveryRecord(id: "a\(attempt)", webhookID: "a", delivery: "d", kind: .sessionFinished, at: now,
                                           attempt: attempt, status: 500))
         }
-        log.add(WebhookDeliveryRecord(id: "b", webhookID: "b", delivery: "d", kind: .sessionFailed, at: now, attempt: 1, status: 204))
-        XCTAssertEqual(log.records(for: "a").count, WebhookDeliveryLog.perHook)
-        XCTAssertEqual(log.records(for: "a").first?.attempt, WebhookDeliveryLog.perHook + 3)
+        log.add(OutgoingDeliveryRecord(id: "b", webhookID: "b", delivery: "d", kind: .sessionFailed, at: now, attempt: 1, status: 204))
+        XCTAssertEqual(log.records(for: "a").count, OutgoingDeliveryLog.perHook)
+        XCTAssertEqual(log.records(for: "a").first?.attempt, OutgoingDeliveryLog.perHook + 3)
         XCTAssertTrue(log.records(for: "b").first?.delivered == true)
         log.forget("a")
         XCTAssertTrue(log.records(for: "a").isEmpty)

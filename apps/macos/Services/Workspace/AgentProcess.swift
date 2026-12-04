@@ -109,7 +109,9 @@ enum AgentCommand {
                                                           env: input.toolSearch.map { ["ENABLE_TOOL_SEARCH": $0] } ?? [:],
                                                           extra: input.tuning.claudeSettings
                                                               .merging(SpeedTiers.claudeSettings(tier: input.speedTier)) { $1 }
-                                                              .merging(Ultracode.claudeSettings(input.ultracode)) { $1 })
+                                                              .merging(Ultracode.claudeSettings(input.ultracode)) { $1 }
+                                                              .merging(SessionMCP.claudeSettings(skillsOff: input.sessionMCP?.skillsOff ?? [],
+                                                                                                 provider: input.provider)) { $1 })
             ]
             if input.thinkingDisplay { arguments += ["--thinking-display", "summarized"] }
             if input.promptSuggestions { arguments += ["--prompt-suggestions", "true"] }
@@ -143,7 +145,9 @@ enum AgentCommand {
             arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             arguments += ownSubagentsArguments(input)
             if let bridge = input.bridge { arguments += bridge.codexArguments(runID: input.runID) }
-            if let mcp = input.sessionMCP { arguments += SessionMCP.codexExecArguments(mcp) }
+            if let mcp = input.sessionMCP {
+                arguments += SessionMCP.codexExecArguments(mcp) + SessionMCP.codexExecSkillArguments(mcp.skillsOff)
+            }
             var prompt = input.prompt
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: input.bridge?.note,
                                                                omit: input.omitAgentCredits)
