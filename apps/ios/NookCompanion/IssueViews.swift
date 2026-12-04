@@ -71,7 +71,7 @@ struct IssueListView: View {
             LazyVStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 chips
                 HStack(spacing: Theme.Spacing.sm) {
-                    NookSearchField(prompt: String(localized: "Search issues"), text: $query)
+                    NookSearchField(prompt: "Search issues", text: $query)
                     Toggle(String(localized: "Closed"), isOn: $showsClosed).toggleStyle(.button).font(Theme.TextStyle.label)
                 }
                 if shown.isEmpty {
