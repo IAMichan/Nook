@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The photos in chat messages on the phone (`CompanionOp.inboxMedia`): asked from the Mac when a bubble with one comes
-/// into view, a few at a time, by the version the message names (`InboxLine.thumb`), kept in memory and in the caches
-/// folder, and asked again only when the version changes.
+/// into view, the newest first and a few requests at once, by the version the message names (`InboxLine.thumb`), kept
+/// in memory and in the caches folder, and asked again only when the version changes.
 @MainActor
 final class ChatMediaStore: ObservableObject {
     static let shared = ChatMediaStore()
@@ -45,35 +45,60 @@ final class ChatMediaStore: ObservableObject {
         guard !flushing else { return }
         flushing = true
         Task {
-            // Bubbles that come into view together go in one request.
-            try? await Task.sleep(for: .milliseconds(120))
+            // Bubbles that come into view together go in one round of requests.
+            try? await Task.sleep(for: .milliseconds(30))
             await flush(client)
             flushing = false
         }
     }
 
+    /// How many requests are out at once: the Mac makes each request's photos while the others travel.
+    private static let parallel = 4
+
+    /// Asks for what is wanted, newest first, a few requests at once. A chat opens at its end, so the photos on screen
+    /// come first instead of after every older one.
     private func flush(_ client: CompanionClient) async {
-        while let (chat, lines) = wanted.first {
-            wanted[chat] = nil
-            var start = 0
-            while start < lines.count {
-                let batch = Array(lines[start..<min(start + InboxMedia.batch, lines.count)])
-                start += batch.count
-                let got = await client.fetchInboxMedia(chat, lines: batch.map(\.line))
-                var arrived: Set<String> = []
-                for media in got {
-                    let key = Self.key(chat, media.line, media.version)
-                    guard let data = Data(base64Encoded: media.jpeg), let image = UIImage(data: data) else { continue }
-                    try? data.write(to: file(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    store(image, key: key)
-                    arrived.insert(key)
-                }
-                for item in batch {
-                    let key = Self.key(chat, item.line, item.version)
-                    asking.remove(key)
-                    if !arrived.contains(key) { failed[key] = Date() }
+        while !wanted.isEmpty {
+            let batches = Self.batches(wanted)
+            wanted = [:]
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for batch in batches {
+                    if running >= Self.parallel {
+                        await group.next()
+                        running -= 1
+                    }
+                    group.addTask { await self.fetch(chat: batch.chat, items: batch.items, client: client) }
+                    running += 1
                 }
             }
+        }
+    }
+
+    /// The wanted photos per chat in requests of `InboxMedia.batch`, the newest (the last to come into view) first.
+    nonisolated static func batches(_ wanted: [String: [(line: String, version: String)]]) -> [(chat: String, items: [(line: String, version: String)])] {
+        wanted.flatMap { chat, lines -> [(chat: String, items: [(line: String, version: String)])] in
+            let newest = Array(lines.reversed())
+            return stride(from: 0, to: newest.count, by: InboxMedia.batch).map { start in
+                (chat, Array(newest[start..<min(start + InboxMedia.batch, newest.count)]))
+            }
+        }
+    }
+
+    private func fetch(chat: String, items: [(line: String, version: String)], client: CompanionClient) async {
+        let got = await client.fetchInboxMedia(chat, lines: items.map(\.line))
+        var arrived: Set<String> = []
+        for media in got {
+            let key = Self.key(chat, media.line, media.version)
+            guard let data = Data(base64Encoded: media.jpeg), let image = UIImage(data: data) else { continue }
+            try? data.write(to: file(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            store(image, key: key)
+            arrived.insert(key)
+        }
+        for item in items {
+            let key = Self.key(chat, item.line, item.version)
+            asking.remove(key)
+            if !arrived.contains(key) { failed[key] = Date() }
         }
     }
 
