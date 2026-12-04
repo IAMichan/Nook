@@ -221,7 +221,8 @@ struct SessionControlsMenu: View {
         let mainThread = actions.contains(SessionAction.mainThreadOff.rawValue) ? true
             : actions.contains(SessionAction.mainThreadOn.rawValue) ? false : nil
         HStack(spacing: 0) {
-            ComposerDropdown(title: "Model") {
+            // Its own title: "Model" is the first group's header right under it, and the sheet holds more than that.
+            ComposerDropdown(title: "How the agent works") {
                 ComposerPill(agent: session.agent.isEmpty ? nil : session.agent, text: modelName(controls),
                              detail: effortWord(controls), badge: mainThread == true ? "app.connected.to.app.below.fill" : nil,
                              showsChevron: false)
@@ -530,6 +531,83 @@ struct LineageStrip: View {
             .padding(.vertical, inTray ? 0 : Theme.Spacing.xs)
             .roundedBackground(inTray ? Color.clear : Theme.field, radius: Theme.Radius.control)
         }
+    }
+}
+
+/// The tray's delegated tasks and pull requests folded into one line on the phone, so the tray above a session's composer
+/// never takes the room the conversation needs: "2 tasks · 2 pull requests", with a task that waits on you in amber. A
+/// tap shows them in full (`TrayFoldClose` folds them again).
+struct TrayFold: View {
+    let session: SessionDigest
+    let pulls: Int
+    let open: () -> Void
+
+    /// Folds only where both kinds are there and they would take more rows than the room left: two beside the queue
+    /// (or the suggested next message), three without it.
+    static func folds(tasks: Int, pulls: Int, queued: Bool) -> Bool {
+        guard tasks > 0, pulls > 0 else { return false }
+        let rows = min(tasks, 4) + min(pulls, SessionPullTray.shownWhenFolded)
+        return rows > (queued ? 2 : 3)
+    }
+
+    var body: some View {
+        let tasks = LineageStrip.live(session)
+        let waiting = tasks.filter(\.status.needsYou).count
+        Button {
+            Haptics.tap()
+            open()
+        } label: {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: waiting > 0 ? "questionmark.bubble" : "arrow.turn.down.right")
+                    .font(Theme.font(11, .semibold))
+                    .foregroundStyle(waiting > 0 ? Theme.amber : Theme.textTertiary)
+                    .frame(width: 14)
+                Text(summary(tasks: tasks.count))
+                    .foregroundStyle(Theme.paper.opacity(0.85))
+                    .lineLimit(1)
+                Spacer(minLength: Theme.Spacing.sm)
+                if waiting > 0 {
+                    Text(String(localized: "Waiting on you"))
+                        .foregroundStyle(Theme.amber)
+                        .lineLimit(1)
+                }
+                Image(icon: "chevron.up").font(Theme.font(9, .bold)).foregroundStyle(Theme.textTertiary)
+            }
+            .font(Theme.TextStyle.detail)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
+        .accessibilityHint(Text("Shows the tasks and pull requests"))
+    }
+
+    private func summary(tasks: Int) -> String {
+        let taskWords = tasks == 1 ? String(localized: "1 task") : String(localized: "\(tasks) tasks")
+        let pullWords = pulls == 1 ? String(localized: "1 pull request") : String(localized: "\(pulls) pull requests")
+        return taskWords + " · " + pullWords
+    }
+}
+
+/// Folds the tray's tasks and pull requests back into one line (`TrayFold`).
+struct TrayFoldClose: View {
+    let close: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            close()
+        } label: {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: "chevron.down").font(Theme.font(9, .bold))
+                Text("Fold tasks and pull requests")
+                Spacer(minLength: 0)
+            }
+            .font(Theme.TextStyle.caption)
+            .foregroundStyle(Theme.textTertiary)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade())
     }
 }
 

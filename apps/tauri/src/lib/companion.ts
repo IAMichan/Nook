@@ -597,7 +597,8 @@ export interface UsageLimit { label: string; percent: number; resetsAt?: number;
 export interface UsageAccount { id: string; agent: string; account: string; limits: UsageLimit[] }
 
 export interface HomeDigest {
-  lines: { id: string; title: string; subtitle: string; icon: string; tone: string }[];
+  /** `session` or `chat`: what a tap opens (the Mac's `HomeDigest.Line`); absent from an older Mac. */
+  lines: { id: string; title: string; subtitle: string; icon: string; tone: string; session?: string; chat?: string }[];
   events: { id: string; title: string; start: number; end: number; location: string; calendar: string }[];
   suggestions: string[];
   track?: { title: string; artist: string; album: string; app: string; playing: boolean; position: number; duration: number };

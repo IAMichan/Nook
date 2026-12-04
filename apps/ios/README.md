@@ -58,4 +58,4 @@ The design is shared too: the app compiles the Mac's theme (`apps/macos/UI/Theme
 components (`apps/macos/UI/Shared`: buttons, badges, list parts, agent logos and rows, chat rows and bubbles, your
 messages), so both apps look the same; see *Shared with the iPhone* in [`docs/UI-COMPONENTS.md`](../../docs/UI-COMPONENTS.md).
 To look at the screens without a Mac, run a Debug build with the launch arguments `-NookDemo` (sample sessions, chats and
-a conversation) and optionally `-NookDemoShow agents|session|chats|chat`.
+a conversation) and optionally `-NookDemoShow agents|session|chats|chat|nookChat|archive|newSession|scheduled|pulls|settings|files|preview|chatMore|transcript`.
