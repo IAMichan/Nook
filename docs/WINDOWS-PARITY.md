@@ -655,7 +655,7 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-143** Close several pull requests in one go, with an optional comment that goes first (`PullRequestBatchClose`) · S Done (2026-11-27): Select in the pull request list, then the selection bar's Close with a confirmation; `core/src/connectors/pull_batch_close.rs` runs them one after the other through `github_comment_pr` and `github_close_pr` (`github_close_pull_requests`), leaves one open whose comment was refused, and every call goes to the action log.
 
-- [ ] **AG-145** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M
+- [ ] **AG-150** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M
 
 ### 4.9 Automation and remote
 
