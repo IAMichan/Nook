@@ -139,6 +139,9 @@ enum MarkdownBlock: Equatable {
             } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
                 // A blank line between items keeps the list going ("loose" lists).
                 guard index + 1 < lines.count, listMarker(lines[index + 1]) != nil else { break }
+            } else if line.trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                // A quote under an item (`- **Text:**` and the mail below it) is a quote, not more words of the item.
+                break
             } else if indent(line) >= 2, !items.isEmpty {
                 items[items.count - 1].text += " " + line.trimmingCharacters(in: .whitespaces)
             } else {
@@ -444,7 +447,12 @@ enum MarkdownBlock: Equatable {
                     index += 1
                 }
                 let text = quote.joined(separator: "\n")
-                blocks.append(MailTemplate.quoted(text).map(MarkdownBlock.mail) ?? .quote(text))
+                if case .list(let items)? = blocks.last, let mail = MailTemplate.listed(items.map(\.text), quote: text) {
+                    // The list held the mail's headers: it becomes part of the card.
+                    blocks[blocks.count - 1] = .mail(mail)
+                } else {
+                    blocks.append(MailTemplate.quoted(text).map(MarkdownBlock.mail) ?? .quote(text))
+                }
                 continue
             }
             if let url = pullRequestLine(trimmed) {
@@ -457,6 +465,27 @@ enum MarkdownBlock: Equatable {
             index += 1
         }
         flush()
+        return attachDraftLink(blocks)
+    }
+
+    /// The link of a saved draft on a line of its own (`Draft: https://…`) after the one mail of an answer goes into
+    /// that mail's card, which opens it; the line itself is left out.
+    private static func attachDraftLink(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
+        let mails = blocks.indices.filter { if case .mail = blocks[$0] { return true } else { return false } }
+        guard mails.count == 1, let at = mails.first, case .mail(var mail) = blocks[at], mail.draft.isEmpty else { return blocks }
+        for index in blocks.indices where index > at {
+            guard case .paragraph(let text) = blocks[index] else { continue }
+            var lines = text.components(separatedBy: "\n")
+            guard let line = lines.firstIndex(where: { MailTemplate.draftLine($0) != nil }),
+                  let link = MailTemplate.draftLine(lines[line]) else { continue }
+            mail.draft = link
+            lines.remove(at: line)
+            var result = blocks
+            result[at] = .mail(mail)
+            let rest = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if rest.isEmpty { result.remove(at: index) } else { result[index] = .paragraph(rest) }
+            return result
+        }
         return blocks
     }
 

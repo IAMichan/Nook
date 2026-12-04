@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fencedMail, quotedMail, splitMailBlocks, type MailTemplate } from "./mail-block";
+import { draftUrl, fencedMail, quotedMail, splitMailBlocks, type MailTemplate } from "./mail-block";
 
-const mail = (fields: Partial<MailTemplate>): MailTemplate => ({ from: "", to: "", cc: "", bcc: "", subject: "", body: "", ...fields });
+const mail = (fields: Partial<MailTemplate>): MailTemplate => ({ from: "", to: "", cc: "", bcc: "", subject: "", body: "", draft: "", ...fields });
 
 describe("fenced mail blocks", () => {
   it("read headers, a blank line, then the body", () => {
@@ -77,5 +77,50 @@ describe("quoted mails", () => {
 describe("plain answers", () => {
   it("stay one Markdown part", () => {
     expect(splitMailBlocks("Just **text**.\n\n- a\n- b")).toEqual([{ kind: "markdown", text: "Just **text**.\n\n- a\n- b" }]);
+  });
+});
+
+describe("saved drafts", () => {
+  it("keep the link of a Draft header", () => {
+    const parsed = fencedMail("To: a@b.nl\nDraft: <https://calendar.example.com/mail?uid=7>\n\nHa Arjan,");
+    expect(parsed.draft).toBe("https://calendar.example.com/mail?uid=7");
+    expect(draftUrl(parsed)).toBe("https://calendar.example.com/mail?uid=7");
+    expect(draftUrl(fencedMail("Draft: javascript:alert(1)\n\nHi"))).toBeNull();
+  });
+
+  it("read headers from a list above the quote and the link further down", () => {
+    const parts = splitMailBlocks(
+      [
+        "Je antwoord staat als concept klaar.",
+        "",
+        "- **Aan:** arjan@example.com, **Cc:** noah@example.com (jullie allebei)",
+        "- **Onderwerp:** Re: Plan",
+        "- **Tekst:**",
+        "",
+        "> Ha Arjan,",
+        ">",
+        "> Zullen we volgende week plannen?",
+        "",
+        "Opgeslagen in de thread.",
+        "",
+        "Concept: https://calendar.example.com/mail?uid=7",
+      ].join("\n"),
+    );
+    expect(parts).toEqual([
+      { kind: "markdown", text: "Je antwoord staat als concept klaar.\n" },
+      {
+        kind: "mail",
+        mail: mail({
+          to: "arjan@example.com", cc: "noah@example.com", subject: "Re: Plan",
+          body: "Ha Arjan,\n\nZullen we volgende week plannen?", draft: "https://calendar.example.com/mail?uid=7",
+        }),
+      },
+      { kind: "markdown", text: "\nOpgeslagen in de thread.\n" },
+    ]);
+  });
+
+  it("leave an ordinary list above a quote alone", () => {
+    const source = "- Snel\n- Simpel\n\n> Simple is better than complex.";
+    expect(splitMailBlocks(source)).toEqual([{ kind: "markdown", text: source }]);
   });
 });
