@@ -93,7 +93,7 @@ when you clear the box again.
   project (or its Snoozed or Settled shelf) and → unfolds it, F2 renames it.
 - The command palette (⇧⌘K) lists, in groups: recent sessions (the ones you open often and lately first; for three weeks, the session you last picked
   after typing the same words comes first when you type them again, `PalettePicks`), what you
-  can do with the open session (pin, settle, snooze, rename, fork, copy the branch, path or both, open in your editor,
+  can do with the open session (pin, settle, snooze (also until it needs you), move to another project, locate its folder after it moved, rename, fork, copy the branch, path or both, open in your editor,
   show the changes, interrupt), navigation (a new session, **New session in…** with your projects, back and forward,
   the pages and panels) and settings. Each command shows its key; `>` first leaves only the actions.
 - A model picker: ↑ ↓ move over the models that can be picked, Return picks the lit one (at first the first match of

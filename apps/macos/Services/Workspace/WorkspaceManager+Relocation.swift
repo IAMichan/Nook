@@ -47,8 +47,11 @@ extension WorkspaceManager {
             moved.append(run.id)
         }
         settings.relinkProject(from: old, to: new)
-        // Git is read again in the new place, which also clears "folder gone".
-        for id in moved { refreshGit(id) }
+        // Git is read again in the new place; a folder without git just drops its "folder gone".
+        for id in moved {
+            git[id] = nil
+            refreshGit(id)
+        }
         return moved.count
     }
 }
