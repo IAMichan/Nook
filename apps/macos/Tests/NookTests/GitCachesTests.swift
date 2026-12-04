@@ -202,6 +202,18 @@ final class GitCachesTests: XCTestCase {
                        [try git.diff(directory, path: "edit.txt", from: before, to: after)])
     }
 
+    func testAFolderAndAFileInsideItBothGetTheirDiff() throws {
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try write("sub/a.txt", "one\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "sub"], in: repo.path)
+        try write("sub/a.txt", "two\n")
+        let diffs = try git.diffs(repo.path, paths: ["sub", "sub/a.txt"], from: "HEAD", to: nil)
+        XCTAssertEqual(diffs, [try git.diff(repo.path, path: "sub", from: "HEAD", to: nil),
+                               try git.diff(repo.path, path: "sub/a.txt", from: "HEAD", to: nil)])
+        XCTAssertFalse(diffs[0].isEmpty, "the folder's diff holds its file's change")
+    }
+
     func testPlacingDiffSections() {
         let batch = "diff --git a/a b/a\nindex 1..2\n-x\n+y\ndiff --git a/b b/b\n-1\n+2\n"
         XCTAssertEqual(GitService.diffSections(batch).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"])
@@ -210,6 +222,12 @@ final class GitCachesTests: XCTestCase {
                        ["diff --git a/b b/b\n-1\n+2\n", "diff --git a/a b/a\nindex 1..2\n-x\n+y\n", "", nil])
         // A section nobody claims (a folder asked for): what has none is read on its own.
         XCTAssertEqual(GitService.placeDiffSections(batch, paths: ["a", "dir"]), ["diff --git a/a b/a\nindex 1..2\n-x\n+y\n", nil])
+        // A folder (or wildcard) whose sections another path claimed is not empty: it is read on its own.
+        let nested = "diff --git a/sub/a.txt b/sub/a.txt\n-x\n+y\n"
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["sub", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["sub/*.txt", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: [":(glob)sub/**", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["other", "sub/a.txt"]), ["", nested], "an unrelated path still is")
         XCTAssertEqual(GitService.repositoryPath("x/../y.txt", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/y.txt")
         XCTAssertEqual(GitService.repositoryPath("/r/sub/z", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/z")
         XCTAssertEqual(GitService.repositoryPath("/link/sub/z", directory: "/link/sub", toplevel: "/r", prefix: "sub/"), "sub/z")

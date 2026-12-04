@@ -102,13 +102,22 @@ extension GitService {
             claimed.formUnion(mine)
             return mine.isEmpty ? nil : mine.map { sections[$0].body }.joined()
         }
-        // A path without a section did not change, if every section of the batch belongs to another path and its name is
-        // one git writes as it is. Otherwise (a folder, a quoted name) it is read on its own.
+        // A path without a section did not change, if every section of the batch belongs to another path, its name is
+        // one git writes as it is, and it can only name itself: a folder with a changed file inside, a wildcard or a
+        // pathspec with magic also selects the sections other paths claimed, so it is read on its own.
         let complete = claimed.count == sections.count
         for index in paths.indices where result[index] == nil {
-            if complete, let path = paths[index], !needsQuoting(path) { result[index] = "" }
+            guard complete, let path = paths[index], !needsQuoting(path), isExactFile(path) else { continue }
+            let folder = path + "/"
+            if !sections.contains(where: { $0.header.hasPrefix("diff --git a/" + folder) }) { result[index] = "" }
         }
         return result
+    }
+
+    /// Whether a pathspec can only be one file's own name: not the whole repository, no wildcard (`*`, `?`, `[`) and no
+    /// magic (`:(…)`, `:!…`).
+    static func isExactFile(_ path: String) -> Bool {
+        !path.isEmpty && path != "." && !path.hasPrefix(":") && !path.contains(where: { "*?[".contains($0) })
     }
 
     /// Whether git writes `path` quoted in a diff header (core.quotePath): control characters, quotes, backslashes and
