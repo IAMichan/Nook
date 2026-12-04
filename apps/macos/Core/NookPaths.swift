@@ -62,6 +62,8 @@ enum NookPaths {
     static var bridgeScriptURL: URL { supportDirectory.appendingPathComponent("nook-mcp") }
     /// One file per session with its bridge token (`BridgeTokenFiles`), so the token stays off the agent's command line.
     static var bridgeTokenDirectory: URL { supportDirectory.appendingPathComponent("bridge-tokens", isDirectory: true) }
+    /// The MCP servers chosen for a session, as files only that session's agent reads (`SessionMCP`, 0600 in 0700).
+    static var sessionMCPDirectory: URL { supportDirectory.appendingPathComponent("session-mcp", isDirectory: true) }
     /// The `sudo -A` helper every session Nook starts gets as `SUDO_ASKPASS` (see SudoAskpass).
     static var askpassScriptURL: URL { supportDirectory.appendingPathComponent("nook-askpass") }
     /// Symlink to the bridge script without spaces (~/.nook/nook-mcp), for commands typed in a shell.

@@ -83,6 +83,50 @@ Key capabilities:
 
 Agents can use Nook's integrated terminal, browser, and PR workflow via a local MCP server (`~/.nook/nook-mcp`): start a dev server in a visible Nook terminal (`terminal_run`, `terminal_read`), open, inspect and drive pages in Nook's browser (`browser_open`, `browser_read`, `browser_screenshot`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_wait_for`; with `in: "user"` the same in your own Chrome, Brave, Edge or Arc through [Nook's extension](BROWSER-EXTENSION.md), every action after your approval), propose and watch a pull request (`pull_request_create`, `watch_pull_request`, `get_pull_request_status`, `pull_request_ci_logs`, `pull_request_rerun_checks`, `pull_request_update`), propose scheduled tasks (`schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `run_scheduled_task_now`, always after your approval), and ask you for a named secret (`request_secret`). Sessions started by Nook receive this automatically; external agents can be linked in **Settings › Automation**. See [WORKSPACE-AGENTS.md](WORKSPACE-AGENTS.md).
 
+## MCP Servers and Skills per Session
+
+The MCP servers you added to Nook (*Settings › Connections › MCP*) can go to a coding agent session as well. Pick them
+in the new-session composer or in a running session's options (the **Tools** pill in the model picker's footer); a
+project sets what its sessions start with in *Settings › Projects*. The same panel turns skills off for the session,
+and **Only these servers** leaves the agent's own servers out where its CLI can. Each agent gets them its own way:
+
+| Agent | MCP servers | Only these | Skills off |
+|---|---|---|---|
+| Claude Code | `--mcp-config` with a session file (0600) | `--strict-mcp-config` | `skillOverrides` in `--settings` |
+| Codex | app-server thread config `mcp_servers`; `codex exec`: `-c mcp_servers.*` | – | `skills.config` (`enabled = false`) |
+| Gemini CLI | ACP `session/new` `mcpServers` | `--allowed-mcp-server-names` | in its instructions |
+| OpenCode | its own server (`PUT /api/experimental/mcp/…`, only this session's); ACP otherwise | – | `skill` deny rules |
+| Antigravity, Cursor, Grok, ACP agents | ACP `session/new` `mcpServers` (https only with `mcpCapabilities.http`) | – | in its instructions |
+| Pi | – (no MCP) | – | in its instructions |
+
+Secrets never go on a command line: they travel in the session's own file or over the agent's protocol on stdin, and
+`codex exec` reads a program's variables from a 0600 file. A server that signs in with OAuth goes by its address; the
+agent signs in itself. A change on a running session counts from the agent's next start or resume; the panel says so
+and offers **Restart agent**. Sessions on another machine get none of Nook's servers (they run on the Mac).
+
+## Events and Webhooks for Outside Agents
+
+Agents outside Nook can follow what happens: a session finished (`session.finished`), failed (`session.failed`), needs
+you (`session.needs_attention`), or a watched pull request was merged, closed or changed its check outcome
+(`pull_request.changed`). An event says what happened and where (session id, title, project, agent, a `nook://` link),
+never what the session wrote.
+
+- **Remote MCP:** an assistant signed in to Nook in another app reads the `nook://events` resource
+  (`resources/read`, `?since=<cursor>&kinds=…`) and gets the events since its cursor and the next cursor. The relay
+  carries one answer per request, so there are no resource subscriptions; read again, or add a webhook.
+- **Outgoing webhooks** (*Settings › Automation › Webhooks*): an https address (or http on this Mac), the events it
+  wants, and a secret kept in the Keychain. Each delivery is a JSON `POST` with `X-Nook-Event`, `X-Nook-Delivery`,
+  `X-Nook-Timestamp` and `X-Nook-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the secret.
+  Check it in constant time and refuse a timestamp older than five minutes. A network error, 408, 429 or 5xx is tried
+  again after 10 s, 1 min, 5 min and 30 min (a `Retry-After` within those bounds is honoured); each try is in the
+  hook's delivery log, and adding, changing or removing a hook, a test, and every delivery's outcome are in the audit log.
+
+Incoming webhooks, which start scheduled tasks, are a separate feature (`WebhookListener`).
+
+The bridge's pull request tools (`pull_request_ci_logs`, `pull_request_rerun_checks`, `pull_request_update`) also work
+for sessions on another machine and, at the matching access level, for assistants through the remote MCP: CI logs are a
+read, re-running checks and changing a pull request ask you, and merging or closing always asks.
+
 ## Connecting a Custom Agent
 
 ### 1. Via the Hook Script (Recommended)

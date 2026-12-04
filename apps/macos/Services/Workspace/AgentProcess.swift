@@ -84,6 +84,8 @@ enum AgentCommand {
         var additionalDirectories: [String] = []
         /// The session is the main thread: the agent's own subagent tools are off (`ProviderCapabilities.ownSubagentsOff`).
         var ownSubagentsOff = false
+        /// Nook's MCP servers and the skills chosen for the session (`SessionMCP`), the way this agent takes them at launch.
+        var sessionMCP: SessionMCPLaunch? = nil
     }
 
     static func spec(_ input: Input) -> LaunchSpec {
@@ -107,7 +109,9 @@ enum AgentCommand {
                                                           env: input.toolSearch.map { ["ENABLE_TOOL_SEARCH": $0] } ?? [:],
                                                           extra: input.tuning.claudeSettings
                                                               .merging(SpeedTiers.claudeSettings(tier: input.speedTier)) { $1 }
-                                                              .merging(Ultracode.claudeSettings(input.ultracode)) { $1 })
+                                                              .merging(Ultracode.claudeSettings(input.ultracode)) { $1 }
+                                                              .merging(SessionMCP.claudeSettings(skillsOff: input.sessionMCP?.skillsOff ?? [],
+                                                                                                 provider: input.provider)) { $1 })
             ]
             if input.thinkingDisplay { arguments += ["--thinking-display", "summarized"] }
             if input.promptSuggestions { arguments += ["--prompt-suggestions", "true"] }
@@ -121,6 +125,7 @@ enum AgentCommand {
                 if let at = input.resumeAt, !at.isEmpty { arguments += ["--resume-session-at", at] }
             }
             if let bridge = input.bridge { arguments += bridge.claudeArguments(runID: input.runID) }
+            if let mcp = input.sessionMCP { arguments += SessionMCP.claudeArguments(mcp, provider: input.provider) }
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: input.bridge?.note,
                                                                omit: input.omitAgentCredits)
             if !instructions.isEmpty { arguments += ["--append-system-prompt", instructions] }
@@ -140,6 +145,9 @@ enum AgentCommand {
             arguments += additionalDirectoryArguments(input.provider, directories: input.additionalDirectories)
             arguments += ownSubagentsArguments(input)
             if let bridge = input.bridge { arguments += bridge.codexArguments(runID: input.runID) }
+            if let mcp = input.sessionMCP {
+                arguments += SessionMCP.codexExecArguments(mcp) + SessionMCP.codexExecSkillArguments(mcp.skillsOff)
+            }
             var prompt = input.prompt
             let instructions = AgentCredits.launchInstructions(input.instructions, bridgeNote: input.bridge?.note,
                                                                omit: input.omitAgentCredits)

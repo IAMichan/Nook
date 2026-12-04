@@ -394,9 +394,11 @@ extension AppModel {
         }
         workspace.onTurnFinished = { [weak self] run in self?.workspaceTurnFinished(run) }
         workspace.onAudit = { [weak self] tool, args, result in self?.store.audit(tool: tool, args: args, result: result) }
+        NookEventCenter.shared.audit = { [weak self] tool, args, result in self?.store.audit(tool: tool, args: args, result: result) }
         startAgentUpdates()
         workspace.onQuestion = { [weak self] run, pending in
             CompanionNotifier.shared.question(run, pending)
+            NookEventCenter.shared.post(.sessionNeedsAttention, run: run, detail: "Asks the user a question")
             self?.workspaceQuestion(run)
         }
         // Claude Code reports a change in its limits while it works: read them again.
@@ -607,6 +609,7 @@ extension AppModel {
 
     private func presentWorkspaceApproval(_ run: WorkspaceRun, _ pending: PendingPermission) {
         CompanionNotifier.shared.approval(run, pending)
+        NookEventCenter.shared.post(.sessionNeedsAttention, run: run, detail: "Waits for the user's approval")
         // Looking at the conversation (in the notch or the main window): the request is right there. With the terminal or
         // browser open it is not, so a card.
         if viewModel.isShowing(.agents), viewModel.selectedAgentID == "run:" + run.id.uuidString,
@@ -638,7 +641,12 @@ extension AppModel {
         // or on the phone (`AgentWake`); its other bookkeeping below still runs.
         let woke = TimelinePresentation.lastTurn(workspace.timeline(run.id)).first.map(TimelinePresentation.isWake) ?? false
         let announces = AgentWake.announces(run.status == .failed ? .failed : .done, byYou: !woke)
-        if announces { CompanionNotifier.shared.turnFinished(run) }
+        if announces {
+            CompanionNotifier.shared.turnFinished(run)
+            // Outside agents and webhooks hear it too (`NookEvents`): what happened, not what the agent said.
+            NookEventCenter.shared.post(run.status == .failed ? .sessionFailed : .sessionFinished, run: run,
+                                        detail: run.status == .failed ? (run.limitedAt != nil ? "Usage limit reached" : "The turn failed") : nil)
+        }
         recap.turnEnded(session: "run-" + run.id.uuidString)
         // An agent may have pushed or opened a pull request: the list reads it again shortly (see `followTurn`).
         PullRequestStore.shared.followTurn()

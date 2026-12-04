@@ -137,6 +137,12 @@ enum BridgePullRequestOwnership {
         guard let callerBranch, !callerBranch.isEmpty, headOwner == nil else { return false }
         return headBranch == callerBranch
     }
+
+    /// Whether the caller's folder is one to read with git on this Mac: not a session on another machine (its folder is
+    /// there) and not an assistant outside Nook (no folder, which would read whatever folder Nook itself runs in).
+    static func readsLocalFolder(directory: String, remote: Bool) -> Bool {
+        !remote && !directory.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 }
 
 /// `pull_request_create` from another worktree of the same project than the caller's folder: a path or a branch,

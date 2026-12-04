@@ -98,6 +98,8 @@ final class WorkspaceBridge: ObservableObject {
         SecretFiles.standard.removeAll()
         // So do the token files of sessions from that run: their tokens open nothing any more.
         BridgeTokenFiles.removeAll(in: NookPaths.bridgeTokenDirectory)
+        // And the MCP server files of sessions (`SessionMCP`): they hold the servers' secrets.
+        BridgeTokenFiles.removeAll(in: NookPaths.sessionMCPDirectory)
         server.onMessage = { [weak self] data, connection in
             Task { @MainActor in
                 if let self { self.handle(data, connection, remote: false) } else { connection.reply(nil) }
@@ -289,7 +291,12 @@ final class WorkspaceBridge: ObservableObject {
             withdraw.cancel()
             connectionClosed(connection)
         }
-        return await BridgeRPC.response(to: message, instructions: instructions, offered: level.offered) { tool, arguments in
+        // What happened in Nook since the assistant last looked (`NookEventsResource`), at every level: it says no more than
+        // session_list does.
+        let events = BridgeRPC.Resources(list: [NookEventsResource.descriptor], templates: [NookEventsResource.template]) { uri in
+            await MainActor.run { NookEventsResource.text(NookEventCenter.shared.log, address: uri) }
+        }
+        return await BridgeRPC.response(to: message, instructions: instructions, offered: level.offered, resources: events) { tool, arguments in
             let outcome = await self.call(tool, arguments, context)
             self.audit(tool, BridgeCaller(kind: .external, agent: name, title: "", directory: "", mode: nil, permission: nil),
                        Self.summary(arguments), outcome.isError ? "remote assistant: refused or failed" : "remote assistant: done")

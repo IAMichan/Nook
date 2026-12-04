@@ -1566,8 +1566,11 @@ final class WorkspaceManager: ObservableObject {
     /// launch, so a change in Settings reaches a session from its next process on.
     func launchInstructions(_ run: WorkspaceRun) -> String {
         let folder = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
-        return ProjectSettings.instructions(project: settings.sessionDefaults(for: folder).agentInstructions,
-                                            session: run.instructions)
+        let base = ProjectSettings.instructions(project: settings.sessionDefaults(for: folder).agentInstructions,
+                                                session: run.instructions)
+        // Skills turned off for the session, for an agent that cannot take them away itself (`SessionMCP`).
+        guard let note = SessionMCP.skillsNote(run.sessionMCP?.skillsOff ?? [], provider: run.provider) else { return base }
+        return base.isEmpty ? note : base + "\n\n" + note
     }
 
     /// Everything Nook keeps for one session while it runs, gone at once: its processes and connections closed, its
@@ -1650,6 +1653,7 @@ final class WorkspaceManager: ObservableObject {
         sizeCompacting.remove(id)
         bridgeTokens[id] = nil
         BridgeTokenFiles.remove(id, in: bridgeTokenDirectory)
+        SessionMCPFiles.remove(id)
         codexGoalStarting[id] = nil
         codexGoalWaiting[id] = nil
         antigravitySignIns.remove(id)

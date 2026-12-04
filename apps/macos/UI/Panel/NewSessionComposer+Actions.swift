@@ -377,6 +377,8 @@ extension NewSessionComposer {
         if config.projectPath != path {
             discardScratchIfUnused(config.projectPath)
             applyFolderDefaults(path)
+            // The MCP servers and skills follow the new project's defaults until you choose here again.
+            config.sessionMCP = nil
         }
         config.projectPath = path
         config.extraProjects = ScratchProjects.isScratch(path) ? [] : SessionProjects.sanitized(config.extraProjects, own: path)
