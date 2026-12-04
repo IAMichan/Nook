@@ -246,9 +246,20 @@ struct GitService: Sendable {
         ((try? run(["remote"], in: repo)) ?? "").split(separator: "\n").map(String.init)
     }
 
+    /// Kept per folder while its git config files stay the same (`RemoteURLCache`): the forge of a folder is asked for by
+    /// many panels and every pull request round, and it hardly ever changes. Only a found URL is kept.
     func remoteURL(_ repo: String, remote: String = "origin") -> String? {
+        let key = RemoteURLCache.key(directory: repo, remote: remote)
+        let signature = self.remote == nil ? RemoteURLCache.signature(for: repo) : nil
+        if let signature, let known = RemoteURLCache.memo[key], known.signature == signature { return known.url }
         let text = (try? run(["remote", "get-url", remote], in: repo))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (text?.isEmpty ?? true) ? nil : text
+        let url = (text?.isEmpty ?? true) ? nil : text
+        if let signature, let url, let files = RemoteURLCache.configFiles(for: repo), !RemoteURLCache.includesOtherFiles(files) {
+            RemoteURLCache.memo[key] = RemoteURLCache.Entry(signature: signature, url: url)
+        } else {
+            RemoteURLCache.memo[key] = nil
+        }
+        return url
     }
 
     // MARK: Status and changes

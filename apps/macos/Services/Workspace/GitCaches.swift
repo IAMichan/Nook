@@ -93,3 +93,86 @@ enum BranchPointCache {
         ([base] + heads).joined(separator: " ")
     }
 }
+
+/// A folder's remote URL (`git remote get-url`), kept while the config files that decide it keep their date, size and
+/// inode: the repository's own config (shared by its worktrees), a worktree's `config.worktree`, and the user's and the
+/// system's config (`url.<base>.insteadOf` rewrites the answer). Git writes its config through a lock file and a rename,
+/// so a change always shows. Not kept when a config includes another file or the environment points git elsewhere.
+enum RemoteURLCache {
+    struct Entry: Equatable, Sendable {
+        var signature: [String]
+        var url: String?
+    }
+
+    static let memo = LockedMemo<String, Entry>(limit: 256)
+
+    /// Variables with which git reads other config files than the ones `configFiles` finds.
+    static let configVariables = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+                                  "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME"]
+
+    static func key(directory: String, remote: String) -> String {
+        "\(remote)|\(directory)"
+    }
+
+    /// The config files git reads for `directory` (in a repository or one of its worktrees, at any depth), or nil when
+    /// they cannot be found for certain.
+    static func configFiles(for directory: String, home: String = NSHomeDirectory(),
+                            fileManager: FileManager = .default) -> [String]? {
+        var folder = URL(fileURLWithPath: directory, isDirectory: true).standardizedFileURL
+        var gitDir: URL?
+        while true {
+            let dotGit = folder.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
+                if isDirectory.boolValue {
+                    gitDir = dotGit
+                } else if let text = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir: ") {
+                    let path = String(line.dropFirst("gitdir: ".count)).trimmingCharacters(in: .whitespaces)
+                    gitDir = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL
+                }
+                break
+            }
+            let parent = folder.deletingLastPathComponent()
+            guard parent.path != folder.path else { break }
+            folder = parent
+        }
+        guard let gitDir, fileManager.fileExists(atPath: gitDir.path) else { return nil }
+        var common = gitDir
+        if let text = try? String(contentsOf: gitDir.appendingPathComponent("commondir"), encoding: .utf8) {
+            let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            common = URL(fileURLWithPath: path, relativeTo: gitDir.appendingPathComponent("x")).standardizedFileURL
+        }
+        return [common.appendingPathComponent("config").path, gitDir.appendingPathComponent("config.worktree").path,
+                (home as NSString).appendingPathComponent(".gitconfig"),
+                (home as NSString).appendingPathComponent(".config/git/config"), "/etc/gitconfig"]
+    }
+
+    /// What has to stay the same for a kept answer to hold: each file's date, size and inode ("-" when it is not there).
+    /// Nil when it cannot be told: the environment redirects git, or a config includes another file.
+    static func signature(for directory: String, environment: [String: String] = ProcessInfo.processInfo.environment,
+                          home: String = NSHomeDirectory(), fileManager: FileManager = .default) -> [String]? {
+        guard !configVariables.contains(where: { environment[$0] != nil }),
+              let files = configFiles(for: directory, home: home, fileManager: fileManager) else { return nil }
+        var signature: [String] = []
+        for file in files {
+            guard let attributes = try? fileManager.attributesOfItem(atPath: file) else {
+                signature.append("\(file):-")
+                continue
+            }
+            let date = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+            let inode = (attributes[.systemFileNumber] as? NSNumber)?.intValue ?? 0
+            signature.append("\(file):\(date):\(size):\(inode)")
+        }
+        return signature
+    }
+
+    /// Whether a config file pulls in another one (`[include]`, `[includeIf …]`), whose changes the signature would miss.
+    static func includesOtherFiles(_ files: [String]) -> Bool {
+        files.contains { file in
+            guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return false }
+            return text.range(of: "[include", options: .caseInsensitive) != nil
+        }
+    }
+}

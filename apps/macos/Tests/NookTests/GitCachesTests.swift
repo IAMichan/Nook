@@ -234,4 +234,39 @@ final class GitCachesTests: XCTestCase {
         XCTAssertGreaterThan(commands().count, 2)
         XCTAssertNil(counted.branchPoint(repo.path, base: "no-such-branch"))
     }
+
+    // MARK: Remote URL
+
+    func testRemoteURLIsKeptUntilTheConfigChanges() throws {
+        guard let files = RemoteURLCache.configFiles(for: repo.path), !RemoteURLCache.includesOtherFiles(files),
+              RemoteURLCache.signature(for: repo.path) != nil else {
+            throw XCTSkip("this Mac's git config includes other files or git is redirected: nothing is kept")
+        }
+        XCTAssertNil(counted.remoteURL(repo.path), "no remote yet")
+        try git.run(["remote", "add", "origin", "https://github.com/a/one.git"], in: repo.path)
+        _ = commands()
+        XCTAssertEqual(counted.remoteURL(repo.path), "https://github.com/a/one.git")
+        XCTAssertEqual(counted.remoteURL(repo.path), "https://github.com/a/one.git")
+        let sub = repo.appendingPathComponent("deep/er")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        XCTAssertEqual(counted.remoteURL(sub.path), "https://github.com/a/one.git")
+        XCTAssertEqual(counted.remoteURL(sub.path), "https://github.com/a/one.git")
+        XCTAssertEqual(commands().count, 2, "before: 4 git processes, after: one per folder")
+
+        try git.run(["remote", "set-url", "origin", "https://github.com/a/two.git"], in: repo.path)
+        XCTAssertEqual(counted.remoteURL(repo.path), "https://github.com/a/two.git", "the config changed: asked again")
+        XCTAssertEqual(counted.remoteURL(sub.path), "https://github.com/a/two.git")
+    }
+
+    func testConfigFilesOfAWorktree() throws {
+        try git.run(["worktree", "add", "-q", "-b", "side", scratch.appendingPathComponent("side").path], in: repo.path)
+        let files = try XCTUnwrap(RemoteURLCache.configFiles(for: scratch.appendingPathComponent("side").path, home: "/h"))
+        let common = try XCTUnwrap(RemoteURLCache.configFiles(for: repo.path, home: "/h"))
+        XCTAssertEqual(URL(fileURLWithPath: files[0]).resolvingSymlinksInPath(), URL(fileURLWithPath: common[0]).resolvingSymlinksInPath(),
+                       "a worktree reads the repository's config")
+        XCTAssertTrue(files[1].hasSuffix("/worktrees/side/config.worktree"))
+        XCTAssertEqual(Array(files.suffix(3)), ["/h/.gitconfig", "/h/.config/git/config", "/etc/gitconfig"])
+        XCTAssertNil(RemoteURLCache.configFiles(for: "/"))
+        XCTAssertNil(RemoteURLCache.signature(for: repo.path, environment: ["GIT_DIR": "/x"]), "git is pointed elsewhere")
+    }
 }
