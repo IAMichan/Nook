@@ -16,6 +16,9 @@ struct GitCafePullRequestForge: PullRequestForgeClient {
         features.commitView = false
         // GitCafe's API has no per-file viewed state.
         features.viewedFiles = false
+        // Its checks are reports of outside apps (a link and a conclusion): GitCafe keeps no job log and cannot run one again.
+        features.ciLogs = false
+        features.rerunChecks = false
         return features
     }()
 

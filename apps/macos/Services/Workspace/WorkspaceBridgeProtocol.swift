@@ -45,6 +45,9 @@ enum BridgeTool: String, CaseIterable, Sendable {
     case runScheduledTaskNow = "run_scheduled_task_now"
     case watchPullRequest = "watch_pull_request"
     case getPullRequestStatus = "get_pull_request_status"
+    case pullRequestCILogs = "pull_request_ci_logs"
+    case pullRequestRerunChecks = "pull_request_rerun_checks"
+    case pullRequestUpdate = "pull_request_update"
     case requestSecret = "request_secret"
     case nookTools = "nook_tools"
     case nookUse = "nook_use"
@@ -69,7 +72,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
         case .workspaceInfo, .terminalRead, .terminalList, .browserRead, .browserScreenshot,
              .orchestratorCapabilities, .taskStatus, .taskWait, .sessionRead, .sessionList, .deviceList, .deviceScreenshot,
              .browserSnapshot, .browserWaitFor, .listScheduledTasks, .getPullRequestStatus, .nookTools, .nookChatList,
-             .nookChatRead, .sessionSearch, .sessionWait, .chatList, .chatRead: return .read
+             .nookChatRead, .sessionSearch, .sessionWait, .chatList, .chatRead, .pullRequestCILogs: return .read
         case .terminalRun, .terminalStop, .browserOpen, .delegateTask, .taskCancel, .sessionSend, .sessionStart, .deviceOpen, .deviceClose,
              .browserClick, .browserType, .scheduleTask, .updateScheduledTask, .runScheduledTaskNow, .watchPullRequest,
              .requestSecret, .nookChatSend, .takeOverScreen, .sessionOrganize, .renderPage, .sessionSuggest: return .local
@@ -78,6 +81,8 @@ enum BridgeTool: String, CaseIterable, Sendable {
         // A Nook tool can send a message or create an event: what it may do is decided per call (`BridgePolicy`).
         // A message in the user's own chat apps, from their own account: it leaves this Mac.
         case .pullRequestCreate, .nookUse, .chatSend: return .outward
+        // They change a pull request on the forge: whose it is and what the change is decide per call (`BridgePolicy`).
+        case .pullRequestRerunChecks, .pullRequestUpdate: return .outward
         }
     }
 
@@ -186,6 +191,12 @@ enum BridgeTool: String, CaseIterable, Sendable {
             return "Watches a GitHub PR or GitLab MR (default: current branch's open PR) and delivers actionable CI failures, conflicts, reviews or comments as messages. End your turn after calling; do not call again when an update arrives. One PR per session; stop: true stops watching. Only for sessions Nook started."
         case .getPullRequestStatus:
             return "Reads a GitHub PR or GitLab MR status: state, CI checks, reviewer verdicts, comment count and merge conflicts."
+        case .pullRequestCILogs:
+            return "Reads the failing part of each failed CI job's log of a PR/MR (default: your branch's), size-capped; check narrows it by name."
+        case .pullRequestRerunChecks:
+            return "Re-runs the failed CI jobs of a PR/MR (default: your branch's). Direct for your own PR in a Nook session, else the user approves."
+        case .pullRequestUpdate:
+            return "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. Direct for your own PR in a Nook session (else approval); merge and close always ask the user."
         case .requestSecret:
             return "Asks the user for a named secret (API key/token); stores it in a 0600 file and returns its path (use as \"$(cat '<path>')\", never print it; delivery: \"value\" only when a file cannot work). For sudo use `sudo -A`."
         case .nookTools:
@@ -419,8 +430,14 @@ enum BridgeTool: String, CaseIterable, Sendable {
             var properties = BridgePullRequestTarget.properties
             properties["stop"] = ["type": "boolean", "description": "Stop watching instead (default false)."]
             return object(properties)
-        case .getPullRequestStatus:
+        case .getPullRequestStatus, .pullRequestRerunChecks:
             return object(BridgePullRequestTarget.properties)
+        case .pullRequestCILogs:
+            var properties = BridgePullRequestTarget.properties
+            properties["check"] = ["type": "string", "description": "Only failed checks whose name contains this."]
+            return object(properties)
+        case .pullRequestUpdate:
+            return object(BridgePullRequestUpdate.properties, required: ["action"])
         case .nookTools:
             return object([
                 "tool": ["type": "string", "description": "Tool name for full description and schema."],
@@ -480,7 +497,9 @@ enum BridgeTool: String, CaseIterable, Sendable {
                 "title": ["type": "string", "description": "PR title."],
                 "body": ["type": "string", "description": "Markdown description of changes and testing, following the repository's pull request template when it has one."],
                 "base": ["type": "string", "description": "Target branch (default: session base or repo default)."],
-                "draft": ["type": "boolean", "description": "Open as draft; only when the user asks (default false)."]
+                "draft": ["type": "boolean", "description": "Open as draft; only when the user asks (default false)."],
+                "labels": ["type": "array", "items": ["type": "string"], "description": "Labels to add."],
+                "worktree": BridgePullRequestSource.property
             ], required: ["title"])
         }
     }
@@ -574,9 +593,12 @@ enum BridgePolicy {
     /// `ownTask`: the question belongs to a session the caller delegated, so the caller is the one it waits for.
     /// `userAsked`: for `pull_request_create`, the user asked the session for a pull request in their own words
     /// (`PullRequestAsked`), so opening it is their decision already made.
+    /// `ownPullRequest`: for `pull_request_update` and `pull_request_rerun_checks`, the pull request's head is the branch
+    /// the caller works on (`BridgePullRequestOwnership`). `destructive`: the update merges or closes it.
     static func verdict(tool: BridgeTool, caller: BridgeCaller, command: CommandAssessment.Level? = nil,
                         enabled: Bool = true, localPage: Bool = false, nookAction: Bool = true,
-                        answers: Bool = true, ownTask: Bool = false, userAsked: Bool = false) -> BridgeVerdict {
+                        answers: Bool = true, ownTask: Bool = false, userAsked: Bool = false,
+                        ownPullRequest: Bool = false, destructive: Bool = false) -> BridgeVerdict {
         guard enabled else { return .refuse(.disabled) }
         if tool.effect == .read { return .allow }
         // Reading the user's apps through Nook is reading, also in Plan mode.
@@ -590,6 +612,14 @@ enum BridgePolicy {
             // every right. Only a session Nook runs: Nook reads what you asked in its timeline.
             if caller.permission == .bypass { return .allow }
             if case .run = caller.kind, userAsked { return .allow }
+            return .ask(.outward)
+        case .pullRequestUpdate, .pullRequestRerunChecks:
+            // Merging or closing is never taken back by the agent: always the user's yes, whatever the session's rights.
+            if destructive { return .ask(.outward) }
+            // Labels, draft, reviewers or failed CI again on the session's own pull request: part of its own work. Someone
+            // else's pull request, or an agent Nook did not start, asks first.
+            if caller.permission == .bypass { return .allow }
+            if case .run = caller.kind, ownPullRequest { return .allow }
             return .ask(.outward)
         case .scheduleTask, .updateScheduledTask, .runScheduledTaskNow:
             // Work that runs later without anyone watching: always your decision, whatever the session's rights.
@@ -650,7 +680,7 @@ enum BridgePolicy {
         case .workspaceInfo, .terminalRead, .terminalList, .browserRead, .browserScreenshot, .browserSnapshot,
              .browserWaitFor, .orchestratorCapabilities, .taskStatus, .taskWait, .sessionRead, .sessionList,
              .sessionSearch, .sessionWait, .deviceList, .deviceScreenshot, .listScheduledTasks, .getPullRequestStatus, .nookTools,
-             .nookChatList, .nookChatRead, .chatList, .chatRead:
+             .nookChatList, .nookChatRead, .chatList, .chatRead, .pullRequestCILogs:
             // Reads: allowed above. Listed so a new tool must be placed here, never allowed by default.
             return .allow
         }
@@ -673,13 +703,13 @@ extension BridgeTool {
         switch self {
         case .terminalRun, .browserOpen, .browserClick, .browserType, .pullRequestCreate, .delegateTask, .sessionSend,
              .sessionStart, .sessionOrganize, .sessionQuestions, .scheduleTask, .updateScheduledTask, .runScheduledTaskNow,
-             .requestSecret, .nookUse, .nookChatSend, .chatSend, .takeOverScreen:
+             .requestSecret, .nookUse, .nookChatSend, .chatSend, .takeOverScreen, .pullRequestRerunChecks, .pullRequestUpdate:
             return true
         case .workspaceInfo, .terminalRead, .terminalList, .terminalStop, .browserRead, .browserScreenshot,
              .browserSnapshot, .browserWaitFor, .orchestratorCapabilities, .taskStatus, .taskWait, .taskCancel,
              .sessionRead, .sessionList, .sessionSearch, .sessionWait, .renderPage, .sessionSuggest, .deviceList, .deviceOpen, .deviceScreenshot,
              .deviceClose, .listScheduledTasks, .watchPullRequest, .getPullRequestStatus, .nookTools, .nookChatList,
-             .nookChatRead, .chatList, .chatRead:
+             .nookChatRead, .chatList, .chatRead, .pullRequestCILogs:
             return false
         }
     }
@@ -1051,7 +1081,9 @@ extension BridgeTool {
         case .terminalRun, .terminalRead, .terminalList, .terminalStop: return .terminal
         case .browserOpen, .browserRead, .browserScreenshot, .browserSnapshot, .browserClick, .browserType, .browserWaitFor:
             return .browser
-        case .pullRequestCreate, .watchPullRequest, .getPullRequestStatus: return .pullRequests
+        case .pullRequestCreate, .watchPullRequest, .getPullRequestStatus, .pullRequestCILogs, .pullRequestRerunChecks,
+             .pullRequestUpdate:
+            return .pullRequests
         case .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel: return .delegation
         case .sessionRead, .sessionList, .sessionSend, .sessionStart, .sessionSearch, .sessionOrganize, .sessionQuestions,
              .sessionWait, .sessionSuggest:

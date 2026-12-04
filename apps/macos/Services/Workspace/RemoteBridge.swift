@@ -44,7 +44,7 @@ enum RemoteBridge {
              .sessionOrganize, .sessionQuestions, .deviceList, .deviceOpen, .deviceScreenshot, .deviceClose, .scheduleTask,
              .listScheduledTasks, .updateScheduledTask, .runScheduledTaskNow, .watchPullRequest, .getPullRequestStatus,
              .requestSecret, .nookTools, .nookUse, .nookChatList, .nookChatRead, .nookChatSend, .chatList, .chatRead, .chatSend,
-             .takeOverScreen:
+             .takeOverScreen, .pullRequestCILogs, .pullRequestRerunChecks, .pullRequestUpdate:
             return false
         }
     }

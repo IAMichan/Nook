@@ -480,6 +480,7 @@ targets:
       - path: Services/Connectors/PullRequestForgeGitCafe.swift
       - path: Services/Connectors/PullRequestForgeBitbucket.swift
       - path: Services/Connectors/PullRequestForgeAzureDevOps.swift
+      - path: Services/Connectors/PullRequestCI.swift
       - path: Services/Connectors/PullRequestEvents.swift
       - path: Services/Connectors/PullRequestChangeBreakdown.swift
       - path: Services/Connectors/PullRequestFilter.swift
@@ -651,6 +652,7 @@ targets:
       - path: Services/Workspace/LimitPool.swift
       - path: Services/Workspace/WorkspaceBridgeProtocol.swift
       - path: Services/Workspace/WorkspaceBridgeArguments.swift
+      - path: Services/Workspace/WorkspaceBridgePullRequests.swift
       - path: Services/BrowserExtension/BrowserExtensionHost.swift
       - path: Services/BrowserExtension/BrowserExtensionHub.swift
       - path: Services/BrowserExtension/BrowserExtensionLook.swift

@@ -35,7 +35,7 @@ extension WorkspaceBridge {
     // MARK: Scheduled tasks
 
     /// The session behind a call, when Nook started it.
-    private func runID(_ caller: BridgeCaller) -> UUID? {
+    func runID(_ caller: BridgeCaller) -> UUID? {
         if case .run(let id) = caller.kind { return id }
         return nil
     }
@@ -251,7 +251,7 @@ extension WorkspaceBridge {
 
     /// The pull request a call is about: a url, a number in a repository (the folder's own by default), or the open
     /// pull request of the caller's branch.
-    private func pullRequestURL(_ arguments: [String: Any], _ caller: BridgeCaller) async throws -> URL {
+    func pullRequestURL(_ arguments: [String: Any], _ caller: BridgeCaller) async throws -> URL {
         let target: BridgePullRequestTarget.Parsed
         switch BridgePullRequestTarget.parse(arguments) {
         case .failure(let error): throw NookError(error.message)
