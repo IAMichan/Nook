@@ -1391,7 +1391,8 @@ final class AutocompleteController: ObservableObject {
     /// Builds the prompt. Everything around the typed text (instructions, memory, screen, clipboard, writing samples, where you
     /// write) is taken once per field and then kept: it comes before the text in the prompt, so if it changed with every key
     /// the model would have to read the whole prompt again. With it fixed, a key costs only the last few tokens.
-    private func prompt(for snapshot: AutocompleteFieldSnapshot, in app: NSRunningApplication) -> CompletionPrompt {
+    /// - Parameter replacing: the selected word the user wants another word for; only for this prompt, never kept.
+    private func prompt(for snapshot: AutocompleteFieldSnapshot, in app: NSRunningApplication, replacing: String? = nil) -> CompletionPrompt {
         let bundleID = app.bundleIdentifier
         let key = CompletionFieldKey.make(app: bundleID, site: snapshot.site, placeholder: snapshot.placeholder, windowTitle: snapshot.windowTitle)
         // A message was sent (the field emptied), or the context is a few minutes old: new messages may have come in, so read
@@ -1413,6 +1414,7 @@ final class AutocompleteController: ObservableObject {
             var input = saved.context
             input.before = snapshot.before
             input.after = snapshot.after
+            input.replacing = replacing
             return builder.build(input)
         }
         var input = CompletionContext(before: "")
@@ -1450,6 +1452,7 @@ final class AutocompleteController: ObservableObject {
         fieldContext = (key, Date(), input)
         input.before = snapshot.before
         input.after = snapshot.after
+        input.replacing = replacing
         return builder.build(input)
     }
 
@@ -1689,10 +1692,12 @@ final class AutocompleteController: ObservableObject {
         let token = readToken
         // After a space only whole words fit; in the middle of a word, only ways to finish it.
         let afterSpace = snapshot.before.last?.isWhitespace ?? true
-        let prompt = self.prompt(for: snapshot, in: app)
+        let prompt = self.prompt(for: snapshot, in: app, replacing: snapshot.hasSelection ? current : nil)
+        // For a selected word the rest of the sentence is known: the words it reads on best after come first.
+        let following = snapshot.hasSelection ? snapshot.after : ""
         Task {
             guard let completer = await loadedCompleter(for: model) else { return }
-            let words = await completer.alternatives(prompt: prompt, excluding: current, count: 10)
+            let words = await completer.alternatives(prompt: prompt, excluding: current, followedBy: following, count: 10)
             guard proposal == nil, token == readToken else { return }
             let capitalized = snapshot.hasSelection && (current.first?.isUppercase ?? false)
             let choices = words
