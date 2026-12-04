@@ -35,6 +35,73 @@ pub struct WindowCaptureNotice {
     pub message: String,
 }
 
+/// Emits an error notice to the UI and system notifications for a failed window capture or attach.
+pub(crate) fn notify_error(app: &AppHandle, message: String) {
+    let services = app.state::<Services>();
+    super::emit(app, "window-capture-notice", WindowCaptureNotice { level: "error", message: message.clone() });
+    services.platform.system.notify(tr("Leg het voorste venster vast", "Capture the front window"), &message);
+}
+
+/// Saves a captured window's PNG + text outline and routes it to the configured composer (`Session` or `Chat`).
+pub(crate) fn deliver_captured(app: &AppHandle, captured: nook_core::platform::CapturedWindow) {
+    let services = app.state::<Services>();
+    let name = window_capture::display_name(&captured.app, &captured.title);
+    let doc = (!captured.text.trim().is_empty())
+        .then(|| window_capture::document(&captured.app, &captured.title, &captured.text, captured.source));
+    let (image_path, text_path) = match window_capture::save_capture_files(&captured.png, doc.as_deref(), &name) {
+        Ok(paths) => paths,
+        Err(err) => {
+            notify_error(app, err.to_string());
+            return;
+        }
+    };
+
+    let prefs = services.prefs();
+    let has_session =
+        app.try_state::<crate::workspace::WorkspaceState>().is_some_and(|ws| ws.manager.runs().into_iter().any(|r| !r.archived));
+    let effective_target = match prefs.window_capture_target {
+        WindowCaptureTarget::Session if has_session => WindowCaptureTarget::Session,
+        _ => WindowCaptureTarget::Chat,
+    };
+
+    let delivery = WindowCaptureDelivery {
+        id: uuid::Uuid::new_v4().to_string(),
+        target: effective_target,
+        app: captured.app,
+        title: captured.title,
+        name: name.clone(),
+        image_path: image_path.to_string_lossy().to_string(),
+        text_path: text_path.map(|p| p.to_string_lossy().to_string()),
+        image_base64: base64::engine::general_purpose::STANDARD.encode(&captured.png),
+        media_type: "image/png".into(),
+        text: captured.text.clone(),
+        chat_description: window_capture::describe_for_chat(&name, &captured.text),
+        source: captured.source,
+    };
+
+    *services.window_capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(delivery.clone());
+
+    match effective_target {
+        WindowCaptureTarget::Session => {
+            crate::platform::desktop_or_main(app, "agents");
+        }
+        WindowCaptureTarget::Chat => {
+            #[cfg(desktop)]
+            {
+                let show_bar = app.state::<crate::state::AppState>().settings().show_bar;
+                if show_bar {
+                    crate::platform::desktop::open_bar(app, "chat");
+                } else {
+                    crate::platform::desktop::show_main(app, "chat");
+                }
+            }
+            #[cfg(not(desktop))]
+            crate::platform::desktop_or_main(app, "chat");
+        }
+    }
+    super::emit(app, "window-capture", delivery);
+}
+
 /// Captures the front window off the main thread and routes it to the chosen composer.
 pub fn capture(app: &AppHandle) {
     let app = app.clone();
@@ -49,69 +116,11 @@ pub fn capture(app: &AppHandle) {
                 return;
             }
             Err(err) => {
-                super::emit(&app, "window-capture-notice", WindowCaptureNotice { level: "error", message: err.clone() });
-                services.platform.system.notify(tr("Leg het voorste venster vast", "Capture the front window"), &err);
+                notify_error(&app, err);
                 return;
             }
         };
-
-        let name = window_capture::display_name(&captured.app, &captured.title);
-        let doc = (!captured.text.trim().is_empty())
-            .then(|| window_capture::document(&captured.app, &captured.title, &captured.text, captured.source));
-        let (image_path, text_path) = match window_capture::save_capture_files(&captured.png, doc.as_deref(), &name) {
-            Ok(paths) => paths,
-            Err(err) => {
-                let message = err.to_string();
-                super::emit(&app, "window-capture-notice", WindowCaptureNotice { level: "error", message: message.clone() });
-                services.platform.system.notify(tr("Leg het voorste venster vast", "Capture the front window"), &message);
-                return;
-            }
-        };
-
-        let prefs = services.prefs();
-        let has_session =
-            app.try_state::<crate::workspace::WorkspaceState>().is_some_and(|ws| ws.manager.runs().into_iter().any(|r| !r.archived));
-        let effective_target = match prefs.window_capture_target {
-            WindowCaptureTarget::Session if has_session => WindowCaptureTarget::Session,
-            _ => WindowCaptureTarget::Chat,
-        };
-
-        let delivery = WindowCaptureDelivery {
-            id: uuid::Uuid::new_v4().to_string(),
-            target: effective_target,
-            app: captured.app,
-            title: captured.title,
-            name: name.clone(),
-            image_path: image_path.to_string_lossy().to_string(),
-            text_path: text_path.map(|p| p.to_string_lossy().to_string()),
-            image_base64: base64::engine::general_purpose::STANDARD.encode(&captured.png),
-            media_type: "image/png".into(),
-            text: captured.text.clone(),
-            chat_description: window_capture::describe_for_chat(&name, &captured.text),
-            source: captured.source,
-        };
-
-        *services.window_capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(delivery.clone());
-
-        match effective_target {
-            WindowCaptureTarget::Session => {
-                crate::platform::desktop_or_main(&app, "agents");
-            }
-            WindowCaptureTarget::Chat => {
-                #[cfg(desktop)]
-                {
-                    let show_bar = app.state::<crate::state::AppState>().settings().show_bar;
-                    if show_bar {
-                        crate::platform::desktop::open_bar(&app, "chat");
-                    } else {
-                        crate::platform::desktop::show_main(&app, "chat");
-                    }
-                }
-                #[cfg(not(desktop))]
-                crate::platform::desktop_or_main(&app, "chat");
-            }
-        }
-        super::emit(&app, "window-capture", delivery);
+        deliver_captured(&app, captured);
     });
 }
 

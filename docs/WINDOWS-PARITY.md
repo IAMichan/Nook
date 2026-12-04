@@ -997,7 +997,8 @@ WhatsApp is the only chat app in Tauri today (read, send text, unread, bar card,
 - [x] **SV-70** Capture-window shortcut: picture plus UI Automation text into a composer (`WindowCapture`, `WindowCaptureText`, b2f8b673f) · M
   - Done: `window_capture` core outline/document builder (`core/src/services/window_capture.rs`), Windows UI Automation tree walker + OCR fallback (`WindowsScreen::capture_front_window`), Linux X11 + AT-SPI outline + tesseract fallback (`LinuxScreen::capture_front_window`), global shortcut `Alt+CommandOrControl+5` + `Window captures go to` (session or Nook chat) in Settings › Shortcuts, and automatic delivery of the captured PNG and untrusted text file into the active session composer or Nook chat composer. Needs live verification on Windows (FD-01).
 
-- [ ] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+- [x] **SV-71** Drag the orb onto a window to attach it, with a halo (`WindowAttach`) · M
+  - Done: Alt-dragging the orb/bar (`Bar.svelte` + `window-attach.ts`, 4px threshold, any placement) tracks the window under the pointer at ~15 fps (`ScreenReader::cursor_position`, `window_at`, `capture_window_by_id` on Windows and Linux X11), highlights it with a click-through, non-activating rainbow halo window (`WindowHalo.svelte` + `services/window_attach.rs`, static under Reduce Motion), and delivers the dropped window's screenshot + UI Automation/AT-SPI/OCR outline through the shared `window_capture` pipeline (Escape cancels). Needs live verification on Windows (FD-01).
 
 - [x] **SV-72** Nook clicks and types in apps (`UIDriver`, `AppModel+Control`; the base for BR-29 and AG-13) · L
 
