@@ -133,8 +133,11 @@ enum RemoteURLCache {
                 }
                 break
             }
-            let parent = folder.deletingLastPathComponent()
-            guard parent.path != folder.path else { break }
+            // Stop at the root by its path: on some macOS versions the root's `deletingLastPathComponent()` is "/.."
+            // instead of "/" itself, which would climb forever.
+            guard folder.path != "/", !folder.path.isEmpty else { break }
+            let parent = folder.deletingLastPathComponent().standardizedFileURL
+            guard parent.path != folder.path, !parent.path.hasSuffix("/..") else { break }
             folder = parent
         }
         guard let gitDir, fileManager.fileExists(atPath: gitDir.path) else { return nil }
