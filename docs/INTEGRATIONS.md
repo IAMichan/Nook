@@ -92,7 +92,7 @@ member cannot do:
   |---|---|---|---|
   | GitHub | ✓ Actions job log, or another app's check report (`GitHubCILogs`) | ✓ `rerun-failed-jobs` per run (`GitHubActions`) | |
   | GitLab | ✓ `jobs/:id/trace` | ✓ `jobs/:id/retry` per failed job | |
-  | Azure DevOps | ✓ the build timeline's failed tasks and their logs | ✓ `PATCH builds/:id?retry=true` | |
+  | Azure DevOps | ✓ the build timeline's failed tasks and their logs (only a build link of the repository's own organization and project) | ✓ `PATCH builds/:id?retry=true` | |
   | Bitbucket Cloud | ✓ the pipeline's failed steps and their logs | – | Pipelines can only be started anew on a branch; the API has no re-run |
   | Gitea, Forgejo | – | – | a commit status links a run and job by the repository's own index, while the log API (Gitea 1.24+, none in Forgejo) wants the job's global id, which no call maps; re-running is only behind the web page |
   | GitCafe | – | – | its checks are outside apps' reports (a link and a conclusion): no job log, nothing to run again |

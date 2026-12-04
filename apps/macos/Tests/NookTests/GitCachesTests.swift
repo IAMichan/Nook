@@ -59,6 +59,18 @@ final class GitCachesTests: XCTestCase {
                                                 last: .init(head: nil, tree: "t1", commit: "c0")), "c0", "before the first commit")
     }
 
+    func testHeadAndItsTreeComeFromOneReadingOfHead() throws {
+        let parsed = GitService.headAndTree("commit aaa111\nbbb222\n")
+        XCTAssertEqual(parsed.head, "aaa111")
+        XCTAssertEqual(parsed.tree, "bbb222")
+        XCTAssertNil(GitService.headAndTree("").head, "unborn HEAD")
+        XCTAssertNil(GitService.headAndTree("aaa111\nbbb222\n").tree, "not rev-list's shape")
+        let output = try git.run(["rev-list", "--max-count=1", "--format=%T", "HEAD", "--"], in: repo.path)
+        let real = GitService.headAndTree(output)
+        XCTAssertEqual(real.head, try resolve("HEAD"))
+        XCTAssertEqual(real.tree, try resolve("HEAD^{tree}"))
+    }
+
     func testATurnThatChangedNothingMakesNoNewCommit() throws {
         let session = UUID()
         try write("a.txt", "two\n")
@@ -190,6 +202,18 @@ final class GitCachesTests: XCTestCase {
                        [try git.diff(directory, path: "edit.txt", from: before, to: after)])
     }
 
+    func testAFolderAndAFileInsideItBothGetTheirDiff() throws {
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try write("sub/a.txt", "one\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "sub"], in: repo.path)
+        try write("sub/a.txt", "two\n")
+        let diffs = try git.diffs(repo.path, paths: ["sub", "sub/a.txt"], from: "HEAD", to: nil)
+        XCTAssertEqual(diffs, [try git.diff(repo.path, path: "sub", from: "HEAD", to: nil),
+                               try git.diff(repo.path, path: "sub/a.txt", from: "HEAD", to: nil)])
+        XCTAssertFalse(diffs[0].isEmpty, "the folder's diff holds its file's change")
+    }
+
     func testPlacingDiffSections() {
         let batch = "diff --git a/a b/a\nindex 1..2\n-x\n+y\ndiff --git a/b b/b\n-1\n+2\n"
         XCTAssertEqual(GitService.diffSections(batch).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"])
@@ -198,6 +222,12 @@ final class GitCachesTests: XCTestCase {
                        ["diff --git a/b b/b\n-1\n+2\n", "diff --git a/a b/a\nindex 1..2\n-x\n+y\n", "", nil])
         // A section nobody claims (a folder asked for): what has none is read on its own.
         XCTAssertEqual(GitService.placeDiffSections(batch, paths: ["a", "dir"]), ["diff --git a/a b/a\nindex 1..2\n-x\n+y\n", nil])
+        // A folder (or wildcard) whose sections another path claimed is not empty: it is read on its own.
+        let nested = "diff --git a/sub/a.txt b/sub/a.txt\n-x\n+y\n"
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["sub", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["sub/*.txt", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: [":(glob)sub/**", "sub/a.txt"]), [nil, nested])
+        XCTAssertEqual(GitService.placeDiffSections(nested, paths: ["other", "sub/a.txt"]), ["", nested], "an unrelated path still is")
         XCTAssertEqual(GitService.repositoryPath("x/../y.txt", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/y.txt")
         XCTAssertEqual(GitService.repositoryPath("/r/sub/z", directory: "/r/sub", toplevel: "/r", prefix: "sub/"), "sub/z")
         XCTAssertEqual(GitService.repositoryPath("/link/sub/z", directory: "/link/sub", toplevel: "/r", prefix: "sub/"), "sub/z")
@@ -206,6 +236,29 @@ final class GitCachesTests: XCTestCase {
     }
 
     // MARK: Branch point
+
+    func testBranchPointIsNotKeptInAShallowRepository() throws {
+        XCTAssertEqual(BranchPointCache.parseBase("false\nabc\n")?.commit, "abc")
+        XCTAssertEqual(BranchPointCache.parseBase("true\nabc\n")?.shallow, true)
+        XCTAssertNil(BranchPointCache.parseBase("false\n"), "no such base")
+
+        // O, then H on a branch off it, merged into main as M (first parent O). A shallow clone cuts H's parent off, so
+        // H counts as a root; once the history is fetched the branch point is O. A kept answer would stay H.
+        let origin = try resolve("HEAD")
+        try git.run(["switch", "-q", "-c", "shallow-feature"], in: repo.path)
+        try write("h.txt", "shallow \(UUID().uuidString)\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "h"], in: repo.path)
+        let tip = try resolve("HEAD")
+        try git.run(["switch", "-q", "main"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "--no-edit", "shallow-feature"], in: repo.path)
+        let clone = scratch.appendingPathComponent("clone")
+        try git.run(["clone", "-q", "--depth", "1", "--branch", "shallow-feature", "file://" + repo.path, clone.path], in: scratch.path)
+        try git.run(["fetch", "-q", "--depth", "2", "origin", "main:refs/remotes/origin/main"], in: clone.path)
+        XCTAssertEqual(git.branchPoint(clone.path, base: "origin/main"), tip, "shallow: H is a root")
+        try git.run(["fetch", "-q", "--unshallow", "origin", "main:refs/remotes/origin/main"], in: clone.path)
+        XCTAssertEqual(git.branchPoint(clone.path, base: "origin/main"), origin, "deepened: where H left main")
+    }
 
     func testBranchPointIsKeptUntilARefMoves() throws {
         try git.run(["switch", "-q", "-c", "feature"], in: repo.path)
@@ -238,8 +291,9 @@ final class GitCachesTests: XCTestCase {
     // MARK: Remote URL
 
     func testRemoteURLIsKeptUntilTheConfigChanges() throws {
-        guard let files = RemoteURLCache.configFiles(for: repo.path), !RemoteURLCache.includesOtherFiles(files),
-              RemoteURLCache.signature(for: repo.path) != nil else {
+        let system = git.systemConfigFiles()
+        guard let system, let files = RemoteURLCache.configFiles(for: repo.path, system: system), !RemoteURLCache.includesOtherFiles(files),
+              RemoteURLCache.signature(for: repo.path, system: system) != nil else {
             throw XCTSkip("this Mac's git config includes other files or git is redirected: nothing is kept")
         }
         XCTAssertNil(counted.remoteURL(repo.path), "no remote yet")
@@ -260,13 +314,46 @@ final class GitCachesTests: XCTestCase {
 
     func testConfigFilesOfAWorktree() throws {
         try git.run(["worktree", "add", "-q", "-b", "side", scratch.appendingPathComponent("side").path], in: repo.path)
-        let files = try XCTUnwrap(RemoteURLCache.configFiles(for: scratch.appendingPathComponent("side").path, home: "/h"))
-        let common = try XCTUnwrap(RemoteURLCache.configFiles(for: repo.path, home: "/h"))
+        let files = try XCTUnwrap(RemoteURLCache.configFiles(for: scratch.appendingPathComponent("side").path, system: ["/p/etc/gitconfig"], home: "/h"))
+        let common = try XCTUnwrap(RemoteURLCache.configFiles(for: repo.path, system: ["/p/etc/gitconfig"], home: "/h"))
         XCTAssertEqual(URL(fileURLWithPath: files[0]).resolvingSymlinksInPath(), URL(fileURLWithPath: common[0]).resolvingSymlinksInPath(),
                        "a worktree reads the repository's config")
         XCTAssertTrue(files[1].hasSuffix("/worktrees/side/config.worktree"))
-        XCTAssertEqual(Array(files.suffix(3)), ["/h/.gitconfig", "/h/.config/git/config", "/etc/gitconfig"])
-        XCTAssertNil(RemoteURLCache.configFiles(for: "/"))
-        XCTAssertNil(RemoteURLCache.signature(for: repo.path, environment: ["GIT_DIR": "/x"]), "git is pointed elsewhere")
+        XCTAssertEqual(Array(files.suffix(3)), ["/h/.gitconfig", "/h/.config/git/config", "/p/etc/gitconfig"])
+        XCTAssertNil(RemoteURLCache.configFiles(for: "/", system: []))
+        XCTAssertNil(RemoteURLCache.signature(for: repo.path, system: [], environment: ["GIT_DIR": "/x"]), "git is pointed elsewhere")
+        XCTAssertNil(RemoteURLCache.signature(for: repo.path, system: nil, environment: [:]), "the system files are unknown")
+    }
+
+    func testTheSystemConfigIsTheOneTheSelectedGitReads() {
+        // Homebrew's git: its prefix's file, there or not.
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "file:/opt/homebrew/etc/gitconfig\tcredential.helper=osxkeychain\n", scoped: ""),
+                       ["/opt/homebrew/etc/gitconfig"])
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "fatal: unable to read config file '/usr/local/etc/gitconfig': No such file or directory\n",
+                                                  scoped: ""), ["/usr/local/etc/gitconfig"])
+        // Apple's git: /etc/gitconfig, and Xcode's own file it reads besides.
+        let scoped = "unknown\tfile:/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig\tcredential.helper=osxkeychain\n"
+            + "global\tfile:/Users/me/.gitconfig\tuser.name=Me\n"
+        XCTAssertEqual(RemoteURLCache.systemFiles(system: "fatal: unable to read config file '/etc/gitconfig': No such file or directory", scoped: scoped),
+                       ["/etc/gitconfig", "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig"])
+        XCTAssertNil(RemoteURLCache.systemFiles(system: "", scoped: scoped), "an empty system file names nothing: not kept")
+    }
+
+    func testASymlinkedConfigCountsWithItsTarget() throws {
+        let home = scratch.appendingPathComponent("home")
+        let dotfiles = scratch.appendingPathComponent("dotfiles")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        let target = dotfiles.appendingPathComponent("gitconfig")
+        try "[user]\n\tname = A\n".write(to: target, atomically: false, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(".gitconfig").path, withDestinationPath: target.path)
+        let before = try XCTUnwrap(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path))
+        XCTAssertEqual(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path), before, "unchanged: kept")
+        let handle = try FileHandle(forWritingTo: target)
+        handle.seekToEndOfFile()
+        handle.write(Data("[url \"https://mirror/\"]\n\tinsteadOf = https://github.com/\n".utf8))
+        try handle.close()
+        XCTAssertNotEqual(RemoteURLCache.signature(for: repo.path, system: [], environment: [:], home: home.path), before,
+                          "the link's target changed in place")
     }
 }

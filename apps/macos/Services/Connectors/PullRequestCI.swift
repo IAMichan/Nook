@@ -11,6 +11,9 @@ struct CIFailedJob: Equatable, Sendable {
     var log: String = ""
     /// Why there is no log, or what the check said instead of one.
     var note: String = ""
+    /// The failed check this entry belongs to when it is one of several logs of that check (a build's tasks, a
+    /// pipeline's steps); nil when the entry is the check itself.
+    var check: String?
 }
 
 /// The part of a long CI log that says what failed.
@@ -78,7 +81,8 @@ enum CIFailureExcerpt {
     }
 
     /// The answer for the agent: each job's excerpt, as long as all of them fit in `total` characters. Log text is the
-    /// output of the repository's own scripts, so it is said to be data.
+    /// output of the repository's own scripts, so it is said to be data. `failing` counts failed checks; one check can
+    /// bring several logs, so logs left out for size and checks never read are told apart.
     static func render(_ jobs: [CIFailedJob], url: String, failing: Int, total: Int = total) -> String {
         guard !jobs.isEmpty else {
             return failing == 0 ? "No failed checks on \(url)." : "No log to read for the failed checks of \(url)."
@@ -94,8 +98,10 @@ enum CIFailureExcerpt {
             used += block.count
             shown += 1
         }
-        let left = failing - shown
-        if left > 0 { lines.append("\n\(left) more failed check(s) not shown; pass check with (part of) a name to read one.") }
+        let cut = jobs.count - shown
+        if cut > 0 { lines.append("\n\(cut) more log(s) left out to keep this answer short; pass check with (part of) a name to read one.") }
+        let unread = failing - Set(jobs.map { $0.check ?? $0.name }).count
+        if unread > 0 { lines.append("\n\(unread) more failed check(s) not read; pass check with (part of) a name to read one.") }
         return lines.joined(separator: "\n")
     }
 }
@@ -114,10 +120,22 @@ enum CIJobLinks {
         }
     }
 
-    /// Azure Pipelines: ".../_build/results?buildId=123" → 123.
-    static func azureBuild(_ url: URL?) -> Int? {
-        guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        return items.first { $0.name.lowercased() == "buildid" }?.value.flatMap(Int.init)
+    /// Azure Pipelines: "https://dev.azure.com/org/project/_build/results?buildId=123" → 123, only for a build of the
+    /// given organization and project (also on its older "org.visualstudio.com/project" address). A status can link
+    /// anywhere, and another CI's `buildId` must never retry or read an unrelated Azure build.
+    static func azureBuild(_ url: URL?, organization: String, project: String) -> Int? {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var parts = url.pathComponents.filter { $0 != "/" }
+        if host == "dev.azure.com" {
+            guard parts.first?.lowercased() == organization.lowercased() else { return nil }
+            parts.removeFirst()
+        } else if host != organization.lowercased() + ".visualstudio.com" {
+            return nil
+        }
+        guard parts.count >= 3, parts[0].lowercased() == project.lowercased(),
+              parts[1].lowercased() == "_build", parts[2].lowercased() == "results" else { return nil }
+        return components.queryItems?.first { $0.name.lowercased() == "buildid" }?.value.flatMap(Int.init)
     }
 
     /// Bitbucket Pipelines: ".../pipelines/results/42" or ".../addon/pipelines/home#!/results/42" → 42.
@@ -183,6 +201,12 @@ extension GitLabPullRequestForge {
 // MARK: - Azure DevOps
 
 extension AzureDevOpsPullRequestForge {
+    /// The build behind a check's link, when it is a build of this repository's own project.
+    private func build(_ url: URL?) -> Int? {
+        guard let place = Self.location(repo.path) else { return nil }
+        return CIJobLinks.azureBuild(url, organization: place.organization, project: place.project)
+    }
+
     /// The project's API, where builds live (the repository's is under `_apis/git`).
     private var builds: ForgeHTTP? {
         guard let place = Self.location(repo.path) else { return nil }
@@ -193,7 +217,7 @@ extension AzureDevOpsPullRequestForge {
     /// A build's failed tasks from its timeline, each with the failing part of its own log.
     func failedJobLogs(detail: PullRequestDetail, only: String?) async throws -> [CIFailedJob] {
         guard let builds else { throw PullRequestForgeError.unsupported(Self.name) }
-        let parts = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: only), id: CIJobLinks.azureBuild)
+        let parts = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: only), id: build)
         var result: [CIFailedJob] = []
         for (id, check) in parts.ids.prefix(CIFailureExcerpt.maxJobs) {
             do {
@@ -204,7 +228,8 @@ extension AzureDevOpsPullRequestForge {
                 }
                 for record in failed.prefix(CIFailureExcerpt.maxJobs) {
                     let raw = try await builds.text("/\(id)/logs/\(record.log)?\(Self.apiVersion)")
-                    result.append(CIFailedJob(name: check.name + " › " + record.name, url: check.url, log: CIFailureExcerpt.excerpt(raw)))
+                    result.append(CIFailedJob(name: check.name + " › " + record.name, url: check.url, log: CIFailureExcerpt.excerpt(raw),
+                                              check: check.name))
                 }
             } catch {
                 result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
@@ -216,7 +241,7 @@ extension AzureDevOpsPullRequestForge {
     /// Azure's own "Rerun failed jobs": a build patched with `retry=true`.
     func rerunFailedChecks(detail: PullRequestDetail) async throws -> Int {
         guard let builds else { throw PullRequestForgeError.unsupported(Self.name) }
-        let ids = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: nil), id: CIJobLinks.azureBuild).ids
+        let ids = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: nil), id: build).ids
         for (id, _) in ids { _ = try await builds.json("/\(id)?retry=true&\(Self.apiVersion)", method: "PATCH", body: [String: Any]()) }
         return ids.count
     }
@@ -252,7 +277,7 @@ extension BitbucketPullRequestForge {
                 for step in failed.prefix(CIFailureExcerpt.maxJobs) {
                     let data = try await http.data(pipelines + "\(number)/steps/" + RemoteRepository.encode(step.uuid) + "/log")
                     result.append(CIFailedJob(name: check.name + " › " + step.name, url: check.url,
-                                              log: CIFailureExcerpt.excerpt(String(decoding: data, as: UTF8.self))))
+                                              log: CIFailureExcerpt.excerpt(String(decoding: data, as: UTF8.self)), check: check.name))
                 }
             } catch {
                 result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))

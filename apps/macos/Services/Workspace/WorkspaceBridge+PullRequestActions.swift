@@ -16,13 +16,21 @@ extension WorkspaceBridge {
         return (reader, try await reader.read())
     }
 
-    /// Whether the pull request's head is the branch the caller's folder is on.
-    private func isOwn(_ detail: PullRequestDetail, _ caller: BridgeCaller) async -> Bool {
+    /// Whether the pull request is in the repository the caller's folder pushes to, with its head on the branch that
+    /// folder is on.
+    private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
         let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
-        let read = await Task.detached(priority: .userInitiated) { local ? GitService.shared?.currentBranch(directory) : nil }.value
-        let branch = read ?? remoteSessionBranch(caller)
-        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch)
+        let facts = await Task.detached(priority: .userInitiated) { () -> (branch: String?, repository: String?) in
+            guard local, let git = GitService.shared else { return (nil, nil) }
+            return (git.currentBranch(directory), SourceForge.repository(remoteURL: git.remoteURL(directory))?.key)
+        }.value
+        // A session on another machine has no folder here to read its repository from, so its pull request never
+        // counts as its own without that check: the change goes through the approval card.
+        let branch = facts.branch ?? remoteSessionBranch(caller)
+        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch,
+                                                callerRepository: facts.repository,
+                                                pullRequestRepository: BridgePullRequestOwnership.repositoryKey(of: url))
     }
 
     private static func forgeName(_ reader: PullReader) -> String {
@@ -94,7 +102,7 @@ extension WorkspaceBridge {
         if reader.isGitHub, runs.isEmpty {
             return .error("The failed checks of \(target) are not GitHub Actions runs, so Nook cannot run them again: " + failing.map(\.name).joined(separator: ", ") + ".")
         }
-        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, caller)) {
+        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, url: reader.url, caller)) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestRerunChecks, title: tr("bridge.approval.prRerun", caller.agent),
@@ -144,12 +152,12 @@ extension WorkspaceBridge {
         if case .merge = action {} else if changes.isEmpty {
             return BridgeRPC.ToolResult(text: "Nothing to change on \(target): \(action.summary) is already so.")
         }
-        let own = await isOwn(detail, caller)
+        let own = await isOwn(detail, url: reader.url, caller)
         switch verdict(.pullRequestUpdate, caller, ownPullRequest: own, destructive: action.isDestructive) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestUpdate, title: tr("bridge.approval.prUpdate", caller.agent),
-                                    detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + action.summary,
+                                    detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + Self.approvalLine(action),
                                     note: reader.url.absoluteString, danger: action.isDestructive, connection: context.connection)
             guard allowed else {
                 audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "niet toegestaan")
@@ -171,6 +179,21 @@ extension WorkspaceBridge {
         }
         audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "ok")
         return BridgeRPC.ToolResult(text: "Done on \(target): \(action.summary).")
+    }
+
+    /// The change as the approval card says it, in the user's language (`action.summary` is the English one for the
+    /// agent and the action log).
+    private static func approvalLine(_ action: BridgePullRequestUpdate.Action) -> String {
+        switch action {
+        case .addLabels(let labels): return tr("bridge.approval.prUpdate.addLabels", labels.joined(separator: ", "))
+        case .removeLabels(let labels): return tr("bridge.approval.prUpdate.removeLabels", labels.joined(separator: ", "))
+        case .ready: return tr("bridge.approval.prUpdate.ready")
+        case .draft: return tr("bridge.approval.prUpdate.draft")
+        case .requestReviewers(let people): return tr("bridge.approval.prUpdate.requestReviewers", people.map { "@" + $0 }.joined(separator: ", "))
+        case .merge(nil): return tr("bridge.approval.prUpdate.merge")
+        case .merge(let method?): return tr("bridge.approval.prUpdate.mergeWith", method.rawValue)
+        case .close: return tr("bridge.approval.prUpdate.close")
+        }
     }
 
     /// The labels `pull_request_create` was given, added once the pull request exists; approved with it. Returns a

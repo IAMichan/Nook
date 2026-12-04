@@ -48,6 +48,23 @@ enum PullRequestQuickAction: String, CaseIterable, Identifiable, Sendable {
     static func mergeMethod(preferred: PullRequestMergeMethod, allowed: [PullRequestMergeMethod]) -> PullRequestMergeMethod? {
         allowed.contains(preferred) ? preferred : PullRequestBatchMerge.method(requested: nil, allowed: allowed)
     }
+
+    /// What a merge that may name its method does.
+    enum MergeMethodChoice: Equatable, Sendable {
+        case use(PullRequestMergeMethod)
+        /// The method asked for by name is not one the pull request allows: refused, never swapped for another, since
+        /// the approval named that one.
+        case notAllowed(PullRequestMergeMethod)
+        /// The repository allows no method at all.
+        case none
+    }
+
+    /// The method asked for by name when the pull request allows it; without one, `mergeMethod(preferred:allowed:)`.
+    static func mergeMethod(requested: PullRequestMergeMethod?, preferred: PullRequestMergeMethod,
+                            allowed: [PullRequestMergeMethod]) -> MergeMethodChoice {
+        if let requested { return allowed.contains(requested) ? .use(requested) : .notAllowed(requested) }
+        return mergeMethod(preferred: preferred, allowed: allowed).map(MergeMethodChoice.use) ?? .none
+    }
 }
 
 /// What the menu beside a quick Merge offers (on a row while Shift is held, and in the selection bar): turn auto-merge

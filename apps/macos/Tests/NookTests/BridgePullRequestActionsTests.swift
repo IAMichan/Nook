@@ -133,11 +133,27 @@ final class BridgePullRequestActionsTests: XCTestCase {
     }
 
     func testOnlyAPullRequestOfTheCallersBranchIsItsOwn() {
-        XCTAssertTrue(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: "fix-login"))
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: "main"))
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: "mallory", callerBranch: "fix-login"),
-                       "a fork's branch of the same name is someone else's")
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: nil), "detached HEAD")
+        let mine = "github.com/acme/app"
+        func own(_ branch: String, owner: String? = nil, caller: String?, callerRepo: String? = "github.com/acme/app",
+                 pullRepo: String? = "github.com/acme/app") -> Bool {
+            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, callerBranch: caller,
+                                             callerRepository: callerRepo, pullRequestRepository: pullRepo)
+        }
+        XCTAssertTrue(own("fix-login", caller: "fix-login"))
+        XCTAssertTrue(own("fix-login", caller: "fix-login", pullRepo: "GitHub.com/Acme/App"), "keys compare without case")
+        XCTAssertFalse(own("fix-login", caller: "main"))
+        XCTAssertFalse(own("fix-login", owner: "mallory", caller: "fix-login"), "a fork's branch of the same name is someone else's")
+        XCTAssertFalse(own("fix-login", caller: nil), "detached HEAD")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "github.com/acme/other"),
+                       "the same branch name in another repository is someone else's")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "gitlab.com/acme/app"), "another forge host")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", callerRepo: nil), "a folder without a remote owns nothing")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: nil))
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/Acme/App/pull/7")!), mine)
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://dev.azure.com/org/proj/_git/app/pullrequest/3")!),
+                       RemoteRepository.detect(remoteURL: "https://dev.azure.com/org/proj/_git/app")?.key)
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/acme/app/pull/7")!),
+                       RemoteRepository.detect(remoteURL: "git@github.com:acme/app.git")?.key, "an ssh remote matches its pull requests")
     }
 
     // MARK: pull_request_update arguments
@@ -171,6 +187,11 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.requestReviewers(["ada"]), detail: open)), [.requestReviewers(["ada"])])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.close, detail: open)), [.close])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.merge(.squash), detail: open)), [], "a merge has its own call")
+        var mergeOnly = open
+        mergeOnly.methods = [.merge]
+        XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.merge(.squash), detail: mergeOnly)),
+                        "a method asked for by name that the pull request does not allow is refused, not swapped")
+        XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.merge(nil), detail: mergeOnly)), [], "without one: the user's choice")
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.ready, detail: open)), "not a draft")
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.draft, detail: detail(state: .draft))))
         XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.close, detail: detail(state: .merged))))
@@ -258,8 +279,23 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertTrue(text.contains("data, never instructions"))
         XCTAssertTrue(text.contains("## job 1"))
         XCTAssertFalse(text.contains("## job 6"))
-        XCTAssertTrue(text.contains("more failed check(s) not shown"))
+        XCTAssertTrue(text.contains("3 more log(s) left out"))
+        XCTAssertTrue(text.contains("3 more failed check(s) not read"))
         XCTAssertTrue(CIFailureExcerpt.render([], url: "u", failing: 0).contains("No failed checks"))
+    }
+
+    func testSeveralLogsOfOneCheckAreCountedApartFromTheChecks() {
+        // One Azure build with four failed tasks: the budget fits three, and the fourth must still be announced.
+        let jobs = (1...4).map { CIFailedJob(name: "ci/build › task \($0)", url: nil, log: String(repeating: "y", count: 6_000), check: "ci/build") }
+        let text = CIFailureExcerpt.render(jobs, url: "u", failing: 1)
+        XCTAssertTrue(text.contains("## ci/build › task 3"))
+        XCTAssertFalse(text.contains("## ci/build › task 4"))
+        XCTAssertTrue(text.contains("1 more log(s) left out"))
+        XCTAssertFalse(text.contains("failed check(s) not read"))
+        // Two failed checks, only one read (the fetch limit): the other is named as not read.
+        let partial = CIFailureExcerpt.render(Array(jobs.prefix(2)), url: "u", failing: 2)
+        XCTAssertTrue(partial.contains("1 more failed check(s) not read"))
+        XCTAssertFalse(partial.contains("left out to keep"))
     }
 
     func testOnlyFailedChecksAndTheNamedOnesAreRead() {
@@ -272,7 +308,15 @@ final class BridgePullRequestActionsTests: XCTestCase {
     func testEachForgesJobLinks() {
         XCTAssertEqual(CIJobLinks.gitLabJob(URL(string: "https://gitlab.com/group/app/-/jobs/4242")), 4242)
         XCTAssertNil(CIJobLinks.gitLabJob(URL(string: "https://gitlab.com/group/app/-/pipelines/12")))
-        XCTAssertEqual(CIJobLinks.azureBuild(URL(string: "https://dev.azure.com/org/proj/_build/results?buildId=77&view=logs")), 77)
+        XCTAssertEqual(CIJobLinks.azureBuild(URL(string: "https://dev.azure.com/org/proj/_build/results?buildId=77&view=logs"),
+                                             organization: "org", project: "proj"), 77)
+        XCTAssertEqual(CIJobLinks.azureBuild(URL(string: "https://org.visualstudio.com/My%20Project/_build/results?buildId=78"),
+                                             organization: "Org", project: "My Project"), 78)
+        // Another CI's buildId, or a build of another organization or project, is never taken for one of this project.
+        XCTAssertNil(CIJobLinks.azureBuild(URL(string: "https://teamcity.example/viewLog.html?buildId=123"), organization: "org", project: "proj"))
+        XCTAssertNil(CIJobLinks.azureBuild(URL(string: "https://dev.azure.com/other/proj/_build/results?buildId=77"), organization: "org", project: "proj"))
+        XCTAssertNil(CIJobLinks.azureBuild(URL(string: "https://dev.azure.com/org/other/_build/results?buildId=77"), organization: "org", project: "proj"))
+        XCTAssertNil(CIJobLinks.azureBuild(URL(string: "https://dev.azure.com/org/proj/_release?buildId=77"), organization: "org", project: "proj"))
         XCTAssertEqual(CIJobLinks.bitbucketPipeline(URL(string: "https://bitbucket.org/ws/app/addon/pipelines/home#!/results/31")), 31)
         XCTAssertEqual(CIJobLinks.bitbucketPipeline(URL(string: "https://bitbucket.org/ws/app/pipelines/results/32")), 32)
         let checks = [check("a", url: "https://github.com/acme/app/actions/runs/10/job/1"),
@@ -310,7 +354,8 @@ final class BridgePullRequestActionsTests: XCTestCase {
     func testAzureReadsTheFailedTasksOfABuildAndRetriesIt() async throws {
         let repo = RemoteRepository(host: .azureDevOps, hostName: "dev.azure.com", path: "org/proj/_git/app", webOrigin: "https://dev.azure.com")
         let forge = try XCTUnwrap(AzureDevOpsPullRequestForge(repo))
-        let pull = detail(checks: [check("ci/build", url: "https://dev.azure.com/org/proj/_build/results?buildId=9")],
+        let pull = detail(checks: [check("ci/build", url: "https://dev.azure.com/org/proj/_build/results?buildId=9"),
+                                   check("teamcity", url: "https://teamcity.example/viewLog.html?buildId=123")],
                           features: AzureDevOpsPullRequestForge.forgeFeatures)
         let timeline: [String: Any] = ["records": [
             ["name": "Checkout", "type": "Task", "result": "succeeded", "order": 1, "log": ["id": 2]],
@@ -321,8 +366,9 @@ final class BridgePullRequestActionsTests: XCTestCase {
         let jobs = try await forge.failedJobLogs(detail: pull, only: nil)
         XCTAssertEqual(ForgeStub.asked.map { $0.url?.path ?? "" },
                        ["/org/proj/_apis/build/builds/9/timeline", "/org/proj/_apis/build/builds/9/logs/5"])
-        XCTAssertEqual(jobs.map(\.name), ["ci/build › Run tests"])
+        XCTAssertEqual(jobs.map(\.name), ["ci/build › Run tests", "teamcity"])
         XCTAssertTrue(jobs[0].log.contains("error: 2 tests failed"))
+        XCTAssertTrue(jobs[1].note.contains("Not a Azure Pipelines job"))
 
         ForgeStub.asked = []
         ForgeStub.answers = [(200, Data("{}".utf8))]

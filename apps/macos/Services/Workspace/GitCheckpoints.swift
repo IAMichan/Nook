@@ -52,15 +52,23 @@ extension GitService {
         "refs/nook/checkpoints/\(session.uuidString.lowercased())/\(index)"
     }
 
+    /// The commit and tree of `git rev-list --max-count=1 --format=%T HEAD`: "commit <oid>" and then the tree's oid.
+    /// Both nil for anything else (an unborn HEAD gives no output).
+    static func headAndTree(_ output: String) -> (head: String?, tree: String?) {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.count == 2, lines[0].hasPrefix("commit "), !lines[1].isEmpty else { return (nil, nil) }
+        let head = String(lines[0].dropFirst("commit ".count))
+        return head.isEmpty ? (nil, nil) : (head, lines[1])
+    }
+
     /// Captures `directory` (a repository or worktree root) under `ref`. Returns the commit.
     @discardableResult
     func checkpoint(_ directory: String, ref: String) throws -> String {
         try withTemporaryIndex(directory, seedFromCurrentIndex: true) { env in
-            // HEAD and its tree in one process; both nil before the first commit (git fails on an unborn HEAD).
-            let resolved = (try? git(["rev-parse", "HEAD", "HEAD^{tree}"], in: directory, env: env))?
-                .split(whereSeparator: \.isNewline).map(String.init) ?? []
-            let head = resolved.count == 2 ? resolved[0] : nil
-            let headTree = resolved.count == 2 ? resolved[1] : nil
+            // HEAD and its tree from one reading of HEAD, in one process (`rev-parse HEAD HEAD^{tree}` reads HEAD twice,
+            // and a commit in between would pair one commit with another's tree); both nil before the first commit.
+            let (head, headTree) = Self.headAndTree((try? git(["rev-list", "--max-count=1", "--format=%T", "HEAD", "--"],
+                                                              in: directory, env: env)) ?? "")
             let seeded = env["GIT_INDEX_FILE"].map { FileManager.default.fileExists(atPath: $0) } ?? false
             if !seeded, let head, !head.isEmpty { try git(["read-tree", head], in: directory, env: env) }
             if seeded { try? revealFlaggedEntries(directory, env: env) }
