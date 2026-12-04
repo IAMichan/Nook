@@ -130,6 +130,30 @@ enum ConversationPaths {
         }
     }
 
+    /// The conversation's bytes for its new folder. Pi's session header (its first line, `"type": "session"`) and
+    /// Codex's `session_meta` (its first line, `payload.cwd`) name the folder the session works in, and Pi does not resume
+    /// a file whose header names another folder; both get the new one. Every other line, and any file whose first line
+    /// is not that, stays byte for byte as it was.
+    static func rebased(_ route: ConversationImportRoute, data: Data, cwd: String) -> Data {
+        guard route == .piSessions || route == .codexRollouts, !cwd.isEmpty else { return data }
+        let newline = data.firstIndex(of: 0x0A) ?? data.endIndex
+        guard var header = (try? JSONSerialization.jsonObject(with: data[data.startIndex..<newline])) as? [String: Any] else { return data }
+        switch route {
+        case .piSessions:
+            guard header["type"] as? String == "session", header["cwd"] != nil else { return data }
+            header["cwd"] = cwd
+        case .codexRollouts:
+            guard header["type"] as? String == "session_meta", var payload = header["payload"] as? [String: Any],
+                  payload["cwd"] != nil else { return data }
+            payload["cwd"] = cwd
+            header["payload"] = payload
+        case .claudeProjects, .none:
+            return data
+        }
+        guard let line = try? JSONSerialization.data(withJSONObject: header, options: [.withoutEscapingSlashes, .sortedKeys]) else { return data }
+        return line + data[newline...]
+    }
+
     /// A `sh` script that writes stdin to `$1`, making its folder first, and replaces the file in one step.
     static let writeScript = #"umask 077; mkdir -p "${1%/*}" && cat > "$1.nook-$$" && mv -f "$1.nook-$$" "$1""#
 

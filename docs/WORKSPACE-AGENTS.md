@@ -197,7 +197,9 @@ travels and whether the agent resumes its own conversation; the move is written 
    it, and writes it where the agent looks on the new one, under the new folder's name. Claude Code
    (`~/.claude/projects/<folder>/<session>.jsonl`, or the account's `CLAUDE_CONFIG_DIR` here), Codex
    (`~/.codex/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`, the account's `CODEX_HOME` here) and Pi
-   (`~/.pi/agent/sessions/--<folder>--/<file>.jsonl`, resumed by its path) resume their own conversation. Every other
+   (`~/.pi/agent/sessions/--<folder>--/<file>.jsonl`, resumed by its path) resume their own conversation. Pi's session
+   header and Codex's `session_meta` name the folder the session works in (Pi does not resume a file whose header names
+   another folder), so that first line gets the new folder (`ConversationPaths.rebased`). Every other
    agent, and any import that fails, starts from the summary a switch hands over (`ContextHandoff`), shown in the
    timeline as usual. See the coding agent feature matrix in [INTEGRATIONS.md](INTEGRATIONS.md) for why each agent is
    or is not imported.

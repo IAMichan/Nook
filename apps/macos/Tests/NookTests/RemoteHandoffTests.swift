@@ -97,6 +97,30 @@ final class RemoteHandoffTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: target, encoding: .utf8), "line\n")
     }
 
+    func testPiAndCodexHeadersNameTheNewFolder() throws {
+        let pi = Data((#"{"type":"session","id":"x","cwd":"/home/me/app","version":3}"# + "\n"
+                       + #"{"type":"message","cwd":"/home/me/app"}"# + "\n").utf8)
+        let moved = String(decoding: ConversationPaths.rebased(.piSessions, data: pi, cwd: "/Users/me/w/app"), as: UTF8.self)
+        let lines = moved.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 2)
+        let header = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
+        XCTAssertEqual(header["cwd"] as? String, "/Users/me/w/app")
+        XCTAssertEqual(header["id"] as? String, "x")
+        XCTAssertEqual(lines[1], #"{"type":"message","cwd":"/home/me/app"}"#, "only the header changes")
+
+        let codex = Data(#"{"timestamp":"t","type":"session_meta","payload":{"id":"t1","cwd":"/a"}}"#.utf8)
+        let meta = try XCTUnwrap(JSONSerialization.jsonObject(with: ConversationPaths.rebased(.codexRollouts, data: codex, cwd: "/b")) as? [String: Any])
+        XCTAssertEqual((meta["payload"] as? [String: Any])?["cwd"] as? String, "/b")
+
+        // Anything else stays byte for byte.
+        let claude = Data(#"{"type":"session","cwd":"/a"}"#.utf8)
+        XCTAssertEqual(ConversationPaths.rebased(.claudeProjects, data: claude, cwd: "/b"), claude)
+        let notHeader = Data("not json\n".utf8)
+        XCTAssertEqual(ConversationPaths.rebased(.piSessions, data: notHeader, cwd: "/b"), notHeader)
+        let otherType = Data(#"{"type":"message","cwd":"/a"}"#.utf8)
+        XCTAssertEqual(ConversationPaths.rebased(.piSessions, data: otherType, cwd: "/b"), otherType)
+    }
+
     // MARK: Worktree state
 
     func testGitOnlyWhenBothPlacesShareTheRemote() {

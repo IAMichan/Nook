@@ -143,7 +143,8 @@ enum HandoffRunner {
                                                                   session: session, sourceFile: found) else { return nil }
         let read = try shell(#"cat "$1""#, [found], on: job.sourceRemote)
         guard read.status == 0, !read.stdoutData.isEmpty else { return nil }
-        let written = try shell(ConversationPaths.writeScript, [plan.path], on: job.targetRemote, stdin: read.stdoutData)
+        let data = ConversationPaths.rebased(job.route, data: read.stdoutData, cwd: folder)
+        let written = try shell(ConversationPaths.writeScript, [plan.path], on: job.targetRemote, stdin: data)
         return written.status == 0 ? plan.session : nil
     }
 
