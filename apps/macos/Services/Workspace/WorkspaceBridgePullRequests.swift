@@ -130,12 +130,24 @@ enum BridgePullRequestUpdate {
     }
 }
 
-/// Whose pull request it is: one whose head is the branch the agent's folder is on is its own, and small changes to it
-/// (labels, draft, reviewers, running failed CI again) need no second approval in a session Nook runs.
+/// Whose pull request it is: one of the repository the agent's folder pushes to (its remote, on the same forge host),
+/// whose head is the branch that folder is on, is its own, and small changes to it (labels, draft, reviewers, running
+/// failed CI again) need no second approval in a session Nook runs. A branch of the same name in another repository
+/// is someone else's.
 enum BridgePullRequestOwnership {
-    static func isOwn(headBranch: String, headOwner: String?, callerBranch: String?) -> Bool {
-        guard let callerBranch, !callerBranch.isEmpty, headOwner == nil else { return false }
+    /// `callerRepository` and `pullRequestRepository` are `RemoteRepository.key`s ("host/path", lower case).
+    static func isOwn(headBranch: String, headOwner: String?, callerBranch: String?,
+                      callerRepository: String?, pullRequestRepository: String?) -> Bool {
+        guard let callerBranch, !callerBranch.isEmpty, headOwner == nil,
+              let callerRepository, !callerRepository.isEmpty, let pullRequestRepository,
+              callerRepository.lowercased() == pullRequestRepository.lowercased() else { return false }
         return headBranch == callerBranch
+    }
+
+    /// A pull request link's repository as a `RemoteRepository.key`; nil when it is not one Nook reads.
+    static func repositoryKey(of url: URL) -> String? {
+        guard let ref = PullRequestRef.parse(url.absoluteString), let host = ref.hostName, let path = ref.repository else { return nil }
+        return (host + "/" + path).lowercased()
     }
 }
 

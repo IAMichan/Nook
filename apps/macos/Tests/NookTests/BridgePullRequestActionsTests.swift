@@ -131,11 +131,27 @@ final class BridgePullRequestActionsTests: XCTestCase {
     }
 
     func testOnlyAPullRequestOfTheCallersBranchIsItsOwn() {
-        XCTAssertTrue(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: "fix-login"))
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: "main"))
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: "mallory", callerBranch: "fix-login"),
-                       "a fork's branch of the same name is someone else's")
-        XCTAssertFalse(BridgePullRequestOwnership.isOwn(headBranch: "fix-login", headOwner: nil, callerBranch: nil), "detached HEAD")
+        let mine = "github.com/acme/app"
+        func own(_ branch: String, owner: String? = nil, caller: String?, callerRepo: String? = "github.com/acme/app",
+                 pullRepo: String? = "github.com/acme/app") -> Bool {
+            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, callerBranch: caller,
+                                             callerRepository: callerRepo, pullRequestRepository: pullRepo)
+        }
+        XCTAssertTrue(own("fix-login", caller: "fix-login"))
+        XCTAssertTrue(own("fix-login", caller: "fix-login", pullRepo: "GitHub.com/Acme/App"), "keys compare without case")
+        XCTAssertFalse(own("fix-login", caller: "main"))
+        XCTAssertFalse(own("fix-login", owner: "mallory", caller: "fix-login"), "a fork's branch of the same name is someone else's")
+        XCTAssertFalse(own("fix-login", caller: nil), "detached HEAD")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "github.com/acme/other"),
+                       "the same branch name in another repository is someone else's")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "gitlab.com/acme/app"), "another forge host")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", callerRepo: nil), "a folder without a remote owns nothing")
+        XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: nil))
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/Acme/App/pull/7")!), mine)
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://dev.azure.com/org/proj/_git/app/pullrequest/3")!),
+                       RemoteRepository.detect(remoteURL: "https://dev.azure.com/org/proj/_git/app")?.key)
+        XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/acme/app/pull/7")!),
+                       RemoteRepository.detect(remoteURL: "git@github.com:acme/app.git")?.key, "an ssh remote matches its pull requests")
     }
 
     // MARK: pull_request_update arguments

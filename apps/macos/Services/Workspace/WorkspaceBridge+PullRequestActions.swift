@@ -16,11 +16,17 @@ extension WorkspaceBridge {
         return (reader, try await reader.read())
     }
 
-    /// Whether the pull request's head is the branch the caller's folder is on.
-    private func isOwn(_ detail: PullRequestDetail, _ caller: BridgeCaller) async -> Bool {
+    /// Whether the pull request is in the repository the caller's folder pushes to, with its head on the branch that
+    /// folder is on.
+    private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
-        let branch = await Task.detached(priority: .userInitiated) { GitService.shared?.currentBranch(directory) }.value
-        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch)
+        let facts = await Task.detached(priority: .userInitiated) { () -> (branch: String?, repository: String?) in
+            guard let git = GitService.shared else { return (nil, nil) }
+            return (git.currentBranch(directory), SourceForge.repository(remoteURL: git.remoteURL(directory))?.key)
+        }.value
+        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: facts.branch,
+                                                callerRepository: facts.repository,
+                                                pullRequestRepository: BridgePullRequestOwnership.repositoryKey(of: url))
     }
 
     private static func forgeName(_ reader: PullReader) -> String {
@@ -92,7 +98,7 @@ extension WorkspaceBridge {
         if reader.isGitHub, runs.isEmpty {
             return .error("The failed checks of \(target) are not GitHub Actions runs, so Nook cannot run them again: " + failing.map(\.name).joined(separator: ", ") + ".")
         }
-        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, caller)) {
+        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, url: reader.url, caller)) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestRerunChecks, title: tr("bridge.approval.prRerun", caller.agent),
@@ -142,7 +148,7 @@ extension WorkspaceBridge {
         if case .merge = action {} else if changes.isEmpty {
             return BridgeRPC.ToolResult(text: "Nothing to change on \(target): \(action.summary) is already so.")
         }
-        let own = await isOwn(detail, caller)
+        let own = await isOwn(detail, url: reader.url, caller)
         switch verdict(.pullRequestUpdate, caller, ownPullRequest: own, destructive: action.isDestructive) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
