@@ -1872,8 +1872,7 @@ mod tests {
 
     #[test]
     fn locked_settings_read_all_entries_and_never_overlap_changeable() {
-        let mut state = CatalogState::default();
-        state.trusted_projects = vec![("nook".into(), 2), ("web".into(), 1)];
+        let mut state = CatalogState { trusted_projects: vec![("nook".into(), 2), ("web".into(), 1)], ..Default::default() };
         state.settings.never_read_apps = vec!["1password".into()];
         state.workspace.agent_instructions = "Always run tests.".into();
         for item in LOCKED {
