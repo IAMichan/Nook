@@ -159,10 +159,17 @@ extension CompanionServer {
             guard let url = media.url, let version = media.version else { return nil }
             return (bubble.id, url, version, media.kind == "video")
         }
-        var made: [InboxMedia] = []
-        for (line, url, version, video) in files {
-            guard let data = await CompanionChatMedia.jpeg(url, video: video) else { continue }
-            made.append(InboxMedia(line: line, version: version, jpeg: data.base64EncodedString()))
+        // All photos of the request at once: the phone waits for the slowest, not for their sum.
+        let made = await withTaskGroup(of: (Int, InboxMedia?).self) { group -> [InboxMedia] in
+            for (index, (line, url, version, video)) in files.enumerated() {
+                group.addTask {
+                    guard let data = await CompanionChatMedia.jpeg(url, video: video) else { return (index, nil) }
+                    return (index, InboxMedia(line: line, version: version, jpeg: data.base64EncodedString()))
+                }
+            }
+            var found: [(Int, InboxMedia)] = []
+            for await (index, media) in group { if let media { found.append((index, media)) } }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
         }
         var response = CompanionResponse(id: request.id, ok: true)
         response.inboxMedia = made
@@ -248,9 +255,9 @@ enum CompanionChatMedia {
         if video {
             guard let frame = await ChatFileThumbnails.shared.image(url, kind: .video),
                   let image = frame.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-            return await Task.detached(priority: .utility) { encode(image) }.value
+            return await Task.detached(priority: .userInitiated) { encode(image) }.value
         }
-        return await Task.detached(priority: .utility) { () -> Data? in
+        return await Task.detached(priority: .userInitiated) { () -> Data? in
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,

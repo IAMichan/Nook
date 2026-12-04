@@ -587,6 +587,8 @@ struct InboxChatView: View {
     @State private var confirm: InboxConfirm?
     /// Older messages are being read back from the chat's app.
     @State private var loadingOlder = false
+    /// Your messages on their way to the Mac, shown dimmed at once, until the chat has them.
+    @State private var outgoing: [InboxLine] = []
 
     @ObservedObject private var pictures = ChatPictures.shared
     @ObservedObject private var media = ChatMediaStore.shared
@@ -640,6 +642,10 @@ struct InboxChatView: View {
                         ChatTypingBubble(text: typing)
                     }
                     .transition(.opacity)
+                }
+                // Your messages on their way, dimmed, from the tap until the chat shows them.
+                ForEach(shownOutgoing) { line in
+                    ChatBubbleView(line: line, pending: true)
                 }
                 // Your messages that wait on the phone for the Mac, dimmed, until it takes them.
                 let waiting = client.outbox.chatMessages(to: chatID)
@@ -698,20 +704,11 @@ struct InboxChatView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            // The chat's face beside its name, as a messaging app's header; a tap opens its info.
-            Button { openInfo() } label: {
-                HStack(spacing: Theme.Spacing.md) {
-                    if let chat {
-                        InboxAvatar(name: chat.name, app: chat.app, size: 30, picture: pictures.image(for: chat))
-                    }
-                    SheetTitle(title: chat?.name ?? "", subtitle: typing ?? chat?.appName)
-                }
-                .barTitleFrame(buttons: 2)
-            }
-            .buttonStyle(.plain)
-            .disabled(!full)
-            .accessibilityHint(full ? Text("Chat info") : Text(verbatim: ""))
+        // Without the glass the bar puts around its buttons: the name reads as the header, not as a button.
+        if #available(iOS 26, *) {
+            ToolbarItem(placement: .topBarLeading) { titleButton }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { titleButton }
         }
         if let chat {
             if full, let phone = client.inboxInfo[chat.id]?.details.first(where: { $0.key == "phone" })?.value,
@@ -747,6 +744,22 @@ struct InboxChatView: View {
                 .accessibilityLabel("More")
             }
         }
+    }
+
+    /// The chat's face and name right beside the back button, as a messaging app's header; a tap opens its info.
+    private var titleButton: some View {
+        Button { openInfo() } label: {
+            HStack(spacing: Theme.Spacing.md) {
+                if let chat {
+                    InboxAvatar(name: chat.name, app: chat.app, size: 30, picture: pictures.image(for: chat))
+                }
+                SheetTitle(title: chat?.name ?? "", subtitle: typing ?? chat?.appName, buttons: 2, leading: true)
+            }
+            .barLeadingTitleFrame(buttons: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(!full)
+        .accessibilityHint(full ? Text("Chat info") : Text(verbatim: ""))
     }
 
     private func openInfo() {
@@ -879,7 +892,15 @@ struct InboxChatView: View {
 
     /// Changes when something new comes in at the end: a message, someone typing, one of yours waiting to go.
     private var followKey: [String] {
-        [lines.last?.id ?? "", typing ?? "", String(client.outbox.chatMessages(to: chatID).count)]
+        [lines.last?.id ?? "", typing ?? "", String(client.outbox.chatMessages(to: chatID).count), shownOutgoing.last?.id ?? ""]
+    }
+
+    /// The messages on their way that the chat does not show yet: once one of yours with the same words comes in from
+    /// the Mac (dates a minute apart, as the two clocks may be), it takes their place.
+    private var shownOutgoing: [InboxLine] {
+        outgoing.filter { mine in
+            !lines.contains { $0.fromMe && $0.date >= mine.date - 60 && $0.text == mine.text }
+        }
     }
 
     // MARK: Answering
@@ -976,6 +997,11 @@ struct InboxChatView: View {
         let quoted = replyingTo?.id
         let attached = attachments
         attachments = InboxAttachments()
+        // Shown at once, before the Mac answers, as a messaging app does.
+        let files = attached.images.count + attached.files.count
+        let line = InboxLine(id: "outgoing-" + UUID().uuidString, text: message, date: Date().timeIntervalSince1970, sender: "",
+                             fromMe: true, attachment: files > 0 ? String(localized: "\(files) attached") : nil, reactions: [])
+        outgoing.append(line)
         Task {
             let delivery = attached.isEmpty
                 ? await client.sendInbox(message, to: chatID, replyTo: quoted)
@@ -988,11 +1014,17 @@ struct InboxChatView: View {
             case .waiting:
                 // Kept on the phone, shown below as waiting, and sent once the Mac answers.
                 if replyingTo?.id == quoted { replyingTo = nil }
+                outgoing.removeAll { $0.id == line.id }
             case .refused:
+                outgoing.removeAll { $0.id == line.id }
                 text = message
                 attachments = attached
             }
             sending = false
+            guard case .sent = delivery else { return }
+            // The chat's app may write it a little differently, or late: then it goes after a while all the same.
+            try? await Task.sleep(for: .seconds(20))
+            outgoing.removeAll { $0.id == line.id }
         }
     }
 }
