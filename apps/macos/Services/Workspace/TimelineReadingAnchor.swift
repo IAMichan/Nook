@@ -82,8 +82,10 @@ final class TimelineReadingAnchor {
     /// the growth in the same pass of layout (`takesGrowthAbove`, `shifted(by:)`), so no frame shows the older messages
     /// pushing what you read down. Putting it back a frame later (a `scrollTo` after the page was drawn) showed the chat
     /// jumping down and up again each time a page came in. Holds for `seconds`: a page that drew nothing leaves no
-    /// promise behind for a picture that loads later.
-    func growsAbove(for seconds: Double = 0.5) {
+    /// promise behind for a picture that loads later. Two seconds, not half of one: on a busy Mac (a CI runner, a
+    /// Debug build) the page was drawn up to 1.1 s after the promise, which had run out by then, and the chat jumped a
+    /// whole page (about 1,900 pt) until the held row put it back steps later (`ChatHistoryScrollsSmoothly`).
+    func growsAbove(for seconds: Double = 2) {
         growsAboveUntil = now().addingTimeInterval(seconds)
     }
 
