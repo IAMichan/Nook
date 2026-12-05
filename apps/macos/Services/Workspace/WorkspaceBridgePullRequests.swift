@@ -1,7 +1,7 @@
 import Foundation
 
 // The arguments of the bridge's pull request tools beyond creating, watching and reading one: the failed CI's logs
-// (`pull_request_ci_logs`), running failed CI again (`pull_request_rerun_checks`), changing the agent's own pull request
+// (`pull_request_ci_logs`), running failed CI again (`pull_request_rerun_checks`), changing a pull request
 // (`pull_request_update`), and where `pull_request_create` opens from. Foundation only, so tests can use it.
 
 /// `pull_request_update`: one change to a pull request, mapped onto the forge actions the pull request page sends.
@@ -138,9 +138,8 @@ enum BridgePullRequestUpdate {
 }
 
 /// Whose pull request it is: one of the repository the agent's folder pushes to (its remote, on the same forge host),
-/// whose head branch lives in that same repository (not a fork) and is the branch that folder is on, is its own, and
-/// small changes to it (labels, draft, reviewers, running failed CI again) need no second approval in a session Nook
-/// runs. A branch of the same name in another repository, or a head whose repository the forge does not name (a deleted
+/// whose head branch lives in that same repository (not a fork) and is the branch that folder is on, is its own. The
+/// approval card for a change to any other pull request is shown in red; every change still asks the user. A branch of the same name in another repository, or a head whose repository the forge does not name (a deleted
 /// fork, an Azure fork), is someone else's.
 enum BridgePullRequestOwnership {
     /// `callerRepository` and `pullRequestRepository` are `RemoteRepository.key`s ("host/path", lower case);

@@ -17,7 +17,7 @@ extension WorkspaceBridge {
     }
 
     /// Whether the pull request is in the repository the caller's folder pushes to, with its head on the branch that
-    /// folder is on, in that same repository.
+    /// folder is on, in that same repository. It only colors the approval card; it never skips it.
     private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
         let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
@@ -104,12 +104,14 @@ extension WorkspaceBridge {
         if reader.isGitHub, runs.isEmpty {
             return .error("The failed checks of \(target) are not GitHub Actions runs, so Nook cannot run them again: " + failing.map(\.name).joined(separator: ", ") + ".")
         }
-        switch verdict(.pullRequestRerunChecks, caller, ownPullRequest: await isOwn(detail, url: reader.url, caller)) {
+        // Always the user's card; someone else's pull request shows it in red.
+        let own = await isOwn(detail, url: reader.url, caller)
+        switch verdict(.pullRequestRerunChecks, caller) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestRerunChecks, title: tr("bridge.approval.prRerun", caller.agent),
                                     detail: "\(target) · **\(detail.title)**\n\n" + failing.map { "- " + $0.name }.joined(separator: "\n"),
-                                    note: reader.url.absoluteString, danger: false, connection: context.connection)
+                                    note: reader.url.absoluteString, danger: !own, connection: context.connection)
             guard allowed else {
                 audit(.pullRequestRerunChecks, caller, target, "niet toegestaan")
                 return .error(Self.refusal(reason))
@@ -141,7 +143,7 @@ extension WorkspaceBridge {
         case .failure(let error): return .error(error.message)
         case .success(let parsed): action = parsed
         }
-        if case .refuse(let reason) = verdict(.pullRequestUpdate, caller, destructive: action.isDestructive) {
+        if case .refuse(let reason) = verdict(.pullRequestUpdate, caller) {
             return .error(Self.refusal(reason))
         }
         let (reader, detail) = try await pullRequestReader(arguments, caller)
@@ -154,13 +156,14 @@ extension WorkspaceBridge {
         if case .merge = action {} else if changes.isEmpty {
             return BridgeRPC.ToolResult(text: "Nothing to change on \(target): \(action.summary) is already so.")
         }
+        // Always the user's card; merging, closing or someone else's pull request shows it in red.
         let own = await isOwn(detail, url: reader.url, caller)
-        switch verdict(.pullRequestUpdate, caller, ownPullRequest: own, destructive: action.isDestructive) {
+        switch verdict(.pullRequestUpdate, caller) {
         case .refuse(let reason): return .error(Self.refusal(reason))
         case .ask(let reason):
             let allowed = await ask(caller, tool: .pullRequestUpdate, title: tr("bridge.approval.prUpdate", caller.agent),
                                     detail: "\(target) · `\(detail.headBranch)` → `\(detail.baseBranch)`\n\n**\(detail.title)**\n\n" + Self.approvalLine(action),
-                                    note: reader.url.absoluteString, danger: action.isDestructive, connection: context.connection)
+                                    note: reader.url.absoluteString, danger: action.isDestructive || !own, connection: context.connection)
             guard allowed else {
                 audit(.pullRequestUpdate, caller, "\(target) \(action.summary)", "niet toegestaan")
                 return .error(Self.refusal(reason))
