@@ -110,6 +110,11 @@ final class PullRequestStackTests: XCTestCase {
         XCTAssertEqual(PullRequestQuickAction.mergeMethod(preferred: .squash, allowed: [.merge, .squash]), .squash)
         XCTAssertEqual(PullRequestQuickAction.mergeMethod(preferred: .rebase, allowed: [.squash]), .squash)
         XCTAssertNil(PullRequestQuickAction.mergeMethod(preferred: .merge, allowed: []))
+        // A method asked for by name is used or refused, never swapped for another; without one the usual choice.
+        XCTAssertEqual(PullRequestQuickAction.mergeMethod(requested: .squash, preferred: .merge, allowed: [.merge, .squash]), .use(.squash))
+        XCTAssertEqual(PullRequestQuickAction.mergeMethod(requested: .squash, preferred: .merge, allowed: [.merge]), .notAllowed(.squash))
+        XCTAssertEqual(PullRequestQuickAction.mergeMethod(requested: nil, preferred: .rebase, allowed: [.squash]), .use(.squash))
+        XCTAssertEqual(PullRequestQuickAction.mergeMethod(requested: nil, preferred: .merge, allowed: []), PullRequestQuickAction.MergeMethodChoice.none)
     }
 
     func testReadyForReviewGoesThroughGraphQL() throws {

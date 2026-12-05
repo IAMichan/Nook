@@ -55,7 +55,26 @@ extension NewSessionComposer {
             ultracodeOffered: Ultracode.offered(provider: config.provider, model: config.model),
             ultracode: config.ultracode == true, setUltracode: { config.ultracode = $0 },
             mainThreadOffered: MainThread.offered(provider: config.provider, access: workspace.settings.bridgeAccess),
-            mainThread: config.mainThread == true, setMainThread: { config.mainThread = $0 ? true : nil })
+            mainThread: config.mainThread == true, setMainThread: { config.mainThread = $0 ? true : nil },
+            mcp: mcpChoice)
+    }
+
+    /// Nook's MCP servers and the skills for the new session: the project's defaults until you change them here.
+    private var mcpChoice: SessionMCPChoice {
+        let provider = config.provider
+        let folder = config.projectPath
+        let remote = remoteMachine != nil
+        return SessionMCPChoice(
+            servers: SessionMCPChoice.servers(MCPServerStore.shared.servers),
+            selection: config.sessionMCP ?? workspace.settings.sessionMCPDefaults(for: folder),
+            serversOffered: provider.capabilities.sessionMCP != .none && !remote,
+            exclusiveOffered: provider.capabilities.exclusiveMCP != .none,
+            loadSkills: {
+                let project = remote || folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true)
+                let roots = SkillIndex.roots(for: provider, home: FileManager.default.homeDirectoryForCurrentUser, project: project)
+                return SkillIndex.scan(roots: roots).map(\.name)
+            },
+            change: { config.sessionMCP = $0 })
     }
 
     /// The chosen effort as the model pill says it ("High"); nil on the agent's default.

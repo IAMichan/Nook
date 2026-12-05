@@ -332,7 +332,9 @@ struct NewSessionComposer: View {
     func configured(task text: String) -> NewRunConfig {
         var copy = config
         copy.task = text
-        copy.branchName = WorktreeNaming.branchName(task: text, id: pendingID)
+        // A session started from an issue gets the branch named after it (`IssueSessionLinks.prepare`).
+        copy.branchName = IssueSessionLinks.shared.pendingBranch(project: config.projectPath, task: text)
+            ?? WorktreeNaming.branchName(task: text, id: pendingID)
         if let remoteMachine {
             copy.remote = RemoteTarget(machine: remoteMachine, directory: remoteFolder.trimmingCharacters(in: .whitespaces))
             copy.baseBranch = config.baseBranch.trimmingCharacters(in: .whitespaces)

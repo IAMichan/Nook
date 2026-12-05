@@ -13,6 +13,8 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Up to %d extra projects per session",
         "ws.projects.added": "Added project %@",
         "ws.projects.removed": "Removed project %@",
+        "ws.event.repoWorktreeCreated": "Worktree of %@ on %@ at %@",
+        "ws.event.repoWorktreeFailed": "No worktree for %@, so the session uses its main checkout: %@",
     ],
     .nl: [
         "ws.projects.add": "Project toevoegen",
@@ -25,6 +27,8 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Maximaal %d extra projecten per sessie",
         "ws.projects.added": "Project %@ toegevoegd",
         "ws.projects.removed": "Project %@ verwijderd",
+        "ws.event.repoWorktreeCreated": "Worktree van %@ op %@ in %@",
+        "ws.event.repoWorktreeFailed": "Geen worktree voor %@, dus de sessie gebruikt de hoofdcheckout: %@",
     ],
     .de: [
         "ws.projects.add": "Projekt hinzufügen",
@@ -37,6 +41,8 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Bis zu %d zusätzliche Projekte pro Sitzung",
         "ws.projects.added": "Projekt %@ hinzugefügt",
         "ws.projects.removed": "Projekt %@ entfernt",
+        "ws.event.repoWorktreeCreated": "Worktree von %@ auf %@ in %@",
+        "ws.event.repoWorktreeFailed": "Kein Worktree für %@, die Sitzung nutzt den Haupt-Checkout: %@",
     ],
     .fr: [
         "ws.projects.add": "Ajouter un projet",
@@ -49,6 +55,8 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Jusqu'à %d projets supplémentaires par session",
         "ws.projects.added": "Projet %@ ajouté",
         "ws.projects.removed": "Projet %@ retiré",
+        "ws.event.repoWorktreeCreated": "Worktree de %@ sur %@ dans %@",
+        "ws.event.repoWorktreeFailed": "Pas de worktree pour %@, la session utilise donc sa copie principale : %@",
     ],
     .es: [
         "ws.projects.add": "Añadir proyecto",
@@ -61,5 +69,7 @@ let sessionProjectsTranslations: [AppLanguage: [String: String]] = [
         "ws.projects.limit": "Hasta %d proyectos adicionales por sesión",
         "ws.projects.added": "Proyecto %@ añadido",
         "ws.projects.removed": "Proyecto %@ quitado",
+        "ws.event.repoWorktreeCreated": "Worktree de %@ en %@ en %@",
+        "ws.event.repoWorktreeFailed": "No hay worktree para %@, así que la sesión usa su copia principal: %@",
     ],
 ]

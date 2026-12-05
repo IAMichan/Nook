@@ -16,8 +16,9 @@ final class AgentSessionToolsTests: XCTestCase {
         for provider in RunProvider.allCases {
             let offered = provider.capabilities.policies.contains(.auto)
             switch provider {
-            case .claude, .codex: XCTAssertTrue(offered, provider.rawValue)
-            case .gemini, .opencode, .cursor, .grok, .antigravity, .pi, .acp: XCTAssertFalse(offered, provider.rawValue)
+            // Antigravity: its own reviewer mode where the account offers it, else edits only (`AntigravityAcp.mode`).
+            case .claude, .codex, .antigravity: XCTAssertTrue(offered, provider.rawValue)
+            case .gemini, .opencode, .cursor, .grok, .pi, .acp: XCTAssertFalse(offered, provider.rawValue)
             }
         }
     }

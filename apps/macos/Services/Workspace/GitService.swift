@@ -246,9 +246,35 @@ struct GitService: Sendable {
         ((try? run(["remote"], in: repo)) ?? "").split(separator: "\n").map(String.init)
     }
 
+    /// Kept per folder while its git config files stay the same (`RemoteURLCache`): the forge of a folder is asked for by
+    /// many panels and every pull request round, and it hardly ever changes. Only a found URL is kept.
     func remoteURL(_ repo: String, remote: String = "origin") -> String? {
+        let key = RemoteURLCache.key(directory: repo, remote: remote)
+        let system = self.remote == nil ? systemConfigFiles() : nil
+        let signature = self.remote == nil ? RemoteURLCache.signature(for: repo, system: system) : nil
+        if let signature, let known = RemoteURLCache.memo[key], known.signature == signature { return known.url }
         let text = (try? run(["remote", "get-url", remote], in: repo))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (text?.isEmpty ?? true) ? nil : text
+        let url = (text?.isEmpty ?? true) ? nil : text
+        if let signature, let url, let system, let files = RemoteURLCache.configFiles(for: repo, system: system),
+           !RemoteURLCache.includesOtherFiles(files) {
+            RemoteURLCache.memo[key] = RemoteURLCache.Entry(signature: signature, url: url)
+        } else {
+            RemoteURLCache.memo[key] = nil
+        }
+        return url
+    }
+
+    /// The system config files this git reads, asked of it once per executable: a git outside /usr/bin reads
+    /// `$(prefix)/etc/gitconfig`, not /etc/gitconfig. Nil when it does not say, and then no remote URL is kept.
+    func systemConfigFiles() -> [String]? {
+        if let known = RemoteURLCache.systemMemo[executable] { return known.files }
+        let system = try? ProcessRunner.run(executable, ["config", "--system", "--show-origin", "--list"], in: "/",
+                                            environment: environment, timeout: 15)
+        let scoped = try? ProcessRunner.run(executable, ["config", "--show-origin", "--show-scope", "--list"], in: "/",
+                                            environment: environment, timeout: 15)
+        let files = system.flatMap { RemoteURLCache.systemFiles(system: $0.stdout + "\n" + $0.stderr, scoped: scoped?.stdout ?? "") }
+        RemoteURLCache.systemMemo[executable] = RemoteURLCache.SystemFiles(files: files)
+        return files
     }
 
     // MARK: Status and changes
@@ -323,7 +349,10 @@ struct GitService: Sendable {
     /// working tree already holds what comes in, so that counts as part of the branch, as it will once committed.
     /// Otherwise everything `base` did since the old split point would read as the branch's own work.
     func mergeBase(_ directory: String, base: String) -> String? {
-        let commits = headCommits(directory)
+        mergeBase(directory, base: base, commits: headCommits(directory))
+    }
+
+    private func mergeBase(_ directory: String, base: String, commits: [String]) -> String? {
         guard !commits.isEmpty else { return nil }
         let text = (try? run(["merge-base", base] + commits, in: directory))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (text?.isEmpty ?? true) ? nil : text
@@ -332,28 +361,44 @@ struct GitService: Sendable {
     /// Where the branch's own work starts, also once it is merged. A merge commit makes the branch's tip part of `base`,
     /// so `mergeBase` is that tip and the work seems gone; then this is where the branch left `base` before that merge.
     /// A branch with no work of its own (the tip is a plain commit of `base`) stays at its tip.
+    ///
+    /// The answer depends only on the commits HEAD (and MERGE_HEAD) and `base` point at, so it is kept per those object
+    /// ids (`BranchPointCache`): asked again before a ref moves, it costs two quick `rev-parse`s instead of the merge-base
+    /// walks. Not in a shallow repository: git takes its boundary commits for roots, so fetching more history can move
+    /// the answer for the same commits.
     func branchPoint(_ directory: String, base: String) -> String? {
-        guard let fork = mergeBase(directory, base: base) else { return nil }
-        guard let head = (try? run(["rev-parse", "HEAD"], in: directory))?.trimmingCharacters(in: .whitespacesAndNewlines),
-              fork == head,
-              // The oldest commit on `base` itself that holds the tip: the merge when the branch was merged.
-              let merge = (try? run(["rev-list", "--first-parent", "--ancestry-path", "HEAD.." + base], in: directory))?
-                  .split(whereSeparator: \.isNewline).last
-        else { return fork }
-        return mergeBase(directory, base: merge + "^1") ?? fork
+        let commits = headCommits(directory)
+        guard !commits.isEmpty,
+              let resolved = try? run(["rev-parse", "--is-shallow-repository", "--verify", "--quiet", base + "^{commit}"], in: directory),
+              let (target, shallow) = BranchPointCache.parseBase(resolved)
+        else { return nil }
+        let key = BranchPointCache.key(base: target, heads: commits)
+        if !shallow, let known = BranchPointCache.memo[key] { return known.point }
+        let (point, complete) = branchPoint(directory, base: target, commits: commits)
+        // "No shared history" is not kept either: more history can find one for the same commits. Nor is a stand-in
+        // from a lookup that failed: once git answers again, the same commits must be worked out again.
+        if !shallow, complete, point != nil { BranchPointCache.memo[key] = BranchPointCache.Answer(point: point) }
+        return point
+    }
+
+    /// The branch point, and whether every lookup behind it answered (false: `fork` stands in for one that failed).
+    private func branchPoint(_ directory: String, base: String, commits: [String]) -> (point: String?, complete: Bool) {
+        guard let fork = mergeBase(directory, base: base, commits: commits) else { return (nil, false) }
+        guard let head = commits.first, fork == head else { return (fork, true) }
+        // The oldest commit on `base` itself that holds the tip: the merge when the branch was merged.
+        guard let list = try? run(["rev-list", "--first-parent", "--ancestry-path", head + ".." + base], in: directory) else {
+            return (fork, false)
+        }
+        guard let merge = list.split(whereSeparator: \.isNewline).last else { return (fork, true) }
+        guard let before = mergeBase(directory, base: merge + "^1", commits: commits) else { return (fork, false) }
+        return (before, true)
     }
 
     /// Everything that differs from `ref` (a commit the branch grew from): committed or not, plus untracked files from
     /// `status`. So work the agent already committed still shows up as a change of the branch.
     func changes(_ directory: String, since ref: String, status: GitStatus) throws -> [GitFileChange] {
-        var files = Self.parseNameStatus(try run(["diff", "--name-status", "-z", "-M", ref], in: directory))
-        let counts = Self.parseNumstat((try? run(["diff", "--numstat", "-z", "-M", ref], in: directory)) ?? "")
-        for index in files.indices {
-            if let count = counts[files[index].path] {
-                files[index].added = count.added
-                files[index].removed = count.removed
-            }
-        }
+        // The files and their lines from one diff (`--raw --numstat`), not two.
+        var files = Self.parseRawNumstat(try run(["diff", "--raw", "--numstat", "-z", "-M", ref], in: directory))
         let known = Set(files.map(\.path))
         files += status.files.filter { $0.kind == .untracked && !known.contains($0.path) }
         return files
@@ -383,9 +428,12 @@ struct GitService: Sendable {
         return try run(arguments, in: directory)
     }
 
-    /// One file between two snapshots (`to` nil: the files as they are now), for what a single turn changed.
+    /// One file between two snapshots (`to` nil: the files as they are now), for what a single turn changed. Always git's
+    /// own patch (`--no-ext-diff`): a `diff.external` or `diff=<driver>` helper writes text Nook cannot read as a diff,
+    /// and the batch (`diffs`) must give the same text.
     func diff(_ directory: String, path: String, from: String, to: String?, ignoreWhitespace: Bool = false) throws -> String {
-        var arguments = ["diff", "--no-color", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
+        // `--no-relative`: headers name repository paths whatever `diff.relative` says, as the batch (`diffs`) reads them.
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-relative", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
         if let to { arguments.append(to) }
         arguments += ["--", path]
         return try run(arguments, in: directory)
@@ -409,15 +457,7 @@ struct GitService: Sendable {
     /// The files one commit changed, with their lines, against its first parent (the empty tree for the first commit).
     func changes(_ directory: String, commit: GitCommitSummary) throws -> [GitFileChange] {
         let parent = commit.parent ?? Self.emptyTree
-        var files = Self.parseNameStatus(try run(["diff", "--name-status", "-z", "-M", parent, commit.id], in: directory))
-        let counts = Self.parseNumstat((try? run(["diff", "--numstat", "-z", "-M", parent, commit.id], in: directory)) ?? "")
-        for index in files.indices {
-            if let count = counts[files[index].path] {
-                files[index].added = count.added
-                files[index].removed = count.removed
-            }
-        }
-        return files
+        return Self.parseRawNumstat(try run(["diff", "--raw", "--numstat", "-z", "-M", parent, commit.id], in: directory))
     }
 
     /// Fields of `git log`, split by the unit separator, one commit per record separator: hash, parents, subject,

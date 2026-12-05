@@ -71,9 +71,10 @@ extension WorkspaceManager {
 
         let instructions = AgentCredits.launchInstructions(launchInstructions(run), bridgeNote: bridge(for: id)?.note)
         let thread = CodexRPC.threadParams(cwd: run.workingDirectory, model: run.model,
-                                           mcpServers: bridge(for: id)?.codexMCPServers(runID: id),
+                                           mcpServers: codexThreadServers(id, run),
                                            resumeID: run.providerSessionID, instructions: instructions.isEmpty ? nil : instructions,
-                                           ownSubagentsOff: locksOwnSubagents(run))
+                                           ownSubagentsOff: locksOwnSubagents(run),
+                                           skillsOff: run.sessionMCP?.skillsOff ?? [])
         let method = run.providerSessionID == nil ? "thread/start" : "thread/resume"
         client.request("initialize", CodexRPC.initializeParams(), timeout: RPCDeadline.initialize) { [weak self] result in
             Task { @MainActor in
@@ -140,6 +141,8 @@ extension WorkspaceManager {
                                               effort: run.effort,
                                               additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects))
         params.merge(SpeedTiers.codexTurnParam(tier: run.speedTier, offered: speedTiers(for: run))) { $1 }
+        // A typed result the session still owes: Codex holds this turn's final message to the schema.
+        params.merge(run.provider.capabilities.structuredOutput.turnParameters(schema: owedSchema(run))) { $1 }
         // What MCP apps told the agent: text an MCP server wrote, so it goes in as untrusted context.
         let appContexts = takeMcpAppContexts(id)
         if !appContexts.isEmpty {

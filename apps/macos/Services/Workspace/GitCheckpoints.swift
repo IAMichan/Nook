@@ -52,11 +52,23 @@ extension GitService {
         "refs/nook/checkpoints/\(session.uuidString.lowercased())/\(index)"
     }
 
+    /// The commit and tree of `git rev-list --max-count=1 --format=%T HEAD`: "commit <oid>" and then the tree's oid.
+    /// Both nil for anything else (an unborn HEAD gives no output).
+    static func headAndTree(_ output: String) -> (head: String?, tree: String?) {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.count == 2, lines[0].hasPrefix("commit "), !lines[1].isEmpty else { return (nil, nil) }
+        let head = String(lines[0].dropFirst("commit ".count))
+        return head.isEmpty ? (nil, nil) : (head, lines[1])
+    }
+
     /// Captures `directory` (a repository or worktree root) under `ref`. Returns the commit.
     @discardableResult
     func checkpoint(_ directory: String, ref: String) throws -> String {
         try withTemporaryIndex(directory, seedFromCurrentIndex: true) { env in
-            let head = try? git(["rev-parse", "--verify", "-q", "HEAD"], in: directory, env: env).trimmed
+            // HEAD and its tree from one reading of HEAD, in one process (`rev-parse HEAD HEAD^{tree}` reads HEAD twice,
+            // and a commit in between would pair one commit with another's tree); both nil before the first commit.
+            let (head, headTree) = Self.headAndTree((try? git(["rev-list", "--max-count=1", "--format=%T", "HEAD", "--"],
+                                                              in: directory, env: env)) ?? "")
             let seeded = env["GIT_INDEX_FILE"].map { FileManager.default.fileExists(atPath: $0) } ?? false
             if !seeded, let head, !head.isEmpty { try git(["read-tree", head], in: directory, env: env) }
             if seeded { try? revealFlaggedEntries(directory, env: env) }
@@ -70,10 +82,17 @@ extension GitService {
                 try git(["add", "-A", "--", "."], in: directory, env: env)
             }
             let tree = try git(["write-tree"], in: directory, env: env).trimmed
+            let key = CheckpointReuse.key(directory: directory, remote: remote)
+            // A turn that changed no file: the ref points at the same snapshot as before, without a new commit.
+            if let reused = CheckpointReuse.reusable(tree: tree, head: head, headTree: headTree, last: CheckpointReuse.memo[key]),
+               (try? git(["update-ref", ref, reused], in: directory, env: env)) != nil {
+                return reused
+            }
             var arguments = ["commit-tree", tree, "-m", Self.checkpointMessage]
             if let head, !head.isEmpty { arguments += ["-p", head] }
             let commit = try git(arguments, in: directory, env: env).trimmed
             try git(["update-ref", ref, commit], in: directory, env: env)
+            CheckpointReuse.memo[key] = CheckpointReuse.Snapshot(head: head, tree: tree, commit: commit)
             return commit
         }
     }
@@ -182,11 +201,13 @@ extension GitService {
     /// Removes the given checkpoint refs (the ones past a point you went back to).
     func removeCheckpointRefs(_ directory: String, refs: [String]) {
         for ref in refs where ref.hasPrefix("refs/nook/checkpoints/") { _ = try? git(["update-ref", "-d", ref], in: directory, env: [:]) }
+        CheckpointReuse.forget(directory: directory, remote: remote)
     }
 
     /// Removes a session's checkpoints (when the session is deleted).
     func removeCheckpoints(_ directory: String, session: UUID) {
         let prefix = "refs/nook/checkpoints/\(session.uuidString.lowercased())/"
+        CheckpointReuse.forget(directory: directory, remote: remote)
         guard let list = try? git(["for-each-ref", "--format=%(refname)", prefix], in: directory, env: [:]) else { return }
         for ref in list.split(separator: "\n") { _ = try? git(["update-ref", "-d", String(ref)], in: directory, env: [:]) }
     }

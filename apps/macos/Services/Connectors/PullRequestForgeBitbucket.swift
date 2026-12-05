@@ -16,6 +16,8 @@ struct BitbucketPullRequestForge: PullRequestForgeClient {
         features.revert = false
         // Bitbucket Cloud's REST API 2.0 has no per-file viewed state.
         features.viewedFiles = false
+        // Pipelines can only be started anew on a branch; the API has no way to run a failed step or pipeline again.
+        features.rerunChecks = false
         return features
     }()
 

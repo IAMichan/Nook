@@ -237,6 +237,8 @@ struct ClaudeTurnResult: Equatable, Sendable {
     var terminalReason: String? = nil
     /// The HTTP status of a failed API call (429: a usage limit).
     var apiErrorStatus: Int? = nil
+    /// The value a turn started with `--json-schema` returned, as JSON text (`StructuredOutputRoute.launchFlag`).
+    var structuredOutput: String? = nil
 
     /// The end of a turn segment that a steering message (`priority: "now"`) cut off: the turn goes on.
     var endedBySteer: Bool { terminalReason == "aborted_streaming" || terminalReason == "aborted_tools" }
@@ -428,7 +430,8 @@ enum ClaudeStreamParser {
                 usage: usage,
                 permissionDenials: (object["permission_denials"] as? [Any])?.count ?? 0,
                 terminalReason: object["terminal_reason"] as? String,
-                apiErrorStatus: ClaudeStreamParser.number(object["api_error_status"]).map { Int($0) }
+                apiErrorStatus: ClaudeStreamParser.number(object["api_error_status"]).map { Int($0) },
+                structuredOutput: object["structured_output"].map { OutputSchema.text($0) }.flatMap { $0.isEmpty ? nil : $0 }
             ))]
 
         default:

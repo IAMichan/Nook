@@ -25,6 +25,10 @@ struct PullRequestForgeFeatures: Equatable, Sendable {
     /// A "Viewed" mark per file that the forge keeps for you (GitHub's checkbox), read and written with the page's own
     /// marks (`PullRequestViewedFiles`). Without it the marks stay on this Mac.
     var viewedFiles = true
+    /// The log of a failed CI job, read through the forge's API (`failedJobLogs`) for an agent that fixes the failure.
+    var ciLogs = true
+    /// Running the failed CI jobs of the head again through the forge's API (`rerunFailedChecks`).
+    var rerunChecks = true
 
     static let github = PullRequestForgeFeatures()
 }
@@ -59,12 +63,24 @@ protocol PullRequestForgeClient: Sendable {
     func viewedFiles(number: Int) async -> [String: PullRequestFileViewedState]?
     /// Ticks or clears a file's viewed state on the forge. Throws `unsupported` where `features.viewedFiles` is off.
     func setViewed(_ viewed: Bool, path: String, number: Int, detail: PullRequestDetail) async throws
+    /// The failing part of the log of each failed check of the head, at most `CIFailureExcerpt.maxJobs`, only those whose
+    /// name contains `only` when it is set. Throws `unsupported` where `features.ciLogs` is off.
+    func failedJobLogs(detail: PullRequestDetail, only: String?) async throws -> [CIFailedJob]
+    /// Runs the failed CI jobs of the head again; returns how many runs or jobs it restarted. Throws `unsupported` where
+    /// `features.rerunChecks` is off.
+    func rerunFailedChecks(detail: PullRequestDetail) async throws -> Int
 }
 
 extension PullRequestForgeClient {
     func viewer() async -> String { "" }
     func viewedFiles(number: Int) async -> [String: PullRequestFileViewedState]? { nil }
     func setViewed(_ viewed: Bool, path: String, number: Int, detail: PullRequestDetail) async throws {
+        throw PullRequestForgeError.unsupported("This forge")
+    }
+    func failedJobLogs(detail: PullRequestDetail, only: String?) async throws -> [CIFailedJob] {
+        throw PullRequestForgeError.unsupported("This forge")
+    }
+    func rerunFailedChecks(detail: PullRequestDetail) async throws -> Int {
         throw PullRequestForgeError.unsupported("This forge")
     }
 }

@@ -955,6 +955,9 @@ final class WorkspaceManager: ObservableObject {
         // turn after its last line, or for the monitor to end.
         if run.status == .completed, WakeCompletion.holds(timeline(id)) {
             heldWakeCompletions.insert(id)
+        } else if run.status == .completed, retryTypedResult(id) {
+            // A typed result that did not match goes back to the agent once, before anyone hears the turn ended.
+            heldWakeCompletions.remove(id)
         } else {
             heldWakeCompletions.remove(id)
             // A session snoozed until it needs you wakes for good once its turn ended.
@@ -1092,7 +1095,7 @@ final class WorkspaceManager: ObservableObject {
             return false
         }
         let fresh = (fromYou && takeFreshArm(id)) || fresh
-        let text = fromYou ? withRewindNote(id, withMainThreadNote(id, text)) : text
+        let text = fromYou ? withLoadNote(id, withRewindNote(id, withMainThreadNote(id, text))) : text
         let waiting = queued[id].map { !$0.isEmpty && !$0.isHeld } ?? false
         let busy = run.status.isActive || processes[id] != nil || checkpointing.contains(id) || waiting
         var cleared = false
@@ -1505,6 +1508,8 @@ final class WorkspaceManager: ObservableObject {
         if archived {
             WorkspaceBridge.shared.forgetSecrets(run: id)
             store.compactSettled(id)
+            // A nook.json command still waiting for your yes is skipped: nobody answers for an archived session.
+            ProjectScriptApprovals.shared.expire(runID: id)
         }
     }
 
@@ -1553,6 +1558,7 @@ final class WorkspaceManager: ObservableObject {
         runs.removeAll { $0.id == id }
         SessionBrowsers.shared.discard(run: id)
         WorkspaceBridge.shared.forgetSecrets(run: id)
+        ProjectScriptApprovals.shared.expire(runID: id)
         forgetSessionState(id)
         store.deleteEventsAsync(id)
         if selectedRunID == id { selectedRunID = runs.first { !$0.archived }?.id }
@@ -1566,8 +1572,11 @@ final class WorkspaceManager: ObservableObject {
     /// launch, so a change in Settings reaches a session from its next process on.
     func launchInstructions(_ run: WorkspaceRun) -> String {
         let folder = run.projectPath.isEmpty ? run.workingDirectory : run.projectPath
-        return ProjectSettings.instructions(project: settings.sessionDefaults(for: folder).agentInstructions,
-                                            session: run.instructions)
+        let base = ProjectSettings.instructions(project: settings.sessionDefaults(for: folder).agentInstructions,
+                                                session: run.instructions)
+        // Skills turned off for the session, for an agent that cannot take them away itself (`SessionMCP`).
+        guard let note = SessionMCP.skillsNote(run.sessionMCP?.skillsOff ?? [], provider: run.provider) else { return base }
+        return base.isEmpty ? note : base + "\n\n" + note
     }
 
     /// Everything Nook keeps for one session while it runs, gone at once: its processes and connections closed, its
@@ -1650,6 +1659,7 @@ final class WorkspaceManager: ObservableObject {
         sizeCompacting.remove(id)
         bridgeTokens[id] = nil
         BridgeTokenFiles.remove(id, in: bridgeTokenDirectory)
+        SessionMCPFiles.remove(id)
         codexGoalStarting[id] = nil
         codexGoalWaiting[id] = nil
         antigravitySignIns.remove(id)
@@ -1672,6 +1682,7 @@ final class WorkspaceManager: ObservableObject {
         for index in runs.indices where !runs[index].archived && !runs[index].status.isActive && runs[index].updatedAt < cutoff {
             runs[index].archived = true
             store.compactSettled(runs[index].id)
+            ProjectScriptApprovals.shared.expire(runID: runs[index].id)
             changed = true
         }
         if changed { scheduleSave() }

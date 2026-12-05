@@ -642,6 +642,21 @@ final class ScheduledTaskStore: ObservableObject {
             finish(task.id, status: .succeeded, error: nil)
         case .nook:
             await runInNook(task, prompt: prompt, trigger: trigger, previous: previous, app: app)
+        case .workflow(let name, let path):
+            // The run is followed in the Agents tab and kept by the workflow runner; this task's run is the start.
+            let runner = AgentWorkflowRunner.shared
+            guard !path.isEmpty, let workflow = runner.workflow(named: name, folder: path) else {
+                return finish(task.id, status: .failed, error: "automation.sched.error.noWorkflow")
+            }
+            let provider = WorkspaceSettings.shared.composerDefaults(for: path).provider
+            let permission = Self.effectivePermission(stored: options[task.id]?.permission, provider: provider, trigger: trigger)
+            do {
+                try runner.start(workflow, input: prompt, folder: path, provider: provider, permission: permission,
+                                 startedBy: tr("automation.sched.workflowStartedBy", task.title))
+                finish(task.id, status: .succeeded, error: nil)
+            } catch {
+                finish(task.id, status: .failed, error: error.localizedDescription)
+            }
         }
     }
 

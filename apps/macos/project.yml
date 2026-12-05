@@ -234,6 +234,7 @@ targets:
       - path: Core/I18n+Toast.swift
       - path: Core/I18n+WorkflowParity.swift
       - path: Core/I18n+Confirm.swift
+      - path: Core/I18n+SessionMCP.swift
       - path: Core/I18n+Buddy.swift
       - path: Core/I18n+Quiet.swift
       - path: Core/I18n+Sounds.swift
@@ -254,7 +255,9 @@ targets:
       - path: Core/I18n+Goals.swift
       - path: Core/I18n+SourceControl.swift
       - path: Core/I18n+ForgeWork.swift
+      - path: Core/I18n+Issues.swift
       - path: Core/I18n+Remote.swift
+      - path: Core/I18n+RemoteHandoff.swift
       - path: Core/I18n+NookMachines.swift
       - path: Core/I18n+ChatMedia.swift
       - path: Core/I18n+ChatRead.swift
@@ -266,6 +269,7 @@ targets:
       - path: Core/I18n+WorktreeCleanup.swift
       - path: Core/I18n+WorktreeSetup.swift
       - path: Core/I18n+ScriptTrust.swift
+      - path: Core/I18n+Workflows.swift
       - path: Core/I18n+Automation.swift
       - path: Core/I18n+ChatCompose.swift
       - path: Core/I18n+PullRequests.swift
@@ -483,16 +487,21 @@ targets:
       - path: Services/Connectors/PullRequestForgeGitCafe.swift
       - path: Services/Connectors/PullRequestForgeBitbucket.swift
       - path: Services/Connectors/PullRequestForgeAzureDevOps.swift
+      - path: Services/Connectors/PullRequestCI.swift
       - path: Services/Connectors/PullRequestEvents.swift
       - path: Services/Connectors/PullRequestChangeBreakdown.swift
       - path: Services/Connectors/PullRequestFilter.swift
       - path: Services/Connectors/PullRequestQuery.swift
       - path: Services/Connectors/PullRequestQuickActions.swift
       - path: Services/Connectors/PullRequestStack.swift
+      - path: Services/Issues/IssueModels.swift
+      - path: Services/Issues/IssueParsing.swift
+      - path: Services/Issues/IssueWork.swift
       - path: Services/Connectors/MCP/MCPOAuth.swift
       - path: Services/Workspace/WorkspaceModels.swift
       - path: Services/Workspace/RunChangeKeys.swift
       - path: Services/Workspace/SessionProjects.swift
+      - path: Services/Workspace/SessionRepoWorktrees.swift
       - path: Services/Workspace/AgentAttention.swift
       - path: Services/Workspace/Delegation.swift
       - path: Services/Workspace/Rewind.swift
@@ -552,6 +561,7 @@ targets:
       - path: ../../packages/protocol/Sources/CompanionDiagnosticsLog.swift
       - path: ../../packages/protocol/Sources/CompanionResilience.swift
       - path: ../../packages/protocol/Sources/CompanionPullRequests.swift
+      - path: ../../packages/protocol/Sources/CompanionIssues.swift
       - path: ../../packages/protocol/Sources/CompanionShare.swift
       - path: ../../packages/protocol/Sources/CompanionWire.swift
       - path: ../../packages/protocol/Sources/CompanionHistory.swift
@@ -637,6 +647,8 @@ targets:
       - path: Services/Workspace/RemoteMCPTunnel.swift
       - path: Services/Workspace/AndroidDevices.swift
       - path: Services/Workspace/RemoteBridge.swift
+      - path: Services/Workspace/SessionMCP.swift
+      - path: Services/Workspace/NookEvents.swift
       - path: Services/Workspace/NookCommandLine.swift
       - path: Services/Workspace/SyntaxTokenizer.swift
       - path: Services/Workspace/Keybindings.swift
@@ -655,6 +667,7 @@ targets:
       - path: Services/Workspace/LimitPool.swift
       - path: Services/Workspace/WorkspaceBridgeProtocol.swift
       - path: Services/Workspace/WorkspaceBridgeArguments.swift
+      - path: Services/Workspace/WorkspaceBridgePullRequests.swift
       - path: Services/BrowserExtension/BrowserExtensionHost.swift
       - path: Services/BrowserExtension/BrowserExtensionHub.swift
       - path: Services/BrowserExtension/BrowserExtensionLook.swift
@@ -717,11 +730,17 @@ targets:
       - path: Services/Workspace/RemoteMachines.swift
       - path: Services/Workspace/NookMachines.swift
       - path: Services/Workspace/MachineBalance.swift
+      - path: Services/Workspace/MachineLoad.swift
+      - path: Services/Workspace/PortForwards.swift
       - path: Services/Workspace/RemoteFolderFinder.swift
+      - path: Services/Workspace/RemoteHandoff.swift
+      - path: Services/Workspace/RemoteHandoffRunner.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
       - path: Services/Workspace/ProjectScriptTrust.swift
       - path: Services/Workspace/ProjectScriptApprovals.swift
+      - path: Services/Workspace/OutputSchema.swift
+      - path: Services/Workspace/AgentWorkflow.swift
       - path: Services/Workspace/SettleActions.swift
       - path: Services/Workspace/ProcessTree.swift
       - path: Services/Workspace/TerminalTitle.swift
@@ -753,6 +772,7 @@ targets:
       - path: Services/Workspace/TextGeneration.swift
       - path: Services/Workspace/TextGenerators.swift
       - path: Services/Workspace/GitCheckpoints.swift
+      - path: Services/Workspace/GitCaches.swift
       - path: Services/Workspace/ConversationRollback.swift
       - path: Services/Workspace/TranscriptFollow.swift
       - path: Services/Workspace/GitQuickActions.swift
@@ -767,6 +787,7 @@ targets:
       - path: Services/Connectors/ConnectorDomains.swift
       - path: Services/Workspace/AgentTimeline.swift
       - path: Services/Workspace/GitService.swift
+      - path: Services/Workspace/GitDiffBatch.swift
       - path: Services/Workspace/GitIndexStat.swift
       - path: Services/Workspace/WorktreeCheckoutCache.swift
       - path: Services/Workspace/SourceControl.swift

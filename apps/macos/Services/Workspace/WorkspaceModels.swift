@@ -47,7 +47,10 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         processChannel: .claudeStreamJSON, idleConnection: .parkedProcess, probesLaunchFlags: true,
                                         promptSuggestions: .agentStream, reportsContextBreakdown: true,
                                         additionalDirectories: .launchFlag("--add-dir"),
-                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]))
+                                        ownSubagentsOff: .launchArguments(["--disallowedTools", "Agent", "Task", "Workflow"]),
+                                        conversationImport: .claudeProjects,
+                                        sessionMCP: .claudeConfigFile, skillsOff: .claudeSettings, exclusiveMCP: .claudeStrict,
+                                        structuredOutput: .launchFlag("--json-schema"))
         case .codex:
             // Over app-server Codex asks for approval, streams its answer and reports its context window. "Auto" routes its
             // approval requests to Codex's own reviewer (`approvalsReviewer: auto_review`).
@@ -58,24 +61,34 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
                                         // `effort` on app-server's `turn/start`; `codex exec` takes it as a config override.
                                         effort: .launchConfig("model_reasoning_effort"), idleConnection: .appServer,
                                         promptSuggestions: .threadSample,
-                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature)
+                                        additionalDirectories: .codexWritableRoots, ownSubagentsOff: .codexFeature,
+                                        conversationImport: .codexRollouts,
+                                        sessionMCP: .codexConfig, skillsOff: .codexConfig,
+                                        structuredOutput: .turnParameter("outputSchema"))
         case .gemini:
             // Over ACP Gemini asks Nook for permission; its headless fallback cannot (auto_edit or yolo there). Its effort
-            // is the session's `thought_level` option over ACP; the headless fallback has no flag for it.
+            // is the session's `thought_level` option over ACP; the headless fallback has no flag for it. No conversation
+            // import ("Continue on…"): its chats sit under a project name its own registry (`projects.json`) hands out, so a
+            // copied chat is not found; the new place starts from a summary.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: false, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
                                         effort: .sessionOption, idleConnection: .acpSession,
-                                        additionalDirectories: .launchListFlag("--include-directories"))
+                                        additionalDirectories: .launchListFlag("--include-directories"),
+                                        exclusiveMCP: .geminiAllowList)
         case .antigravity:
             // ACP, with its conversations on disk in ~/.gemini/antigravity. It restarts its agent session to switch models,
             // which ends a running prompt, so its settings wait for the next message. Its connection is not opened ahead
-            // of time: signing in could open Google's page just because you looked at the session.
+            // of time: signing in could open Google's page just because you looked at the session. "Auto" is its own
+            // reviewer mode ("auto") where the account offers it; elsewhere it edits only (`AntigravityAcp.mode`).
+            // No conversation import: its conversations are kept by Google's service and its own cache, not in a file
+            // another machine can resume.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
-                                        policies: [.ask, .acceptEdits, .bypass], effort: .sessionOption, idleConnection: .none)
+                                        policies: [.ask, .acceptEdits, .auto, .bypass], effort: .sessionOption, idleConnection: .none)
         case .cursor:
-            // ACP, with its conversations on disk in ~/.cursor (its ACP server has no session/list).
+            // ACP, with its conversations on disk in ~/.cursor (its ACP server has no session/list). No conversation import:
+            // a chat is a SQLite store under the MD5 of its folder, an undocumented format Nook does not write.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], liveSettings: true,
@@ -88,22 +101,26 @@ enum RunProvider: String, Codable, CaseIterable, Identifiable, Sendable {
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: false,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], steering: true, echoesSteers: true,
-                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none)
+                                        effort: .launchFlag("--thinking"), processChannel: .piRPC, idleConnection: .none,
+                                        conversationImport: .piSessions,
+                                        sessionMCP: .none)
         case .opencode:
             // OpenCode 2.0.18 and newer over its own server (`opencode serve`, `OpenCodeServe`): a denial carries your
             // reason in its answer, questions come as forms, and the model's variants are its effort levels. An older
             // OpenCode, a session on another machine, or a server that does not start runs over ACP like Grok below
-            // (there the reason goes as a message of its own: `AcpTurnDriver`). No "auto": OpenCode has no reviewer.
+            // (there the reason goes as a message of its own: `AcpTurnDriver`). No "auto": OpenCode has no reviewer. No
+            // conversation import: its sessions live in its own database keyed by the repository's first commit.
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
                                         reportsCost: true, reportsContextWindow: true, reportsCacheTokens: true,
                                         policies: [.ask, .acceptEdits, .bypass], pastSessions: .agent, liveSettings: true,
                                         denyReason: .inResponse, effort: .sessionOption, idleConnection: .acpSession,
                                         serverTransport: .openCodeServe,
-                                        additionalDirectories: .openCodeRules)
+                                        additionalDirectories: .openCodeRules, skillsOff: .openCodeRules)
         case .grok, .acp:
-            // No "auto" for any ACP agent (Gemini CLI, Antigravity and Cursor above too): none offers a reviewer that approves
+            // No "auto" for these ACP agents (Gemini CLI and Cursor above too; Antigravity has its own): none offers a reviewer that approves
             // routine actions itself. Gemini CLI's modes are default/auto_edit/yolo/plan, Antigravity's the same, Cursor's
             // agent/plan/ask, OpenCode's build/plan, and Grok only has --always-approve; Nook does not guess what is risky.
+            // No conversation import for Grok or an ACP agent you add: neither says where it keeps a conversation.
             // ACP: permission requests, cancel, streamed messages and thoughts, usage updates with context and cost. Their
             // earlier sessions come from the agent itself (`session/list`).
             return ProviderCapabilities(approvals: true, interrupt: true, streamingText: true, planMode: true,
@@ -141,8 +158,10 @@ struct ProviderCapabilities: Equatable, Sendable {
     /// The agent can fork its own conversation (Claude Code's `--fork-session`); otherwise a fork starts from a summary.
     var nativeFork = false
     /// Going back to before a message also rolls back the agent's own conversation, and how (`ConversationRollbackRoute`);
-    /// otherwise only the files go back and the agent keeps remembering.
-    var rollback: ConversationRollbackRoute = .none
+    /// otherwise only the files go back and the agent keeps remembering. An agent that cannot drop turns itself starts a new
+    /// conversation that gets what stays as a summary (`freshWithHistory`), as t3code's "Edit from here" does for
+    /// Antigravity.
+    var rollback: ConversationRollbackRoute = .freshWithHistory
     var canRollbackConversation: Bool { rollback != .none }
     /// The agent can fork its conversation at an earlier turn, not only at its end.
     var canForkFromTurn = false
@@ -212,6 +231,18 @@ struct ProviderCapabilities: Equatable, Sendable {
     var additionalDirectories: AdditionalDirectoryDelivery = .contextOnly
     /// How the agent's own subagent tools are switched off while its session is the main thread (`MainThread`).
     var ownSubagentsOff: OwnSubagentsOff = .instructionOnly
+    /// How the agent's own conversation goes along when a session continues on another machine ("Continue on…",
+    /// `RemoteHandoff`): a file its CLI resumes from wherever it is copied to. Without one the new place starts from a
+    /// summary of the timeline, as a switch to another agent does.
+    var conversationImport: ConversationImportRoute = .none
+    /// How the MCP servers chosen for a session reach the agent (`SessionMCP`); every ACP agent takes them in `session/new`.
+    var sessionMCP: SessionMCPDelivery = .acpSession
+    /// How skills turned off for a session are kept from the agent (`SessionMCP.skillsNote`).
+    var skillsOff: SkillsOffDelivery = .instructionOnly
+    /// How "only these servers" leaves the agent's own MCP servers out, if it can.
+    var exclusiveMCP: ExclusiveMCPDelivery = .none
+    /// How a typed result (`output_schema`, `OutputSchema`) reaches the agent besides the instruction every agent gets.
+    var structuredOutput: StructuredOutputRoute = .instruction
 }
 
 /// See `ProviderCapabilities.ownSubagentsOff`. An agent's own subagents and workflows run hidden inside its session; a
@@ -270,6 +301,10 @@ enum ConversationRollbackRoute: String, Sendable {
     /// The agent drops later turns itself before the next turn (Codex app-server's `thread/rollback`); not over
     /// `codex exec`, which cannot.
     case threadRollback
+    /// The agent cannot drop turns (every ACP agent, OpenCode, Pi): its next turn starts a new conversation, and what
+    /// stays of the timeline goes ahead of your message as a summary (`ContextHandoff`). The agent then knows the kept
+    /// turns as a summary, not word for word.
+    case freshWithHistory
     case none
 }
 
@@ -623,6 +658,8 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var lineage: RunLineage? = nil
     /// Another agent started it (`session_start`, a suggestion card): the Agents list and header say which one.
     var starter: RunStarter? = nil
+    /// The caller asked for a typed result (`output_schema`): the schema, its retry, and the parsed result (`OutputSchema`).
+    var outputContract: OutputContract? = nil
     /// Reasoning effort for the next turns ("low", "medium", "high"); nil is the agent's own default.
     var effort: String? = nil
     /// The speed tier for the next turns (`SpeedTiers`); nil is the agent's standard speed.
@@ -653,8 +690,20 @@ struct WorkspaceRun: Codable, Identifiable, Equatable, Sendable {
     var extraProjects: [String]? = nil
     /// The `extraProjects` list last communicated to the agent in `<nook_context>`. Reset on fresh conversations.
     var extraProjectsTold: [String]? = nil
+    /// Nook's MCP servers and the skills chosen for this session (`SessionMCP`); nil: none of Nook's servers, every skill.
+    /// A change counts from the agent's next start or resume.
+    var sessionMCP: SessionMCPSelection? = nil
+    /// The session's own worktrees of its other repositories (`SessionRepoWorktrees`): a session in a worktree works on
+    /// the same branch in each attached repository, never in that repository's main checkout. `extraProjects` holds the
+    /// worktree folders; this keeps which repository each came from.
+    var extraWorktrees: [RepoWorktree]? = nil
     /// Every additional project folder explicitly attached to this session.
     var attachedProjects: [String] { extraProjects ?? [] }
+    /// The folders this session works in: its own, its worktree, and its worktrees of other repositories. Worktree
+    /// cleanup leaves every one of them alone while the session exists.
+    var occupiedFolders: [String] {
+        [workingDirectory] + (worktreePath.map { [$0] } ?? []) + (extraWorktrees ?? []).map(\.path)
+    }
     /// Explicitly attached projects followed by any other projects auto-detected from file edits, without duplicates.
     var allOtherProjects: [String] {
         var combined: [String] = []
@@ -1227,12 +1276,16 @@ struct NewRunConfig: Equatable, Sendable {
     var projectPath = ""
     /// Additional local project folders to attach alongside `projectPath` when starting the session.
     var extraProjects: [String] = []
+    /// Nook's MCP servers and skills for the session (`SessionMCP`); nil takes the project's defaults.
+    var sessionMCP: SessionMCPSelection? = nil
     var baseBranch = ""
     var branchName = ""
     var worktreeRoot = ""
     var instructions = ""
     /// Set for a task that another session delegated.
     var delegation: DelegationLink? = nil
+    /// The caller wants a typed result: the last message must end with JSON that matches this schema (`OutputSchema`).
+    var outputContract: OutputContract? = nil
     /// Run on another machine over SSH, in this folder there (or a new worktree of it there).
     var remote: RemoteTarget? = nil
     /// Set for a session of a model comparison after its first one (see `ModelComparison`).

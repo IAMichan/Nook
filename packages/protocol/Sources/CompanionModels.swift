@@ -164,6 +164,8 @@ enum CompanionOp: String, Codable, Sendable, CaseIterable {
     /// in the answer); one pull request in full by its address (`item`; `pull` in the answer); an action on it
     /// (`item`, `pullAction`); and a new session that works on it (`pullWork`; `created` in the answer).
     case pulls, pull, pullAct, pullWork
+    /// The Mac's issues from every forge and tracker it reads (`CompanionFeature.issues`; `issues` in the answer).
+    case issues
     /// Older sessions than the live list holds, a page at a time, and older sessions that match words
     /// (`CompanionFeature.history`): `text` is the words (nil or empty pages through all of them), `item` the cursor
     /// from the last page's `CompanionResponse.cursor` (nil: from the start). `sessions` in the answer, and `cursor`
@@ -343,6 +345,8 @@ enum CompanionFeature {
     /// comments and checks (`PullDigest`), the Summary's side info, the conversation and threads, and the actions of the
     /// Mac's menu (`PullDetailDigest.actions`, the new `CompanionPullAction.Kind`s).
     static let pullActions = "pullActions"
+    /// The Mac answers `issues`: the Issues page's list (`CompanionIssues.swift`).
+    static let issues = "issues"
     /// The Mac answers `notifySettings` and takes `notifySet`.
     static let notifySettings = "notifySettings"
     /// The Nook tab does what the Mac's does (`CompanionNookChats.swift`): `chatAct`, `chatSearch`, the list's flags on
@@ -368,7 +372,7 @@ enum CompanionFeature {
     static let all = [agentsTab, gitQuick, scheduledTasks, preview, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
                       steer, liveTimeline, diff, images, clock, revoke, foreground, resume, pullRequests, attachments, history,
                       compression, filePreview, liveChats, avatars, fullTranscript, appIcons, liveConversation, deviceKey, chatActions, nookChats, pullActions, notifySettings,
-                      nookComposer, actionSuggestions]
+                      nookComposer, actionSuggestions, issues]
 }
 
 /// A new session, as the phone asks for it. The Mac decides the rest (account, model, permissions) from its own defaults.
@@ -582,6 +586,8 @@ struct CompanionResponse: Codable, Equatable, Sendable {
     var revoked: Bool? = nil
     /// Pull requests of `pulls`: the Mac's list, or the linked ones of the session asked for.
     var pulls: [PullDigest]? = nil
+    /// The issues of `issues`.
+    var issues: [IssueDigest]? = nil
     /// The pull request of `pull`, and of `pullAct` after the action.
     var pull: PullDetailDigest? = nil
     /// On an update the Mac sends by itself: the chat `inboxLines` belong to (`watchChat`).

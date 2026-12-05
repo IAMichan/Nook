@@ -11,6 +11,7 @@ pub mod autonomy;
 pub mod balance;
 pub mod bridge;
 pub mod bridge_nook;
+pub mod bridge_pr_actions;
 pub mod bridge_sessions;
 pub mod browser;
 pub mod browser_history;

@@ -16,6 +16,8 @@ extension WorkspaceManager {
         }
         // A steer held while the agent changed a file goes in once the change is done.
         if heldSteers[id] != nil, !timeline.isEditing { releaseHeldSteers(id) }
+        // A server address printed in a session on another machine: offered for forwarding here, for every agent alike.
+        if run(id)?.remote != nil, let printed = Self.printedText(signal) { offerForwards(id, text: printed) }
         for effect in effects {
             switch effect {
             case .toolStarted(let name):

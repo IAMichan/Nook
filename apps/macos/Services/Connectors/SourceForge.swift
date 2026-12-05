@@ -133,7 +133,10 @@ enum SourceForge {
         }
     }
 
+    /// Every way a request is opened goes through here, so the one of a session started from an issue names that issue
+    /// ("Closes #12", "Fixes ENG-42"; see `IssueSessionLinks`).
     static func create(repo: RemoteRepository, title: String, body: String, head: String, base: String, draft: Bool) async throws -> URL {
+        let body = IssueSessionLinks.closingBody(body, branch: head, repo: repo)
         switch repo.host {
         case .github: return try await GitHubPullRequests.create(repo: repo.displayName, title: title, body: body, head: head, base: base, draft: draft)
         case .gitlab: return try await GitLabMergeRequests.create(repo: repo, title: title, body: body, head: head, base: base, draft: draft)
@@ -151,7 +154,8 @@ enum SourceForge {
 
     /// The forge's own "new request" page, title and description filled in.
     static func newRequestPage(repo: RemoteRepository, base: String, head: String, title: String, body: String, draft: Bool = false) -> URL? {
-        repo.newPullRequestURL(base: base, head: head, title: title, body: String(body.prefix(6_000)), draft: draft)
+        let body = IssueSessionLinks.closingBody(body, branch: head, repo: repo)
+        return repo.newPullRequestURL(base: base, head: head, title: title, body: String(body.prefix(6_000)), draft: draft)
     }
 
     static func word(_ repo: RemoteRepository) -> String { repo.host.usesMergeRequests ? "merge request" : "pull request" }

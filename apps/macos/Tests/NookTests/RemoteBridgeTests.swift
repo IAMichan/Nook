@@ -12,6 +12,23 @@ final class RemoteBridgeTests: XCTestCase {
         XCTAssertTrue(RemoteBridge.allows(.sessionRead))
     }
 
+    /// A pull request is on its forge, not on this Mac: a session on another machine reads its CI and re-runs or changes
+    /// it with the same approvals as on the Mac (opening one still needs git on the Mac).
+    func testPullRequestToolsReachAnotherMachine() {
+        for tool: BridgeTool in [.pullRequestCILogs, .pullRequestRerunChecks, .pullRequestUpdate] {
+            XCTAssertTrue(RemoteBridge.allows(tool), tool.rawValue)
+        }
+        XCTAssertFalse(RemoteBridge.allows(.pullRequestCreate))
+        XCTAssertTrue(RemoteBridge.instructions.contains("pull_request_update"))
+        XCTAssertFalse(BridgePullRequestOwnership.readsLocalFolder(directory: "/home/a/app", remote: true))
+        XCTAssertFalse(BridgePullRequestOwnership.readsLocalFolder(directory: "", remote: false), "an assistant has no folder")
+        XCTAssertTrue(BridgePullRequestOwnership.readsLocalFolder(directory: "/Users/a/app", remote: false))
+        // Changing a pull request asks also a remote session with every right.
+        let caller = BridgeCaller(kind: .run(id), agent: "Codex", title: "", directory: "/home/a/app", mode: .agent,
+                                  permission: .bypass, remote: true)
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: caller), .ask(.outward))
+    }
+
     func testAnotherMachineReachesOnlyItsOwnSession() {
         XCTAssertFalse(RemoteBridge.allows(.sessionList))
         XCTAssertFalse(RemoteBridge.allows(.sessionSearch))

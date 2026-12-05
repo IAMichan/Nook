@@ -597,6 +597,12 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-149** `nook.json` commands run by themselves only when allowed: a trust list per project and exact command text, a request with Run, Always allow for this project and Skip above the composer and in the panel's corner, skipping goes on without the script, commands you add yourself count as allowed, and Settings › Projects lists and revokes them (`ProjectScriptTrust`, `ProjectScriptApprovals`, `ProjectScriptApprovalStrip`, `ProjectScriptTrustSection`). · M
 
+- [ ] **AG-182** With AG-149: the corner request folds a command list after four lines with Show all / Show less (`ProjectScriptPreview`), and an unanswered cleanup request counts as Skip when its session is archived or deleted, or after a day (`ProjectScriptApprovals.expire`, `settleLifetime`) · S
+
+- [ ] **AG-183** Rewind's conversation for every agent that cannot drop turns (Gemini CLI, Antigravity, OpenCode, Cursor, Grok, Pi, ACP agents): the next turn starts a new conversation with what stays as a summary (`ConversationRollbackRoute.freshWithHistory`, `ConversationRollback.keptHandoff`), and Antigravity's "Auto" through its own ACP mode `auto` where the session lists it (`AntigravityAcp.mode`, `AcpSessionSettings.offers`) · S
+
+- [ ] **AG-184** Multi-repo sessions in worktrees: a worktree of each attached repository on the session's branch from its `HEAD`, folders inside a repository mapped into its worktree, a failed one left on its main checkout with a note, and cleanup that leaves every folder a session works in alone (`SessionRepoWorktrees`, `WorkspaceManager+RepoWorktrees`, `WorkspaceRun.occupiedFolders`) · M
+
 ### 4.6 Side panel per session
 
 - [ ] **AG-100** One right panel per session with Changes, Terminal, Browser, PR, Files, Outputs, Subagents tabs, and one browser per session (`SessionToolPanel`, `SessionTools`, `SidePanelTabOrder`) · L Partly done (2026-11-20): per-session `SessionSidePanel` with all 7 tabs (Plans/Outputs, Subagents, Terminal, Browser, Changes, PR, File), resizable hairline, tab strip with hover close and pinning, maximize, and empty-state launcher. Open: dedicated browser instance per session.
@@ -657,6 +663,24 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-143** Close several pull requests in one go, with an optional comment that goes first (`PullRequestBatchClose`) · S Done (2026-11-27): Select in the pull request list, then the selection bar's Close with a confirmation; `core/src/connectors/pull_batch_close.rs` runs them one after the other through `github_comment_pr` and `github_close_pr` (`github_close_pull_requests`), leaves one open whose comment was refused, and every call goes to the action log.
 
+- [ ] **AG-160** Issues beside pull requests: the issues assigned to you, mentioning you or written by you from GitHub, GitLab, Gitea/Forgejo, Linear and Jira, with filters and saved views, a notice for a newly assigned issue, and "Start session from issue" (prompt, worktree named after the issue, a chip on the session, the closing line in its pull request) (`IssuesPanel`, `IssueStore`, `IssueSources`, `IssueParsing`, `IssueSessionLinks`, `IssueClosingReference`, `IssueSettingsSection`). The Tauri app has none of it yet, and its companion server does not answer `issues` (`CompanionIssues.swift`) · L
+
+- [x] **AG-150** Bridge tools for an agent's pull request: failed CI job logs trimmed to the failing part (`pull_request_ci_logs`), re-running failed jobs (`pull_request_rerun_checks`), labels, draft/ready, reviewers, merge and close (`pull_request_update`, merge and close always approved), and `labels` / `worktree` on `pull_request_create` (`WorkspaceBridge+PullRequestActions`, `WorkspaceBridgePullRequests`, `PullRequestCI`) · M Done (2026-12-04): `core/src/workspace/bridge_pr_actions.rs`, `src-tauri/src/workspace/bridge/pr_actions.rs`; GitHub only, the Tauri forge client has no CI log, re-run or label calls for the other forges.
+
+- [ ] **AG-170** Nook's MCP servers per session: the Tools pill in the session options (new and running), project defaults, and delivery per agent (`SessionMCP`, `WorkspaceManager+SessionMCP`, `SessionMCPMenu`, `ProviderCapabilities.sessionMCP`) · L
+
+- [ ] **AG-171** Skills off per session and "only these servers" (`SessionMCP.claudeSettings`, `codexSkills`, OpenCode `skill` deny rules, `exclusiveArguments`) · M
+
+- [ ] **AG-172** Pull request bridge tools for sessions on another machine and for assistants through the remote MCP (`RemoteBridge.allows`, `RemoteAccessLevel`, `BridgePullRequestOwnership.readsLocalFolder`) · S
+
+- [ ] **AG-173** Events for outside agents: the remote MCP's `nook://events` resource (`NookEventsResource`, `BridgeRPC.Resources`) · S
+
+- [ ] **AG-174** Outgoing webhooks with HMAC signatures, retries and a delivery log in Settings › Automation (`NookEventCenter`, `OutgoingWebhookSigning`, `OutgoingWebhookRetry`, `OutgoingWebhooksSection`) · M
+
+- [ ] **AG-180** Fingerprint-first pull request polling: one cheap batched GraphQL request for `updatedAt`, head commit, note counts, check counts per state and merge state, then full reads only for pull requests whose fingerprint moved; reads older than ten minutes are always read in full (`GitHubSnapshotBatcher`, `GitHubPullRequestSnapshotQuery.fingerprintBody`) · S
+
+- [ ] **AG-181** Syntax colors for the added languages in `src/lib/syntax.ts`: Ruby, PHP, Kotlin, Java/Groovy, C/C++/Objective-C, C#, Lua, SQL (keywords in any case), TOML/INI (keys before `=`), Dockerfiles, PowerShell (`<# #>`), fish and ksh as shell, `#include`/`#region` as directives, Lua's `--[[` before its `--` (`SyntaxTokenizer`, `MarkdownView` fence aliases) · S
+
 ### 4.9 Automation and remote
 
 - [x] **AG-130** Scheduled tasks that act on their own without a session (#1676); Nook Chat as a target is BR-15…BR-17 · M
@@ -665,9 +689,23 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [x] **AG-132** Remote machines over SSH (`RemoteMachines`, `RemoteBridge`, `RemoteHostDiscovery`, `RemoteMachinesSettings`, #1533) · L Update 2026-11-27: machines (alias or user@host, port, key file) are kept in `machines.json` with a connection test that lists the agents found there (Settings › Devices › Machines), and a new session picks where it runs under the composer ("Runs on": this computer or a machine); the agent then runs there through `ssh` in a folder there, which Nook checks first (`core/src/workspace/remote.rs`, `manager_remote.rs`). Password logins (`remote_passwords.rs`, Nook as its own askpass program), worktrees and git over ssh (`Git::on`), hosts from `~/.ssh/config`, `known_hosts` and the tailnet (`remote_discovery.rs`), and Nook's browser/page/own-session tools forwarded over SSH with a per-session token (`remote_bridge.rs`, `src-tauri/src/workspace/bridge.rs`) are all in.
 
+- [ ] **AG-175** Durable workflows: saved steps (agent prompt, wait, question, shell, fan-out with a concurrency limit, join) carried out by Nook, saved after every step and resumed after a restart; Settings › Automation › Workflows, *Run workflow* in the palette, a workflow as a scheduled task's destination, `"workflows"` in nook.json, the run cards above the Agents list and their questions in the panel's corner (`AgentWorkflow`, `AgentWorkflowRunner`, `AgentWorkflowViews`, `AgentWorkflowsSection`) · L
+
+- [ ] **AG-176** `workflow_run` bridge tool: inline or named workflows, outline on the approval card, the caller told when the run ends, `run_id` to read a run (`WorkspaceBridge+Workflows`) · M
+
+- [ ] **AG-177** Typed turn results: `output_schema` on `delegate_task` and `session_start` (and workflow steps), the reply validated against the schema with one retry carrying the problems, `result` / `resultError` in task and session results; Claude Code `--json-schema` and Codex `outputSchema` where present (`OutputSchema`, `OutputContract`, `ProviderCapabilities.structuredOutput`) · M
+
 - [ ] **AG-133** Nook as a remote MCP server with tunnel and grants (`RemoteMCP*`, `RemoteMCPSettings`) · L
 
 - [x] **AG-134** Stop a dev server the session started, also on settle · S Done (2026-11-23): `core/src/workspace/dev_stop.rs` tracks dev servers by process ancestry from Nook's terminals and spawned agents, re-verifies the PID before stopping, and exposes `workspace_dev_servers` and `workspace_stop_dev_server` in `views/workspace/Terminals.svelte`.
+
+- [ ] **AG-165** Continue a session on another machine: "Continue on" (this computer ⇄ an SSH machine, or between machines) after a confirmation and an audit entry; WIP as a snapshot commit on a temporary `nook/handoff/<id>` branch through the shared remote into a new worktree there (changes uncommitted again), else an rsync copy; the old session ends with a link to the new one (`RemoteHandoff`, `WorkspaceManager+RemoteHandoff`, `AppModel+RemoteHandoff`) · L
+
+- [ ] **AG-166** The agent's own conversation carried along on "Continue on" where its CLI resumes a copied file: Claude Code's `projects/<folder>/<session>.jsonl`, Codex's rollout file, Pi's session file (`ProviderCapabilities.conversationImport`, `ConversationPaths`); every other agent starts from the switch summary · M
+
+- [ ] **AG-167** Ports of a session on another machine forwarded to this computer: listening ports from its folder there (`ss`/`lsof`, `RemotePortScan`) above its browser, local addresses the agent prints offered once in the timeline, `ssh -N -L` on loopback, forwards listed per machine with Stop in Settings › Machines, stopped on quit (`PortForwardManager`, `RemoteForwardStrip`, `ForwardedPortsSection`) · M
+
+- [ ] **AG-168** Heavy load (CPU, memory, disk) of the place a session runs on told to its agent once per episode in the hidden part of the next message, with hysteresis and a timeline line (`MachineLoad`, `LoadEpisodes`, `WorkspaceManager+MachineLoad`) · S
 
 ## 5. Chat apps, mail and connectors (CH)
 

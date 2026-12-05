@@ -26,6 +26,8 @@ struct OpenCodeLink {
     var grants: [OpenCodeServe.Rule] = []
     /// Nook's bridge as this session's MCP server in OpenCode, once added.
     var bridgeServer: String?
+    /// The MCP servers chosen for the session (`SessionMCP`), as added to OpenCode.
+    var sessionServers: [String] = []
     var prepared = false
     var models: [OpenCodeServe.Model] = []
     var commands: [AgentSlashCommand] = []
@@ -227,6 +229,12 @@ extension WorkspaceManager {
             let reply = await host.send("PUT", "/api/experimental/mcp/\(name)", query: location, body: config)
             if reply.ok { openCodeLinks[id]?.bridgeServer = name }
         }
+        // The MCP servers chosen for the session, under names only it may use.
+        for server in sessionMCPLaunch(run)?.servers ?? [] {
+            let name = SessionMCP.openCodeName(server, runID: id)
+            let reply = await host.send("PUT", "/api/experimental/mcp/\(name)", query: location, body: SessionMCP.openCodeConfig(server))
+            if reply.ok { openCodeLinks[id]?.sessionServers.append(name) }
+        }
     }
 
     /// The effort levels of the session's model: its variants.
@@ -250,7 +258,9 @@ extension WorkspaceManager {
             mode: run.mode,
             grants: link?.grants ?? [],
             bridgeServer: link?.bridgeServer,
-            additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects)
+            additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
+            sessionServers: link?.sessionServers.isEmpty == false ? SessionMCP.openCodePrefix(runID: id) : nil,
+            skillsOff: run.sessionMCP?.skillsOff ?? []
         )
     }
 
@@ -764,8 +774,8 @@ extension WorkspaceManager {
         guard let link = openCodeLinks.removeValue(forKey: id) else { return }
         warmPrompts[id] = nil
         guard let host = openCodeHosts[link.host] else { return }
-        if let server = link.bridgeServer {
-            let location = OpenCodeServe.locationQuery(link.directory)
+        let location = OpenCodeServe.locationQuery(link.directory)
+        for server in [link.bridgeServer].compactMap({ $0 }) + link.sessionServers {
             Task { _ = await host.send("DELETE", "/api/experimental/mcp/\(server)", query: location, timeout: 5) }
         }
         guard !openCodeLinks.values.contains(where: { $0.host == link.host }) else { return }

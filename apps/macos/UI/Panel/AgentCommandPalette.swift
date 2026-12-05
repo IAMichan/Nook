@@ -97,8 +97,27 @@ struct AgentCommandPalette: View {
         if !parsed.actionsOnly { out += recentEntries(parsed) }
         out += filtered(sessionEntries, parsed)
         out += filtered(navigationEntries, parsed)
+        out += filtered(workflowEntries, parsed)
         out += filtered(settingsEntries, parsed)
         return out
+    }
+
+    /// "Run workflow: …" for each of your workflows and the open project's nook.json ones, in the open session's folder
+    /// (else your last project), with nothing for `{{input}}`; Settings › Automation › Workflows asks for input.
+    private var workflowEntries: [Entry] {
+        let folder = current?.folder.isEmpty == false ? current!.folder : WorkspaceSettings.shared.lastProject
+        guard !folder.isEmpty else { return [] }
+        let runner = AgentWorkflowRunner.shared
+        let own = runner.workflows
+        let project = runner.projectWorkflows(folder: folder).filter { flow in !own.contains { $0.name == flow.name } }
+        return (own + project).map { workflow in
+            Entry(id: "w:" + workflow.id.uuidString, group: .navigation, symbol: "list.number",
+                  title: tr("palette.workflow.run", workflow.name), detail: AgentPathFormat.tilde(folder)) {
+                try? AgentWorkflowLaunch.start(workflow, input: "", folder: folder)
+                viewModel.show(.panel(.agents))
+                return false
+            }
+        }
     }
 
     /// Keeps the entries that match every word, the best match first, in their order otherwise.
@@ -178,6 +197,14 @@ struct AgentCommandPalette: View {
                     app.workspace.moveSession(id, toProject: path); return false
                 })
             }
+            if app.workspace.canContinueElsewhere(id) {
+                for place in app.workspace.continueTargets(for: id) {
+                    out.append(Entry(id: "s:continueOn:" + (place.machineID ?? "mac"), group: .session, symbol: "arrow.right.circle",
+                                     title: tr("session.continueOn.to", app.workspace.placeName(place))) {
+                        app.confirmContinueOn(id, place: place); return false
+                    })
+                }
+            }
             if app.workspace.folderGone(id) {
                 out.append(Entry(id: "s:locateFolder", group: .session, symbol: "folder.badge.questionmark",
                                  title: tr("session.locateFolder")) {
@@ -254,6 +281,9 @@ struct AgentCommandPalette: View {
                   command: "search.toggle") { run("search.toggle") },
             Entry(id: "n:pulls", group: .navigation, symbol: PullRequestIcon.generic, title: tr("agents.footer.pullRequests")) {
                 viewModel.selectedAgentID = AgentsPage.pullRequests; return false
+            },
+            Entry(id: "n:issues", group: .navigation, symbol: "smallcircle.filled.circle", title: tr("issues.title"), detail: tr("issues.footerHint")) {
+                viewModel.selectedAgentID = AgentsPage.issues; return false
             },
             Entry(id: "n:actions", group: .navigation, symbol: "play.circle", title: tr("actions.title"), detail: tr("actions.footerHint")) {
                 viewModel.selectedAgentID = AgentsPage.actions; return false

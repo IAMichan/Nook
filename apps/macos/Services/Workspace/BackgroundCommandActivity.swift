@@ -132,6 +132,11 @@ struct BackgroundCommandProbe: Sendable {
     private var goneSince: TimeInterval?
     private var goneOutput: Date?
 
+    /// The last reading found none of its processes: the next miss reports it gone, so that reading should be fresh
+    /// (at most `freshReading` seconds old).
+    var missedLast: Bool { misses > 0 }
+    static let freshReading: TimeInterval = 0.5
+
     /// How long a command must stay gone, its output file still, before it counts as ended: an agent may never report the
     /// end of a command (Claude Code drops the note for a call it moved to the background), and its row then spun on.
     static let endedAfter: TimeInterval = 45

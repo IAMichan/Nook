@@ -98,6 +98,8 @@ final class WorkspaceBridge: ObservableObject {
         SecretFiles.standard.removeAll()
         // So do the token files of sessions from that run: their tokens open nothing any more.
         BridgeTokenFiles.removeAll(in: NookPaths.bridgeTokenDirectory)
+        // And the MCP server files of sessions (`SessionMCP`): they hold the servers' secrets.
+        BridgeTokenFiles.removeAll(in: NookPaths.sessionMCPDirectory)
         server.onMessage = { [weak self] data, connection in
             Task { @MainActor in
                 if let self { self.handle(data, connection, remote: false) } else { connection.reply(nil) }
@@ -289,7 +291,12 @@ final class WorkspaceBridge: ObservableObject {
             withdraw.cancel()
             connectionClosed(connection)
         }
-        return await BridgeRPC.response(to: message, instructions: instructions, offered: level.offered) { tool, arguments in
+        // What happened in Nook since the assistant last looked (`NookEventsResource`), at every level: it says no more than
+        // session_list does.
+        let events = BridgeRPC.Resources(list: [NookEventsResource.descriptor], templates: [NookEventsResource.template]) { uri in
+            await MainActor.run { NookEventsResource.text(NookEventCenter.shared.log, address: uri) }
+        }
+        return await BridgeRPC.response(to: message, instructions: instructions, offered: level.offered, resources: events) { tool, arguments in
             let outcome = await self.call(tool, arguments, context)
             self.audit(tool, BridgeCaller(kind: .external, agent: name, title: "", directory: "", mode: nil, permission: nil),
                        Self.summary(arguments), outcome.isError ? "remote assistant: refused or failed" : "remote assistant: done")
@@ -495,6 +502,7 @@ final class WorkspaceBridge: ObservableObject {
             case .sessionQuestions: return await sessionQuestions(arguments, caller, context)
             case .renderPage: return renderPage(arguments, caller)
             case .sessionSuggest: return suggestSession(arguments, caller)
+            case .workflowRun: return await workflowRun(arguments, caller, context)
             case .deviceList, .deviceOpen, .deviceScreenshot, .deviceClose: return try await device(tool, arguments, caller)
             case .browserSnapshot: return try await browserSnapshot(arguments, caller)
             case .browserClick, .browserType: return try await browserInteract(tool, arguments, caller, context)
@@ -505,6 +513,9 @@ final class WorkspaceBridge: ObservableObject {
             case .runScheduledTaskNow: return try await runScheduledTaskNow(arguments, caller, context)
             case .watchPullRequest: return try await watchPullRequest(arguments, caller)
             case .getPullRequestStatus: return try await pullRequestStatus(arguments, caller)
+            case .pullRequestCILogs: return try await pullRequestCILogs(arguments, caller)
+            case .pullRequestRerunChecks: return try await pullRequestRerunChecks(arguments, caller, context)
+            case .pullRequestUpdate: return try await pullRequestUpdate(arguments, caller, context)
             case .requestSecret: return await requestSecret(arguments, caller, context)
             case .nookTools: return nookTools(arguments)
             case .nookUse: return await nookUse(arguments, caller, context)
@@ -972,8 +983,20 @@ final class WorkspaceBridge: ObservableObject {
         let pullRequestVerdict = verdict(.pullRequestCreate, caller, userAsked: userAsked)
         if case .refuse(let reason) = pullRequestVerdict { return .error(Self.refusal(reason)) }
         guard let git = GitService.shared else { throw NookError("Git is not available on this Mac.") }
+        let labels = BridgePullRequestUpdate.strings(arguments["labels"])
 
-        let directory = caller.directory
+        // Another worktree of the same repository than the caller's folder, when it asks for one: only one that
+        // `git worktree list` of its own repository names.
+        var source = caller.directory
+        if let requested = BridgeArgs.string(arguments["worktree"]) {
+            let own = caller.directory
+            let trees = await Task.detached(priority: .userInitiated) { (try? git.worktrees(own)) ?? [] }.value
+            switch BridgePullRequestSource.resolve(requested, worktrees: trees, callerDirectory: own) {
+            case .failure(let error): return .error(error.message)
+            case .success(let tree): if let tree { source = tree.path }
+            }
+        }
+        let directory = source
         let sessionBase: String? = {
             if case .run(let id) = caller.kind { return app?.workspace.run(id)?.baseBranch }
             return nil
@@ -1008,7 +1031,10 @@ final class WorkspaceBridge: ObservableObject {
         await GitHubCLILogin.read()
         let viaConnector = SourceForge.canCreate(forge)
         // Read as prose in the approval: the description is Markdown, the title above it in bold.
-        var detail = "\(repo) · `\(branch)` → `\(base)`\(draft && viaConnector ? " · draft" : "")\n\n**\(title)**"
+        var detail = "\(repo) · `\(branch)` → `\(base)`\(draft && viaConnector ? " · draft" : "")"
+        if directory != caller.directory { detail += " · " + AgentPathFormat.tilde(directory) }
+        if !labels.isEmpty { detail += " · " + labels.map { "`\($0)`" }.joined(separator: " ") }
+        detail += "\n\n**\(title)**"
         let clean = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty { detail += "\n\n" + clean }
         var notes = [tr("bridge.approval.prPush", branch, facts.remote)]
@@ -1042,14 +1068,16 @@ final class WorkspaceBridge: ObservableObject {
                 let link = try await SourceForge.create(repo: forge, title: title, body: body, head: branch, base: base, draft: draft)
                 audit(.pullRequestCreate, caller, "\(repo) \(branch) → \(base)", link.absoluteString)
                 app?.showCreatedPullRequest(link, run: runID)
-                return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote) and opened the \(word)\(draft ? " as draft" : ""): \(link.absoluteString)")
+                let labelled = await addLabels(labels, to: link, caller)
+                return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote) and opened the \(word)\(draft ? " as draft" : ""): \(link.absoluteString)\(labelled)")
             } catch {
                 // One that already exists for the branch is the answer, not an error.
                 if let found = await SourceForge.requests(repo: forge, branch: branch),
                    let open = found.first(where: { $0.state.isOpen }), let link = URL(string: open.url) {
                     audit(.pullRequestCreate, caller, "\(repo) \(branch) → \(base)", link.absoluteString)
                     app?.showCreatedPullRequest(link, run: runID)
-                    return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote). The branch already has an open \(word): \(link.absoluteString)")
+                    let labelled = await addLabels(labels, to: link, caller)
+                    return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote). The branch already has an open \(word): \(link.absoluteString)\(labelled)")
                 }
                 refused = error
             }
@@ -1064,7 +1092,8 @@ final class WorkspaceBridge: ObservableObject {
         audit(.pullRequestCreate, caller, "\(repo) \(branch) → \(base)", "pagina op \(forge.hostName) geopend")
         let reason = refused.map { "\(forge.hostName) refused to open it through the API (\($0.localizedDescription)), so " }
             ?? "Nook has no connection to \(forge.hostName), so "
-        return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote). \(reason)it opened the page for a new \(word) in Nook's browser, in the corner of your chat, for the user to finish. Do not open it in another browser or retry with gh: Nook shows the \(word) above the composer as soon as it exists.")
+        let unlabelled = labels.isEmpty ? "" : " The labels are not set: once it exists, add them with pull_request_update."
+        return BridgeRPC.ToolResult(text: "Pushed \(branch) to \(remote). \(reason)it opened the page for a new \(word) in Nook's browser, in the corner of your chat, for the user to finish. Do not open it in another browser or retry with gh: Nook shows the \(word) above the composer as soon as it exists.\(unlabelled)")
     }
 
     // MARK: Delegation
@@ -1168,6 +1197,12 @@ final class WorkspaceBridge: ObservableObject {
         let wait = (arguments["wait"] as? Bool) ?? false
         let timeout = min(Self.maxWait, max(1, (arguments["timeout_seconds"] as? Int) ?? Self.defaultWait))
         let key = ((arguments["client_request_id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // A typed result: the child ends with JSON matching the schema, which Nook checks (and asks once more for).
+        let contract: OutputContract?
+        switch OutputSchema.parse(arguments["output_schema"]) {
+        case .failure(let failure): return .error(failure.message)
+        case .success(let schema): contract = schema.map { OutputContract(schema: OutputSchema.text($0)) }
+        }
 
         // A retry of the same call returns the task that is already there.
         if !key.isEmpty, let existing = workspace.delegatedChild(of: parent.id, key: key) {
@@ -1217,6 +1252,10 @@ final class WorkspaceBridge: ObservableObject {
         var config = NewRunConfig()
         config.title = ((arguments["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         config.task = DelegationPolicy.prompt(task: task, role: role)
+        if let contract {
+            config.outputContract = contract
+            config.task += "\n\n" + OutputSchema.instruction(contract.schema)
+        }
         config.provider = provider
         config.profileID = provider == parent.provider ? parent.profileID
             : (app.connectedProfiles(for: provider).first ?? app.profiles.preferredProfile(provider.kind)).id

@@ -908,6 +908,8 @@ final class CompanionServer: ObservableObject {
             return await pullAct(request, app: app)
         case .pullWork:
             return await pullWork(request, app: app)
+        case .issues:
+            return issues(request)
         case .notifySettings:
             return notifySettings(request, deviceID: deviceID, app: app)
         case .notifySet:

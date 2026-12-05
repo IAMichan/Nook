@@ -37,6 +37,10 @@ pub enum BridgeTool {
     PullRequestCreate,
     WatchPullRequest,
     GetPullRequestStatus,
+    // An agent's pull request: failed CI and changes to it (`bridge_pr_actions`).
+    PullRequestCiLogs,
+    PullRequestRerunChecks,
+    PullRequestUpdate,
     SessionList,
     SessionRead,
     SessionStart,
@@ -84,7 +88,7 @@ pub const SERVER_NAME: &str = "nook";
 pub const TOOL_PREFIX: &str = "mcp__nook__";
 
 impl BridgeTool {
-    pub const ALL: [BridgeTool; 48] = [
+    pub const ALL: [BridgeTool; 51] = [
         Self::WorkspaceInfo,
         Self::TerminalRun,
         Self::TerminalRead,
@@ -105,6 +109,9 @@ impl BridgeTool {
         Self::PullRequestCreate,
         Self::WatchPullRequest,
         Self::GetPullRequestStatus,
+        Self::PullRequestCiLogs,
+        Self::PullRequestRerunChecks,
+        Self::PullRequestUpdate,
         Self::SessionList,
         Self::SessionRead,
         Self::SessionStart,
@@ -157,6 +164,7 @@ impl BridgeTool {
             Self::PullRequestCreate => "pull_request_create",
             Self::WatchPullRequest => "watch_pull_request",
             Self::GetPullRequestStatus => "get_pull_request_status",
+            t @ (Self::PullRequestCiLogs | Self::PullRequestRerunChecks | Self::PullRequestUpdate) => super::bridge_pr_actions::name(t),
             Self::SessionList => "session_list",
             Self::SessionRead => "session_read",
             Self::SessionStart => "session_start",
@@ -229,6 +237,7 @@ impl BridgeTool {
             | Self::DelegateTask
             | Self::TaskCancel => Effect::Local,
             Self::PullRequestCreate => Effect::Outward,
+            t @ (Self::PullRequestCiLogs | Self::PullRequestRerunChecks | Self::PullRequestUpdate) => super::bridge_pr_actions::effect(t),
             t @ (Self::NookTools
             | Self::NookUse
             | Self::NookChatList
@@ -270,6 +279,7 @@ impl BridgeTool {
             Self::PullRequestCreate => tr("Pull request", "Pull request"),
             Self::WatchPullRequest => tr("Volg pull request", "Watch pull request"),
             Self::GetPullRequestStatus => tr("Status pull request", "Pull request status"),
+            t @ (Self::PullRequestCiLogs | Self::PullRequestRerunChecks | Self::PullRequestUpdate) => super::bridge_pr_actions::label(t),
             Self::SessionList => tr("Nook-sessies", "Nook sessions"),
             Self::SessionRead => tr("Lees sessie", "Read session"),
             Self::SessionStart => tr("Start sessies", "Start sessions"),
@@ -349,6 +359,7 @@ impl BridgeTool {
             Self::TaskCancel => "Stops a delegated task and any tasks it delegated.",
             Self::PullRequestCreate => "Proposes a pull request for the current branch of your folder. The user approves it in Nook first; Nook then pushes the branch and opens the pull request through GitHub's API with the user's own connection (or GitHub's page in Nook's browser to finish it). Use this instead of `gh pr create`, also when gh reports a rate limit. Commit your work before calling this. Returns the link.",
             Self::WatchPullRequest => "Starts (or stops with stop: true) watching a pull request or merge request for this session. Nook checks CI, merge conflicts, reviews and merge/close state in the background and wakes this session when something actionable happens.",
+            t @ (Self::PullRequestCiLogs | Self::PullRequestRerunChecks | Self::PullRequestUpdate) => super::bridge_pr_actions::summary(t),
             Self::GetPullRequestStatus => "Reads the current status of a pull request or merge request (defaults to the open PR for this folder's branch): state, CI checks, mergeability/conflicts, reviews and comments.",
             Self::SessionList => "Lists the user's sessions in Nook (most recent first): id, title, agent, status, folder and branch. Use it to find a session to read with session_read.",
             Self::SessionStart => "Starts 1-20 top-level sessions (default: beside you; or folder, worktree, or scratch). The user approves unless full rights. Returns their ids. Use delegate_task instead when you need a subtask's result.",
@@ -475,10 +486,13 @@ impl BridgeTool {
                     "title": {"type": "string", "description": "Title of the pull request."},
                     "body": {"type": "string", "description": "Description in Markdown: what changed and how it was tested."},
                     "base": {"type": "string", "description": "Branch to merge into. Defaults to the session's base branch or the repository's default branch."},
-                    "draft": {"type": "boolean", "description": "Open as draft. Default true."}
+                    "draft": {"type": "boolean", "description": "Open as draft. Default true."},
+                    "labels": {"type": "array", "items": {"type": "string"}, "description": "Labels to add."},
+                    "worktree": {"type": "string", "description": "Open from another worktree of this repository: its path or branch (default: your folder)."}
                 }),
                 &["title"],
             ),
+            t @ (Self::PullRequestCiLogs | Self::PullRequestRerunChecks | Self::PullRequestUpdate) => super::bridge_pr_actions::schema(t),
             Self::WatchPullRequest => object(
                 json!({
                     "url": {"type": "string", "description": "Pull request or merge request URL (defaults to the open PR for this folder's branch)."},
@@ -664,7 +678,7 @@ impl BridgeTool {
             "name": self.name(),
             "description": self.summary(),
             "inputSchema": self.schema(),
-            "annotations": {"readOnlyHint": self.effect() == Effect::Read, "openWorldHint": self.effect() == Effect::Outward || matches!(self, Self::BrowserOpen | Self::BrowserClick | Self::BrowserType | Self::WatchPullRequest | Self::GetPullRequestStatus)}
+            "annotations": {"readOnlyHint": self.effect() == Effect::Read, "openWorldHint": self.effect() == Effect::Outward || matches!(self, Self::BrowserOpen | Self::BrowserClick | Self::BrowserType | Self::WatchPullRequest | Self::GetPullRequestStatus | Self::PullRequestCiLogs)}
         })
     }
 }
@@ -755,6 +769,9 @@ pub fn verdict(tool: BridgeTool, caller: &BridgeCaller, command: Option<RiskLeve
     }
     if super::bridge_nook::TOOLS.contains(&tool) {
         return super::bridge_nook::verdict(tool, caller, true);
+    }
+    if super::bridge_pr_actions::TOOLS.contains(&tool) {
+        return super::bridge_pr_actions::verdict(tool, caller, true);
     }
     if tool.effect() == Effect::Read {
         return Verdict::Allow;
@@ -884,7 +901,7 @@ pub fn terminal_tail(text: &str, lines: usize, limit: usize) -> String {
 }
 
 /// De toelichting voor de agent, na je eigen instructies.
-pub const INSTRUCTIONS: &str = "You are running inside Nook, a desktop app the user is watching while you work. Nook's workspace is available through the `nook` MCP tools: start long-running processes such as dev servers or watchers with terminal_run (the user sees them in Nook's terminal; check their output with terminal_read), open local or https pages in Nook's browser with browser_open and verify them with browser_read (its text and console), and when the work is committed and ready, propose a pull request with pull_request_create (the user approves it in Nook). You can check or watch a pull request with get_pull_request_status and watch_pull_request, search/organize/inspect other sessions with session_search, session_organize and session_questions, manage scheduled tasks with schedule_task / list_scheduled_tasks / update_scheduled_task / run_scheduled_task_now (changes always ask the user), and ask the user for API keys or tokens safely with request_secret (delivered as an owner-only file by default so the value stays out of chat history). nook_tools and nook_use reach Nook's own tools, connectors and settings (actions wait for the user's approval), chat_list, chat_read and chat_send reach the user's chat apps, nook_chat_list, nook_chat_read and nook_chat_send reach Nook Chat, and take_over_screen lets you read the user's screen for a while. Always open pull requests that way, never with `gh pr create --web` or by opening GitHub's page in the user's browser; when `gh` reports a rate limit, call pull_request_create, which uses GitHub's API instead. Short commands whose output you need right away can still run in your own shell.";
+pub const INSTRUCTIONS: &str = "You are running inside Nook, a desktop app the user is watching while you work. Nook's workspace is available through the `nook` MCP tools: start long-running processes such as dev servers or watchers with terminal_run (the user sees them in Nook's terminal; check their output with terminal_read), open local or https pages in Nook's browser with browser_open and verify them with browser_read (its text and console), and when the work is committed and ready, propose a pull request with pull_request_create (the user approves it in Nook). You can check or watch a pull request with get_pull_request_status and watch_pull_request, read its failed CI logs with pull_request_ci_logs, re-run failed checks with pull_request_rerun_checks, and change it (labels, draft/ready, reviewers, merge, close) with pull_request_update, search/organize/inspect other sessions with session_search, session_organize and session_questions, manage scheduled tasks with schedule_task / list_scheduled_tasks / update_scheduled_task / run_scheduled_task_now (changes always ask the user), and ask the user for API keys or tokens safely with request_secret (delivered as an owner-only file by default so the value stays out of chat history). nook_tools and nook_use reach Nook's own tools, connectors and settings (actions wait for the user's approval), chat_list, chat_read and chat_send reach the user's chat apps, nook_chat_list, nook_chat_read and nook_chat_send reach Nook Chat, and take_over_screen lets you read the user's screen for a while. Always open pull requests that way, never with `gh pr create --web` or by opening GitHub's page in the user's browser; when `gh` reports a rate limit, call pull_request_create, which uses GitHub's API instead. Short commands whose output you need right away can still run in your own shell.";
 
 /// Hoe een sessie die Nook draait de brug krijgt: de MCP-server op de opdrachtregel van de agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

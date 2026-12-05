@@ -26,6 +26,8 @@ struct NookNotice<Trailing: View>: View {
     /// The title and its line wrap instead of staying on one line (a toast, which has room to grow).
     var wraps: Bool = false
     var onOK: () -> Void = {}
+    /// How many lines the detail of a wrapping notice shows; nil shows all of it (a request opened with Show all).
+    var detailLines: Int? = 4
     /// What a notice that waits for you asks with (`NookNoticeActions`: Allow and Deny), or a small extra control
     /// (the toast's copy button). Plain actions go in `actions`.
     @ViewBuilder var trailing: () -> Trailing
@@ -50,7 +52,7 @@ struct NookNotice<Trailing: View>: View {
                         Text(detail)
                             .font(NookTheme.TextStyle.detail)
                             .foregroundStyle(NookTheme.textSecondary)
-                            .lineLimit(wraps ? 4 : 1)
+                            .lineLimit(wraps ? detailLines : 1)
                             .truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: wraps)
                     }

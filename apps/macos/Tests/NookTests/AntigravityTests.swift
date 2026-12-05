@@ -51,6 +51,14 @@ final class AntigravityTests: XCTestCase {
         XCTAssertEqual(AntigravityAcp.mode(.agent, permission: .acceptEdits), "auto_edit")
         XCTAssertEqual(AntigravityAcp.mode(.agent, permission: .ask), "default")
         XCTAssertEqual(AntigravityAcp.mode(.plan, permission: .bypass), "plan")
+        // "Auto" is Antigravity's own reviewer where the account offers it, else edits only.
+        XCTAssertEqual(AntigravityAcp.mode(.agent, permission: .auto, offersAuto: true), "auto")
+        XCTAssertEqual(AntigravityAcp.mode(.agent, permission: .auto, offersAuto: false), "auto_edit")
+        XCTAssertEqual(AntigravityAcp.mode(.plan, permission: .auto, offersAuto: true), "plan")
+        XCTAssertTrue(RunProvider.antigravity.capabilities.policies.contains(.auto))
+        let info: [String: Any] = ["modes": ["availableModes": [["id": "default"], ["id": "auto"], ["id": "plan"]]]]
+        XCTAssertTrue(AcpSessionSettings.offers(mode: "auto", info: info))
+        XCTAssertFalse(AcpSessionSettings.offers(mode: "auto", info: ["modes": ["availableModes": [["id": "default"]]]]))
         XCTAssertTrue(AntigravityAcp.looksInstalled(["agentInfo": ["name": "antigravity-acp", "version": "1.3.0"],
                                                      "authMethods": [["id": "oauth-personal", "name": "Google"]]]))
         XCTAssertFalse(AntigravityAcp.looksInstalled(["agentInfo": ["name": "other"], "authMethods": [["id": "oauth-personal"]]]))

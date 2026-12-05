@@ -169,13 +169,14 @@ enum AntigravityAcp {
         return components.url
     }
 
-    /// The mode for the session's rights.
-    static func mode(_ mode: ExecutionMode, permission: PermissionPolicy) -> String {
+    /// The mode for the session's rights. `offersAuto`: the session lists Antigravity's own reviewer mode ("auto"), which
+    /// depends on the account; without it "Auto" edits only, as "Allow edits" does (Nook answers the rest).
+    static func mode(_ mode: ExecutionMode, permission: PermissionPolicy, offersAuto: Bool = false) -> String {
         if mode == .plan { return "plan" }
         switch permission {
         case .bypass: return "yolo"
-        // Antigravity has no reviewer mode; an old "auto" setting edits only.
-        case .acceptEdits, .auto: return "auto_edit"
+        case .auto: return offersAuto ? "auto" : "auto_edit"
+        case .acceptEdits: return "auto_edit"
         case .ask: return "default"
         }
     }

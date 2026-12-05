@@ -241,7 +241,7 @@ enum CILogParser {
         ("##[warning]", .warning), ("##[notice]", .notice),
     ]
 
-    private static func plainKind(_ line: String) -> CILog.Line.Kind {
+    static func plainKind(_ line: String) -> CILog.Line.Kind {
         let lower = line.lowercased()
         if lower.contains("error:") || lower.contains("build failed") || lower.contains("test failed")
             || lower.hasPrefix("fatal:") { return .error }

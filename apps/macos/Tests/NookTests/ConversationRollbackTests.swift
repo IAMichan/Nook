@@ -11,8 +11,9 @@ final class ConversationRollbackTests: XCTestCase {
     func testCapabilities() {
         XCTAssertTrue(RunProvider.claude.capabilities.canRollbackConversation)
         XCTAssertTrue(RunProvider.codex.capabilities.canRollbackConversation)
-        for provider in RunProvider.allCases where provider.usesACP {
-            XCTAssertFalse(provider.capabilities.canRollbackConversation, provider.rawValue)
+        // Every agent that cannot drop turns itself starts a new conversation with what stays as a summary.
+        for provider in RunProvider.allCases where provider.usesACP || provider == .pi || provider == .opencode {
+            XCTAssertEqual(provider.capabilities.rollback, .freshWithHistory, provider.rawValue)
         }
     }
 
@@ -84,9 +85,26 @@ final class ConversationRollbackTests: XCTestCase {
         XCTAssertEqual(ConversationRollback.plan(provider: .claude, mark: headless, log: log, currentSession: "s2"), .unavailable)
     }
 
-    func testOtherAgentsAreFilesOnly() {
+    func testOtherAgentsStartAgainWithWhatStays() {
         let mark = ConversationMark(session: "x", provider: .gemini, turns: 1, head: "u")
-        XCTAssertEqual(ConversationRollback.plan(provider: .gemini, mark: mark, log: nil, currentSession: "x"), .unavailable)
+        for provider in [RunProvider.gemini, .antigravity, .cursor, .opencode, .grok, .pi, .acp] {
+            XCTAssertEqual(ConversationRollback.plan(provider: provider, mark: mark, log: nil, currentSession: "x"), .freshWithHistory)
+            XCTAssertEqual(ConversationRollback.plan(provider: provider, mark: nil, log: nil, currentSession: "x"), .freshWithHistory,
+                           "no mark needed: the timeline says what stays")
+        }
+        XCTAssertNil(ConversationRollback.merge(PendingRollback(resumeSession: "s", resumeAt: "h"), with: .freshWithHistory))
+    }
+
+    func testKeptHandoffLeavesOutWhatWentBack() {
+        var later = RunEvent(kind: .user, text: "second request")
+        later.rolledBack = true
+        let events = [RunEvent(kind: .user, text: "first request"), RunEvent(kind: .assistant, text: "done with the first"), later]
+        let handoff = ConversationRollback.keptHandoff(events, source: "Antigravity")
+        XCTAssertNotNil(handoff)
+        XCTAssertTrue(handoff?.text.contains("first request") == true)
+        XCTAssertFalse(handoff?.text.contains("second request") == true)
+        XCTAssertTrue(handoff?.text.contains("rewound") == true)
+        XCTAssertNil(ConversationRollback.keptHandoff([later], source: "Antigravity"), "nothing stays: a plain new conversation")
     }
 
     func testAnotherAgentStartsTheLogAgain() {

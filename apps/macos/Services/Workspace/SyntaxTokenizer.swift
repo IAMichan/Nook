@@ -1,30 +1,51 @@
 import Foundation
 
 // Syntax colors for code in diffs: a small tokenizer for the languages agents touch most (Swift, TypeScript and
-// JavaScript, Python, Rust, Go, JSON, YAML, shell, CSS, HTML and Markdown). It reads one line at a time, carrying a block
-// comment or a multi-line string over to the next, and returns token ranges in UTF-16 offsets. It never has to be
-// right about everything: an unknown construct simply stays plain. Foundation only, so it is tested on its own and runs
-// off the main thread (`DiffSyntax`).
+// JavaScript, Python, Rust, Go, Ruby, PHP, Kotlin, Java, the C family, C#, Lua, SQL, JSON, YAML, TOML, Dockerfiles,
+// shell and PowerShell, CSS, HTML and Markdown). It reads one line at a time, carrying a block comment or a multi-line
+// string over to the next, and returns token ranges in UTF-16 offsets. It never has to be right about everything: an
+// unknown construct simply stays plain. Foundation only, so it is tested on its own and runs off the main thread
+// (`DiffSyntax`).
 
 enum SyntaxLanguage: String, CaseIterable, Hashable, Sendable {
-    case swift, typescript, python, rust, go, json, yaml, shell, css, html, markdown
+    case swift, typescript, python, rust, go, ruby, php, kotlin, java
+    /// C, C++ and Objective-C.
+    case c
+    case csharp, lua, sql, json, yaml, toml, dockerfile, shell, powershell, css, html, markdown
 
     /// The language of a file by its name; nil for one the tokenizer does not know (it is shown plain).
     static func detect(path: String) -> SyntaxLanguage? {
         let name = (path as NSString).lastPathComponent.lowercased()
         switch name {
-        case ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".envrc": return .shell
+        case ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".envrc", ".env", ".zshenv", ".bash_aliases":
+            return .shell
+        case "dockerfile", "containerfile": return .dockerfile
+        case "gemfile", "rakefile", "podfile", "brewfile", "fastfile", "appfile", "guardfile", "vagrantfile": return .ruby
+        case "cargo.lock", "poetry.lock", "uv.lock", ".editorconfig", ".gitconfig": return .toml
         default: break
         }
+        // "Dockerfile.dev", "api.dockerfile".
+        if name.hasPrefix("dockerfile.") || name.hasPrefix("containerfile.") { return .dockerfile }
         switch (name as NSString).pathExtension {
         case "swift": return .swift
         case "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs": return .typescript
         case "py", "pyi": return .python
         case "rs": return .rust
         case "go": return .go
+        case "rb", "rake", "gemspec", "ru": return .ruby
+        case "php", "phtml": return .php
+        case "kt", "kts": return .kotlin
+        case "java", "groovy", "gradle": return .java
+        case "c", "h", "cc", "cpp", "cxx", "c++", "hpp", "hh", "hxx", "m", "mm", "ino": return .c
+        case "cs", "csx": return .csharp
+        case "lua": return .lua
+        case "sql", "psql": return .sql
         case "json", "jsonc", "json5": return .json
         case "yml", "yaml": return .yaml
-        case "sh", "bash", "zsh": return .shell
+        case "toml", "ini", "cfg": return .toml
+        case "dockerfile", "containerfile": return .dockerfile
+        case "sh", "bash", "zsh", "ksh", "fish", "bats", "command", "csh", "tcsh": return .shell
+        case "ps1", "psm1", "psd1": return .powershell
         case "css", "scss", "less": return .css
         case "html", "htm", "xml", "svg", "vue", "svelte", "plist": return .html
         case "md", "markdown", "mdx": return .markdown
@@ -96,6 +117,12 @@ enum SyntaxTokenizer {
         var signedNumbers = false
         /// A `#` comment only starts at the line's start or after a space (shell, YAML: `${#x}`, `a#b`).
         var hashNeedsSpace = false
+        /// Keywords match in any case (SQL, PowerShell); `keywords` is then written in lowercase.
+        var caseInsensitiveKeywords = false
+        /// What follows a key: `:` (JSON, YAML, CSS) or `=` (TOML).
+        var keySeparator: UInt16 = colon
+        /// `#name` is a preprocessor directive, shown as an attribute (`#include`, `#region`).
+        var hashDirectives = false
         /// Precomputed UTF-16 comment markers so `Lexer.init` does zero heap allocations per line.
         let lineCommentUnits: [(text: String, units: [UInt16])]
         let blockOpenUnits: [UInt16]?
@@ -104,7 +131,11 @@ enum SyntaxTokenizer {
              quotes: Set<UInt16> = [quote, apostrophe], tripleQuotes: Bool = false, multilineBacktick: Bool = false,
              keywords: Set<String> = [], literals: Set<String> = [], capitalizedTypes: Bool = false,
              attributes: Bool = false, variables: Bool = false, keys: Bool = false, dashInNames: Bool = false,
-             hashNumbers: Bool = false, signedNumbers: Bool = false, hashNeedsSpace: Bool = false) {
+             hashNumbers: Bool = false, signedNumbers: Bool = false, hashNeedsSpace: Bool = false,
+             caseInsensitiveKeywords: Bool = false, keySeparator: UInt16 = colon, hashDirectives: Bool = false) {
+            self.caseInsensitiveKeywords = caseInsensitiveKeywords
+            self.keySeparator = keySeparator
+            self.hashDirectives = hashDirectives
             self.lineComments = lineComments
             self.block = block
             self.quotes = quotes
@@ -144,6 +175,32 @@ enum SyntaxTokenizer {
                                             hashNeedsSpace: true)
         private static let cssSpec = Spec(block: ("/*", "*/"), keywords: ["important"], attributes: true, keys: true, dashInNames: true,
                                           hashNumbers: true)
+        private static let rubySpec = Spec(lineComments: ["#"], quotes: [quote, apostrophe, backtick], keywords: rubyKeywords,
+                                           literals: ["true", "false", "nil"], capitalizedTypes: true, attributes: true)
+        private static let phpSpec = Spec(lineComments: ["//", "#"], block: ("/*", "*/"), keywords: phpKeywords,
+                                          literals: ["true", "false", "null", "TRUE", "FALSE", "NULL"], capitalizedTypes: true,
+                                          variables: true)
+        private static let kotlinSpec = Spec(lineComments: ["//"], block: ("/*", "*/"), quotes: [quote, apostrophe], tripleQuotes: true,
+                                             keywords: kotlinKeywords, literals: ["true", "false", "null"], capitalizedTypes: true,
+                                             attributes: true)
+        private static let javaSpec = Spec(lineComments: ["//"], block: ("/*", "*/"), quotes: [quote, apostrophe], tripleQuotes: true,
+                                           keywords: javaKeywords, literals: ["true", "false", "null"], capitalizedTypes: true,
+                                           attributes: true)
+        private static let cSpec = Spec(lineComments: ["//"], block: ("/*", "*/"), quotes: [quote, apostrophe], keywords: cKeywords,
+                                        literals: ["true", "false", "NULL", "nullptr", "nil", "YES", "NO"], capitalizedTypes: true,
+                                        attributes: true, hashDirectives: true)
+        private static let csharpSpec = Spec(lineComments: ["//"], block: ("/*", "*/"), quotes: [quote, apostrophe],
+                                             keywords: csharpKeywords, literals: ["true", "false", "null"], capitalizedTypes: true,
+                                             hashDirectives: true)
+        private static let luaSpec = Spec(lineComments: ["--"], block: ("--[[", "]]"), keywords: luaKeywords,
+                                          literals: ["true", "false", "nil"])
+        private static let sqlSpec = Spec(lineComments: ["--"], block: ("/*", "*/"), quotes: [quote, apostrophe, backtick],
+                                          keywords: sqlKeywords, literals: ["true", "false", "null"], caseInsensitiveKeywords: true)
+        private static let tomlSpec = Spec(lineComments: ["#", ";"], tripleQuotes: true, literals: ["true", "false"], keys: true,
+                                           dashInNames: true, signedNumbers: true, keySeparator: equals)
+        private static let dockerfileSpec = Spec(lineComments: ["#"], keywords: dockerfileKeywords, variables: true, hashNeedsSpace: true)
+        private static let powershellSpec = Spec(lineComments: ["#"], block: ("<#", "#>"), keywords: powershellKeywords,
+                                                 capitalizedTypes: false, variables: true, caseInsensitiveKeywords: true)
         private static let emptySpec = Spec()
 
         static func of(_ language: SyntaxLanguage) -> Spec {
@@ -153,9 +210,20 @@ enum SyntaxTokenizer {
             case .python: return pythonSpec
             case .rust: return rustSpec
             case .go: return goSpec
+            case .ruby: return rubySpec
+            case .php: return phpSpec
+            case .kotlin: return kotlinSpec
+            case .java: return javaSpec
+            case .c: return cSpec
+            case .csharp: return csharpSpec
+            case .lua: return luaSpec
+            case .sql: return sqlSpec
             case .json: return jsonSpec
             case .yaml: return yamlSpec
+            case .toml: return tomlSpec
+            case .dockerfile: return dockerfileSpec
             case .shell: return shellSpec
+            case .powershell: return powershellSpec
             case .css: return cssSpec
             case .html, .markdown: return emptySpec
             }
@@ -202,11 +270,15 @@ enum SyntaxTokenizer {
             while i < n {
                 let c = units[i]
                 if isSpace(c) { i += 1; continue }
-                if let comment = lineComments.first(where: { matches($0.units, at: i) }),
-                   !(spec.hashNeedsSpace && comment.text == "#" && i > 0 && !isSpace(units[i - 1])) {
-                    add(.comment, i, n)
-                    break
+                // A preprocessor line: `#include`, `#if`, `#region`, only as the line's first word.
+                if spec.hashDirectives, c == hash, i + 1 < n, isNameStart(units[i + 1]), units[..<i].allSatisfy(isSpace) {
+                    let start = i
+                    i += 1
+                    while i < n, isNameChar(units[i]) { i += 1 }
+                    add(.attribute, start, i)
+                    continue
                 }
+                // Before line comments: Lua's `--[[` starts with its line comment's `--`.
                 if let block = spec.block, let open = blockOpen, matches(open, at: i) {
                     if let end = find(block.close, from: i + block.open.utf16.count) {
                         add(.comment, i, end)
@@ -215,6 +287,11 @@ enum SyntaxTokenizer {
                     }
                     add(.comment, i, n)
                     return (tokens, .blockComment)
+                }
+                if let comment = lineComments.first(where: { matches($0.units, at: i) }),
+                   !(spec.hashNeedsSpace && comment.text == "#" && i > 0 && !isSpace(units[i - 1])) {
+                    add(.comment, i, n)
+                    break
                 }
                 if spec.tripleQuotes, c == quote || c == apostrophe, i + 2 < n, units[i + 1] == c, units[i + 2] == c {
                     let delimiter = String(repeating: c == quote ? "\"" : "'", count: 3)
@@ -279,7 +356,7 @@ enum SyntaxTokenizer {
                         i += 1
                     }
                     let word = String(decoding: units[start..<i], as: UTF16.self)
-                    if spec.keywords.contains(word) {
+                    if spec.keywords.contains(spec.caseInsensitiveKeywords ? word.lowercased() : word) {
                         add(.keyword, start, i)
                     } else if spec.literals.contains(word) {
                         add(.number, start, i)
@@ -333,12 +410,13 @@ enum SyntaxTokenizer {
             return nil
         }
 
-        /// The next character that is not a space is a `:` (and not `::`).
+        /// The next character that is not a space is the key separator (`:` and not `::`, or `=` and not `==`).
         private func nextIsColon(from index: Int) -> Bool {
             var j = index
+            let separator = spec.keySeparator
             while j < units.count, units[j] == space || units[j] == tab { j += 1 }
-            guard j < units.count, units[j] == colon else { return false }
-            return j + 1 >= units.count || units[j + 1] != colon
+            guard j < units.count, units[j] == separator else { return false }
+            return j + 1 >= units.count || units[j + 1] != separator
         }
     }
 
@@ -483,7 +561,7 @@ enum SyntaxTokenizer {
     private static let dollar: UInt16 = 0x24, colon: UInt16 = 0x3A, less: UInt16 = 0x3C, greater: UInt16 = 0x3E
     private static let slash: UInt16 = 0x2F, bang: UInt16 = 0x21, question: UInt16 = 0x3F, tilde: UInt16 = 0x7E
     private static let openBrace: UInt16 = 0x7B, closeBrace: UInt16 = 0x7D, openParen: UInt16 = 0x28
-    private static let closeParen: UInt16 = 0x29, closeBracket: UInt16 = 0x5D
+    private static let closeParen: UInt16 = 0x29, closeBracket: UInt16 = 0x5D, equals: UInt16 = 0x3D
 
     private static func isSpace(_ c: UInt16) -> Bool { c == space || c == tab || c == 0x0D }
     private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
@@ -528,9 +606,86 @@ enum SyntaxTokenizer {
         "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto",
         "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var",
     ]
+    private static let rubyKeywords: Set<String> = [
+        "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end", "ensure", "for",
+        "if", "in", "module", "next", "not", "or", "redo", "rescue", "retry", "return", "self", "super", "then", "undef",
+        "unless", "until", "when", "while", "yield", "require", "require_relative", "include", "extend", "attr_reader",
+        "attr_writer", "attr_accessor", "private", "protected", "public", "raise", "lambda", "proc",
+    ]
+    private static let phpKeywords: Set<String> = [
+        "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const", "continue",
+        "declare", "default", "do", "echo", "else", "elseif", "empty", "enum", "extends", "final", "finally", "fn", "for",
+        "foreach", "function", "global", "if", "implements", "include", "include_once", "instanceof", "insteadof",
+        "interface", "isset", "list", "match", "namespace", "new", "or", "print", "private", "protected", "public",
+        "readonly", "require", "require_once", "return", "static", "switch", "throw", "trait", "try", "unset", "use", "var",
+        "while", "xor", "yield",
+    ]
+    private static let kotlinKeywords: Set<String> = [
+        "abstract", "annotation", "as", "break", "by", "catch", "class", "companion", "const", "constructor", "continue",
+        "crossinline", "data", "do", "else", "enum", "external", "final", "finally", "for", "fun", "get", "if", "import", "in",
+        "infix", "init", "inline", "inner", "interface", "internal", "is", "lateinit", "noinline", "object", "open",
+        "operator", "out", "override", "package", "private", "protected", "public", "reified", "return", "sealed", "set",
+        "super", "suspend", "tailrec", "this", "throw", "try", "typealias", "val", "value", "var", "vararg", "when", "where",
+        "while",
+    ]
+    private static let javaKeywords: Set<String> = [
+        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "default",
+        "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "if", "implements", "import",
+        "instanceof", "int", "interface", "long", "native", "new", "package", "permits", "private", "protected", "public",
+        "record", "return", "sealed", "short", "static", "super", "switch", "synchronized", "this", "throw", "throws",
+        "transient", "try", "var", "void", "volatile", "while", "yield", "def",
+    ]
+    private static let cKeywords: Set<String> = [
+        "auto", "bool", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern",
+        "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof",
+        "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
+        // C++
+        "alignas", "alignof", "catch", "class", "concept", "consteval", "constexpr", "constinit", "co_await", "co_return",
+        "co_yield", "decltype", "delete", "explicit", "friend", "mutable", "namespace", "new", "noexcept", "operator",
+        "override", "final", "private", "protected", "public", "requires", "static_assert", "template", "this", "throw",
+        "try", "typename", "using", "virtual",
+        // Objective-C
+        "self", "super", "id", "instancetype",
+    ]
+    private static let csharpKeywords: Set<String> = [
+        "abstract", "as", "async", "await", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class",
+        "const", "continue", "decimal", "default", "delegate", "do", "double", "else", "enum", "event", "explicit", "extern",
+        "finally", "fixed", "float", "for", "foreach", "get", "goto", "if", "implicit", "in", "init", "int", "interface",
+        "internal", "is", "lock", "long", "namespace", "new", "object", "operator", "out", "override", "params", "partial",
+        "private", "protected", "public", "readonly", "record", "ref", "required", "return", "sbyte", "sealed", "set",
+        "short", "sizeof", "static", "string", "struct", "switch", "this", "throw", "try", "typeof", "uint", "ulong",
+        "unchecked", "unsafe", "ushort", "using", "var", "virtual", "void", "volatile", "when", "where", "while", "yield",
+    ]
+    private static let luaKeywords: Set<String> = [
+        "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not", "or", "repeat",
+        "return", "then", "until", "while",
+    ]
+    /// Lowercase: SQL keywords match in any case.
+    private static let sqlKeywords: Set<String> = [
+        "add", "all", "alter", "and", "as", "asc", "begin", "between", "by", "case", "cascade", "check", "column", "commit",
+        "constraint", "create", "cross", "database", "default", "delete", "desc", "distinct", "drop", "else", "end",
+        "exists", "foreign", "from", "full", "grant", "group", "having", "if", "in", "index", "inner", "insert", "into",
+        "is", "join", "key", "left", "like", "limit", "not", "offset", "on", "or", "order", "outer", "primary", "references",
+        "returning", "revoke", "right", "rollback", "select", "set", "table", "then", "transaction", "trigger", "truncate",
+        "union", "unique", "update", "using", "values", "view", "when", "where", "with",
+        "integer", "int", "bigint", "smallint", "text", "varchar", "char", "boolean", "real", "numeric", "decimal", "date",
+        "timestamp", "blob", "serial",
+    ]
+    private static let dockerfileKeywords: Set<String> = [
+        "FROM", "AS", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER",
+        "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL",
+    ]
+    /// Lowercase: PowerShell keywords match in any case.
+    private static let powershellKeywords: Set<String> = [
+        "begin", "break", "catch", "class", "continue", "data", "do", "dynamicparam", "else", "elseif", "end", "enum", "exit",
+        "filter", "finally", "for", "foreach", "function", "if", "in", "param", "process", "return", "switch", "throw",
+        "trap", "try", "until", "using", "while",
+    ]
     private static let shellKeywords: Set<String> = [
         "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "return",
         "local", "export", "readonly", "set", "unset", "source", "exit", "echo", "cd", "shift", "trap", "eval", "exec",
+        // fish
+        "begin", "end", "switch", "not", "and", "or",
     ]
 }
 
