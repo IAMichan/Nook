@@ -90,7 +90,8 @@ pub(super) async fn pull_request_ci_logs(app: &AppHandle, a: &Map<String, Value>
         match check.url.as_deref().and_then(pulls::job_id) {
             Some(id) => match pulls::load_ci_log(&env, &token, &detail.repo, id).await {
                 Ok(log) => {
-                    let steps: Vec<String> = log.steps.iter().filter(|s| s.outcome == CheckOutcome::Failing).map(|s| s.name.clone()).collect();
+                    let steps: Vec<String> =
+                        log.steps.iter().filter(|s| s.outcome == CheckOutcome::Failing).map(|s| s.name.clone()).collect();
                     if !steps.is_empty() {
                         job.note = format!("Failed step: {}.", steps.join(", "));
                     }
@@ -137,7 +138,10 @@ pub(super) async fn pull_request_rerun_checks(
     let runs = rules::github_runs(&detail.checks);
     if runs.is_empty() {
         let names: Vec<&str> = failing.iter().map(|c| c.name.as_str()).collect();
-        return Err(format!("The failed checks of {target} are not GitHub Actions runs, so Nook cannot run them again: {}.", names.join(", ")));
+        return Err(format!(
+            "The failed checks of {target} are not GitHub Actions runs, so Nook cannot run them again: {}.",
+            names.join(", ")
+        ));
     }
     let (facts, _) = load_facts(&env, &tokens, &reference).await?;
     let own = rules::is_own(&facts.head_branch, facts.head_is_fork, caller_branch(app, caller).await.as_deref());
@@ -145,7 +149,8 @@ pub(super) async fn pull_request_rerun_checks(
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
             let list: Vec<String> = failing.iter().map(|c| format!("- {}", c.name)).collect();
-            let title: String = trf("{agent} wil mislukte checks opnieuw draaien", "{agent} wants to re-run failed checks", &[("agent", &caller.agent)]);
+            let title: String =
+                trf("{agent} wil mislukte checks opnieuw draaien", "{agent} wants to re-run failed checks", &[("agent", &caller.agent)]);
             let allowed = ws
                 .bridge
                 .ask(
@@ -206,7 +211,8 @@ pub(super) async fn pull_request_update(
     match rules::verdict(tool, caller, own, action.is_destructive(), enabled(app)) {
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
-            let title: String = trf("{agent} wil een pull request aanpassen", "{agent} wants to change a pull request", &[("agent", &caller.agent)]);
+            let title: String =
+                trf("{agent} wil een pull request aanpassen", "{agent} wants to change a pull request", &[("agent", &caller.agent)]);
             let allowed = ws
                 .bridge
                 .ask(

@@ -1082,7 +1082,10 @@ async fn pull_request_create(
         ws.manager.note(id, &format!("Pull request geopend: {link}"));
     }
     let labelled = pr_actions::add_labels(app, &labels, &link, caller).await;
-    Ok(ToolResult::text(format!("Pushed {branch} to {remote} and opened the {word}{}: {link}{labelled}", if draft { " as draft" } else { "" })))
+    Ok(ToolResult::text(format!(
+        "Pushed {branch} to {remote} and opened the {word}{}: {link}{labelled}",
+        if draft { " as draft" } else { "" }
+    )))
 }
 
 // MARK: Sessies

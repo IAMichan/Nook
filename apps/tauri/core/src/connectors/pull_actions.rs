@@ -46,7 +46,8 @@ pub async fn perform(env: &Env, token: &str, facts: &PullFacts, action: &ForgeAc
             call(env, token, "DELETE", &format!("/repos/{repo}/issues/{number}/labels/{name}"), None).await?;
         }
         ForgeAction::RequestReviewers(people) => {
-            call(env, token, "POST", &format!("/repos/{repo}/pulls/{number}/requested_reviewers"), Some(json!({"reviewers": people}))).await?;
+            call(env, token, "POST", &format!("/repos/{repo}/pulls/{number}/requested_reviewers"), Some(json!({"reviewers": people})))
+                .await?;
         }
         ForgeAction::Close => {
             call(env, token, "PATCH", &format!("/repos/{repo}/pulls/{number}"), Some(json!({"state": "closed"}))).await?;
