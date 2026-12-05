@@ -214,6 +214,24 @@ final class GitCachesTests: XCTestCase {
         XCTAssertFalse(diffs[0].isEmpty, "the folder's diff holds its file's change")
     }
 
+    func testRelativeDiffsInConfigStillPlaceEachFile() throws {
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("sub/sub"), withIntermediateDirectories: true)
+        try write("a.txt", "one\n")
+        try write("sub/a.txt", "one\n")
+        try write("sub/sub/a.txt", "one\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "subs"], in: repo.path)
+        try write("sub/a.txt", "sub\n")
+        try write("sub/sub/a.txt", "subsub\n")
+        try git.run(["config", "diff.relative", "true"], in: repo.path)
+        let folder = repo.appendingPathComponent("sub").path
+        let diffs = try git.diffs(folder, paths: ["a.txt", "sub/a.txt"], from: "HEAD", to: nil)
+        XCTAssertEqual(diffs, [try git.diff(folder, path: "a.txt", from: "HEAD", to: nil),
+                               try git.diff(folder, path: "sub/a.txt", from: "HEAD", to: nil)])
+        XCTAssertTrue(diffs[0].contains("+sub\n") && !diffs[0].contains("+subsub"), "a.txt from sub is sub/a.txt, never sub/sub/a.txt")
+        XCTAssertTrue(diffs[1].contains("+subsub"))
+    }
+
     func testAnExternalDiffHelperDoesNotEmptyTheBatch() throws {
         try write("b.txt", "one\n")
         try git.run(["add", "-A"], in: repo.path)
@@ -236,6 +254,10 @@ final class GitCachesTests: XCTestCase {
         let batch = "diff --git a/a b/a\nindex 1..2\n-x\n+y\ndiff --git a/b b/b\n-1\n+2\n"
         XCTAssertEqual(GitService.diffSections(batch).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"])
         XCTAssertEqual(GitService.diffSections(batch).map(\.body).joined(), batch, "every byte kept")
+        let crlf = "diff --git a/a b/a\r\n-x\r\n+y\r\ndiff --git a/b b/b\n-1\n+2\n"
+        XCTAssertEqual(GitService.diffSections(crlf).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"],
+                       "a CRLF line ends where a LF line does")
+        XCTAssertEqual(GitService.diffSections(crlf).map(\.body).joined(), crlf)
         XCTAssertEqual(GitService.placeDiffSections(batch, paths: ["b", "a", "c", nil]),
                        ["diff --git a/b b/b\n-1\n+2\n", "diff --git a/a b/a\nindex 1..2\n-x\n+y\n", "", nil])
         // A section nobody claims (a folder asked for): what has none is read on its own.

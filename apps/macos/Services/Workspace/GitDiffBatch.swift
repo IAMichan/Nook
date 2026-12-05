@@ -46,7 +46,8 @@ extension GitService {
 
     /// Each of `paths` between two snapshots, exactly as `diff(_:path:from:to:ignoreWhitespace:)` gives it for that file
     /// alone, in two git processes instead of one per file. A diff limited to one path never pairs it with another file as
-    /// a rename, so the batch runs with `--no-renames`; each file's sections are then found by their header. A path the
+    /// a rename, so the batch runs with `--no-renames`, and with `--no-relative` so its headers name repository paths
+    /// whatever `diff.relative` says; each file's sections are then found by their header. A path the
     /// batch cannot place for certain (a quoted name, a folder, a path outside the repository) is read on its own.
     func diffs(_ directory: String, paths: [String], from: String, to: String?, ignoreWhitespace: Bool = false) throws -> [String] {
         guard paths.count > 1 else {
@@ -54,7 +55,7 @@ extension GitService {
         }
         let single = { (path: String) in try self.diff(directory, path: path, from: from, to: to, ignoreWhitespace: ignoreWhitespace) }
         // Git's own patch, as the single read gives it: an external diff helper's text has no sections to place.
-        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-renames"] + (ignoreWhitespace ? ["-w"] : []) + [from]
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--no-relative"] + (ignoreWhitespace ? ["-w"] : []) + [from]
         if let to { arguments.append(to) }
         arguments += ["--"] + paths
         guard let location = try? run(["rev-parse", "--show-toplevel", "--show-prefix"], in: directory),
@@ -78,7 +79,8 @@ extension GitService {
         var lineStart = text.startIndex
         var header: String?
         while lineStart < text.endIndex {
-            let lineEnd = text[lineStart...].firstIndex(of: "\n") ?? text.endIndex
+            // "\r\n" is one Character in Swift, so a CRLF line ends there too.
+            let lineEnd = text[lineStart...].firstIndex { $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
             let line = text[lineStart..<lineEnd]
             if line.hasPrefix("diff --git ") {
                 if let header { sections.append((header, String(text[start..<lineStart]))) }
