@@ -17,14 +17,15 @@ extension WorkspaceBridge {
     }
 
     /// Whether the pull request is in the repository the caller's folder pushes to, with its head on the branch that
-    /// folder is on.
+    /// folder is on, in that same repository.
     private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
         let facts = await Task.detached(priority: .userInitiated) { () -> (branch: String?, repository: String?) in
             guard let git = GitService.shared else { return (nil, nil) }
             return (git.currentBranch(directory), SourceForge.repository(remoteURL: git.remoteURL(directory))?.key)
         }.value
-        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: facts.branch,
+        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner,
+                                                headRepository: detail.headRepository, callerBranch: facts.branch,
                                                 callerRepository: facts.repository,
                                                 pullRequestRepository: BridgePullRequestOwnership.repositoryKey(of: url))
     }

@@ -138,16 +138,21 @@ enum BridgePullRequestUpdate {
 }
 
 /// Whose pull request it is: one of the repository the agent's folder pushes to (its remote, on the same forge host),
-/// whose head is the branch that folder is on, is its own, and small changes to it (labels, draft, reviewers, running
-/// failed CI again) need no second approval in a session Nook runs. A branch of the same name in another repository
-/// is someone else's.
+/// whose head branch lives in that same repository (not a fork) and is the branch that folder is on, is its own, and
+/// small changes to it (labels, draft, reviewers, running failed CI again) need no second approval in a session Nook
+/// runs. A branch of the same name in another repository, or a head whose repository the forge does not name (a deleted
+/// fork, an Azure fork), is someone else's.
 enum BridgePullRequestOwnership {
-    /// `callerRepository` and `pullRequestRepository` are `RemoteRepository.key`s ("host/path", lower case).
-    static func isOwn(headBranch: String, headOwner: String?, callerBranch: String?,
+    /// `callerRepository` and `pullRequestRepository` are `RemoteRepository.key`s ("host/path", lower case);
+    /// `headRepository` is the path of the repository the head branch lives in, as the forge reports it.
+    static func isOwn(headBranch: String, headOwner: String?, headRepository: String?, callerBranch: String?,
                       callerRepository: String?, pullRequestRepository: String?) -> Bool {
         guard let callerBranch, !callerBranch.isEmpty, headOwner == nil,
               let callerRepository, !callerRepository.isEmpty, let pullRequestRepository,
-              callerRepository.lowercased() == pullRequestRepository.lowercased() else { return false }
+              callerRepository.lowercased() == pullRequestRepository.lowercased(),
+              let headRepository, !headRepository.isEmpty,
+              let host = pullRequestRepository.split(separator: "/", maxSplits: 1).first,
+              (host + "/" + headRepository).lowercased() == pullRequestRepository.lowercased() else { return false }
         return headBranch == callerBranch
     }
 

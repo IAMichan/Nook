@@ -132,9 +132,9 @@ final class BridgePullRequestActionsTests: XCTestCase {
 
     func testOnlyAPullRequestOfTheCallersBranchIsItsOwn() {
         let mine = "github.com/acme/app"
-        func own(_ branch: String, owner: String? = nil, caller: String?, callerRepo: String? = "github.com/acme/app",
+        func own(_ branch: String, owner: String? = nil, head: String? = "acme/app", caller: String?, callerRepo: String? = "github.com/acme/app",
                  pullRepo: String? = "github.com/acme/app") -> Bool {
-            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, callerBranch: caller,
+            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, headRepository: head, callerBranch: caller,
                                              callerRepository: callerRepo, pullRequestRepository: pullRepo)
         }
         XCTAssertTrue(own("fix-login", caller: "fix-login"))
@@ -147,6 +147,10 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "gitlab.com/acme/app"), "another forge host")
         XCTAssertFalse(own("fix-login", caller: "fix-login", callerRepo: nil), "a folder without a remote owns nothing")
         XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: nil))
+        XCTAssertFalse(own("fix-login", head: nil, caller: "fix-login"), "an unnamed head repository (an Azure fork, a deleted fork) is not own")
+        XCTAssertFalse(own("fix-login", head: "mallory/app", caller: "fix-login"), "a fork the forge names without an owner")
+        XCTAssertTrue(own("fix-login", head: "org/proj/_git/app", caller: "fix-login", callerRepo: "dev.azure.com/org/proj/_git/app",
+                          pullRepo: "dev.azure.com/org/proj/_git/app"), "an Azure branch of the same repository")
         XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/Acme/App/pull/7")!), mine)
         XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://dev.azure.com/org/proj/_git/app/pullrequest/3")!),
                        RemoteRepository.detect(remoteURL: "https://dev.azure.com/org/proj/_git/app")?.key)
