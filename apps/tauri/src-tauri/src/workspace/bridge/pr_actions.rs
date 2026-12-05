@@ -60,13 +60,6 @@ async fn load_facts(env: &Env, tokens: &[String], reference: &PullRequestRef) ->
     Err(last.unwrap_or_else(|| format!("Could not read {}#{}.", reference.repo, reference.number)))
 }
 
-/// The branch the caller's folder is on.
-async fn caller_branch(app: &AppHandle, caller: &BridgeCaller) -> Option<String> {
-    let manager = workspace(app)?.manager.clone();
-    let dir = caller.directory.clone();
-    tauri::async_runtime::spawn_blocking(move || manager.git()?.current_branch(&dir)).await.ok().flatten()
-}
-
 // MARK: CI logs
 
 pub(super) async fn pull_request_ci_logs(app: &AppHandle, a: &Map<String, Value>, caller: &BridgeCaller) -> Result<ToolResult, String> {
@@ -143,9 +136,7 @@ pub(super) async fn pull_request_rerun_checks(
             names.join(", ")
         ));
     }
-    let (facts, _) = load_facts(&env, &tokens, &reference).await?;
-    let own = rules::is_own(&facts.head_branch, facts.head_is_fork, caller_branch(app, caller).await.as_deref());
-    match rules::verdict(tool, caller, own, false, enabled(app)) {
+    match rules::verdict(tool, caller, enabled(app)) {
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
             let list: Vec<String> = failing.iter().map(|c| format!("- {}", c.name)).collect();
@@ -194,7 +185,7 @@ pub(super) async fn pull_request_update(
 ) -> Result<ToolResult, String> {
     let tool = BridgeTool::PullRequestUpdate;
     let action = UpdateAction::parse(a)?;
-    if let Verdict::Refuse(reason) = rules::verdict(tool, caller, false, action.is_destructive(), enabled(app)) {
+    if let Verdict::Refuse(reason) = rules::verdict(tool, caller, enabled(app)) {
         return Err(refusal(reason).into());
     }
     let ws = workspace(app).ok_or("Nook is not ready.")?;
@@ -207,8 +198,7 @@ pub(super) async fn pull_request_update(
     if !matches!(action, UpdateAction::Merge(_)) && changes.is_empty() {
         return Ok(ToolResult::text(format!("Nothing to change on {target}: {summary} is already so.")));
     }
-    let own = rules::is_own(&facts.head_branch, facts.head_is_fork, caller_branch(app, caller).await.as_deref());
-    match rules::verdict(tool, caller, own, action.is_destructive(), enabled(app)) {
+    match rules::verdict(tool, caller, enabled(app)) {
         Verdict::Refuse(reason) => return Err(refusal(reason).into()),
         Verdict::Ask(reason) => {
             let title: String =

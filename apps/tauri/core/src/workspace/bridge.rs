@@ -770,9 +770,8 @@ pub fn verdict(tool: BridgeTool, caller: &BridgeCaller, command: Option<RiskLeve
     if super::bridge_nook::TOOLS.contains(&tool) {
         return super::bridge_nook::verdict(tool, caller, true);
     }
-    // Without knowing whose pull request it is: the tool itself asks again once it does (`bridge_pr_actions::verdict`).
     if super::bridge_pr_actions::TOOLS.contains(&tool) {
-        return super::bridge_pr_actions::verdict(tool, caller, false, false, true);
+        return super::bridge_pr_actions::verdict(tool, caller, true);
     }
     if tool.effect() == Effect::Read {
         return Verdict::Allow;

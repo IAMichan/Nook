@@ -23,10 +23,10 @@ final class RemoteBridgeTests: XCTestCase {
         XCTAssertFalse(BridgePullRequestOwnership.readsLocalFolder(directory: "/home/a/app", remote: true))
         XCTAssertFalse(BridgePullRequestOwnership.readsLocalFolder(directory: "", remote: false), "an assistant has no folder")
         XCTAssertTrue(BridgePullRequestOwnership.readsLocalFolder(directory: "/Users/a/app", remote: false))
-        // Merging or closing asks also a remote session with every right.
+        // Changing a pull request asks also a remote session with every right.
         let caller = BridgeCaller(kind: .run(id), agent: "Codex", title: "", directory: "/home/a/app", mode: .agent,
                                   permission: .bypass, remote: true)
-        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: caller, destructive: true), .ask(.outward))
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: caller), .ask(.outward))
     }
 
     func testAnotherMachineReachesOnlyItsOwnSession() {

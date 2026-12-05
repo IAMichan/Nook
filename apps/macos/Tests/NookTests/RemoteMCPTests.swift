@@ -55,7 +55,7 @@ final class RemoteMCPTests: XCTestCase {
         XCTAssertTrue(RemoteAccessLevel.full.allows(.pullRequestRerunChecks))
         let assistant = BridgeCaller(kind: .external, agent: "Claude", title: "", directory: "", mode: nil, permission: nil)
         XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestRerunChecks, caller: assistant), .ask(.outward))
-        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: assistant, destructive: true), .ask(.outward))
+        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: assistant), .ask(.outward))
         XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestCILogs, caller: assistant), .allow)
     }
 

@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::bridge::{BridgeCaller, BridgeTool, Effect, Reason, Verdict};
 use super::git::Worktree;
-use super::models::{ExecutionMode, PermissionPolicy};
+use super::models::ExecutionMode;
 use crate::connectors::pulls::{CheckOutcome, PullRequestCheck};
 use crate::i18n::tr;
 
@@ -42,8 +42,8 @@ pub fn label(tool: BridgeTool) -> &'static str {
 pub fn summary(tool: BridgeTool) -> &'static str {
     match tool {
         BridgeTool::PullRequestCiLogs => "Reads the failing part of each failed CI job's log of a PR/MR (default: your branch's), size-capped; check narrows it by name.",
-        BridgeTool::PullRequestRerunChecks => "Re-runs the failed CI jobs of a PR/MR (default: your branch's). Direct for your own PR in a Nook session, else the user approves.",
-        _ => "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. Direct for your own PR in a Nook session (else approval); merge and close always ask the user.",
+        BridgeTool::PullRequestRerunChecks => "Re-runs the failed CI jobs of a PR/MR (default: your branch's). The user always approves.",
+        _ => "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. The user always approves.",
     }
 }
 
@@ -89,9 +89,9 @@ pub fn schema(tool: BridgeTool) -> Value {
     json!({"type": "object", "properties": properties, "required": required})
 }
 
-/// `own`: the pull request's head is the branch the caller works on (`is_own`). `destructive`: the update merges or
-/// closes it.
-pub fn verdict(tool: BridgeTool, caller: &BridgeCaller, own: bool, destructive: bool, enabled: bool) -> Verdict {
+/// Every change to a pull request (labels, draft, reviewers, failed CI again, merge, close) changes what others see on
+/// the forge: always the user's yes on the card, whatever the session's rights or whose pull request it is.
+pub fn verdict(tool: BridgeTool, caller: &BridgeCaller, enabled: bool) -> Verdict {
     if !enabled {
         return Verdict::Refuse(Reason::Disabled);
     }
@@ -100,15 +100,6 @@ pub fn verdict(tool: BridgeTool, caller: &BridgeCaller, own: bool, destructive: 
     }
     if caller.mode == Some(ExecutionMode::Plan) {
         return Verdict::Refuse(Reason::PlanMode);
-    }
-    // Merging or closing is never taken back by the agent: always the user's yes, whatever the session's rights.
-    if destructive {
-        return Verdict::Ask(Reason::Outward);
-    }
-    // Labels, draft, reviewers or failed CI again on the session's own pull request: part of its own work. Someone else's
-    // pull request, or an agent Nook did not start, asks first.
-    if caller.permission == Some(PermissionPolicy::Bypass) || (caller.run.is_some() && own) {
-        return Verdict::Allow;
     }
     Verdict::Ask(Reason::Outward)
 }
@@ -309,14 +300,6 @@ pub fn forge_actions(action: &UpdateAction, facts: &PullFacts) -> Result<Vec<For
     }
 }
 
-/// Whose pull request it is: one whose head is the branch the agent's folder is on (and not a fork's) is its own.
-pub fn is_own(head_branch: &str, head_is_fork: bool, caller_branch: Option<&str>) -> bool {
-    match caller_branch {
-        Some(branch) if !branch.is_empty() && !head_is_fork => head_branch == branch,
-        _ => false,
-    }
-}
-
 /// `pull_request_create` from another worktree of the same repository than the caller's folder: a path or a branch,
 /// accepted only when `git worktree list` of the caller's repository lists it. `Ok(None)` for the caller's own folder.
 pub fn resolve_worktree(requested: Option<&str>, worktrees: &[Worktree], caller_directory: &str) -> Result<Option<Worktree>, String> {
@@ -507,6 +490,7 @@ pub fn render(jobs: &[FailedJob], url: &str, failing: usize, total: usize) -> St
 
 #[cfg(test)]
 mod tests {
+    use super::super::models::PermissionPolicy;
     use super::*;
 
     fn caller(run: bool, permission: Option<PermissionPolicy>, mode: Option<ExecutionMode>) -> BridgeCaller {
@@ -534,21 +518,20 @@ mod tests {
     }
 
     #[test]
-    fn policy_follows_ownership_and_never_merges_by_itself() {
+    fn every_change_asks_the_user() {
         let session = caller(true, None, None);
         let terminal = caller(false, None, None);
         let bypass = caller(false, Some(PermissionPolicy::Bypass), None);
         let plan = caller(true, None, Some(ExecutionMode::Plan));
         let update = BridgeTool::PullRequestUpdate;
-        assert_eq!(verdict(BridgeTool::PullRequestCiLogs, &plan, false, false, true), Verdict::Allow, "reading is fine in Plan mode");
-        assert_eq!(verdict(update, &session, true, false, true), Verdict::Allow);
-        assert_eq!(verdict(update, &session, false, false, true), Verdict::Ask(Reason::Outward));
-        assert_eq!(verdict(update, &terminal, true, false, true), Verdict::Ask(Reason::Outward), "an agent Nook did not start asks");
-        assert_eq!(verdict(update, &bypass, false, false, true), Verdict::Allow);
-        assert_eq!(verdict(update, &bypass, true, true, true), Verdict::Ask(Reason::Outward), "merge and close always ask");
-        assert_eq!(verdict(update, &session, true, true, true), Verdict::Ask(Reason::Outward));
-        assert_eq!(verdict(BridgeTool::PullRequestRerunChecks, &plan, true, false, true), Verdict::Refuse(Reason::PlanMode));
-        assert_eq!(verdict(BridgeTool::PullRequestRerunChecks, &session, true, false, false), Verdict::Refuse(Reason::Disabled));
+        assert_eq!(verdict(BridgeTool::PullRequestCiLogs, &plan, true), Verdict::Allow, "reading is fine in Plan mode");
+        for tool in [update, BridgeTool::PullRequestRerunChecks] {
+            assert_eq!(verdict(tool, &session, true), Verdict::Ask(Reason::Outward));
+            assert_eq!(verdict(tool, &terminal, true), Verdict::Ask(Reason::Outward));
+            assert_eq!(verdict(tool, &bypass, true), Verdict::Ask(Reason::Outward), "also with full rights");
+            assert_eq!(verdict(tool, &plan, true), Verdict::Refuse(Reason::PlanMode));
+            assert_eq!(verdict(tool, &session, false), Verdict::Refuse(Reason::Disabled));
+        }
     }
 
     #[test]
@@ -596,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_pull_facts_and_ownership() {
+    fn parses_pull_facts() {
         let pull = json!({"number": 7, "state": "open", "draft": true, "title": "T", "html_url": "u", "node_id": "PR_1",
             "labels": [{"name": "bug"}], "head": {"ref": "feature", "sha": "abc", "repo": {"full_name": "fork/app"}},
             "base": {"ref": "main", "repo": {"full_name": "acme/app"}}});
@@ -604,10 +587,6 @@ mod tests {
         assert_eq!(facts.state, "draft");
         assert!(facts.head_is_fork);
         assert_eq!(facts.labels, vec!["bug".to_string()]);
-        assert!(!is_own(&facts.head_branch, facts.head_is_fork, Some("feature")), "a fork's branch is never the agent's own");
-        assert!(is_own("feature", false, Some("feature")));
-        assert!(!is_own("feature", false, Some("main")));
-        assert!(!is_own("feature", false, None));
     }
 
     #[test]
