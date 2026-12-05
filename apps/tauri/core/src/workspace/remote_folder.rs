@@ -98,7 +98,11 @@ pub fn find_arguments(target: &RemoteTarget, project: &Project) -> Vec<String> {
 
 fn clean(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() { path.to_string() } else { trimmed.to_string() }
+    if trimmed.is_empty() {
+        path.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// The home folder and the candidates from `SCRIPT`'s output, each folder once.
@@ -130,6 +134,7 @@ fn last_component(path: &str) -> &str {
 /// 1. a clone of the same repository (the one at the same place under the home first, then the shortest path);
 /// 2. the folder at the same place under the home, unless it is a clone of another repository;
 /// 3. the one folder with the project's name that is not a clone of another repository.
+///
 /// A project without a remote only matches folders without one: which repository a clone holds can not be checked.
 pub fn pick(candidates: &[Candidate], project: &Project, home: Option<&str>) -> Option<String> {
     let same_place = match (home, &project.relative_path) {
@@ -150,13 +155,21 @@ pub fn pick(candidates: &[Candidate], project: &Project, home: Option<&str>) -> 
         None => Vec::new(),
     };
     let chosen = if !clones.is_empty() {
-        clones.iter().copied().find(|c| Some(&c.path) == same_place.as_ref()).or_else(|| clones.iter().copied().min_by_key(|c| c.path.len()))
+        clones
+            .iter()
+            .copied()
+            .find(|c| Some(&c.path) == same_place.as_ref())
+            .or_else(|| clones.iter().copied().min_by_key(|c| c.path.len()))
     } else if let Some(place) = possible.iter().copied().find(|c| Some(&c.path) == same_place.as_ref()) {
         Some(place)
     } else {
         let wanted = project.name.to_lowercase();
         let named: Vec<&Candidate> = possible.iter().copied().filter(|c| last_component(&c.path).to_lowercase() == wanted).collect();
-        if named.len() == 1 { Some(named[0]) } else { None }
+        if named.len() == 1 {
+            Some(named[0])
+        } else {
+            None
+        }
     };
     chosen.map(|c| shortened(&c.path, home))
 }
@@ -276,7 +289,8 @@ mod tests {
 
     #[test]
     fn another_home_finds_the_clone_elsewhere() {
-        let (home, candidates) = parse("H\t/home/michan\nD\t/home/michan/src/nook\thttps://github.com/IAMichan/nook.git\nD\t/home/michan/old/Nook\t\n");
+        let (home, candidates) =
+            parse("H\t/home/michan\nD\t/home/michan/src/nook\thttps://github.com/IAMichan/nook.git\nD\t/home/michan/old/Nook\t\n");
         assert_eq!(home.as_deref(), Some("/home/michan"));
         assert_eq!(pick(&candidates, &nook(), home.as_deref()).as_deref(), Some("~/src/nook"));
     }
@@ -284,7 +298,10 @@ mod tests {
     #[test]
     fn the_clone_at_the_same_place_wins_then_the_shortest() {
         let home = Some("/Users/michan");
-        let mut clones = vec![c("/Users/michan/a/b/nook", Some("github.com/iamichan/nook")), c("/Users/michan/x/nook", Some("github.com/iamichan/nook"))];
+        let mut clones = vec![
+            c("/Users/michan/a/b/nook", Some("github.com/iamichan/nook")),
+            c("/Users/michan/x/nook", Some("github.com/iamichan/nook")),
+        ];
         assert_eq!(pick(&clones, &nook(), home).as_deref(), Some("~/x/nook"));
         clones.push(c("/Users/michan/IMDigital/Code/Nook", Some("github.com/iamichan/nook")));
         assert_eq!(pick(&clones, &nook(), home).as_deref(), Some("~/IMDigital/Code/Nook"));
@@ -293,7 +310,10 @@ mod tests {
     #[test]
     fn without_a_clone_the_same_place_or_the_only_named_folder() {
         let home = Some("/Users/michan");
-        assert_eq!(pick(&[c("/Users/michan/IMDigital/Code/Nook", None), c("/Users/michan/nook", None)], &nook(), home).as_deref(), Some("~/IMDigital/Code/Nook"));
+        assert_eq!(
+            pick(&[c("/Users/michan/IMDigital/Code/Nook", None), c("/Users/michan/nook", None)], &nook(), home).as_deref(),
+            Some("~/IMDigital/Code/Nook")
+        );
         assert_eq!(pick(&[c("/Users/michan/work/nook", None)], &nook(), home).as_deref(), Some("~/work/nook"));
         assert_eq!(pick(&[c("/Users/michan/a/nook", None), c("/Users/michan/b/Nook", None)], &nook(), home), None);
     }
@@ -311,7 +331,10 @@ mod tests {
         let local = Project { remote_url: None, repository: None, ..nook() };
         let home = Some("/Users/michan");
         assert_eq!(pick(&[c("/Users/michan/IMDigital/Code/Nook", Some("github.com/someone/nook"))], &local, home), None);
-        assert_eq!(pick(&[c("/Users/michan/a/nook", Some("github.com/someone/nook")), c("/Users/michan/b/nook", None)], &local, home).as_deref(), Some("~/b/nook"));
+        assert_eq!(
+            pick(&[c("/Users/michan/a/nook", Some("github.com/someone/nook")), c("/Users/michan/b/nook", None)], &local, home).as_deref(),
+            Some("~/b/nook")
+        );
     }
 
     #[test]
@@ -336,7 +359,10 @@ mod tests {
 
     #[test]
     fn an_ssh_remote_also_tries_https() {
-        assert_eq!(clone_urls("git@github.com:IAMichan/nook.git"), ["git@github.com:IAMichan/nook.git", "https://github.com/IAMichan/nook.git"]);
+        assert_eq!(
+            clone_urls("git@github.com:IAMichan/nook.git"),
+            ["git@github.com:IAMichan/nook.git", "https://github.com/IAMichan/nook.git"]
+        );
         assert_eq!(clone_urls("https://github.com/IAMichan/nook.git"), ["https://github.com/IAMichan/nook.git"]);
     }
 
