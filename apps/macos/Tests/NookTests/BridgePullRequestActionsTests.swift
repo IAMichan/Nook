@@ -282,6 +282,15 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertTrue(CIFailureExcerpt.render([], url: "u", failing: 0).contains("No failed checks"))
     }
 
+    func testAHugeFirstNoteStaysWithinTheBudget() {
+        let jobs = [CIFailedJob(name: "external", url: nil, note: String(repeating: "n", count: 50_000)),
+                    CIFailedJob(name: "build", url: nil, log: "error: x")]
+        let text = CIFailureExcerpt.render(jobs, url: "u", failing: 2)
+        XCTAssertTrue(text.contains("## external"), "the first entry stays visible")
+        XCTAssertTrue(text.contains("## build"))
+        XCTAssertLessThan(text.count, CIFailureExcerpt.perNote + 600)
+    }
+
     func testSeveralLogsOfOneCheckAreCountedApartFromTheChecks() {
         // One Azure build with four failed tasks: the budget fits three, and the fourth must still be announced.
         let jobs = (1...4).map { CIFailedJob(name: "ci/build › task \($0)", url: nil, log: String(repeating: "y", count: 6_000), check: "ci/build") }
@@ -376,6 +385,25 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "PATCH")
         XCTAssertEqual(request.url?.path, "/org/proj/_apis/build/builds/9")
         XCTAssertTrue(request.url?.query?.contains("retry=true") == true)
+    }
+
+    func testAzureReadsAtMostSixTaskLogsAcrossBuilds() async throws {
+        let repo = RemoteRepository(host: .azureDevOps, hostName: "dev.azure.com", path: "org/proj/_git/app", webOrigin: "https://dev.azure.com")
+        let forge = try XCTUnwrap(AzureDevOpsPullRequestForge(repo))
+        let pull = detail(checks: [check("one", url: "https://dev.azure.com/org/proj/_build/results?buildId=1"),
+                                   check("two", url: "https://dev.azure.com/org/proj/_build/results?buildId=2"),
+                                   check("three", url: "https://dev.azure.com/org/proj/_build/results?buildId=3")],
+                          features: AzureDevOpsPullRequestForge.forgeFeatures)
+        let timeline: [String: Any] = ["records": (1...4).map { ["name": "t\($0)", "type": "Task", "result": "failed", "order": $0, "log": ["id": $0]] }]
+        let page = try JSONSerialization.data(withJSONObject: timeline)
+        let log = (200, Data("##[error]boom\n".utf8))
+        ForgeStub.answers = [(200, page), log, log, log, log, (200, page), log, log, (200, page)]
+        let jobs = try await forge.failedJobLogs(detail: pull, only: nil)
+        XCTAssertEqual(ForgeStub.asked.filter { $0.url?.path.contains("/logs/") == true }.count, 6, "six logs for the whole call")
+        XCTAssertFalse(ForgeStub.asked.contains { $0.url?.path.contains("/builds/3/") == true }, "nothing left for the third build")
+        XCTAssertEqual(jobs.filter { !$0.log.isEmpty }.count, 6)
+        XCTAssertTrue(jobs.contains { $0.check == "two" && $0.note.contains("2 more failed task(s) not read") })
+        XCTAssertTrue(CIFailureExcerpt.render(jobs, url: "u", failing: 3).contains("1 more failed check(s) not read"))
     }
 
     func testBitbucketReadsTheFailedStepsOfAPipelineButCannotRerunIt() async throws {
