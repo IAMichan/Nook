@@ -255,6 +255,32 @@ final class GitCachesTests: XCTestCase {
 
     // MARK: Branch point
 
+    func testABranchPointFromAFailedLookupIsNotKept() throws {
+        // A git that fails `rev-list` (after `-C <folder>`) while the flag file is there.
+        let flag = scratch.appendingPathComponent("fail-rev-list")
+        let flaky = scratch.appendingPathComponent("flaky-git")
+        try "#!/bin/sh\nif [ \"$3\" = rev-list ] && [ -e '\(flag.path)' ]; then exit 1; fi\nexec '\(git.executable)' \"$@\"\n"
+            .write(to: flaky, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: flaky.path)
+        let service = GitService(executable: flaky.path)
+        let fork = try resolve("HEAD")
+        try git.run(["switch", "-q", "-c", "merged-feature"], in: repo.path)
+        try write("g.txt", "flaky \(UUID().uuidString)\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "g"], in: repo.path)
+        let tip = try resolve("HEAD")
+        try git.run(["switch", "-q", "main"], in: repo.path)
+        try write("m2.txt", "m2\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "m2"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "--no-edit", "merged-feature"], in: repo.path)
+        try git.run(["switch", "-q", "merged-feature"], in: repo.path)
+        FileManager.default.createFile(atPath: flag.path, contents: Data())
+        XCTAssertEqual(service.branchPoint(repo.path, base: "main"), tip, "the lookup failed: the tip stands in for now")
+        try FileManager.default.removeItem(at: flag)
+        XCTAssertEqual(service.branchPoint(repo.path, base: "main"), fork, "git answers again: worked out, not the kept stand-in")
+    }
+
     func testBranchPointIsNotKeptInAShallowRepository() throws {
         XCTAssertEqual(BranchPointCache.parseBase("false\nabc\n")?.commit, "abc")
         XCTAssertEqual(BranchPointCache.parseBase("true\nabc\n")?.shallow, true)

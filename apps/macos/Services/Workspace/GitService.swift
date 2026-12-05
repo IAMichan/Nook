@@ -374,20 +374,24 @@ struct GitService: Sendable {
         else { return nil }
         let key = BranchPointCache.key(base: target, heads: commits)
         if !shallow, let known = BranchPointCache.memo[key] { return known.point }
-        let point = branchPoint(directory, base: target, commits: commits)
-        // "No shared history" is not kept either: more history can find one for the same commits.
-        if !shallow, point != nil { BranchPointCache.memo[key] = BranchPointCache.Answer(point: point) }
+        let (point, complete) = branchPoint(directory, base: target, commits: commits)
+        // "No shared history" is not kept either: more history can find one for the same commits. Nor is a stand-in
+        // from a lookup that failed: once git answers again, the same commits must be worked out again.
+        if !shallow, complete, point != nil { BranchPointCache.memo[key] = BranchPointCache.Answer(point: point) }
         return point
     }
 
-    private func branchPoint(_ directory: String, base: String, commits: [String]) -> String? {
-        guard let fork = mergeBase(directory, base: base, commits: commits) else { return nil }
-        guard let head = commits.first, fork == head,
-              // The oldest commit on `base` itself that holds the tip: the merge when the branch was merged.
-              let merge = (try? run(["rev-list", "--first-parent", "--ancestry-path", head + ".." + base], in: directory))?
-                  .split(whereSeparator: \.isNewline).last
-        else { return fork }
-        return mergeBase(directory, base: merge + "^1", commits: commits) ?? fork
+    /// The branch point, and whether every lookup behind it answered (false: `fork` stands in for one that failed).
+    private func branchPoint(_ directory: String, base: String, commits: [String]) -> (point: String?, complete: Bool) {
+        guard let fork = mergeBase(directory, base: base, commits: commits) else { return (nil, false) }
+        guard let head = commits.first, fork == head else { return (fork, true) }
+        // The oldest commit on `base` itself that holds the tip: the merge when the branch was merged.
+        guard let list = try? run(["rev-list", "--first-parent", "--ancestry-path", head + ".." + base], in: directory) else {
+            return (fork, false)
+        }
+        guard let merge = list.split(whereSeparator: \.isNewline).last else { return (fork, true) }
+        guard let before = mergeBase(directory, base: merge + "^1", commits: commits) else { return (fork, false) }
+        return (before, true)
     }
 
     /// Everything that differs from `ref` (a commit the branch grew from): committed or not, plus untracked files from
