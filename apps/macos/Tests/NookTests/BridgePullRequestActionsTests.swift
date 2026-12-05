@@ -162,6 +162,8 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "remove_labels", "labels": "bug, wip"])), .removeLabels(["bug", "wip"]))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "request_reviewers", "reviewers": ["@ada", "grace hopper"]])),
                        .requestReviewers(["ada", "grace", "hopper"]))
+        XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "request_reviewers", "reviewers": ["anna.b", "bob_c", "ada", "ANNA.B"]])),
+                       .requestReviewers(["anna.b", "bob_c", "ada"]), "GitLab and Azure names are kept; the forge checks its own rules")
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "merge"])), .merge(nil))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "merge", "method": "Squash"])), .merge(.squash))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "ready"])), .ready)

@@ -62,7 +62,8 @@ enum BridgePullRequestUpdate {
         case "ready": return .success(.ready)
         case "draft": return .success(.draft)
         case "request_reviewers":
-            let people = PullRequestAction.logins(strings(arguments["reviewers"]))
+            // Forge-neutral here: GitLab's "anna.b" is not a GitHub login; the forge's own action checks the names.
+            let people = PullRequestAction.reviewerNames(strings(arguments["reviewers"]))
             guard !people.isEmpty else { return .failure(BridgeArgumentError("Pass reviewers: their logins.")) }
             return .success(.requestReviewers(people))
         case "merge":
