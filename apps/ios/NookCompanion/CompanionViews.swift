@@ -426,7 +426,7 @@ struct PairingView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PairingStep(number: 1, text: "Open Nook on your computer: on a Mac, Settings › iPhone companion; on Windows or Linux, Settings › Companion. Turn it on.")
                     PairingStep(number: 2, text: "Choose ‘Pair an iPhone’ on a Mac, or ‘Pair a phone’ on Windows or Linux: Nook shows a code for five minutes.")
-                    PairingStep(number: 3, text: "Scan it here. Your phone and computer need to be on the same Wi‑Fi.", last: true)
+                    PairingStep(number: 3, text: "Scan it here. That works on any network while your computer is reachable away from home (on by default); otherwise, use the same Wi‑Fi.", last: true)
                 }
                 .card()
 

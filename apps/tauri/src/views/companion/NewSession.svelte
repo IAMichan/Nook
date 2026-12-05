@@ -163,7 +163,7 @@
   <div class="bar"><button class="cancel" onclick={onback}>{tr("Annuleer", "Cancel")}</button></div>
   <div class="scroll">
     {#if failed}
-      <EmptyState icon="wifi-off" title={tr("Je Mac antwoordt niet.", "Your Mac does not answer.")} text={tr("Staat de companion aan, en zit je op hetzelfde wifi?", "Is the companion on, and are you on the same Wi‑Fi?")} />
+      <EmptyState icon="wifi-off" title={tr("Je Mac antwoordt niet.", "Your Mac does not answer.")} text={tr("Staat de companion aan, en is de Mac wakker? Buiten de deur heeft hij “Deze Mac buiten de deur bereiken” of Tailscale nodig.", "Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale.")} />
     {:else if !options}
       <div class="spinner"></div>
     {:else if !options.agents.length}
