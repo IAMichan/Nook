@@ -2002,7 +2002,10 @@ private struct ChatsDetail: View, Equatable {
     }
 
     /// "For everyone" is offered for your own message in an app that takes it; "for me" for every message.
-    private func canDeleteForEveryone(_ bubble: ChatBubble) -> Bool { bubble.fromMe && !bubble.deleted && abilities.delete && route != nil }
+    /// Past the app's time for it (WhatsApp two days, Signal a day) only "for me" is left.
+    private func canDeleteForEveryone(_ bubble: ChatBubble) -> Bool {
+        bubble.fromMe && !bubble.deleted && abilities.canDelete(sentAt: bubble.date) && route != nil
+    }
 
     /// A mail app's conversation as mail (`MailThreadView`): every mail whole, read from Mail as it opens.
     private var mailThread: some View {
@@ -2066,7 +2069,7 @@ private struct ChatsDetail: View, Equatable {
                                        onOpen: { open($0) }, onZoom: { zoom($0) },
                                        onReply: abilities.reply ? quote : nil,
                                        onReact: abilities.react ? react : nil,
-                                       onEdit: abilities.edit ? edit : nil,
+                                       onEdit: abilities.edit ? edit : nil, editFor: abilities.editFor,
                                        onDelete: { deleting = $0 },
                                        onForward: startForward,
                                        onVote: canVote ? vote : nil, onLoadOlder: canLoadOlder ? loadOlder : nil,
@@ -2316,6 +2319,11 @@ private struct ChatsDetail: View, Equatable {
 
     /// The field takes your message's text to change it; Return sends the change instead of a new message.
     private func edit(_ bubble: ChatBubble) {
+        // Past the app's time to change it (WhatsApp 15 minutes, Signal a day) the field would only be refused later.
+        guard abilities.canEdit(sentAt: bubble.date) else {
+            notice = ChatAction.Refusal.tooOld.message(app: appName, abilities: abilities)
+            return
+        }
         withAnimation(NookTheme.reveal) {
             replyingTo = nil
             editing = bubble
@@ -2326,7 +2334,8 @@ private struct ChatsDetail: View, Equatable {
 
     /// ↑ in the empty field: your newest message with text goes into the field to change it.
     private func editLastMessage() -> Bool {
-        guard let mine = bubbles.last(where: { $0.fromMe && !$0.local && !$0.text.isEmpty && $0.poll == nil && $0.call == nil }) else { return false }
+        guard let mine = bubbles.last(where: { $0.fromMe && !$0.local && !$0.text.isEmpty && $0.poll == nil && $0.call == nil }),
+              abilities.canEdit(sentAt: mine.date) else { return false }
         edit(mine)
         return true
     }

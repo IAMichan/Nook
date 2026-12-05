@@ -97,8 +97,13 @@ func (m *LocalMatrix) SendBridgeStatus(ctx context.Context, state *status.Bridge
 		return nil
 	}
 	m.mu.Lock()
+	before, known := m.states[state.RemoteID]
 	m.states[state.RemoteID] = *state
 	m.mu.Unlock()
+	// Settings › Chats hears of a change the moment it happens, not at its next read.
+	if (!known || before.StateEvent != state.StateEvent || before.Error != state.Error) && m.store.accountChanged != nil {
+		m.store.accountChanged(m.net.ID)
+	}
 	return nil
 }
 

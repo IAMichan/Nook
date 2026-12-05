@@ -65,12 +65,14 @@ extension AppModel {
             // chat was read there.
             return ChatAbilities(send: true, sends: link.sends, reply: true, react: true, edit: link.canEdit, delete: link.canDelete,
                                  markRead: true, markUnread: link.canMarkUnreadInWhatsApp, pin: link.canPin, mute: link.canMuteInWhatsApp, archive: link.canArchive,
-                                 deleteChat: link.canDeleteChat, pinned: link.isPinned(jid), muted: link.isMutedInWhatsApp(jid), vote: link.canVote)
+                                 deleteChat: link.canDeleteChat, pinned: link.isPinned(jid), muted: link.isMutedInWhatsApp(jid), vote: link.canVote,
+                                 editFor: ChatLimits.whatsAppEdit, deleteFor: ChatLimits.whatsAppDelete, maxText: WAReply.maxLength)
         case .telegram(let id):
             let telegram = capture.telegramBridge
             return ChatAbilities(send: true, sends: ChatOutgoing.Kind.everything, reply: true, react: true, edit: true, delete: true,
                                  markRead: true, markUnread: true, pin: true, mute: true, archive: true, deleteChat: true,
-                                 pinned: telegram.isPinned(id), muted: telegram.isMuted(id), vote: true, deleteForMe: true)
+                                 pinned: telegram.isPinned(id), muted: telegram.isMuted(id), vote: true, deleteForMe: true,
+                                 maxText: ChatLimits.telegramText)
         case .teams:
             // Teams' website session takes text, pictures, answers, emoji, edits, deletions and read and unread marks;
             // not other files (they live in SharePoint), and it has no pinning, muting or archiving Nook can reach.
@@ -95,10 +97,15 @@ extension AppModel {
             // A chat the helper does not list (any more) offers only what every network takes: text. The helper has no
             // call to delete a chat in its network: such a chat is removed from Nook only.
             guard let chat = bridge.chats[id] else { return ChatAbilities(send: true, sends: bridge.sends, markRead: true, markUnread: true) }
-            return ChatAbilities(send: true, sends: bridge.sends, reply: true, react: chat.canReact,
-                                 edit: chat.canEdit, delete: chat.canDelete, markRead: true, markUnread: true,
-                                 pin: true, mute: true, archive: true, pinned: chat.isPinned, muted: chat.isMuted,
-                                 vote: chat.canVote)
+            // What the chat's network says it takes (its room features, as Beeper reads them): only those files,
+            // answers, archiving and marking unread, and edits and deletions within its time. A poll, a place and a
+            // contact still go, as text where the network has none of its own.
+            let files = ChatOutgoing.Kind.files
+            let sends = chat.files.map { bridge.sends.subtracting(files).union($0) } ?? bridge.sends
+            return ChatAbilities(send: true, sends: sends, reply: chat.canReply, react: chat.canReact,
+                                 edit: chat.canEdit, delete: chat.canDelete, markRead: true, markUnread: chat.canMarkUnread,
+                                 pin: true, mute: true, archive: chat.canArchive, pinned: chat.isPinned, muted: chat.isMuted,
+                                 vote: chat.canVote, editFor: chat.editFor, deleteFor: chat.deleteFor, maxText: chat.maxText)
         case nil:
             return ChatAbilities()
         }
@@ -150,9 +157,10 @@ extension AppModel {
     /// translates), then the chat is read again from its app, and the action is logged under one name. A refusal or a
     /// failure throws a sentence for the chat to show; nothing is logged then.
     func runInChat(_ action: ChatAction, route: ChatRoute, name: String, text: String? = nil, fromMe: Bool = true,
-                   result: String = "verstuurd", work: () async throws -> Void) async throws {
-        if let refusal = action.refusal(chatAbilities(route), text: text, fromMe: fromMe) {
-            throw NookError(tr(refusal.rawValue))
+                   sentAt: Date? = nil, result: String = "verstuurd", work: () async throws -> Void) async throws {
+        let abilities = chatAbilities(route)
+        if let refusal = action.refusal(abilities, text: text, fromMe: fromMe, sentAt: sentAt) {
+            throw NookError(refusal.message(app: chatAppName(route), abilities: abilities))
         }
         try await work()
         readChatSoon(route)
@@ -495,7 +503,8 @@ extension AppModel {
     /// The new text of your message, after your own Return or click.
     func editInChat(_ bubble: ChatBubble, text: String, route: ChatRoute, name: String) async throws {
         let capture = ChatCaptureService.shared
-        try await runInChat(.edit, route: route, name: name, text: text, fromMe: bubble.fromMe, result: "bewerkt") {
+        try await runInChat(.edit, route: route, name: name, text: text, fromMe: bubble.fromMe, sentAt: bubble.date,
+                            result: "bewerkt") {
             switch route {
             case .whatsApp(let key):
                 let (link, jid) = WhatsAppAccounts.shared.route(key)
@@ -512,7 +521,8 @@ extension AppModel {
     /// Deletes your message for everyone, after you confirmed it.
     func deleteInChat(_ bubble: ChatBubble, route: ChatRoute, name: String) async throws {
         let capture = ChatCaptureService.shared
-        try await runInChat(.delete, route: route, name: name, fromMe: bubble.fromMe, result: "verwijderd") {
+        try await runInChat(.delete, route: route, name: name, fromMe: bubble.fromMe, sentAt: bubble.date,
+                            result: "verwijderd") {
             switch route {
             case .whatsApp(let key):
                 let (link, jid) = WhatsAppAccounts.shared.route(key)

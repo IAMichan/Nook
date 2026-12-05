@@ -101,4 +101,4 @@ require (
 replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-20260925135712-b49593750e56
 
 // mautrix-slack builds on Beeper's fork of slack-go; keep this in step with mautrix-slack's own go.mod.
-replace github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261015121614-caa8a716ef7e
+replace github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261109170826-c51406334f5e

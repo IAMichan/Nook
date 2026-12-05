@@ -64,6 +64,7 @@ func main() {
 	store.changed = live.Changed
 	store.changedMessage = live.ChangedMessage
 	store.typing = live.Typing
+	store.accountChanged = live.Accounts
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

@@ -298,9 +298,13 @@ func (a *API) chatJSON(ctx context.Context, room *Room) map[string]any {
 		res["description"] = room.Topic
 	}
 	if net != nil && net.Bridge != nil {
-		if portal, err := net.Bridge.GetPortalByMXID(ctx, room.ID); err == nil && portal != nil && portal.Disappear.Type != "" &&
-			portal.Disappear.Timer > 0 {
-			res["disappearAfter"] = portal.Disappear.Timer.Seconds()
+		if portal, err := net.Bridge.GetPortalByMXID(ctx, room.ID); err == nil && portal != nil {
+			if portal.Disappear.Type != "" && portal.Disappear.Timer > 0 {
+				res["disappearAfter"] = portal.Disappear.Timer.Seconds()
+			}
+			if features := chatFeatures(ctx, net, portal); features != nil {
+				res["capabilities"] = features
+			}
 		}
 	}
 	return res
