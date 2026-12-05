@@ -328,7 +328,7 @@ pub fn password_for(target: &RemoteTarget) -> Option<String> {
 
 /// With a password ssh may ask once, through `SSH_ASKPASS`, so a wrong password fails at once instead of locking the
 /// account; without one it never prompts.
-fn options(target: &RemoteTarget, password: Option<&str>) -> Vec<String> {
+pub(crate) fn options(target: &RemoteTarget, password: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = match password {
         None => ["-T", "-o", "BatchMode=yes"].map(String::from).to_vec(),
         Some(_) => ["-T", "-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1"].map(String::from).to_vec(),

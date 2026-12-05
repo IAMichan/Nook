@@ -56,6 +56,9 @@ export interface MachineCheck {
   agents: string[];
 }
 
+/** What a machine said when asked for a project's folder (`remote_folder::Outcome`). */
+export type FolderOutcome = { kind: "found"; folder: string } | { kind: "missing"; home: string | null } | { kind: "unreachable" };
+
 export const machinesApi = {
   list: () => invoke<RemoteMachine[]>("machines_list"),
   save: (m: { id?: string | null; name: string; host: string; port?: number | null; identityFile?: string | null; passwordLogin?: boolean | null }) =>
@@ -73,6 +76,10 @@ export const machinesApi = {
   setLocalBalance: (level: BalanceLevel) => invoke<void>("machines_set_local_balance", { level }),
   shareProject: (id: string, project: string, folder: string) => invoke<void>("machines_share_project", { id, project, folder }),
   forgetProject: (id: string, project: string) => invoke<void>("machines_forget_project", { id, project }),
+  /** This computer's project on the machine, at whatever path it has there. */
+  findFolder: (id: string, project: string) => invoke<FolderOutcome>("machines_find_folder", { id, project }),
+  /** Clones this computer's project on the machine (whose home is `home`), at the same place under it; the folder there. */
+  cloneProject: (id: string, project: string, home: string) => invoke<string>("machines_clone_project", { id, project, home }),
   /** Where "Automatic" starts it: a machine the project is shared with, or null for this computer. */
   pick: (project: string, provider: string, localAvailable: boolean) =>
     invoke<PickedPlace | null>("machines_pick", { project, provider, localAvailable }),

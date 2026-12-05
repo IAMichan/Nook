@@ -155,6 +155,19 @@ Linux), one of the machines from Settings › Devices › Machines, or **Add a m
 heading asks for the folder there (typed, `~/code/app` or `/srv/app`), and the agent starts there over SSH with that
 machine's own login of the agent.
 
+Picking a machine while a project is open takes that project along, and so does picking a project while a machine is
+chosen: you pick the project once, as on this computer, and the heading keeps its name. The folder there is found by
+itself, also when it has another path there. A project that already ran there uses its folder there
+(`projectFolders`); otherwise one login asks the machine (a small spinner beside the heading meanwhile; the session
+starts once it is known) for the folder at the same place under its home and for the folders with the project's name
+up to five levels deep (hidden folders, `Library` and `node_modules` skipped), each with its git remote. A clone of the
+same repository wins (an https and an ssh remote count as the same), then the folder at the same place under the home,
+then the only folder with the project's name; a clone of another repository is never picked. When the machine has no
+such folder, Nook clones the project's repository there, at the same place under its home (over https when the machine
+has no key for the SSH address), and says so in a toast. Only when that fails, or the session has no project, does a
+field to type the folder there show (`RemoteFolderFinder`, `core/src/workspace/remote_folder.rs`,
+`machines_find_folder`, `machines_clone_project`).
+
 Each machine in **Runs on** has a dot for whether it answers (mint connected, amber connecting or waiting for a
 password, coral not reachable). Nothing polls: machines are asked when the menu opens and right before an automatic
 start, and an answer counts for two minutes (`MachineReachability`, `machine-status.svelte.ts`).

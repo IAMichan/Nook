@@ -167,4 +167,24 @@ export const table: Table = {
     fr: "Votre configuration ssh et votre agent",
     es: "Tu configuración de ssh y tu agente",
   },
+  "Cloned {project} on {machine}": {
+    de: "{project} auf {machine} geklont",
+    fr: "{project} cloné sur {machine}",
+    es: "{project} clonado en {machine}",
+  },
+  "Could not clone {project} on {machine}": {
+    de: "{project} konnte auf {machine} nicht geklont werden",
+    fr: "Impossible de cloner {project} sur {machine}",
+    es: "No se pudo clonar {project} en {machine}",
+  },
+  "Cloning {project} on {machine}…": {
+    de: "{project} wird auf {machine} geklont…",
+    fr: "Clonage de {project} sur {machine}…",
+    es: "Clonando {project} en {machine}…",
+  },
+  "Looking for {project} on {machine}…": {
+    de: "{project} wird auf {machine} gesucht…",
+    fr: "Recherche de {project} sur {machine}…",
+    es: "Buscando {project} en {machine}…",
+  },
 };
