@@ -432,7 +432,8 @@ struct GitService: Sendable {
     /// own patch (`--no-ext-diff`): a `diff.external` or `diff=<driver>` helper writes text Nook cannot read as a diff,
     /// and the batch (`diffs`) must give the same text.
     func diff(_ directory: String, path: String, from: String, to: String?, ignoreWhitespace: Bool = false) throws -> String {
-        var arguments = ["diff", "--no-color", "--no-ext-diff", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
+        // `--no-relative`: headers name repository paths whatever `diff.relative` says, as the batch (`diffs`) reads them.
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-relative", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
         if let to { arguments.append(to) }
         arguments += ["--", path]
         return try run(arguments, in: directory)

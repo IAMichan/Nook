@@ -186,6 +186,11 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.draft, detail: open)), [.markDraft(nodeID: "PR_1")])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.ready, detail: detail(state: .draft))), [.markReady(nodeID: "PR_1")])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.requestReviewers(["ada"]), detail: open)), [.requestReviewers(["ada"])])
+        XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.requestReviewers(["anna.b"]), detail: open)), [.requestReviewers(["anna.b"])],
+                       "another forge's username")
+        XCTAssertNotNil(failure(BridgePullRequestUpdate.forgeActions(.requestReviewers(["anna.b", "ada"]), detail: open, gitHub: true)),
+                        "GitHub refuses a name that is not a login before the card, instead of dropping it")
+        XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.requestReviewers(["Ada"]), detail: open, gitHub: true)), [.requestReviewers(["Ada"])])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.close, detail: open)), [.close])
         XCTAssertEqual(try value(BridgePullRequestUpdate.forgeActions(.merge(.squash), detail: open)), [], "a merge has its own call")
         var mergeOnly = open

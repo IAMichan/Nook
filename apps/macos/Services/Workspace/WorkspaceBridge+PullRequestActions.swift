@@ -149,7 +149,7 @@ extension WorkspaceBridge {
         let (reader, detail) = try await pullRequestReader(arguments, caller)
         let target = "\(detail.repo)#\(detail.number)"
         let changes: [PullRequestAction]
-        switch BridgePullRequestUpdate.forgeActions(action, detail: detail) {
+        switch BridgePullRequestUpdate.forgeActions(action, detail: detail, gitHub: reader.isGitHub) {
         case .failure(let error): return .error(error.message)
         case .success(let mapped): changes = mapped
         }

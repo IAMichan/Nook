@@ -80,7 +80,9 @@ enum BridgePullRequestUpdate {
 
     /// The forge actions for everything but a merge (which has a call of its own), or why this forge or this pull request
     /// cannot take it now. Labels it already has (or lacks) are left out, so a repeated call changes nothing.
-    static func forgeActions(_ action: Action, detail: PullRequestDetail) -> Result<[PullRequestAction], BridgeArgumentError> {
+    /// `gitHub`: the pull request is on GitHub, whose reviewer names are checked as logins before the approval card, so
+    /// the card and the result never name a reviewer the request would leave out.
+    static func forgeActions(_ action: Action, detail: PullRequestDetail, gitHub: Bool = false) -> Result<[PullRequestAction], BridgeArgumentError> {
         let open = detail.state == .open || detail.state == .draft
         switch action {
         case .merge(let method):
@@ -113,6 +115,14 @@ enum BridgePullRequestUpdate {
         case .requestReviewers(let people):
             guard detail.features.reviewers else { return .failure(unsupported("requesting reviewers")) }
             guard open else { return .failure(BridgeArgumentError("The pull request is \(detail.state.rawValue).")) }
+            if gitHub {
+                let logins = Set(PullRequestAction.logins(people).map { $0.lowercased() })
+                let invalid = people.filter { !logins.contains($0.lowercased()) }
+                guard invalid.isEmpty else {
+                    return .failure(BridgeArgumentError("Not GitHub logins: " + invalid.joined(separator: ", ")
+                                                        + ". A login has only letters, digits and \"-\" (at most 39)."))
+                }
+            }
             return .success([.requestReviewers(people)])
         }
     }
