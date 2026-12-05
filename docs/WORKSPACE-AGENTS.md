@@ -205,7 +205,9 @@ browser tools then work as on any machine, and `ssh <name>.nook` works in a term
 
 A computer paired as a machine gets no scopes: it reads and does nothing a phone does, and only it gets an answer to
 `machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
-computer away from home*). Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
+computer away from home*). The Mac learns the relay (and new addresses) from the computer's `hello`: at launch, and
+again from a tunnel that opens when it last asked more than ten minutes ago (`NookMachines.shouldRefresh`), so a relay
+turned on there later is known after the next use at home, without restarting Nook. Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
 its ssh `ProxyCommand` is not), a Mac as the machine (it answers `machine` and `tunnel` with a refusal), and installing
 an agent there for you (Settings says how).
 

@@ -102,4 +102,29 @@ final class NookMachinesTests: XCTestCase {
         XCTAssertFalse(CommandReceipts.keeps(.tunnel))
         XCTAssertFalse(CommandReceipts.keeps(.machine))
     }
+
+    func testWhatAMachineSaysUpdatesItsRelayAndAddresses() {
+        let machine = NookMachine(id: "a", name: "PC", alias: "pc.nook", user: "me", host: "pc.local", port: 5000,
+                                  endpoints: [CompanionEndpoint(host: "192.168.1.2", port: 5000)])
+        // The relay turned on there after pairing.
+        let on = machine.reporting(endpoints: nil, relay: "https://relay.example.com")
+        XCTAssertEqual(on.relay, "https://relay.example.com")
+        XCTAssertEqual(on.endpoints, machine.endpoints, "no addresses said: the known ones stay")
+        XCTAssertEqual(NookMachines.routes(on).last, .viaRelay("https://relay.example.com"))
+        // Turned off again: an empty relay.
+        XCTAssertNil(on.reporting(endpoints: nil, relay: "").relay)
+        // Not mentioned: the relay stays.
+        let moved = on.reporting(endpoints: [CompanionEndpoint(host: "10.0.0.5", port: 5000)], relay: nil)
+        XCTAssertEqual(moved.relay, "https://relay.example.com")
+        XCTAssertEqual(moved.endpoints.map(\.host), ["10.0.0.5"])
+    }
+
+    func testATunnelAsksAgainOnlyNowAndThen() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(NookMachines.shouldRefresh(lastAsked: nil, now: now))
+        XCTAssertFalse(NookMachines.shouldRefresh(lastAsked: now.addingTimeInterval(-60), now: now))
+        XCTAssertTrue(NookMachines.shouldRefresh(lastAsked: now.addingTimeInterval(-NookMachines.refreshInterval), now: now))
+        // A clock that went back does not stop it for good.
+        XCTAssertTrue(NookMachines.shouldRefresh(lastAsked: now.addingTimeInterval(3600), now: now))
+    }
 }
