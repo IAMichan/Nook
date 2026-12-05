@@ -717,6 +717,7 @@ targets:
       - path: Services/Workspace/RemoteMachines.swift
       - path: Services/Workspace/NookMachines.swift
       - path: Services/Workspace/MachineBalance.swift
+      - path: Services/Workspace/RemoteFolderFinder.swift
       - path: Services/Workspace/DevServers.swift
       - path: Services/Workspace/ProjectScripts.swift
       - path: Services/Workspace/ProjectScriptTrust.swift

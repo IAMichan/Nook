@@ -60,6 +60,7 @@ pub mod recovery;
 pub mod remote;
 pub mod remote_bridge;
 pub mod remote_discovery;
+pub mod remote_folder;
 pub mod remote_passwords;
 pub mod resources;
 pub mod restart;

@@ -10,6 +10,7 @@
   import RunsOnPicker from "./RunsOnPicker.svelte";
   import SessionProjectPicker from "./SessionProjectPicker.svelte";
   import MachinePasswordField from "../../settings/MachinePasswordField.svelte";
+  import Spinner from "../../../components/ui/Spinner.svelte";
   import { machinesApi, folderFor, isValidRemoteFolder, machineFolderLabel, rememberFolder, rememberedFolder, sharedMachines, type RemoteMachine } from "../../../lib/workspace/machines";
   import { prompts } from "../../../lib/workspace/prompts.svelte";
   import { composerInbox } from "../../../lib/workspace/composer-inbox.svelte";
@@ -105,18 +106,75 @@
     return () => { un.then((f) => f()); };
   });
 
-  /// Picks where the agent runs; a machine starts in the folder you last used there.
+  /// Looking for this computer's project on a machine, or cloning it there; null when nothing is going on.
+  let folderWork = $state<{ id: string; project: string; cloning: boolean } | null>(null);
+  /// The folder on the machine is not the project's (none found or cloned, or no project): the field to type it shows.
+  let folderNeedsTyping = $state(false);
+
+  /// Picks where the agent runs. The project open here goes along: its folder there, found or cloned (`followProject`).
   function pickMachine(m: RemoteMachine | null) {
     setAutomatic(false);
-    // The project's folder there when it is shared with this machine, else the folder used there last.
-    const shared = m && !machine && !noProject ? folderFor(m, config.projectPath) : null;
     machine = m;
     error = null;
     if (m) {
-      remoteFolder = shared || rememberedFolder(m.id) || remoteFolder || "~";
+      remoteFolder = rememberedFolder(m.id) || remoteFolder || "~";
       config.extraProjects = [];
+      followProject(m);
     }
     requestAnimationFrame(() => textarea?.focus());
+  }
+
+  /// Points the folder on `m` at this computer's project: the folder it used there before, else the one the machine has,
+  /// else a clone made there now. A folder you type meanwhile is kept.
+  function followProject(m: RemoteMachine) {
+    const project = config.projectPath;
+    if (noProject || !project || isScratch(project)) {
+      folderNeedsTyping = true;
+      return;
+    }
+    folderNeedsTyping = false;
+    const known = folderFor(m, project);
+    if (known) {
+      remoteFolder = known;
+      return;
+    }
+    findFolder(m);
+  }
+
+  /// Asks `m` where this computer's project is and fills the folder in; when the machine does not have it, clones the
+  /// project's repository there first. Left alone when you type a folder meanwhile, pick another project or place.
+  /// Nothing found and nothing to clone: the folder used there last, to type over.
+  async function findFolder(m: RemoteMachine) {
+    const project = config.projectPath;
+    if (noProject || !project || isScratch(project) || folderFor(m, project)) return;
+    if (m.passwordLogin && !unlocked[m.id]) return;
+    const fallback = remoteFolder || rememberedFolder(m.id) || "~";
+    // Empty while it looks, so a session can not start in the folder of another project.
+    remoteFolder = "";
+    const work = { id: m.id, project, cloning: false };
+    folderWork = work;
+    const stillWanted = () => machine?.id === m.id && config.projectPath === project && remoteFolder === "";
+    let result: string | null = null;
+    try {
+      const outcome = await machinesApi.findFolder(m.id, project);
+      if (outcome.kind === "found") {
+        result = outcome.folder;
+      } else if (outcome.kind === "missing" && outcome.home && stillWanted()) {
+        if (folderWork === work) folderWork = { ...work, cloning: true };
+        try {
+          result = await machinesApi.cloneProject(m.id, project, outcome.home);
+          toast.success(tr("{project} gekloond op {machine}", "Cloned {project} on {machine}", { project: displayName(project), machine: m.name }));
+        } catch (e) {
+          toast.error(tr("{project} klonen op {machine} lukte niet", "Could not clone {project} on {machine}", { project: displayName(project), machine: m.name }));
+        }
+      }
+    } catch {
+      // Not reachable: the folder used there last, to type.
+    }
+    if (folderWork?.id === m.id && folderWork.project === project) folderWork = null;
+    if (!stillWanted()) return;
+    remoteFolder = result ?? fallback;
+    folderNeedsTyping = !result;
   }
 
   const settings = $derived(workspace.settings);
@@ -142,6 +200,12 @@
   const overrides = $derived((settings as unknown as { projectOverrides?: Record<string, ProjectOverride> } | null)?.projectOverrides ?? {});
   const archived = (path: string) => !!overrides[cleanProjectPath(path)]?.archived && cleanProjectPath(path) !== cleanProjectPath(config.projectPath);
   const displayName = (path: string) => overrides[cleanProjectPath(path)]?.name?.trim() || projectName(path);
+  /// "Looking for nook on box…" or "Cloning nook on box…" while the project's folder there is not known yet.
+  const folderWorkLabel = $derived(folderWork && machine && folderWork.id === machine.id
+    ? (folderWork.cloning
+      ? tr("{project} klonen op {machine}…", "Cloning {project} on {machine}…", { project: displayName(folderWork.project), machine: machine.name })
+      : tr("{project} zoeken op {machine}…", "Looking for {project} on {machine}…", { project: displayName(folderWork.project), machine: machine.name }))
+    : "");
 
   const favorites = $derived.by(() => {
     const seen = new Set<string>();
@@ -247,6 +311,8 @@
     if (machine) {
       // On another machine: the agent must be there, not here; ssh and the folder are checked as it starts.
       if (needsPassword) return tr("Typ eerst het wachtwoord van {machine}.", "Type the password for {machine} first.", { machine: machine.name });
+      // The folder there is not known yet: a start now would land in the wrong one.
+      if (folderWorkLabel) return folderWorkLabel;
       if (!isValidRemoteFolder(remoteFolder)) return tr("Typ de map op {machine}: vanaf / of ~/.", "Type the folder on {machine}: from / or ~/.", { machine: machine.name });
       if (!policies.includes(config.permission)) return tr("Deze agent ondersteunt die rechten niet.", "This agent doesn't support that permission.");
       if (!provider?.supported) return tr("Nook kan {agent} op dit platform niet zelf aansturen; dat kan op een computer.", "Nook can't drive {agent} itself on this platform; it can on a computer.", { agent: provider?.name ?? config.provider });
@@ -406,6 +472,8 @@
     const request = ++selectionRequest;
     menu = "";
     config.projectPath = path;
+    // On a machine the project stays there: its folder on that machine, found or cloned.
+    if (machine) followProject(machine);
     config.extraProjects = (config.extraProjects ?? []).filter((p) => !sameProjectPath(p, path));
     inspecting = true;
     error = null;
@@ -706,8 +774,9 @@
   <!-- The question and the way out of a project under it (`NewSessionComposer.heading`): "or start without a project";
        without one, the question drops the folder and "No project ⌄" opens the projects to pick one again. -->
   <div class="heading-wrap">
-    {#if machine}
-      <!-- On another machine (`NewSessionComposer.remoteRow`): the folder there is typed, there is no folder panel for it. -->
+    {#if machine && folderNeedsTyping && !folderWork}
+      <!-- On another machine without a project found there (`NewSessionComposer.remoteRow`): the folder there is typed,
+           there is no folder panel for it. With a project, the heading below stays as on this computer. -->
       <h2 class="heading">{tr("Wat zullen we bouwen in", "What should we build in")} <span class="project static">{machineFolderLabel(machine, remoteFolder)}</span><span class="qmark">?</span></h2>
       <label class="remote">
         <Ico name="server" size={14} />
@@ -715,10 +784,6 @@
         <input bind:value={remoteFolder} placeholder="~/code/app" spellcheck="false" autocomplete="off" aria-label={tr("Map op {machine}:", "Folder on {machine}:", { machine: machine.name })} />
         <button class="ghost" title={tr("Terug naar deze computer", "Back to this computer")} aria-label={tr("Terug naar deze computer", "Back to this computer")} onclick={() => pickMachine(null)}>✕</button>
       </label>
-      {#if needsPassword}
-        <!-- A machine that logs in with a password asks for it once, before its first session in this run of Nook. -->
-        <div class="remote"><MachinePasswordField {machine} onunlocked={() => (unlocked = { ...unlocked, [machine!.id]: true })} /></div>
-      {/if}
     {:else if noProject}
       <h2 class="heading">{tr("Waar zullen we aan werken?", "What should we work on?")}</h2>
       <span class="pop">
@@ -786,8 +851,13 @@
             </div>
           {/if}
         </span><span class="qmark">?</span>
-        {#if inspecting}<span class="faint small">{tr("Map bekijken…", "Checking folder…")}</span>{/if}
+        {#if inspecting && !machine}<span class="faint small">{tr("Map bekijken…", "Checking folder…")}</span>{/if}
+        {#if folderWorkLabel}
+          <!-- On a machine: looking for the project there, or cloning it; the session can start once it is there. -->
+          <span class="finding" role="status" title={folderWorkLabel} aria-label={folderWorkLabel}><Spinner /></span>
+        {/if}
       </h2>
+      {#if !machine}
       <div class="sub-row">
         {#each config.extraProjects ?? [] as path (path)}
           <span class="extra-chip" title={path}>
@@ -822,6 +892,11 @@
         {/if}
         <button class="sub" title={tr("Een lege map van zichzelf in ~/.nook/scratch", "An empty folder of its own in ~/.nook/scratch")} onclick={startWithoutProject}>{tr("of begin zonder project", "or start without a project")}</button>
       </div>
+      {/if}
+    {/if}
+    {#if machine && needsPassword}
+      <!-- A machine that logs in with a password asks for it once, before its first session in this run of Nook. -->
+      <div class="remote"><MachinePasswordField {machine} onunlocked={() => { unlocked = { ...unlocked, [machine!.id]: true }; findFolder(machine!); }} /></div>
     {/if}
   </div>
 
@@ -976,8 +1051,6 @@
       {#if config.isolation === "worktree"}
         <!-- The branches here mean nothing there: a worktree starts from the branch that folder is on, unless you type one. -->
         <label class="pill branch"><Ico name="git-branch" size={15} /><input class="base" bind:value={remoteBase} placeholder={tr("huidige branch daar", "current branch there")} aria-label={tr("Basis-branch", "Base branch")} /></label>
-      {:else}
-        <span class="pill static faint-pill">{tr("via SSH · {host}", "via SSH · {host}", { host: machine.host })}</span>
       {/if}
     {:else if noProject}
       <!-- A folder of its own: no branch to show. -->
@@ -1016,8 +1089,6 @@
         ? tr("Nook kiest bij het starten waar hij draait: deze computer of {machines}.", "Nook picks where it runs as it starts: this computer or {machines}.", { machines: autoShared.map((m) => m.name).join(", ") })
         : tr("Dit project staat nog op geen andere machine, dus hij start op deze computer. Start het één keer op een machine om het daar te delen.", "This project is not on another machine yet, so it starts on this computer. Start it once on a machine to share it there.")}
     </p>
-  {:else if machine}
-    <p class="faint small">{tr("De agent gebruikt zijn eigen login op {machine}. Hij moet daar geïnstalleerd zijn, en ssh moet er met een sleutel in kunnen.", "The agent uses its own login on {machine}. It must be installed there, and ssh must get in with a key.", { machine: machine.name })}</p>
   {:else if sharing.length && config.isolation === "folder"}
     <p class="note">
       {tr("Er werkt al een sessie in deze map: {sessions}. Twee agents in dezelfde map kunnen elkaars werk overschrijven.", "A session is already working in this folder: {sessions}. Two agents in the same folder can overwrite each other's work.", { sessions: sharing.map((r) => r.title).join(", ") })}
@@ -1059,7 +1130,7 @@
   .remote-label { color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
   .remote input { flex: 1; min-width: 140px; font: var(--text-code); }
   .remote .ghost { flex: none; }
-  .faint-pill { color: var(--text3); }
+  .finding { display: inline-flex; margin-left: var(--space-8); color: var(--text3); vertical-align: middle; }
   .base { width: 140px; padding: 0; border: 0; background: none; box-shadow: none; font: var(--text-control); color: var(--paper); }
   .clone { display: flex; gap: var(--space-6); }
   .clone input { flex: 1; }

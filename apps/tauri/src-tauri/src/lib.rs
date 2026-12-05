@@ -565,6 +565,8 @@ pub fn run() {
             commands::workspace::workspace_inspect,
             commands::workspace::workspace_start,
             commands::machines::machines_discover,
+            commands::machines::machines_clone_project,
+            commands::machines::machines_find_folder,
             commands::machines::machines_forget_project,
             commands::machines::machines_list,
             commands::machines::machines_local_balance,

@@ -144,6 +144,13 @@ extension NewSessionComposer {
             if remoteMachine == nil, let inspectingPath, inspectingPath == config.projectPath {
                 ProgressView().controlSize(.small).padding(.leading, NookTheme.Spacing.md)
             }
+            // On a machine: looking for the project there, or cloning it; the session can start once it is there.
+            if let machine = remoteMachine, let work = remoteFolderWork, work.machineID == machine.id {
+                let label = work.label(project: settings.projectDisplayName(work.project), machine: machine.name)
+                ProgressView().controlSize(.small).padding(.leading, NookTheme.Spacing.md)
+                    .nookTip(label)
+                    .accessibilityLabel(label)
+            }
         }
     }
 
@@ -183,9 +190,13 @@ extension NewSessionComposer {
     }
 
     private func projectRow(_ path: String) -> some View {
-        let chosen = project.map { WorkspacePathPolicy.normalize($0.path) == path } ?? false
+        let chosen = remoteMachine != nil ? WorkspacePathPolicy.normalize(config.projectPath) == path
+            : project.map { WorkspacePathPolicy.normalize($0.path) == path } ?? false
         return DropdownRow(symbol: "folder", projectIcon: settings.projectIcon(path), projectFolder: path, title: settings.projectDisplayName(path),
-                           detail: AgentPathFormat.tilde(path), chosen: chosen, favorite: favoriteBinding(path)) { pick(path) }
+                           detail: AgentPathFormat.tilde(path), chosen: chosen, favorite: favoriteBinding(path)) {
+            // On a machine the project stays there: its folder on that machine, found or cloned.
+            if let remoteMachine { pickOnMachine(path, machine: remoteMachine) } else { pick(path) }
+        }
     }
 
     private func favoriteBinding(_ path: String) -> Binding<Bool> {
@@ -214,9 +225,13 @@ extension NewSessionComposer {
         .frame(maxWidth: 640)
     }
 
-    /// "app", "buildbox:app", or the invitation to pick one.
+    /// "app" (also on a machine, where it works in the project's folder there), "buildbox:app" for a folder typed on a
+    /// machine, or the invitation to pick one.
     private var projectLabel: String {
         if let remoteMachine {
+            if !remoteFolderNeedsTyping, !config.projectPath.isEmpty, !ScratchProjects.isScratch(config.projectPath) {
+                return settings.projectDisplayName(config.projectPath)
+            }
             let folder = remoteFolder.isEmpty ? "…" : (remoteFolder as NSString).lastPathComponent
             return remoteMachine.name + ":" + folder
         }
@@ -224,7 +239,8 @@ extension NewSessionComposer {
         return project?.name ?? tr("compose.pickProject")
     }
 
-    /// The folder on the remote machine, typed: there is no folder panel for another machine.
+    /// The folder on the remote machine, typed: only when Nook could not find or clone the project there, or the
+    /// session has no project (there is no folder panel for another machine).
     var remoteRow: some View {
         HStack(spacing: NookTheme.Spacing.md) {
             Image(icon: "server.rack").foregroundStyle(NookTheme.textTertiary)
