@@ -92,13 +92,13 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertFalse(BridgeTool.pullRequestCILogs.asksInHandler)
     }
 
-    func testSmallChangesToTheSessionsOwnPullRequestRunDirectly() {
+    func testSmallChangesAskUnlessFullRightsOnTheSessionsOwnPullRequest() {
         for tool in [BridgeTool.pullRequestUpdate, .pullRequestRerunChecks] {
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(), ownPullRequest: true), .allow, tool.rawValue)
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run()), .ask(.outward), "someone else's pull request asks")
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: external, ownPullRequest: true), .ask(.outward),
-                           "an agent Nook did not start never takes a session's say")
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass)), .allow, "full rights")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(), ownPullRequest: true), .ask(.outward),
+                           "\(tool.rawValue): its own pull request still shows the card")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass), ownPullRequest: true), .allow, "full rights, own PR")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass)), .ask(.outward), "someone else's pull request asks")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: external, ownPullRequest: true), .ask(.outward))
             XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(mode: .plan), ownPullRequest: true), .refuse(.planMode))
             XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(), enabled: false), .refuse(.disabled))
             XCTAssertTrue(tool.asksInHandler)
