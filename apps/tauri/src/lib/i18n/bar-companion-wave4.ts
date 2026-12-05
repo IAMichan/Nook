@@ -72,6 +72,11 @@ export const table: Table = {
     fr: "Installez Nook Companion sur votre iPhone ou Nook sur Android s’il n’est pas encore installé, et gardez votre téléphone sur le même réseau que cet ordinateur pendant le jumelage (ou via un VPN comme Tailscale). Si votre pare-feu demande si Nook peut recevoir des connexions, autorisez-le pour votre réseau privé.",
     es: "Instala Nook Companion en tu iPhone o Nook en Android si aún no está instalado, y mantén tu teléfono en la misma red que este ordenador durante el emparejamiento (o a través de una VPN como Tailscale). Si tu firewall pregunta si Nook puede recibir conexiones, permítelo para tu red privada.",
   },
+  "Install Nook Companion on your iPhone or Nook on Android if it is not there yet. Your phone does not need to be on the same Wi-Fi as this computer: this computer is reachable away from home.": {
+    de: "Installiere Nook Companion auf deinem iPhone oder Nook auf Android, falls noch nicht geschehen. Dein Telefon muss nicht im selben WLAN wie dieser Computer sein: Dieser Computer ist unterwegs erreichbar.",
+    fr: "Installez Nook Companion sur votre iPhone ou Nook sur Android s’il n’est pas encore installé. Votre téléphone n’a pas besoin d’être sur le même Wi-Fi que cet ordinateur : cet ordinateur est joignable hors de chez vous.",
+    es: "Instala Nook Companion en tu iPhone o Nook en Android si aún no está instalado. Tu teléfono no tiene que estar en la misma wifi que este ordenador: este ordenador es accesible fuera de casa.",
+  },
   "Choose what it may do": {
     de: "Wähle, was es darf",
     fr: "Choisissez ce qu’il peut faire",

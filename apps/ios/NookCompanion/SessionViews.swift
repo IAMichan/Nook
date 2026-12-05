@@ -963,7 +963,7 @@ struct NewSessionView: View {
                         .composerDrop(text: $task, images: client.can(CompanionFeature.images) ? $images : nil)
                 } else if loaded {
                     WSEmptyState(symbol: "wifi.slash", title: String(localized: "Your Mac does not answer."),
-                               message: String(localized: "Is the companion on, and are you on the same Wi‑Fi?"),
+                               message: String(localized: "Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale."),
                                action: (String(localized: "Try again"), { Task { await retryOptions() } }))
                 } else {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)

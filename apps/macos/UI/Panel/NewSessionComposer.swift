@@ -51,6 +51,11 @@ struct NewSessionComposer: View {
     /// On another machine over SSH (see RemoteMachines): which one, and the folder there.
     @State var remoteMachine: RemoteMachine?
     @State var remoteFolder = ""
+    /// Looking on the machine for this Mac's project (`RemoteFolderFinder`), so the folder there fills in by itself.
+    /// Looking for this Mac's project on a machine, or cloning it there; nil when nothing is going on.
+    @State var remoteFolderWork: RemoteFolderWork?
+    /// The folder on the machine is not the project's (none found or cloned, or no project): the field to type it shows.
+    @State var remoteFolderNeedsTyping = false
     /// "Automatic" under "Runs on": Nook picks this Mac or a machine the project is shared with as it starts
     /// (`MachineBalance`), kept for the next session.
     @AppStorage("agents.runsOnAutomatic") var autoPlace = false
@@ -154,10 +159,14 @@ struct NewSessionComposer: View {
             Spacer(minLength: 0)
             heading
             if showClone { cloneRow }
-            if remoteMachine != nil { remoteRow }
+            // On a machine the project's folder there is found by itself; the field shows only when it was not.
+            if remoteMachine != nil, remoteFolderNeedsTyping, remoteFolderWork?.project != config.projectPath { remoteRow }
             // A machine that logs in with a password asks for it once, before its first session in this run of Nook.
             if let machine = remoteMachine, !RemotePasswords.shared.isUnlocked(machine) {
-                RemotePasswordField(machine: machine) { remoteMachine = $0 }
+                RemotePasswordField(machine: machine) {
+                    remoteMachine = $0
+                    findRemoteFolder(on: $0)
+                }
                     .frame(maxWidth: 640)
             }
             VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
@@ -283,7 +292,10 @@ struct NewSessionComposer: View {
         if let problem = shownConfig.problem { return tr("ws.error.config." + problem.rawValue) }
         // On another machine the agent is looked up there, not on this Mac.
         if let machine = remoteMachine {
-            return RemotePasswords.shared.isUnlocked(machine) ? nil : tr("remote.password.needed", machine.name)
+            guard RemotePasswords.shared.isUnlocked(machine) else { return tr("remote.password.needed", machine.name) }
+            // The folder there is not known yet: a start now would land in the wrong one.
+            if let work = remoteFolderWork, work.machineID == machine.id, work.project == config.projectPath { return work.label(project: settings.projectDisplayName(work.project), machine: machine.name) }
+            return nil
         }
         if project?.verdict != .ok { return tr("ws.error.config.missingWorkspace") }
         if !settings.isAgentOn(config.provider, for: config.projectPath) { return tr("sc.agents.offHere", config.provider.displayName) }
@@ -342,6 +354,19 @@ struct NewSessionComposer: View {
 
 }
 
+/// Looking for this Mac's project on a machine (`RemoteFolderFinder.find`), or cloning it there.
+struct RemoteFolderWork: Equatable {
+    var machineID: String
+    /// The project on this Mac.
+    var project: String
+    var cloning = false
+
+    /// "Looking for nook on box…" or "Cloning nook on box…".
+    func label(project name: String, machine: String) -> String {
+        tr(cloning ? "ws.remote.cloning" : "ws.remote.finding", name, machine)
+    }
+}
+
 /// A new-session draft as you left it: the task, its pictures and big pastes, and every choice around it. One per folder
 /// (or machine), kept in memory only; the task alone also goes to `ComposerDraftStore` for after a relaunch.
 @MainActor
@@ -365,6 +390,7 @@ struct NewSessionDraft {
     var pendingID: UUID
     var remoteMachine: RemoteMachine?
     var remoteFolder: String
+    var remoteFolderNeedsTyping = false
     var excerpts: [String: String]
     var comparing: [ComparisonTarget]
     var keepCheckout: Bool

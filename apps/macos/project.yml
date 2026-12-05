@@ -732,6 +732,7 @@ targets:
       - path: Services/Workspace/MachineBalance.swift
       - path: Services/Workspace/MachineLoad.swift
       - path: Services/Workspace/PortForwards.swift
+      - path: Services/Workspace/RemoteFolderFinder.swift
       - path: Services/Workspace/RemoteHandoff.swift
       - path: Services/Workspace/RemoteHandoffRunner.swift
       - path: Services/Workspace/DevServers.swift

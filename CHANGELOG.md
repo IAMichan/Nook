@@ -10,13 +10,22 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- Nook Companion no longer needs your phone on the same Wi-Fi as your Mac or PC: *Reach this Mac away from home* is now
+  on by default in builds that carry Nook's relay (every release does), so the phone reaches Nook (and can pair) from anywhere through Nook's relay, sealed end to end. If you
+  turned it off yourself, it stays off. On Windows and Linux, a switch you turned on and then off again on Nook's relay
+  could not be told apart from one you never touched: look once at Settings › Companion › *Always reachable*.
+
 ### Fixed
 
+- A PC added with a machine code is reachable away from home once its relay is on, without restarting Nook on the Mac:
+  the Mac picks up the relay the next time it reaches that PC at home
 - Nook can click the same button in your browser again (after a reload, or when a form closed) instead of refusing it
   as a step it already ran, and it now sees and chooses in lists a site builds itself, such as the record type in a
   hosting panel's DNS settings.
 
-## [0.1.6-beta.1] - 2026-12-04
+## [0.1.6] - 2026-12-04
 
 Only internal changes; the release page lists them.
 
@@ -669,7 +678,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
-[0.1.6-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6-beta.1
+[0.1.6]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6
 [0.1.5]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3

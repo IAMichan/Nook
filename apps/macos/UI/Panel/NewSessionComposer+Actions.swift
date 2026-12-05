@@ -149,6 +149,7 @@ extension NewSessionComposer {
         pendingID = draft.pendingID
         remoteMachine = draft.remoteMachine
         remoteFolder = draft.remoteFolder
+        remoteFolderNeedsTyping = draft.remoteFolderNeedsTyping
         keepCheckout = draft.keepCheckout
         for (id, text) in draft.excerpts { composerModel.keep(id, text: text) }
         // A project still being inspected when the notch closed is looked at again, and so is one that was no
@@ -178,7 +179,7 @@ extension NewSessionComposer {
         NewSessionDraft.saved[key] = NewSessionDraft(
             config: configured(task: task.text), images: images, project: project, allowShared: allowShared, showClone: showClone,
             cloneURL: cloneURL, pendingID: pendingID, remoteMachine: remoteMachine, remoteFolder: remoteFolder,
-            excerpts: composerModel.excerpts, comparing: comparing, keepCheckout: keepCheckout)
+            remoteFolderNeedsTyping: remoteFolderNeedsTyping, excerpts: composerModel.excerpts, comparing: comparing, keepCheckout: keepCheckout)
     }
 
     /// Opens `folder`'s own draft: parked as you left it, else its words from `ComposerDraftStore` with the folder's
@@ -252,6 +253,7 @@ extension NewSessionComposer {
         cloneURL = ""
         remoteMachine = nil
         remoteFolder = ""
+        remoteFolderNeedsTyping = false
         allowShared = false
         keepCheckout = false
         error = nil
@@ -269,8 +271,98 @@ extension NewSessionComposer {
     }
 
     func pickMachine(_ machine: RemoteMachine) {
-        guard hasTask || !images.isEmpty else { return openMachine(machine) }
-        moveDraft { chooseMachine(machine) }
+        let project = config.projectPath
+        if hasTask || !images.isEmpty {
+            moveDraft { chooseMachine(machine) }
+        } else {
+            openMachine(machine)
+        }
+        // The project open here goes along: its folder there, found or cloned.
+        guard remoteMachine?.id == machine.id else { return }
+        followProject(project, on: machine)
+    }
+
+    /// A project chosen in the heading's menu (picked, a folder chosen, added, made or cloned): on this Mac it opens there;
+    /// with a machine chosen it stays on that machine, in the project's folder there.
+    func pickProject(_ path: String) {
+        if let remoteMachine, !ScratchProjects.isScratch(path) {
+            pickOnMachine(path, machine: remoteMachine)
+        } else {
+            pick(path)
+        }
+    }
+
+    /// A project picked in the heading while the session runs on a machine: it stays on that machine and works in the
+    /// project's folder there, so a project is picked once, not again as a folder on the machine.
+    func pickOnMachine(_ path: String, machine: RemoteMachine) {
+        guard path != config.projectPath || remoteFolder.isEmpty else { return }
+        config.projectPath = path
+        if !ScratchProjects.isScratch(path), WorktreeOrigin.checkoutPath(of: path) == path { settings.lastProject = path }
+        error = nil
+        followProject(path, on: machine)
+    }
+
+    /// Points the folder on `machine` at this Mac's `project`: the folder it used there before, else the one the machine
+    /// has (`RemoteFolderFinder`), else a clone made there now. A folder you type meanwhile is kept.
+    func followProject(_ project: String, on machine: RemoteMachine) {
+        guard !project.isEmpty, !ScratchProjects.isScratch(project) else {
+            remoteFolderNeedsTyping = true
+            return
+        }
+        remoteFolderNeedsTyping = false
+        if let known = machine.folder(for: project) {
+            remoteFolder = known
+            return
+        }
+        findRemoteFolder(on: machine, project: project)
+    }
+
+    /// Asks `machine` where this Mac's `project` is and fills the folder in; when the machine does not have it, clones
+    /// the project's repository there first. Left alone when you type a folder meanwhile, pick another project or place.
+    /// Nothing found and nothing to clone: the folder used there last, to type over.
+    func findRemoteFolder(on machine: RemoteMachine, project: String? = nil) {
+        let project = project ?? config.projectPath
+        guard !project.isEmpty, !ScratchProjects.isScratch(project), machine.folder(for: project) == nil,
+              RemotePasswords.shared.isUnlocked(machine) else { return }
+        let fallback = remoteFolder.isEmpty ? (UserDefaults.standard.string(forKey: "agents.remoteFolder." + machine.id) ?? "~") : remoteFolder
+        // Empty while it looks, so a session can not start in the folder of another project.
+        remoteFolder = ""
+        let password = RemotePasswords.shared.password(for: machine.id)
+        let work = RemoteFolderWork(machineID: machine.id, project: project)
+        remoteFolderWork = work
+        // Still this project on this machine, and nothing typed meanwhile.
+        let stillWanted = { remoteMachine?.id == machine.id && config.projectPath == project && remoteFolder.isEmpty }
+        Task {
+            let checkout = WorktreeOrigin.checkoutPath(of: project)
+            let (local, outcome) = await Task.detached(priority: .userInitiated) { () -> (RemoteFolderFinder.Project?, RemoteFolderFinder.Outcome) in
+                guard let local = RemoteFolderFinder.project(at: checkout, remoteURL: GitService.shared?.remoteURL(checkout)) else { return (nil, .unreachable) }
+                return (local, RemoteFolderFinder.find(local, on: machine, password: password))
+            }.value
+            var result: String?
+            if case .found(let folder) = outcome {
+                result = folder
+            } else if case .missing(let home?) = outcome, let local, local.remoteURL != nil, stillWanted() {
+                var cloning = work
+                cloning.cloning = true
+                if remoteFolderWork == work { remoteFolderWork = cloning }
+                let cloned = await Task.detached(priority: .userInitiated) {
+                    RemoteFolderFinder.clone(local, on: machine, home: home, password: password)
+                }.value
+                switch cloned {
+                case .success(let folder):
+                    result = folder
+                    ToastCenter.shared.success(tr("ws.remote.cloned", local.name, machine.name), detail: folder)
+                case .failure(let failure):
+                    ToastCenter.shared.error(tr("ws.remote.cloneFailed", local.name, machine.name),
+                                             detail: failure.message.isEmpty ? nil : failure.message)
+                }
+                if remoteFolderWork == cloning { remoteFolderWork = nil }
+            }
+            if remoteFolderWork == work { remoteFolderWork = nil }
+            guard stillWanted() else { return }
+            remoteFolder = result ?? fallback
+            remoteFolderNeedsTyping = result == nil
+        }
     }
 
     /// Moves the words of this draft to wherever `change` points the box. A draft the new place already had goes to the
@@ -355,10 +447,12 @@ extension NewSessionComposer {
     }
 
     private func chooseMachine(_ machine: RemoteMachine) {
-        // The project's folder there when it is shared with this machine, else the folder used there last.
-        let shared = remoteMachine == nil ? machine.folder(for: config.projectPath) : nil
+        // The project's folder there when it is shared with this machine, else the folder used there last (and
+        // `pickMachine` asks the machine for the project's folder).
+        let shared = machine.folder(for: config.projectPath)
         remoteMachine = machine
         remoteFolder = shared ?? UserDefaults.standard.string(forKey: "agents.remoteFolder." + machine.id) ?? "~"
+        remoteFolderNeedsTyping = shared == nil
         config.isolation = .folder
         config.extraProjects = []
         // The branches here mean nothing there: a worktree starts from the branch that folder is on, unless you type one.
@@ -444,7 +538,7 @@ extension NewSessionComposer {
         if let current = project?.path { panel.directoryURL = URL(fileURLWithPath: current) }
         guard panel.runAboveNotch() == .OK, let url = panel.url else { return }
         settings.rememberProject(url.path)
-        pick(url.path)
+        pickProject(url.path)
     }
 
     /// "Add existing project…": a folder already on this Mac becomes a project, kept in the Agents list and the pickers
@@ -453,7 +547,7 @@ extension NewSessionComposer {
         guard let path = ProjectFolderPanel.choose(near: project.map { $0.repoRoot ?? $0.path }) else { return }
         settings.addProject(path)
         settings.rememberProject(path)
-        pick(path)
+        pickProject(path)
     }
 
     /// "New project…": a new folder where you choose, with an empty repository, then the offer to publish it on GitHub
@@ -474,7 +568,7 @@ extension NewSessionComposer {
                 // Kept as a project at once, as "Add project" in the Agents list does, not only as a recent folder.
                 settings.addProject(plan.folder)
                 settings.rememberProject(plan.folder)
-                pick(plan.folder)
+                pickProject(plan.folder)
                 newProjectPlan = plan
             } catch let failure {
                 error = failure.localizedDescription
@@ -504,7 +598,7 @@ extension NewSessionComposer {
         guard let finished, finished.id == pendingClone else { return }
         pendingClone = nil
         guard config.projectPath == pendingCloneFrom, remoteMachine == nil else { return }
-        pick(finished.path)
+        pickProject(finished.path)
     }
 
     /// `background` (⌥⌘↩): the session starts without opening, and the box stays for the next one with the same folder,

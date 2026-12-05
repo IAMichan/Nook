@@ -37,6 +37,8 @@ struct CompanionScopeToggles: View {
 struct PairPhoneSheet: View {
     @ObservedObject private var store = CompanionStore.shared
     @ObservedObject private var server = CompanionServer.shared
+    /// Connected to a relay: the phone does not need this Mac's network to pair or to connect later.
+    @ObservedObject private var relay = CompanionRelayClient.shared
     @StateObject private var copied = CopiedMoment()
     @State private var link: PairingLink?
     /// The phone that paired while this sheet was open.
@@ -48,7 +50,11 @@ struct PairPhoneSheet: View {
             SettingsTile(.iphone, size: 40)
         } content: {
             SetupStep(number: 1, title: tr("pairedPhone.step.install")) {
-                SettingNote(tr("pairedPhone.step.installDetail"))
+                if case .connected = relay.status {
+                    SettingNote(tr("pairedPhone.step.installDetail.away"))
+                } else {
+                    SettingNote(tr("pairedPhone.step.installDetail"))
+                }
             }
             SetupStep(number: 2, title: tr("pairedPhone.step.scopes")) {
                 CompanionScopeToggles(scopes: $store.pendingScopes)

@@ -191,7 +191,7 @@ fn info(c: &Companion) -> CompanionInfo {
             relay_active: c.server.relay_push_active(),
         }),
         away: Some(AwayView {
-            relay: store.relay(),
+            relay: store.relay(companion::nook_relay().is_some()),
             nook_relay: companion::nook_relay(),
             relay_status: c.relay.status(),
             relay_setup: c.relay_setup.lock().unwrap_or_else(|e| e.into_inner()).clone(),

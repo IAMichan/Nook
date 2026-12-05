@@ -209,6 +209,37 @@ pub async fn machines_pick(
     .map_err(|e| e.to_string())
 }
 
+fn folder_project(project: &str) -> Option<nook_core::workspace::remote_folder::Project> {
+    let remote_url = nook_core::workspace::git::Git::locate().and_then(|g| g.remote_url(project, "origin"));
+    nook_core::workspace::remote_folder::project(project, &dirs::home_dir()?, remote_url.as_deref())
+}
+
+/// This computer's `project` on the machine, at whatever path it has there (`remote_folder`): a clone of the same
+/// repository, the folder at the same place under its home, or the one folder with the project's name.
+#[tauri::command]
+pub async fn machines_find_folder(id: String, project: String) -> Res<nook_core::workspace::remote_folder::Outcome> {
+    use nook_core::workspace::remote_folder::{self, Outcome};
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(machine) = RemoteMachines::load(&RemoteMachines::file()).find(&id).cloned() else { return Outcome::Unreachable };
+        let Some(wanted) = folder_project(&project) else { return Outcome::Missing { home: None } };
+        remote_folder::find(&RemoteTarget::new(&machine, "~"), &wanted)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Clones this computer's `project` on the machine whose home is `home`, at the same place under it; the folder there.
+#[tauri::command]
+pub async fn machines_clone_project(id: String, project: String, home: String) -> Res<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let machine = RemoteMachines::load(&RemoteMachines::file()).find(&id).cloned().ok_or_else(|| "Unknown machine.".to_string())?;
+        let wanted = folder_project(&project).ok_or_else(|| "No project to clone.".to_string())?;
+        nook_core::workspace::remote_folder::clone(&RemoteTarget::new(&machine, "~"), &wanted, &home)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Machines this computer probably reaches (`~/.ssh/config`, `known_hosts`, the tailnet), without the ones added.
 /// Nothing is contacted.
 #[tauri::command]

@@ -7930,31 +7930,30 @@
         }
       }
     },
-    "Is the companion on, and are you on the same Wi‑Fi?" : {
-      "extractionState" : "stale",
+    "Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ist der Companion an, und bist du im selben WLAN?"
+            "value" : "Ist der Companion an, und ist der Mac wach? Unterwegs braucht er „Diesen Mac unterwegs erreichen“ oder Tailscale."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿Está activado el companion y estás en la misma Wi‑Fi?"
+            "value" : "¿Está activado el companion y está despierto el Mac? Fuera de casa necesita «Llegar a este Mac fuera de casa» o Tailscale."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le compagnon est-il activé, et êtes-vous sur le même Wi‑Fi ?"
+            "value" : "Le compagnon est-il activé, et le Mac est-il réveillé ? Hors de chez vous, il lui faut « Joindre ce Mac hors de chez vous » ou Tailscale."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Staat de companion aan, en zit je op hetzelfde wifi?"
+            "value" : "Staat de companion aan, en is de Mac wakker? Buiten de deur heeft hij “Deze Mac buiten de deur bereiken” of Tailscale nodig."
           }
         }
       }
@@ -21374,31 +21373,30 @@
         }
       }
     },
-    "Your Mac does not answer. Is the companion on, and are you on the same Wi‑Fi?" : {
-      "extractionState" : "stale",
+    "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Mac antwortet nicht. Ist der Begleiter eingeschaltet, und bist du im selben WLAN?"
+            "value" : "Dein Mac antwortet nicht. Ist der Companion an, und ist der Mac wach? Unterwegs braucht er „Diesen Mac unterwegs erreichen“ oder Tailscale."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu Mac no responde. ¿Está activado el acompañante y estás en la misma red Wi‑Fi?"
+            "value" : "Tu Mac no responde. ¿Está activado el companion y está despierto el Mac? Fuera de casa necesita «Llegar a este Mac fuera de casa» o Tailscale."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre Mac ne répond pas. Le compagnon est-il activé, et êtes-vous sur le même Wi‑Fi ?"
+            "value" : "Votre Mac ne répond pas. Le compagnon est-il activé, et le Mac est-il réveillé ? Hors de chez vous, il lui faut « Joindre ce Mac hors de chez vous » ou Tailscale."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Je Mac antwoordt niet. Staat de metgezel aan, en zit je op hetzelfde wifi?"
+            "value" : "Je Mac antwoordt niet. Staat de companion aan, en is de Mac wakker? Buiten de deur heeft hij “Deze Mac buiten de deur bereiken” of Tailscale nodig."
           }
         }
       }
@@ -24793,30 +24791,30 @@
         }
       }
     },
-    "Scan it here. Your phone and computer need to be on the same Wi‑Fi." : {
+    "Scan it here. That works on any network while your computer is reachable away from home (on by default); otherwise, use the same Wi‑Fi." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scanne ihn hier. Telefon und Computer müssen im selben WLAN sein."
+            "value" : "Scanne ihn hier. Das klappt in jedem Netz, solange dein Computer unterwegs erreichbar ist (standardmäßig an); sonst im selben WLAN."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escanéalo aquí. Tu teléfono y tu ordenador deben estar en la misma Wi‑Fi."
+            "value" : "Escanéalo aquí. Funciona en cualquier red mientras tu ordenador sea accesible fuera de casa (activado por defecto); si no, usa la misma Wi‑Fi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scannez-le ici. Votre téléphone et votre ordinateur doivent être sur le même Wi‑Fi."
+            "value" : "Scannez-le ici. Cela marche sur n’importe quel réseau tant que votre ordinateur est joignable hors de chez vous (activé par défaut) ; sinon, utilisez le même Wi‑Fi."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scan hem hier. Je telefoon en computer moeten op hetzelfde wifi zitten."
+            "value" : "Scan hem hier. Dat werkt op elk netwerk zolang je computer buiten de deur bereikbaar is (standaard aan); anders op hetzelfde wifi."
           }
         }
       }
