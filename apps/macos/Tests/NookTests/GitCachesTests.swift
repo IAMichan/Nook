@@ -214,6 +214,24 @@ final class GitCachesTests: XCTestCase {
         XCTAssertFalse(diffs[0].isEmpty, "the folder's diff holds its file's change")
     }
 
+    func testAnExternalDiffHelperDoesNotEmptyTheBatch() throws {
+        try write("b.txt", "one\n")
+        try git.run(["add", "-A"], in: repo.path)
+        try git.run(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "b"], in: repo.path)
+        try write("a.txt", "changed\n")
+        try write("b.txt", "changed\n")
+        let helper = scratch.appendingPathComponent("helper.sh")
+        try "#!/bin/sh\necho \"helper says $1 changed\"\n".write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        try git.run(["config", "diff.external", helper.path], in: repo.path)
+        let diffs = try git.diffs(repo.path, paths: ["a.txt", "b.txt"], from: "HEAD", to: nil)
+        XCTAssertEqual(diffs, [try git.diff(repo.path, path: "a.txt", from: "HEAD", to: nil),
+                               try git.diff(repo.path, path: "b.txt", from: "HEAD", to: nil)])
+        XCTAssertTrue(diffs.allSatisfy { $0.contains("+changed") }, "git's own patch, never the helper's text or nothing")
+        // Output that is not git's patch places nothing.
+        XCTAssertEqual(GitService.placeDiffSections("helper says a.txt changed\n", paths: ["a.txt", "b.txt"]), [nil, nil])
+    }
+
     func testPlacingDiffSections() {
         let batch = "diff --git a/a b/a\nindex 1..2\n-x\n+y\ndiff --git a/b b/b\n-1\n+2\n"
         XCTAssertEqual(GitService.diffSections(batch).map(\.header), ["diff --git a/a b/a", "diff --git a/b b/b"])

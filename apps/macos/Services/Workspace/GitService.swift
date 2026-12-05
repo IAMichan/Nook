@@ -424,9 +424,11 @@ struct GitService: Sendable {
         return try run(arguments, in: directory)
     }
 
-    /// One file between two snapshots (`to` nil: the files as they are now), for what a single turn changed.
+    /// One file between two snapshots (`to` nil: the files as they are now), for what a single turn changed. Always git's
+    /// own patch (`--no-ext-diff`): a `diff.external` or `diff=<driver>` helper writes text Nook cannot read as a diff,
+    /// and the batch (`diffs`) must give the same text.
     func diff(_ directory: String, path: String, from: String, to: String?, ignoreWhitespace: Bool = false) throws -> String {
-        var arguments = ["diff", "--no-color", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "-M"] + (ignoreWhitespace ? ["-w"] : []) + [from]
         if let to { arguments.append(to) }
         arguments += ["--", path]
         return try run(arguments, in: directory)
