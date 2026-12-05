@@ -16,7 +16,7 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
   as a step it already ran, and it now sees and chooses in lists a site builds itself, such as the record type in a
   hosting panel's DNS settings.
 
-## [0.1.6-beta.1] - 2026-12-04
+## [0.1.6] - 2026-12-04
 
 Only internal changes; the release page lists them.
 
@@ -669,7 +669,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
-[0.1.6-beta.1]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6-beta.1
+[0.1.6]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6
 [0.1.5]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5
 [0.1.4]: https://github.com/IAMichan/Nook/releases/tag/v0.1.4
 [0.1.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.3
