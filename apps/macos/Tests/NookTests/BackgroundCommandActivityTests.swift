@@ -60,6 +60,16 @@ final class BackgroundCommandActivityTests: XCTestCase {
         XCTAssertEqual(read?.hasOutputFile, true)
     }
 
+    func testAMissAsksForAFreshReadingBeforeTheNextOneSaysGone() {
+        var probe = BackgroundCommandProbe()
+        XCTAssertFalse(probe.missedLast)
+        XCTAssertNil(probe.read(command: "make", output: nil, roots: [10], table: [sample(10, 1)], at: 0, commandLine: { _ in nil }) { _ in nil })
+        XCTAssertTrue(probe.missedLast, "the next reading decides, so the dock takes a fresh one")
+        _ = probe.read(command: "make", output: nil, roots: [10], table: [sample(10, 1), sample(12, 10)], at: 3,
+                       commandLine: { $0 == 12 ? "make" : nil }) { _ in nil }
+        XCTAssertFalse(probe.missedLast, "found in the fresh reading: not gone")
+    }
+
     func testFindsACommandQuotedTheNewerWay() {
         let line = #"/bin/zsh -c source snap.sh && eval 'python3 - <<'"'"'EOF'"'"'"# + "\np='x'\nEOF' < /dev/null"
         XCTAssertTrue(BackgroundCommandActivity.runs(line, "python3 - <<'EOF'\np='x'\nEOF"))

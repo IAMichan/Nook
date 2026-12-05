@@ -99,11 +99,13 @@ final class SharedReading<Value>: @unchecked Sendable {
         self.read = read
     }
 
-    func value() -> (value: Value, time: TimeInterval) {
+    /// The kept reading while it is younger than `maxAge` (or the stricter `within`), else a new one.
+    func value(within: TimeInterval? = nil) -> (value: Value, time: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
         let time = now()
-        if let last, time >= last.time, time - last.time < maxAge { return last }
+        let age = min(maxAge, within ?? maxAge)
+        if let last, time >= last.time, time - last.time < age { return last }
         let reading = (value: read(), time: time)
         reads += 1
         last = reading
@@ -121,8 +123,9 @@ enum ProcessTable {
     static let reading = SharedReading<[ProcessSample]>(maxAge: 2.5) { read() }
 
     /// The shared reading and when it was taken (`reading`).
-    static func shared() -> (value: [ProcessSample], time: TimeInterval) {
-        reading.value()
+    /// `within`: how old the shared reading may be at most, for a caller that must not miss a process that just started.
+    static func shared(within: TimeInterval? = nil) -> (value: [ProcessSample], time: TimeInterval) {
+        reading.value(within: within)
     }
 
     static func read() -> [ProcessSample] {

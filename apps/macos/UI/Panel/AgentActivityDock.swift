@@ -464,8 +464,11 @@ struct AgentActivityDock: View {
                 var read: [UUID: BackgroundCommandActivity] = [:]
                 var ended: [UUID] = []
                 // Shared with the other views that watch processes this tick, so it can be up to 2.5 s old: measured at
-                // the moment it was read, or a CPU delta would be divided by another interval.
-                let reading = ProcessTable.shared()
+                // the moment it was read, or a CPU delta would be divided by another interval. A command that missed
+                // last time is reported gone on this miss, so then the reading is fresh: one taken before it started
+                // must not end it.
+                let recheck = running.contains { probes[$0.id]?.missedLast == true }
+                let reading = ProcessTable.shared(within: recheck ? BackgroundCommandProbe.freshReading : nil)
                 let table = reading.value
                 let now = reading.time
                 for command in running {
