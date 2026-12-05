@@ -34,18 +34,26 @@ final class MachineTunnels: @unchecked Sendable {
     private var sources: [String: DispatchSourceRead] = [:]
     /// The route that worked last, per machine, tried first next time.
     private var lastRoute: [String: CompanionRoute] = [:]
+    /// When each machine was last asked where it is (`refresh`), so tunnels ask again at most every
+    /// `NookMachines.refreshInterval`.
+    private var lastAsked: [String: Date] = [:]
     private let acceptQueue = DispatchQueue(label: "nl.imdigital.nook.machines.accept")
 
     // MARK: Lifecycle
 
     /// At launch: the config written again and a socket for every machine, and what each reports about itself now.
+    /// After that, a tunnel that opens asks again now and then (`refreshIfDue`), so a relay turned on there later is
+    /// known without restarting Nook.
     func start() {
         let machines = NookMachines.load()
         guard !machines.isEmpty else { return }
         try? writeConfig(machines)
         for machine in machines { startListening(machine) }
         Task.detached(priority: .utility) {
-            for machine in machines { await self.refresh(machine) }
+            for machine in machines {
+                self.markAsked(machine.id)
+                await self.refresh(machine)
+            }
         }
     }
 
@@ -79,6 +87,7 @@ final class MachineTunnels: @unchecked Sendable {
         machines.append(machine)
         NookMachines.save(machines)
         remember(route, for: id)
+        markAsked(id)
         do { try writeConfig(machines) } catch { return .failure(.local(error.localizedDescription)) }
         startListening(machine)
         return .success(RemoteMachine(name: machine.name, host: machine.alias, nookMachine: id))
@@ -102,9 +111,28 @@ final class MachineTunnels: @unchecked Sendable {
         remember(route, for: machine.id)
         var machines = NookMachines.load()
         guard let index = machines.firstIndex(where: { $0.id == machine.id }) else { return }
-        machines[index].endpoints = said.endpoints ?? machines[index].endpoints
-        if let relay = said.relay { machines[index].relay = relay.isEmpty ? nil : relay }
+        let updated = machines[index].reporting(endpoints: said.endpoints, relay: said.relay)
+        guard updated != machines[index] else { return }
+        if updated.relay != machines[index].relay {
+            Log.agents.notice("Nook machine \(machine.alias, privacy: .public): relay \(updated.relay == nil ? "off" : "on", privacy: .public)")
+        }
+        machines[index] = updated
         NookMachines.save(machines)
+    }
+
+    /// Asks the machine where it is now when that was last asked more than `NookMachines.refreshInterval` ago.
+    private func refreshIfDue(_ id: String) {
+        let now = Date()
+        lock.lock()
+        let due = NookMachines.shouldRefresh(lastAsked: lastAsked[id], now: now)
+        if due { lastAsked[id] = now }
+        lock.unlock()
+        guard due, let machine = NookMachines.load().first(where: { $0.id == id }) else { return }
+        Task.detached(priority: .utility) { await self.refresh(machine) }
+    }
+
+    private func markAsked(_ id: String) {
+        lock.lock(); lastAsked[id] = Date(); lock.unlock()
     }
 
     private func remember(_ route: CompanionRoute, for id: String) {
@@ -216,6 +244,7 @@ final class MachineTunnels: @unchecked Sendable {
             switch await Self.openTunnel(key: key, routes: routes(machine)) {
             case .success(let (link, rest, route)):
                 remember(route, for: machineID)
+                refreshIfDue(machineID)
                 TunnelPump(fd: client, link: link).run(first: rest)
             case .failure(let failure):
                 Log.agents.notice("Nook machine \(machine.alias, privacy: .public): no tunnel (\(String(describing: failure), privacy: .public))")

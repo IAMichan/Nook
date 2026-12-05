@@ -28,6 +28,15 @@ struct NookMachine: Codable, Equatable, Identifiable, Sendable {
     var relay: String? = nil
     /// Where it said it can be reached since it was paired.
     var endpoints: [CompanionEndpoint] = []
+
+    /// This machine after it said where it is now (`hello`): its addresses, and its relay when it named one (an empty
+    /// relay means it turned the relay off). Nil fields keep what was known.
+    func reporting(endpoints: [CompanionEndpoint]?, relay: String?) -> NookMachine {
+        var machine = self
+        if let endpoints { machine.endpoints = endpoints }
+        if let relay { machine.relay = relay.isEmpty ? nil : relay }
+        return machine
+    }
 }
 
 enum NookMachines {
@@ -79,6 +88,16 @@ enum NookMachines {
             number += 1
         }
         return candidate
+    }
+
+    /// How long what a machine said about itself counts before a tunnel to it asks again. A relay turned on (or a new
+    /// address) there is picked up the next time you use it at home, without restarting Nook here.
+    static let refreshInterval: TimeInterval = 10 * 60
+
+    /// Whether a tunnel that just opened should ask the machine where it is now.
+    static func shouldRefresh(lastAsked: Date?, now: Date) -> Bool {
+        guard let lastAsked else { return true }
+        return now.timeIntervalSince(lastAsked) >= refreshInterval || now < lastAsked
     }
 
     /// Every way to it: the code's address and alternates, what it reported since, and the relay last.

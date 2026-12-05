@@ -12,6 +12,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ### Fixed
 
+- A PC added with a machine code is reachable away from home once its relay is on, without restarting Nook on the Mac:
+  the Mac picks up the relay the next time it reaches that PC at home
 - Nook can click the same button in your browser again (after a reload, or when a form closed) instead of refusing it
   as a step it already ran, and it now sees and chooses in lists a site builds itself, such as the record type in a
   hosting panel's DNS settings.
