@@ -38,6 +38,12 @@ func (h *Hub) ChangedMessage(kind string, room id.RoomID, message id.EventID) {
 	h.send(out)
 }
 
+// Accounts tells Nook that an account of a network connected, reconnects or lost its sign-in: it reads /v1/bridges again.
+func (h *Hub) Accounts(bridge string) {
+	message, _ := json.Marshal(map[string]any{"type": "accounts.changed", "bridgeID": bridge})
+	h.send(message)
+}
+
 // Typing tells Nook that someone in a chat is typing ("text"), recording ("recording") or sending a file ("uploading"),
 // for as long as `timeout` says; a timeout of 0 says they stopped. Nothing is stored: it is only for the moment.
 func (h *Hub) Typing(room id.RoomID, user id.UserID, name, kind string, timeout time.Duration) {

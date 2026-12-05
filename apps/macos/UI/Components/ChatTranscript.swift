@@ -34,6 +34,9 @@ struct ChatTranscript: View, Equatable {
     var onReact: ((ChatBubble, String) -> Void)? = nil
     /// "Edit" and "Delete for everyone" on your own messages, where the chat's app takes them; nil shows neither.
     var onEdit: ((ChatBubble) -> Void)? = nil
+    /// How long after sending the chat's app lets your message be changed (`ChatAbilities.editFor`); "Edit" is left
+    /// off older ones. Nil: any time.
+    var editFor: TimeInterval? = nil
     /// Deleting takes the messages of an album together (its menu's "Delete all").
     var onDelete: (([ChatBubble]) -> Void)? = nil
     /// Sending messages on to other chats: one, or an album's pictures together. Nil where the host has no chats to
@@ -129,7 +132,7 @@ struct ChatTranscript: View, Equatable {
         a.bubbles == b.bubbles && a.contact == b.contact && a.fills == b.fills && a.typing == b.typing
             && a.typingFace == b.typingFace
             && a.newFrom == b.newFrom && (a.onReply == nil) == (b.onReply == nil) && (a.onReact == nil) == (b.onReact == nil)
-            && (a.onEdit == nil) == (b.onEdit == nil) && (a.onDelete == nil) == (b.onDelete == nil)
+            && (a.onEdit == nil) == (b.onEdit == nil) && a.editFor == b.editFor && (a.onDelete == nil) == (b.onDelete == nil)
             && (a.onVote == nil) == (b.onVote == nil) && (a.onLoadOlder == nil) == (b.onLoadOlder == nil)
             && (a.onForward == nil) == (b.onForward == nil) && a.reveal == b.reveal
     }
@@ -723,7 +726,8 @@ struct ChatTranscript: View, Equatable {
 
     /// Changing your own message's text, where its app takes that: in the message's menu.
     private func editAction(_ bubble: ChatBubble) -> (() -> Void)? {
-        guard let onEdit, bubble.fromMe, !bubble.local, !bubble.deleted, !bubble.text.isEmpty, bubble.poll == nil, bubble.call == nil else { return nil }
+        guard let onEdit, bubble.fromMe, !bubble.local, !bubble.deleted, !bubble.text.isEmpty, bubble.poll == nil, bubble.call == nil,
+              ChatAbilities.within(bubble.date, editFor) else { return nil }
         return { onEdit(bubble) }
     }
 

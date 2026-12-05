@@ -149,4 +149,77 @@ final class ChatContractTests: XCTestCase {
         XCTAssertFalse(TeamsData.signInGone(["error": "server_error"]))
         XCTAssertFalse(TeamsData.signInGone([:]), "no reason at all is not a revoked sign-in")
     }
+
+    // MARK: Room features (what each chat's network says it takes, as Beeper reads them)
+
+    func testEditsAndDeletionsStopAtTheAppsTime() {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let whatsApp = ChatAbilities(send: true, edit: true, delete: true, editFor: 15 * 60, deleteFor: 2 * 24 * 3600)
+        let fresh = now.addingTimeInterval(-60), hourOld = now.addingTimeInterval(-3600), weekOld = now.addingTimeInterval(-7 * 24 * 3600)
+        XCTAssertNil(ChatAction.edit.refusal(whatsApp, text: "fixed", sentAt: fresh, now: now))
+        XCTAssertEqual(ChatAction.edit.refusal(whatsApp, text: "fixed", sentAt: hourOld, now: now), .tooOld)
+        XCTAssertNil(ChatAction.delete.refusal(whatsApp, sentAt: hourOld, now: now))
+        XCTAssertEqual(ChatAction.delete.refusal(whatsApp, sentAt: weekOld, now: now), .tooOld)
+        // Not yours is said first; a message without a known time is left to the app.
+        XCTAssertEqual(ChatAction.edit.refusal(whatsApp, text: "x", fromMe: false, sentAt: weekOld, now: now), .notMine)
+        XCTAssertNil(ChatAction.edit.refusal(whatsApp, text: "fixed", sentAt: nil, now: now))
+        // An app without a time takes it any time.
+        XCTAssertNil(ChatAction.edit.refusal(ChatAbilities(send: true, edit: true), text: "fixed", sentAt: weekOld, now: now))
+    }
+
+    func testTextLongerThanTheAppTakesIsRefused() {
+        let telegram = ChatAbilities(send: true, edit: true, maxText: 10)
+        XCTAssertNil(ChatAction.send.refusal(telegram, text: "  0123456789  "), "the spaces around it do not count")
+        XCTAssertEqual(ChatAction.send.refusal(telegram, text: "01234567890"), .tooLong)
+        XCTAssertEqual(ChatAction.edit.refusal(telegram, text: "01234567890"), .tooLong)
+    }
+
+    func testHelperChatSaysWhatItsNetworkTakes() throws {
+        let chat: [String: Any] = [
+            "id": "!a:nook.local", "network": "signal", "accountID": "local-signal", "title": "Anna", "type": "single",
+            "capabilities": ["edit": 2, "delete": 2, "reaction": 2, "reply": 0, "archive": false, "markAsUnread": true,
+                             "editMaxAge": 86400, "deleteMaxAge": 86400, "maxTextLength": 65536,
+                             "files": ["image": 2, "video": 2, "gif": 0, "sticker": 1, "audio": 2, "voice": 2, "file": -2]],
+        ]
+        let found = try XCTUnwrap(ChatServiceData.chats(["items": [chat]]).first)
+        XCTAssertTrue(found.canEdit)
+        XCTAssertFalse(found.canReply)
+        XCTAssertFalse(found.canArchive)
+        XCTAssertTrue(found.canMarkUnread)
+        XCTAssertEqual(found.editFor, 86400)
+        XCTAssertEqual(found.deleteFor, 86400)
+        XCTAssertEqual(found.maxText, 65536)
+        XCTAssertEqual(found.files, [.photo, .video, .sticker, .audio, .voice])
+    }
+
+    func testChatWithoutFeaturesKeepsWhatTheBridgeSends() throws {
+        let chat: [String: Any] = ["id": "!b:nook.local", "network": "instagram", "accountID": "local-instagram",
+                                   "title": "Bo", "type": "single"]
+        let found = try XCTUnwrap(ChatServiceData.chats(["items": [chat]]).first)
+        XCTAssertNil(found.files)
+        XCTAssertNil(found.editFor)
+        XCTAssertTrue(found.canReply && found.canArchive && found.canMarkUnread)
+    }
+
+    func testOnlyALostSignInAsksToLinkAgain() throws {
+        let blip = try XCTUnwrap(ChatLinkData.account(["accountID": "local-signal:1", "status": "transient_disconnect",
+                                                       "needsLogin": false, "user": ["fullName": "Me"]]))
+        XCTAssertFalse(blip.isConnected)
+        XCTAssertFalse(blip.needsLogin)
+        XCTAssertNotNil(blip.status)
+        let gone = try XCTUnwrap(ChatLinkData.account(["accountID": "local-signal:1", "status": "bad_credentials",
+                                                       "statusText": "Logged out from phone", "needsLogin": true]))
+        XCTAssertTrue(gone.needsLogin)
+        XCTAssertEqual(gone.status, "Logged out from phone")
+        // A service that does not say (Beeper Desktop) keeps asking for a new link, as before.
+        let beeper = try XCTUnwrap(ChatLinkData.account(["accountID": "x", "status": "bad_credentials"]))
+        XCTAssertTrue(beeper.needsLogin)
+        let fine = try XCTUnwrap(ChatLinkData.account(["accountID": "x", "status": "connected", "needsLogin": false]))
+        XCTAssertTrue(fine.isConnected)
+        XCTAssertNil(fine.status)
+    }
+
+    func testLiveLineSaysWhenAccountsChange() {
+        XCTAssertEqual(ChatServiceData.event(["type": "accounts.changed", "bridgeID": "local-signal"]), .accounts)
+    }
 }

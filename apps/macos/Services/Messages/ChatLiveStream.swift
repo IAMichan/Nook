@@ -12,6 +12,8 @@ final class ChatLiveStream {
     /// Someone is typing in a chat (by its id there), or stopped (`seconds` 0).
     var onTyping: (_ chat: String, _ person: String, _ name: String, _ kind: ChatTypist.Kind, _ seconds: TimeInterval) -> Void
         = { _, _, _, _, _ in }
+    /// An account linked through the helper connected, reconnects or lost its sign-in.
+    var onAccounts: () -> Void = {}
     /// The line went down: what changed meanwhile is not told.
     var onDrop: () -> Void = {}
     /// The line came up or went down.
@@ -116,6 +118,8 @@ final class ChatLiveStream {
             onChange(chat, message)
         case .typing(let chat, let person, let name, let kind, let seconds):
             onTyping(chat, person, name, kind, seconds)
+        case .accounts:
+            onAccounts()
         case .other:
             break
         }

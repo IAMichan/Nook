@@ -72,7 +72,7 @@ enum ChatAppStates {
         if let account = accounts.first {
             parts.append(accounts.count == 1 ? tr("chats.apps.as", account.name) : tr("chats.apps.accounts", accounts.count))
             if !account.isConnected {
-                status = .expired
+                status = account.needsLogin ? .expired : .unreachable
                 parts = [account.status ?? tr("chats.apps.reconnect")]
             } else if linked.isLive {
                 parts.append(tr("chats.linked.live").lowercased())

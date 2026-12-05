@@ -19,7 +19,15 @@ license, because it is built on the [mautrix](https://github.com/mautrix) bridge
   message Nook shows, so scrolling back has no end but the chat's start. `?ids=<id>,<id>` reads those messages
   wherever they are: the live line names the message an edit, a deletion, an emoji or a vote changed (`messageID`), so
   Nook reads it again also when it is older than the newest it reads.
-  It listens on `127.0.0.1` only, behind a token Nook makes at each start (`NOOK_CHATD_TOKEN`).
+  Each chat in `/v1/chats` carries `capabilities`: what its network takes in that chat, from bridgev2's
+  `GetCapabilities` (the `com.beeper.room_features` Beeper's own app reads): edits and deletions and for how long
+  after sending, emoji, answers, each kind of file, polls, places, the longest text, archiving and marking unread
+  (`features.go`). Nook offers only those.
+- A linked account rides out a bad connection as Beeper runs these bridges (`bridgeConfig`): a reconnect shorter than
+  20 s is never reported, a message sent while it reconnects waits up to 30 s for it, and an unknown error starts the
+  account over by itself after about two minutes (ten times at most). `/v1/bridges` says per account whether only a
+  new link mends it (`needsLogin`), and the live line sends `accounts.changed` the moment an account's state changes.
+- It listens on `127.0.0.1` only, behind a token Nook makes at each start (`NOOK_CHATD_TOKEN`).
 - Logins (`login.go`) use a QR code (WhatsApp, Signal), the app's own website in Nook's sign-in window (Instagram, Messenger,
   X, LinkedIn, Slack: there the step's own script finds the token in the page, served as a `special` field with
   `extractJS`), or fields Nook shows (Telegram: your phone number, the code Telegram sends, then your 2FA password if

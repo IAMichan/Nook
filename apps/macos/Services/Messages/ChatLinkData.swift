@@ -26,6 +26,10 @@ enum ChatLinkData {
         var isConnected: Bool
         /// Why it is not connected, in the service's words ("Reconnect required").
         var status: String?
+        /// Only linking it again mends it (its sign-in is gone). False while it is not connected for a passing reason
+        /// (no network, the app's server busy): the helper reconnects by itself, as Beeper's bridges do, and Nook
+        /// offers no new link for that.
+        var needsLogin = true
     }
 
     /// Where one login stands.
@@ -145,8 +149,12 @@ enum ChatLinkData {
             .compactMap { (user[$0] as? String)?.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? id
         let status = json["status"] as? String ?? ""
         let connected = ["connected", "connecting", "backfilling"].contains(status)
+        // Nook's helper says whether the sign-in is gone (`needsLogin`); a service that does not say counts as needing it.
+        let needsLogin = !connected && (json["needsLogin"] as? Bool ?? true)
+        let said = (json["statusText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Account(id: id, login: json["loginID"] as? String, name: name, isConnected: connected,
-                       status: connected ? nil : ((json["statusText"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? status))
+                       status: connected ? nil : said ?? (needsLogin ? status : tr("chats.linked.reconnecting")),
+                       needsLogin: needsLogin)
     }
 
     /// A login session as /v1/bridges/{id}/login-sessions answers it.
