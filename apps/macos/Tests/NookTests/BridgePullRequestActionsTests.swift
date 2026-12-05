@@ -282,6 +282,16 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertTrue(CIFailureExcerpt.render([], url: "u", failing: 0).contains("No failed checks"))
     }
 
+    func testAnEarlyErrorInALongLogIsFoundAndEarlierCutsAreCounted() {
+        // 3,000 lines with the error at line 100: the view's 2,000-line tail would lose it, the excerpt's read does not.
+        let raw = (1...3_000).map { $0 == 100 ? "error: the real failure" : "cleanup \($0)" }.joined(separator: "\n")
+        XCTAssertFalse(CILogParser.clean(raw).text.contains("the real failure"), "the display tail alone cuts it")
+        let read = CILogParser.clean(raw, limit: CIFailureExcerpt.scanned)
+        XCTAssertTrue(CIFailureExcerpt.excerpt(read.text, omitted: read.omitted).contains("error: the real failure"))
+        XCTAssertTrue(CIFailureExcerpt.excerpt("error: x", omitted: 5).hasPrefix("… (5 earlier lines left out)"),
+                      "lines an earlier read left out are still said")
+    }
+
     func testAHugeFirstNoteStaysWithinTheBudget() {
         let jobs = [CIFailedJob(name: "external", url: nil, note: String(repeating: "n", count: 50_000)),
                     CIFailedJob(name: "build", url: nil, log: "error: x")]

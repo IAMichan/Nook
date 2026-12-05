@@ -63,12 +63,13 @@ extension WorkspaceBridge {
         for check in failing.prefix(CIFailureExcerpt.maxJobs) {
             if let job = CILogParser.jobID(from: check.url) {
                 do {
-                    let log = try await GitHubCILogs.log(repo: detail.repo, jobID: job)
+                    // More than the view's 2,000 lines, so an early error is still there to be found.
+                    let log = try await GitHubCILogs.log(repo: detail.repo, jobID: job, lines: CIFailureExcerpt.scanned)
                     let steps = log.steps.filter { $0.outcome == .failing }.map(\.name)
                     let text = log.text ?? ""
                     var note = steps.isEmpty ? "" : "Failed step: " + steps.joined(separator: ", ") + "."
                     if text.isEmpty { note += (note.isEmpty ? "" : " ") + "GitHub has no log for this job yet." }
-                    result.append(CIFailedJob(name: check.name, url: check.url, log: CIFailureExcerpt.excerpt(text), note: note))
+                    result.append(CIFailedJob(name: check.name, url: check.url, log: CIFailureExcerpt.excerpt(text, omitted: log.omittedLines), note: note))
                 } catch {
                     result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
                 }

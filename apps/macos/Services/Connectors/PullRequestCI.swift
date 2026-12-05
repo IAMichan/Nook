@@ -18,6 +18,8 @@ struct CIFailedJob: Equatable, Sendable {
 
 /// The part of a long CI log that says what failed.
 enum CIFailureExcerpt {
+    /// Lines at the end of a log in which the failure is looked for.
+    static let scanned = 20_000
     /// Characters of one job's excerpt, and of all of them together in one answer.
     static let perJob = 6_000
     static let total = 20_000
@@ -34,8 +36,9 @@ enum CIFailureExcerpt {
     /// The failing part of a raw job log: GitHub's timestamps and terminal colours out, from a little before the first
     /// error line to a little after the last one (the end of the log when no line reads as an error), and the middle
     /// left out when that is still longer than `limit` characters.
-    static func excerpt(_ raw: String, limit: Int = perJob) -> String {
-        let cleaned = CILogParser.clean(raw, limit: 20_000)
+    /// `omitted`: lines an earlier read already left out before `raw` begins, counted with the ones left out here.
+    static func excerpt(_ raw: String, limit: Int = perJob, omitted: Int = 0) -> String {
+        let cleaned = CILogParser.clean(raw, limit: scanned)
         var lines: [String] = []
         var errors: [Int] = []
         for line in cleaned.text.components(separatedBy: "\n") {
@@ -51,7 +54,7 @@ enum CIFailureExcerpt {
         } else {
             window = max(0, lines.count - tail)..<lines.count
         }
-        let skipped = window.lowerBound + cleaned.omitted
+        let skipped = window.lowerBound + cleaned.omitted + omitted
         var text = lines[window].joined(separator: "\n")
         if text.count > limit {
             // The first error is usually the cause and the end the summary: keep both, drop the middle.
