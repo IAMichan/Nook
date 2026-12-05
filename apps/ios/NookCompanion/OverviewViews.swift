@@ -33,14 +33,14 @@ struct AttentionOverview: View {
     private var macLines: Int? { client.home.map { min($0.lines.count, ForYouCard.limit) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xxl) {
             // The Mac's home: the date, quiet, over the greeting.
-            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                 Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
                     .font(Theme.TextStyle.label)
                     .foregroundStyle(Theme.textTertiary)
                 Text(macLines.map { Self.greeting(for: Date(), counting: $0) } ?? Self.greeting(for: Date()))
-                    .font(Theme.TextStyle.heading)
+                    .font(Theme.TextStyle.display)
                     .foregroundStyle(Theme.paper)
             }
             if calm, macLines ?? 0 == 0 {
@@ -52,7 +52,8 @@ struct AttentionOverview: View {
                 .font(Theme.TextStyle.body)
                 .transition(.opacity)
             } else {
-                if !calm {
+                // With the Mac's home its agents card says what works and waits ("At a glance"), as on the Mac.
+                if !calm, client.home == nil {
                     // One quiet line instead of three tiles: how many work, wait and are unread, each a tap to its tab.
                     // Where the three do not fit on one line, the grey ones keep only their mark and number.
                     ViewThatFits(in: .horizontal) {
@@ -201,12 +202,10 @@ struct ForYouCard: View {
     var body: some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("For you")
-                    .font(Theme.TextStyle.label)
-                    .foregroundStyle(Theme.textTertiary)
+                NookSectionLabel(String(localized: "For you"), inset: Theme.Spacing.xxs)
                 VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.leading, 56) }
+                        if index > 0 { NookDivider(inset: 56) }
                         if let route = pushed(row) {
                             // On the phone a session or chat opens right here, on the Nook tab, so Back comes back.
                             NavigationLink(value: route) { label(row) }
@@ -218,7 +217,8 @@ struct ForYouCard: View {
                     }
                 }
                 .padding(.vertical, Theme.Spacing.xs)
-                .cardBackground(Theme.surface, stroke: Theme.line2, radius: Theme.Radius.panel)
+                // The Mac's home card: a soft `field` without an edge.
+                .panelCard()
             }
         }
     }

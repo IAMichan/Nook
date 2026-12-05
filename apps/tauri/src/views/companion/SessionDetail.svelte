@@ -1,7 +1,8 @@
 <script lang="ts">
   // One session as the iPhone app opens it (`SessionDetailView`): "title ⌄" opening what you can do with it (folder,
   // agent and branch under it), the conversation (live with a computer that keeps a connection, else asked every few
-  // seconds), "Working for 12s" floating over its end, what waits on you in the composer's place (deny with a reason in
+  // seconds; work in progress reads in it, as on the Mac: "Working for 12s" under your message and the live step), a
+  // snoozed session's Wake floating over its end, what waits on you in the composer's place (deny with a reason in
   // its own field), and the composer, which offers Steer now or After this turn while the agent works.
   import { onDestroy, untrack } from "svelte";
   import {
@@ -11,10 +12,8 @@
   import { renderMarkdown } from "../../lib/markdown";
   import { tr } from "../../lib/i18n.svelte";
   import { haptic } from "../../lib/haptics";
-  import { duration } from "../../lib/transcript";
   import NavBar from "./ui/NavBar.svelte";
   import Ico from "../../components/ui/Ico.svelte";
-  import PulseDot from "../../components/ui/PulseDot.svelte";
   import DecisionButton from "./ui/DecisionButton.svelte";
   import SessionComposer from "./ui/SessionComposer.svelte";
   import ComposerPill from "./ui/ComposerPill.svelte";
@@ -85,7 +84,6 @@
   let menu = $state<DOMRect | null>(null);
   let steerMenu = $state<DOMRect | null>(null);
   let dialog = $state<null | { kind: "stop" | "end" | "archive" } | { kind: "rename"; name: string }>(null);
-  let now = $state(Date.now() / 1000);
   let titleEl = $state<HTMLButtonElement | null>(null);
   let sub = $state<null | "changes" | "pulls" | "files" | "terminals">(null);
   /** The pull request tapped in the tray, opened in the pull request sheet. */
@@ -162,13 +160,7 @@
   onDestroy(() => {
     if (untrack(() => live)) companion.call({ op: "watch" });
   });
-  $effect(() => {
-    if (!working) return;
-    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
-    return () => clearInterval(timer);
-  });
   const queued = $derived((view.outbox ?? []).filter((q) => q.op === "send" && q.session === id));
-  const turnStart = $derived([...entries].reverse().find((e) => e.kind === "user")?.date ?? null);
 
   async function send(text: string) {
     if (!session || sending) return;
@@ -365,7 +357,7 @@
     <EmptyState icon="inbox" title={tr("Deze sessie is er niet meer.", "This session is gone.")} text={tr("Hij is op je Mac gesloten of gearchiveerd.", "It was closed or archived on your Mac.")} />
   {:else}
     <div class="body">
-      <ConversationScroll reserve={working ? 56 : 0}>
+      <ConversationScroll reserve={actions.has("unsnooze") ? 56 : 0}>
         {#if hasTimeline}
           {#if offline && !entries.length && !queued.length}
             <OfflineNote>{tr("Dit gesprek staat nog niet op deze telefoon. Het opent zodra je Mac verbonden is.", "This conversation is not kept on this phone yet. It opens once your Mac is connected.")}</OfflineNote>
@@ -385,8 +377,10 @@
           <div class="queued"><div class="qbubble">{q.text}</div><span class="qnote"><Ico name="clock" size={11} />{tr("Nog niet verstuurd · wacht op je Mac", "Not sent yet · waiting for your Mac")}<button onclick={async () => took(await companion.discard(q.id))}>{tr("Niet versturen", "Don’t send")}</button></span></div>
         {/each}
         {#snippet floating()}
-          {#if working}
-            <div class="floating"><PulseDot size={7} />{turnStart ? tr("Werkt al {d}", "Working for {d}", { d: duration(Math.max(0, now - turnStart)) }) : tr("Aan het werk", "Working")}</div>
+          <!-- Only a snoozed session floats here, with Wake; work in progress is not floated (the iPhone's
+               `FloatingSnoozeControl`). -->
+          {#if actions.has("unsnooze")}
+            <div class="floating"><Ico name="moon" size={14} />{tr("Gesnoozed", "Snoozed")}<button class="wake press" onclick={() => manage("unsnooze")}>{tr("Wakker maken", "Wake up")}</button></div>
           {/if}
         {/snippet}
       </ConversationScroll>
@@ -559,7 +553,8 @@
   .loading span { height: 12px; border-radius: 999px; background: var(--smoke); }
   .section { margin: 16px 0 4px; font: var(--pt-label); color: var(--text3); }
   .reply { font: var(--pt-body); color: var(--text-strong); }
-  .floating { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border-radius: 999px; background: rgba(30, 30, 30, 0.72); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.08); font: var(--pt-label); color: var(--text-strong); }
+  .wake { margin-left: 4px; height: 28px; padding: 0 12px !important; border-radius: 999px; background: var(--paper) !important; color: var(--ink) !important; font: var(--pt-label) !important; }
+  .floating { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 12px; border-radius: 999px; background: rgba(30, 30, 30, 0.72); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.08); font: var(--pt-label); color: var(--text-strong); }
   .pending { padding: 0 16px 8px; display: flex; flex-direction: column; gap: 6px; animation: rise var(--reveal); }
   .card { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--surface); border: 1px solid rgba(240, 182, 90, 0.35); border-radius: 12px; max-height: 360px; overflow-y: auto; }
   .kind { text-transform: uppercase; display: flex; align-items: center; gap: 6px; font: var(--pt-caption); letter-spacing: 1.1px; color: var(--amber); }

@@ -24,7 +24,7 @@
 
 <header>
   <button class="orb" aria-label={tr("Nook en je computer", "Nook and your computer")} onclick={() => { mark?.poke(); onorb?.(); }}>
-    <NookMark bind:this={mark} size={30} />
+    <NookMark bind:this={mark} size={26} />
     {#if view.phase === "offline"}<span class="away"></span>{/if}
   </button>
   <div class="titles">
@@ -40,9 +40,10 @@
 </header>
 
 <style>
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 16px 12px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 4px 16px 12px 8px; }
   .orb { position: relative; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .away { position: absolute; right: 1px; bottom: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--canvas); }
   .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  h1 { margin: 0; font: var(--pt-display); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A page title as the Mac's panel sets one ("All chats"): calm, so the list under it leads. */
+  h1 { margin: 0; font: var(--pt-heading); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

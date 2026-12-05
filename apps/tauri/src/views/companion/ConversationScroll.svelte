@@ -6,7 +6,7 @@
   //
   // The dock under it (the composer, its tray with the queue, a reply bar, a message that grows to several lines) sits
   // beside this view, not over it: when the dock grows the view gets shorter, and `EndFollow` observes the view's own
-  // size, so while you read the end it stays in sight above the dock and the floating "Working for…" (the iPhone does
+  // size, so while you read the end it stays in sight above the dock and the floating "Snoozed" (the iPhone does
   // the same with `onGeometryChange` on its dock). The view never has to know the dock's height.
   import type { Snippet } from "svelte";
   import { tick } from "svelte";

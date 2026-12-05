@@ -771,7 +771,7 @@ struct SessionListView: View {
                 olderShelves(restCount: mac?.active.count ?? rest.count)
                 otherMacs
                 if client.sessions.isEmpty, client.phase == .connected {
-                    WSEmptyState(symbol: "square.stack.3d.up", title: String(localized: "No sessions"),
+                    WSEmptyState(symbol: "terminal", title: String(localized: "No sessions"),
                                  message: String(localized: "Sessions of your coding agents on your Mac show up here."),
                                  action: (String(localized: "New session"), { newSession() }))
                 }
@@ -1442,10 +1442,9 @@ struct WaitingRow: View {
     }
 }
 
-/// A session in a list, laid out as a card row in Nook's colors: the agent's
-/// logo where its project's mark would be, the session's name in full strength over up to two lines, and on the right
-/// its state (or how long ago); under the name the folder and branch it works in. A row that asks nothing of you
-/// recedes, so what needs you is the only loud thing; the logo is grey at rest, as on the Mac.
+/// A session in a list, the Mac's sidebar row (`AgentRowLayout`, shared with the Mac): its folder with the state or how
+/// long ago on the right, its name, and under it the branch with what it changed and the agent's logo at the end. A row
+/// that asks nothing of you recedes, so what needs you is the only loud thing; the logo is grey at rest, as on the Mac.
 struct AgentRow: View, Equatable {
     let session: SessionDigest
     /// On the Working shelf, whose header already says so: a pulsing dot and how long ago it last moved instead of the
@@ -1462,24 +1461,27 @@ struct AgentRow: View, Equatable {
         guard let branch = session.branch, !branch.isEmpty, branch != session.folder else { return nil }
         return branch
     }
+    private var added: Int { session.linesAdded ?? 0 }
+    private var removed: Int { session.linesRemoved ?? 0 }
+    private var hasChanges: Bool { added + removed > 0 }
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.md + Theme.Spacing.xxs) {
-            AgentMark(agent: session.agent, size: 20, quiet: receded && session.attention != "working")
-                .frame(width: 22, height: 22)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.md) {
-                    Text(session.title)
-                        .font(Theme.TextStyle.strong)
-                        .foregroundStyle(receded ? Theme.textStrong : Theme.paper)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    slot
-                }
-                meta
+        AgentRowLayout(folder: session.folder, hasMeta: branch != nil || hasChanges) {
+            slot
+        } title: {
+            // Pinned on top: the mark says why it is there, before the name as on the Mac.
+            if session.pinned == true {
+                Image(icon: "pin.fill")
+                    .font(Theme.font(9))
+                    .foregroundStyle(Theme.textTertiary)
+                    .accessibilityLabel(Text("Pinned"))
             }
+            AgentRowTitle(title: session.title, receded: receded)
+        } logo: {
+            AgentMark(agent: session.agent, size: 14, quiet: receded && session.attention != "working")
+                .padding(.trailing, 3)
+        } meta: {
+            meta
         }
         .padding(.horizontal, Theme.Spacing.md + Theme.Spacing.xxs)
         .padding(.vertical, SharedMetrics.rowVertical)
@@ -1487,27 +1489,21 @@ struct AgentRow: View, Equatable {
         .contentShape(Rectangle())
     }
 
-    /// Where it works: the folder, then its branch in the code font, quiet and on one line, as the Mac's row.
+    /// "feature/calm-ui  +120 −8": the branch, cut in the middle when it is long, then what the session changed, as the
+    /// Mac's row.
     private var meta: some View {
         HStack(spacing: Theme.Spacing.sm) {
-            Label {
-                Text(session.folder).lineLimit(1)
-            } icon: {
-                Image(icon: "folder").font(Theme.font(10, .medium))
-            }
-            .labelStyle(.titleAndIcon)
-            .layoutPriority(1)
             if let branch {
-                Text(verbatim: "·")
                 AgentRowBranch(branch: branch)
-                    .font(Theme.TextStyle.code)
             }
             Spacer(minLength: 0)
-            // Pinned on top: the mark says why it is there, as a pinned chat shows it in the Chats list.
-            if session.pinned == true {
-                Image(icon: "pin.fill")
-                    .font(Theme.font(10, .medium))
-                    .accessibilityLabel(Text("Pinned"))
+            if hasChanges {
+                HStack(spacing: Theme.Spacing.xs) {
+                    Text(verbatim: "+\(added)").foregroundStyle(Theme.diffAdded)
+                    Text(verbatim: "−\(removed)").foregroundStyle(Theme.diffRemoved)
+                }
+                .font(Theme.textFont(10.5, design: .monospaced))
+                .fixedSize()
             }
         }
         .font(Theme.TextStyle.detail)

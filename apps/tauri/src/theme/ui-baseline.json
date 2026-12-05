@@ -271,8 +271,8 @@
  },
  "src/views/companion/HomeTab.svelte": {
   "color": 2,
-  "font": 1,
-  "radius": 10
+  "font": 0,
+  "radius": 3
  },
  "src/views/companion/InboxChat.svelte": {
   "color": 6,
@@ -344,11 +344,6 @@
   "font": 0,
   "radius": 0
  },
- "src/views/companion/ui/AgentRow.svelte": {
-  "color": 0,
-  "font": 1,
-  "radius": 0
- },
  "src/views/companion/ui/ComposerPill.svelte": {
   "color": 0,
   "font": 0,
@@ -395,7 +390,7 @@
   "radius": 0
  },
  "src/views/companion/ui/SessionComposer.svelte": {
-  "color": 6,
+  "color": 5,
   "font": 0,
   "radius": 3
  },
