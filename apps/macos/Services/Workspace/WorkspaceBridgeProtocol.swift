@@ -194,9 +194,9 @@ enum BridgeTool: String, CaseIterable, Sendable {
         case .pullRequestCILogs:
             return "Reads the failing part of each failed CI job's log of a PR/MR (default: your branch's), size-capped; check narrows it by name."
         case .pullRequestRerunChecks:
-            return "Re-runs the failed CI jobs of a PR/MR (default: your branch's). Direct for your own PR in a Nook session, else the user approves."
+            return "Re-runs the failed CI jobs of a PR/MR (default: your branch's). The user approves, unless full access on your own PR."
         case .pullRequestUpdate:
-            return "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. Direct for your own PR in a Nook session (else approval); merge and close always ask the user."
+            return "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. User approves unless full access on your own PR; merge and close always ask the user."
         case .requestSecret:
             return "Asks the user for a named secret (API key/token); stores it in a 0600 file and returns its path (use as \"$(cat '<path>')\", never print it; delivery: \"value\" only when a file cannot work). For sudo use `sudo -A`."
         case .nookTools:
@@ -616,10 +616,10 @@ enum BridgePolicy {
         case .pullRequestUpdate, .pullRequestRerunChecks:
             // Merging or closing is never taken back by the agent: always the user's yes, whatever the session's rights.
             if destructive { return .ask(.outward) }
-            // Labels, draft, reviewers or failed CI again on the session's own pull request: part of its own work. Someone
-            // else's pull request, or an agent Nook did not start, asks first.
-            if caller.permission == .bypass { return .allow }
-            if case .run = caller.kind, ownPullRequest { return .allow }
+            // Labels, draft, reviewers or failed CI again change what others see on the forge: the user's yes on the card,
+            // unless they gave the session every right (as for `pull_request_create`). The session's own pull request
+            // (`ownPullRequest`) is shown on the card, it does not skip it.
+            if caller.permission == .bypass, ownPullRequest { return .allow }
             return .ask(.outward)
         case .scheduleTask, .updateScheduledTask, .runScheduledTaskNow:
             // Work that runs later without anyone watching: always your decision, whatever the session's rights.
