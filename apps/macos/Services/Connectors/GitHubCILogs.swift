@@ -25,7 +25,9 @@ enum GitHubCILogs {
     }
 
     /// The same for a job of a repository's own runs (the Actions page), without a pull request around it.
-    static func log(repo: String, jobID: Int) async throws -> CILog {
+    /// `lines`: how much of the end of the log to keep; the view shows `CILogParser.maxLines`, an agent's excerpt
+    /// (`CIFailureExcerpt`) picks the failure out of more, so an early error is not cut before it is found.
+    static func log(repo: String, jobID: Int, lines: Int = CILogParser.maxLines) async throws -> CILog {
         guard GitHubPullRequests.isAvailable else { throw CloudHelp.notSetUp("GitHub") }
         var lastError: Error = CloudHelp.notSetUp("GitHub")
         for token in GitHubPullRequests.tokens {
@@ -36,7 +38,7 @@ enum GitHubCILogs {
                 }
                 var log = CILogParser.log(job: job)
                 if let raw = await rawLog(repo: repo, jobID: jobID, token: token) {
-                    let cleaned = CILogParser.clean(raw)
+                    let cleaned = CILogParser.clean(raw, limit: lines)
                     log.text = cleaned.text
                     log.omittedLines = cleaned.omitted
                 }

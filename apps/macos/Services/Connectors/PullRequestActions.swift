@@ -339,6 +339,21 @@ enum PullRequestAction: Equatable, Sendable {
             }
     }
 
+    /// "@anna.b, bob_c" → ["anna.b", "bob_c"]: reviewer names before the forge is known, without @ or duplicates, made
+    /// of what every forge's usernames are made of (ASCII letters, digits, ".", "_", "-"), so no name can reach a path or
+    /// query as anything else. Each forge's own action checks them by its rules (GitHub's `logins`, GitLab's and
+    /// Gitea's usernames, Bitbucket's and GitCafe's member lookups).
+    static func reviewerNames(_ people: [String]) -> [String] {
+        var seen = Set<String>()
+        return people
+            .flatMap { $0.split(whereSeparator: { $0 == "," || $0.isWhitespace }) }
+            .map { String($0.drop { $0 == "@" }) }
+            .filter { name in
+                !name.isEmpty && name.count <= 255 && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
+                    && seen.insert(name.lowercased()).inserted
+            }
+    }
+
     /// The first error in a GraphQL answer, which GitHub sends with status 200; nil when there is none.
     static func graphQLError(_ object: [String: Any]) -> String? {
         guard let errors = object["errors"] as? [[String: Any]], !errors.isEmpty else { return nil }

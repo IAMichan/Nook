@@ -18,11 +18,15 @@ struct CIFailedJob: Equatable, Sendable {
 
 /// The part of a long CI log that says what failed.
 enum CIFailureExcerpt {
+    /// Lines at the end of a log in which the failure is looked for.
+    static let scanned = 20_000
     /// Characters of one job's excerpt, and of all of them together in one answer.
     static let perJob = 6_000
     static let total = 20_000
-    /// Failed jobs read in one call.
+    /// Failed jobs read in one call, also counting each task or step log of a build or pipeline.
     static let maxJobs = 6
+    /// Characters of a job's note (a check's own text, a forge's error), which is not a log and has no cut of its own.
+    static let perNote = 1_000
     /// Lines kept before the first error line and after the last one.
     static let before = 25
     static let after = 10
@@ -32,8 +36,9 @@ enum CIFailureExcerpt {
     /// The failing part of a raw job log: GitHub's timestamps and terminal colours out, from a little before the first
     /// error line to a little after the last one (the end of the log when no line reads as an error), and the middle
     /// left out when that is still longer than `limit` characters.
-    static func excerpt(_ raw: String, limit: Int = perJob) -> String {
-        let cleaned = CILogParser.clean(raw, limit: 20_000)
+    /// `omitted`: lines an earlier read already left out before `raw` begins, counted with the ones left out here.
+    static func excerpt(_ raw: String, limit: Int = perJob, omitted: Int = 0) -> String {
+        let cleaned = CILogParser.clean(raw, limit: scanned)
         var lines: [String] = []
         var errors: [Int] = []
         for line in cleaned.text.components(separatedBy: "\n") {
@@ -49,7 +54,7 @@ enum CIFailureExcerpt {
         } else {
             window = max(0, lines.count - tail)..<lines.count
         }
-        let skipped = window.lowerBound + cleaned.omitted
+        let skipped = window.lowerBound + cleaned.omitted + omitted
         var text = lines[window].joined(separator: "\n")
         if text.count > limit {
             // The first error is usually the cause and the end the summary: keep both, drop the middle.
@@ -91,7 +96,7 @@ enum CIFailureExcerpt {
         var used = 0, shown = 0
         for job in jobs {
             var block = "\n## \(job.name)" + (job.url.map { " (\($0.absoluteString))" } ?? "")
-            if !job.note.isEmpty { block += "\n" + job.note }
+            if !job.note.isEmpty { block += "\n" + (job.note.count > perNote ? job.note.prefix(perNote) + "…" : job.note) }
             if !job.log.isEmpty { block += "\n```text\n" + job.log + "\n```" }
             if shown > 0, used + block.count > total { break }
             lines.append(block)
@@ -163,6 +168,15 @@ enum CIJobLinks {
         return (ids, other)
     }
 
+    /// The note for a build's or pipeline's failed tasks or steps left unread once the call's logs ran out; nil when
+    /// all were read.
+    static func unreadLogs(_ failed: Int, read: Int, of check: PullRequestCheck, kind: String) -> CIFailedJob? {
+        guard failed > read else { return nil }
+        return CIFailedJob(name: check.name, url: check.url,
+                           note: "\(failed - read) more failed \(kind)(s) not read; pass check with (part of) this name to read them.",
+                           check: check.name)
+    }
+
     /// A failed check whose log this forge cannot reach: only what the check says itself.
     static func unreadable(_ check: PullRequestCheck, forge: String) -> CIFailedJob {
         CIFailedJob(name: check.name, url: check.url,
@@ -219,18 +233,23 @@ extension AzureDevOpsPullRequestForge {
         guard let builds else { throw PullRequestForgeError.unsupported(Self.name) }
         let parts = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: only), id: build)
         var result: [CIFailedJob] = []
-        for (id, check) in parts.ids.prefix(CIFailureExcerpt.maxJobs) {
+        // One budget of logs for the whole call, not per build.
+        var left = CIFailureExcerpt.maxJobs
+        for (id, check) in parts.ids.prefix(CIFailureExcerpt.maxJobs) where left > 0 {
             do {
                 let timeline = (try await builds.json("/\(id)/timeline?\(Self.apiVersion)") as? [String: Any]) ?? [:]
                 let failed = Self.failedRecords(timeline)
                 if failed.isEmpty {
                     result.append(CIFailedJob(name: check.name, url: check.url, note: "Azure DevOps lists no failed task with a log in this build."))
                 }
-                for record in failed.prefix(CIFailureExcerpt.maxJobs) {
+                let reading = failed.prefix(left)
+                for record in reading {
                     let raw = try await builds.text("/\(id)/logs/\(record.log)?\(Self.apiVersion)")
                     result.append(CIFailedJob(name: check.name + " › " + record.name, url: check.url, log: CIFailureExcerpt.excerpt(raw),
                                               check: check.name))
+                    left -= 1
                 }
+                if let rest = CIJobLinks.unreadLogs(failed.count, read: reading.count, of: check, kind: "task") { result.append(rest) }
             } catch {
                 result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
             }
@@ -267,18 +286,23 @@ extension BitbucketPullRequestForge {
         let parts = CIJobLinks.split(CIFailureExcerpt.failing(detail.checks, only: only), id: CIJobLinks.bitbucketPipeline)
         let pipelines = Self.repositoryPath(repo.path) + "/pipelines/"
         var result: [CIFailedJob] = []
-        for (number, check) in parts.ids.prefix(CIFailureExcerpt.maxJobs) {
+        // One budget of logs for the whole call, not per pipeline.
+        var left = CIFailureExcerpt.maxJobs
+        for (number, check) in parts.ids.prefix(CIFailureExcerpt.maxJobs) where left > 0 {
             do {
                 let page = (try await http.json(pipelines + "\(number)/steps/?pagelen=100") as? [String: Any]) ?? [:]
                 let failed = Self.failedSteps(page)
                 if failed.isEmpty {
                     result.append(CIFailedJob(name: check.name, url: check.url, note: "Bitbucket lists no failed step in this pipeline."))
                 }
-                for step in failed.prefix(CIFailureExcerpt.maxJobs) {
+                let reading = failed.prefix(left)
+                for step in reading {
                     let data = try await http.data(pipelines + "\(number)/steps/" + RemoteRepository.encode(step.uuid) + "/log")
                     result.append(CIFailedJob(name: check.name + " › " + step.name, url: check.url,
                                               log: CIFailureExcerpt.excerpt(String(decoding: data, as: UTF8.self)), check: check.name))
+                    left -= 1
                 }
+                if let rest = CIJobLinks.unreadLogs(failed.count, read: reading.count, of: check, kind: "step") { result.append(rest) }
             } catch {
                 result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
             }

@@ -53,7 +53,8 @@ extension GitService {
             return try paths.map { try diff(directory, path: $0, from: from, to: to, ignoreWhitespace: ignoreWhitespace) }
         }
         let single = { (path: String) in try self.diff(directory, path: path, from: from, to: to, ignoreWhitespace: ignoreWhitespace) }
-        var arguments = ["diff", "--no-color", "--no-renames"] + (ignoreWhitespace ? ["-w"] : []) + [from]
+        // Git's own patch, as the single read gives it: an external diff helper's text has no sections to place.
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-renames"] + (ignoreWhitespace ? ["-w"] : []) + [from]
         if let to { arguments.append(to) }
         arguments += ["--"] + paths
         guard let location = try? run(["rev-parse", "--show-toplevel", "--show-prefix"], in: directory),
@@ -94,6 +95,9 @@ extension GitService {
     /// cannot say for certain. `paths` are relative to the repository root (nil: unknown).
     static func placeDiffSections(_ batch: String, paths: [String?]) -> [String?] {
         let sections = diffSections(batch)
+        // Text before the first section is not git's patch (a helper's output): nothing can be placed for certain.
+        let preamble = batch.prefix(batch.count - sections.reduce(0) { $0 + $1.body.count })
+        guard preamble.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return paths.map { _ in nil } }
         var claimed = Set<Int>()
         var result: [String?] = paths.map { path in
             guard let path else { return nil }

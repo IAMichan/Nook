@@ -52,5 +52,10 @@ final class ResourceUsageTests: XCTestCase {
         clock = 50
         XCTAssertEqual(reading.value().value, 3)
         XCTAssertEqual(reading.reads, 3)
+        // One that must not miss a process that just started asks for a younger reading.
+        clock = 51
+        XCTAssertEqual(reading.value().value, 3, "a second old: still the kept one")
+        XCTAssertEqual(reading.value(within: 0.5).value, 4, "too old for a recheck: read again")
+        XCTAssertEqual(reading.value().time, 51)
     }
 }

@@ -17,7 +17,7 @@ extension WorkspaceBridge {
     }
 
     /// Whether the pull request is in the repository the caller's folder pushes to, with its head on the branch that
-    /// folder is on.
+    /// folder is on, in that same repository.
     private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
         let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
@@ -28,7 +28,8 @@ extension WorkspaceBridge {
         // A session on another machine has no folder here to read its repository from, so its pull request never
         // counts as its own without that check: the change goes through the approval card.
         let branch = facts.branch ?? remoteSessionBranch(caller)
-        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner, callerBranch: branch,
+        return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner,
+                                                headRepository: detail.headRepository, callerBranch: branch,
                                                 callerRepository: facts.repository,
                                                 pullRequestRepository: BridgePullRequestOwnership.repositoryKey(of: url))
     }
@@ -67,12 +68,13 @@ extension WorkspaceBridge {
         for check in failing.prefix(CIFailureExcerpt.maxJobs) {
             if let job = CILogParser.jobID(from: check.url) {
                 do {
-                    let log = try await GitHubCILogs.log(repo: detail.repo, jobID: job)
+                    // More than the view's 2,000 lines, so an early error is still there to be found.
+                    let log = try await GitHubCILogs.log(repo: detail.repo, jobID: job, lines: CIFailureExcerpt.scanned)
                     let steps = log.steps.filter { $0.outcome == .failing }.map(\.name)
                     let text = log.text ?? ""
                     var note = steps.isEmpty ? "" : "Failed step: " + steps.joined(separator: ", ") + "."
                     if text.isEmpty { note += (note.isEmpty ? "" : " ") + "GitHub has no log for this job yet." }
-                    result.append(CIFailedJob(name: check.name, url: check.url, log: CIFailureExcerpt.excerpt(text), note: note))
+                    result.append(CIFailedJob(name: check.name, url: check.url, log: CIFailureExcerpt.excerpt(text, omitted: log.omittedLines), note: note))
                 } catch {
                     result.append(CIFailedJob(name: check.name, url: check.url, note: error.localizedDescription))
                 }

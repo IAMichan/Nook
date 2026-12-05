@@ -134,9 +134,9 @@ final class BridgePullRequestActionsTests: XCTestCase {
 
     func testOnlyAPullRequestOfTheCallersBranchIsItsOwn() {
         let mine = "github.com/acme/app"
-        func own(_ branch: String, owner: String? = nil, caller: String?, callerRepo: String? = "github.com/acme/app",
+        func own(_ branch: String, owner: String? = nil, head: String? = "acme/app", caller: String?, callerRepo: String? = "github.com/acme/app",
                  pullRepo: String? = "github.com/acme/app") -> Bool {
-            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, callerBranch: caller,
+            BridgePullRequestOwnership.isOwn(headBranch: branch, headOwner: owner, headRepository: head, callerBranch: caller,
                                              callerRepository: callerRepo, pullRequestRepository: pullRepo)
         }
         XCTAssertTrue(own("fix-login", caller: "fix-login"))
@@ -149,6 +149,10 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: "gitlab.com/acme/app"), "another forge host")
         XCTAssertFalse(own("fix-login", caller: "fix-login", callerRepo: nil), "a folder without a remote owns nothing")
         XCTAssertFalse(own("fix-login", caller: "fix-login", pullRepo: nil))
+        XCTAssertFalse(own("fix-login", head: nil, caller: "fix-login"), "an unnamed head repository (an Azure fork, a deleted fork) is not own")
+        XCTAssertFalse(own("fix-login", head: "mallory/app", caller: "fix-login"), "a fork the forge names without an owner")
+        XCTAssertTrue(own("fix-login", head: "org/proj/_git/app", caller: "fix-login", callerRepo: "dev.azure.com/org/proj/_git/app",
+                          pullRepo: "dev.azure.com/org/proj/_git/app"), "an Azure branch of the same repository")
         XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://github.com/Acme/App/pull/7")!), mine)
         XCTAssertEqual(BridgePullRequestOwnership.repositoryKey(of: URL(string: "https://dev.azure.com/org/proj/_git/app/pullrequest/3")!),
                        RemoteRepository.detect(remoteURL: "https://dev.azure.com/org/proj/_git/app")?.key)
@@ -164,6 +168,8 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "remove_labels", "labels": "bug, wip"])), .removeLabels(["bug", "wip"]))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "request_reviewers", "reviewers": ["@ada", "grace hopper"]])),
                        .requestReviewers(["ada", "grace", "hopper"]))
+        XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "request_reviewers", "reviewers": ["anna.b", "bob_c", "ada", "ANNA.B"]])),
+                       .requestReviewers(["anna.b", "bob_c", "ada"]), "GitLab and Azure names are kept; the forge checks its own rules")
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "merge"])), .merge(nil))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "merge", "method": "Squash"])), .merge(.squash))
         XCTAssertEqual(try value(BridgePullRequestUpdate.parse(["action": "ready"])), .ready)
@@ -284,6 +290,25 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertTrue(CIFailureExcerpt.render([], url: "u", failing: 0).contains("No failed checks"))
     }
 
+    func testAnEarlyErrorInALongLogIsFoundAndEarlierCutsAreCounted() {
+        // 3,000 lines with the error at line 100: the view's 2,000-line tail would lose it, the excerpt's read does not.
+        let raw = (1...3_000).map { $0 == 100 ? "error: the real failure" : "cleanup \($0)" }.joined(separator: "\n")
+        XCTAssertFalse(CILogParser.clean(raw).text.contains("the real failure"), "the display tail alone cuts it")
+        let read = CILogParser.clean(raw, limit: CIFailureExcerpt.scanned)
+        XCTAssertTrue(CIFailureExcerpt.excerpt(read.text, omitted: read.omitted).contains("error: the real failure"))
+        XCTAssertTrue(CIFailureExcerpt.excerpt("error: x", omitted: 5).hasPrefix("… (5 earlier lines left out)"),
+                      "lines an earlier read left out are still said")
+    }
+
+    func testAHugeFirstNoteStaysWithinTheBudget() {
+        let jobs = [CIFailedJob(name: "external", url: nil, note: String(repeating: "n", count: 50_000)),
+                    CIFailedJob(name: "build", url: nil, log: "error: x")]
+        let text = CIFailureExcerpt.render(jobs, url: "u", failing: 2)
+        XCTAssertTrue(text.contains("## external"), "the first entry stays visible")
+        XCTAssertTrue(text.contains("## build"))
+        XCTAssertLessThan(text.count, CIFailureExcerpt.perNote + 600)
+    }
+
     func testSeveralLogsOfOneCheckAreCountedApartFromTheChecks() {
         // One Azure build with four failed tasks: the budget fits three, and the fourth must still be announced.
         let jobs = (1...4).map { CIFailedJob(name: "ci/build › task \($0)", url: nil, log: String(repeating: "y", count: 6_000), check: "ci/build") }
@@ -378,6 +403,25 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "PATCH")
         XCTAssertEqual(request.url?.path, "/org/proj/_apis/build/builds/9")
         XCTAssertTrue(request.url?.query?.contains("retry=true") == true)
+    }
+
+    func testAzureReadsAtMostSixTaskLogsAcrossBuilds() async throws {
+        let repo = RemoteRepository(host: .azureDevOps, hostName: "dev.azure.com", path: "org/proj/_git/app", webOrigin: "https://dev.azure.com")
+        let forge = try XCTUnwrap(AzureDevOpsPullRequestForge(repo))
+        let pull = detail(checks: [check("one", url: "https://dev.azure.com/org/proj/_build/results?buildId=1"),
+                                   check("two", url: "https://dev.azure.com/org/proj/_build/results?buildId=2"),
+                                   check("three", url: "https://dev.azure.com/org/proj/_build/results?buildId=3")],
+                          features: AzureDevOpsPullRequestForge.forgeFeatures)
+        let timeline: [String: Any] = ["records": (1...4).map { ["name": "t\($0)", "type": "Task", "result": "failed", "order": $0, "log": ["id": $0]] }]
+        let page = try JSONSerialization.data(withJSONObject: timeline)
+        let log = (200, Data("##[error]boom\n".utf8))
+        ForgeStub.answers = [(200, page), log, log, log, log, (200, page), log, log, (200, page)]
+        let jobs = try await forge.failedJobLogs(detail: pull, only: nil)
+        XCTAssertEqual(ForgeStub.asked.filter { $0.url?.path.contains("/logs/") == true }.count, 6, "six logs for the whole call")
+        XCTAssertFalse(ForgeStub.asked.contains { $0.url?.path.contains("/builds/3/") == true }, "nothing left for the third build")
+        XCTAssertEqual(jobs.filter { !$0.log.isEmpty }.count, 6)
+        XCTAssertTrue(jobs.contains { $0.check == "two" && $0.note.contains("2 more failed task(s) not read") })
+        XCTAssertTrue(CIFailureExcerpt.render(jobs, url: "u", failing: 3).contains("1 more failed check(s) not read"))
     }
 
     func testBitbucketReadsTheFailedStepsOfAPipelineButCannotRerunIt() async throws {
