@@ -599,7 +599,26 @@ extension AgentRunPanel {
             ultracodeOffered: Ultracode.offered(provider: run.provider, model: run.model),
             ultracode: run.ultracode == true, setUltracode: { workspace.setUltracode(runID, $0) },
             mainThreadOffered: MainThread.offered(provider: run.provider, access: workspace.settings.bridgeAccess),
-            mainThread: run.mainThread == true, setMainThread: { workspace.setMainThread(runID, $0) })
+            mainThread: run.mainThread == true, setMainThread: { workspace.setMainThread(runID, $0) },
+            mcp: mcpChoice(run))
+    }
+
+    /// Nook's MCP servers and the skills of this session; a change counts from the agent's next start, as the panel says.
+    private func mcpChoice(_ run: WorkspaceRun) -> SessionMCPChoice {
+        let id = runID
+        return SessionMCPChoice(
+            servers: SessionMCPChoice.servers(MCPServerStore.shared.servers),
+            selection: run.sessionMCP ?? SessionMCPSelection(),
+            serversOffered: run.provider.capabilities.sessionMCP != .none && !run.isRemote,
+            exclusiveOffered: run.provider.capabilities.exclusiveMCP != .none,
+            appliesLater: workspace.sessionMCPAppliesLater(id),
+            restart: workspace.canRestartAgent(id) ? { workspace.restartAgent(id) } : nil,
+            loadSkills: {
+                let folder = run.isRemote ? nil : SkillIndex.projectFolder(workingDirectory: run.workingDirectory, projectPath: run.projectPath)
+                let roots = SkillIndex.roots(for: run.provider, home: FileManager.default.homeDirectoryForCurrentUser, project: folder)
+                return SkillIndex.scan(roots: roots).map(\.name)
+            },
+            change: { workspace.setSessionMCP(id, $0) })
     }
 
     /// The chosen effort as the model pill says it ("High"); nil on the agent's default.

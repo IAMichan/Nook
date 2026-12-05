@@ -49,7 +49,7 @@ extension WorkspaceManager {
             // A rollback of Claude Code's conversation: this turn resumes a copy at the last message that stays.
             rollback = takeClaudeRollback(id)
             noteConversationTurn(id)
-        case .none:
+        case .freshWithHistory, .none:
             break
         }
         // The lines above changed the stored session; carry on with that.
@@ -79,7 +79,9 @@ extension WorkspaceManager {
             speedTier: speedTier(run),
             ultracode: ultracode(run),
             additionalDirectories: run.isRemote ? [] : SessionProjects.existing(run.attachedProjects),
-            ownSubagentsOff: locksOwnSubagents(run)
+            ownSubagentsOff: locksOwnSubagents(run),
+            sessionMCP: sessionMCPLaunch(run, codexExec: run.provider.capabilities.sessionMCP == .codexConfig),
+            outputSchema: owedSchema(run)
         )
         // The flag probe runs Claude Code on this Mac: not for a session on another machine.
         if capabilities.probesLaunchFlags, !run.isRemote, claudeThinkingDisplay[executable] == nil { probeClaudeFlags(executable) }

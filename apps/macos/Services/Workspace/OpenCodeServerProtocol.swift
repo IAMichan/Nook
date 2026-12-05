@@ -105,8 +105,10 @@ enum OpenCodeServe {
     /// The session's rules for what it may do without asking. The last rule that matches wins, so the session's rights
     /// come first, then attached extra project folders, then what you allowed "for this session", then Plan mode's ban on
     /// edits, and last Nook's bridge: only this session's own (one server serves every session of the folder).
+    /// `sessionServers`: the name prefix of the MCP servers chosen for this session (`SessionMCP.openCodePrefix`); like the
+    /// bridge, only this session's own, and asked about unless the session has every right.
     static func rules(permission: PermissionPolicy, mode: ExecutionMode, grants: [Rule], bridgeServer: String?,
-                      additionalDirectories: [String] = []) -> [Rule] {
+                      additionalDirectories: [String] = [], sessionServers: String? = nil, skillsOff: [String] = []) -> [Rule] {
         var rules: [Rule]
         switch permission {
         case .bypass:
@@ -128,10 +130,14 @@ enum OpenCodeServe {
         }
         rules += grants
         if mode == .plan { rules.append(Rule(action: "edit", resource: "*", effect: "deny")) }
-        if let bridgeServer {
-            rules.append(Rule(action: "nook-*", resource: "*", effect: "deny"))
-            rules.append(Rule(action: bridgeServer + "_*", resource: "*", effect: "allow"))
+        if bridgeServer != nil || sessionServers != nil { rules.append(Rule(action: "nook-*", resource: "*", effect: "deny")) }
+        if let bridgeServer { rules.append(Rule(action: bridgeServer + "_*", resource: "*", effect: "allow")) }
+        if let sessionServers {
+            rules.append(Rule(action: sessionServers + "*", resource: "*",
+                              effect: permission == .bypass && mode != .plan ? "allow" : "ask"))
         }
+        // Skills turned off for the session follow every allow, saved grants too.
+        rules += SessionMCP.cleanSkills(skillsOff).map { Rule(action: "skill", resource: $0, effect: "deny") }
         return rules
     }
 

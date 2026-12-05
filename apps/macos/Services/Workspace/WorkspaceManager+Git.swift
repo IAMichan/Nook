@@ -318,7 +318,7 @@ extension WorkspaceManager {
     /// The worktree deleting this session would leave unused (`WorktreeCleanup`), offered to remove along with it.
     func orphanedWorktree(_ id: UUID) -> (repo: String, path: String)? {
         guard let run = run(id), !run.isRemote, let repo = run.repoRoot else { return nil }
-        let others = runs.filter { $0.id != id }.flatMap { [$0.workingDirectory] + ($0.worktreePath.map { [$0] } ?? []) }
+        let others = runs.filter { $0.id != id }.flatMap(\.occupiedFolders)
         guard let path = WorktreeCleanup.orphaned(worktree: run.worktreePath, otherFolders: others),
               WorkspacePathPolicy.normalize(path) != WorkspacePathPolicy.normalize(repo) else { return nil }
         return (repo, path)

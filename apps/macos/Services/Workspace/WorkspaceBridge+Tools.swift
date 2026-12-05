@@ -52,6 +52,7 @@ extension WorkspaceBridge {
             case .existingSession(let id, _): return id == session
             // Nook's own tasks belong to no folder or session: an agent sees them only when it asks for all.
             case .nook: return false
+            case .workflow(_, let path): return !folder.isEmpty && WorkspacePathPolicy.normalize(path) == folder
             }
         }
         var lines = [store.isEnabled ? "Scheduled tasks are switched on."
@@ -222,6 +223,8 @@ extension WorkspaceBridge {
                 + tr(fresh ? "automation.sched.fresh" : "automation.sched.continue") + ")"
         case .nook:
             place = tr("automation.sched.destination.nook")
+        case .workflow(let name, let path):
+            place = tr("automation.sched.workflowNamed", name) + " · " + AgentPathFormat.tilde(path)
         }
         return [scheduleText(task.rule), place, permission.rawValue, tr(task.enabled ? "bridge.schedule.on" : "bridge.schedule.off")]
             .joined(separator: " · ")
@@ -251,6 +254,12 @@ extension WorkspaceBridge {
 
     /// The pull request a call is about: a url, a number in a repository (the folder's own by default), or the open
     /// pull request of the caller's branch.
+    /// The branch of a session on another machine, as Nook knows it (its git runs there over ssh).
+    func remoteSessionBranch(_ caller: BridgeCaller) -> String? {
+        guard caller.remote, let id = runID(caller) else { return nil }
+        return app?.workspace.run(id)?.branch
+    }
+
     func pullRequestURL(_ arguments: [String: Any], _ caller: BridgeCaller) async throws -> URL {
         let target: BridgePullRequestTarget.Parsed
         switch BridgePullRequestTarget.parse(arguments) {
@@ -258,10 +267,14 @@ extension WorkspaceBridge {
         case .success(let value): target = value
         }
         let directory = caller.directory
-        let facts = await Task.detached(priority: .userInitiated) { () -> (branch: String?, remote: RemoteRepository?) in
-            guard let git = GitService.shared else { return (nil, nil) }
+        // Only a folder on this Mac is asked: a session on another machine (its folder is there) and an assistant outside
+        // Nook (no folder) name the pull request, or a remote session's own branch is used.
+        let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
+        let looked = await Task.detached(priority: .userInitiated) { () -> (branch: String?, remote: RemoteRepository?) in
+            guard local, let git = GitService.shared else { return (nil, nil) }
             return (git.currentBranch(directory), SourceForge.repository(remoteURL: git.remoteURL(directory)))
         }.value
+        let facts = (branch: looked.branch ?? remoteSessionBranch(caller), remote: looked.remote)
         switch target {
         case .ref(let ref):
             let resolved: URL

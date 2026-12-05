@@ -201,6 +201,12 @@ extension WorkspaceManager {
             run.prWatch = deduped.isEmpty ? nil : deduped.removeFirst()
             run.extraPRWatches = deduped.isEmpty ? nil : deduped
         }
+        // Outside agents and webhooks hear when it was merged, closed or reopened, or its checks ended otherwise
+        // (`NookEvents`); not on the first look, which only sets what counts as seen.
+        if !first, NookEventRules.pullRequestChanged(oldState: old.state, newState: new.state, oldChecks: old.checks,
+                                                     newChecks: new.checks), let run = run(id) {
+            NookEventCenter.shared.post(.pullRequestChanged, run: run, pullRequest: canonicalURL, state: new.state, checks: new.checks)
+        }
         settleQueuedNews(id, url: old.url, with: new)
         if canonicalURL != old.url { settleQueuedNews(id, url: canonicalURL, with: new) }
         // A merged or closed pull request has nothing more to report: its change feed ends.

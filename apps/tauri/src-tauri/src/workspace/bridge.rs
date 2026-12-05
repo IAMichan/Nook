@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 pub mod cards;
 mod nook;
+mod pr_actions;
 mod pulls;
 mod schedule;
 mod secrets;
@@ -417,6 +418,9 @@ async fn call(app: &AppHandle, tool: BridgeTool, a: &Map<String, Value>, context
         BridgeTool::PullRequestCreate => pull_request_create(app, a, &caller, context).await,
         BridgeTool::WatchPullRequest => pulls::watch_pull_request(app, a, &caller, context).await,
         BridgeTool::GetPullRequestStatus => pulls::get_pull_request_status(app, a, &caller).await,
+        BridgeTool::PullRequestCiLogs => pr_actions::pull_request_ci_logs(app, a, &caller).await,
+        BridgeTool::PullRequestRerunChecks => pr_actions::pull_request_rerun_checks(app, a, &caller, context).await,
+        BridgeTool::PullRequestUpdate => pr_actions::pull_request_update(app, a, &caller, context).await,
         BridgeTool::SessionList => Ok(session_list(app, a)),
         BridgeTool::SessionRead => session_read(app, a),
         BridgeTool::SessionStart => sessions::session_start(app, a, &caller, context).await,
@@ -918,6 +922,21 @@ async fn pull_request_create(
     if let Verdict::Refuse(reason) = check(app, BridgeTool::PullRequestCreate, caller, None) {
         return Err(refusal(reason).into());
     }
+    let labels = nook_core::workspace::bridge_pr_actions::strings(a.get("labels"));
+    // Another worktree of the same repository than the caller's folder, when it asks for one: only one that
+    // `git worktree list` of its own repository names (AG-150).
+    let mut directory = caller.directory.clone();
+    let requested_tree = arg(a, "worktree").to_string();
+    if !requested_tree.is_empty() {
+        let m = ws.manager.clone();
+        let own = caller.directory.clone();
+        let trees = tauri::async_runtime::spawn_blocking(move || m.git().and_then(|g| g.worktrees(&own).ok()).unwrap_or_default())
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(tree) = nook_core::workspace::bridge_pr_actions::resolve_worktree(Some(&requested_tree), &trees, &caller.directory)? {
+            directory = tree.path;
+        }
+    }
     let omit_credits = {
         let s = lock(&ws.settings);
         s.no_agent_credits || s.strip_agent_credits
@@ -926,7 +945,7 @@ async fn pull_request_create(
         title = nook_core::workspace::commit_style::strip_agent_credits(&title);
         body = nook_core::workspace::commit_style::strip_agent_credits(&body);
     }
-    if let Some(template) = nook_core::workspace::commit_style::find_pr_template(std::path::Path::new(&caller.directory)) {
+    if let Some(template) = nook_core::workspace::commit_style::find_pr_template(std::path::Path::new(&directory)) {
         let problems = nook_core::workspace::commit_style::pr_body_problems(&body, &template);
         if !problems.is_empty() {
             return Err(nook_core::workspace::commit_style::pr_body_refusal(&problems, &template));
@@ -936,7 +955,7 @@ async fn pull_request_create(
     let session_base = run.and_then(|id| ws.manager.run(id)).and_then(|r| r.base_branch);
     let requested = arg(a, "base").to_string();
     let m = ws.manager.clone();
-    let dir = caller.directory.clone();
+    let dir = directory.clone();
     let facts = tauri::async_runtime::spawn_blocking(move || {
         let g = m.git()?;
         let remotes = g.remotes(&dir);
@@ -975,8 +994,14 @@ async fn pull_request_create(
         && connectors.as_ref().is_some_and(|c| nook_core::connectors::forge::can_create_pull_request(c.env.secrets.as_ref(), &repo));
     let via_connector = via_github || via_forge;
     let word = if repo.host.uses_merge_requests() { "merge request" } else { "pull request" };
-    let mut detail =
-        format!("{} · {branch} → {base}{}\n\n{title}", repo.display_name(), if draft && via_connector { " · draft" } else { "" });
+    let mut detail = format!("{} · {branch} → {base}{}", repo.display_name(), if draft && via_connector { " · draft" } else { "" });
+    if directory != caller.directory {
+        detail += &format!(" · {}", nook_core::agents::tilde(&directory));
+    }
+    if !labels.is_empty() {
+        detail += &format!(" · {}", labels.iter().map(|l| format!("`{l}`")).collect::<Vec<_>>().join(" "));
+    }
+    detail += &format!("\n\n{title}");
     if !body.trim().is_empty() {
         detail += &format!("\n\n{}", body.trim());
     }
@@ -1013,7 +1038,7 @@ async fn pull_request_create(
         return Err(refusal(Reason::Outward).into());
     }
     let m = ws.manager.clone();
-    let (dir, r2, b2) = (caller.directory.clone(), remote.clone(), branch.clone());
+    let (dir, r2, b2) = (directory.clone(), remote.clone(), branch.clone());
     tauri::async_runtime::spawn_blocking(move || m.git().ok_or_else(|| "Git ontbreekt".to_string())?.push(&dir, &r2, &b2).map_err(|e| e.0))
         .await
         .map_err(|e| e.to_string())?
@@ -1030,8 +1055,9 @@ async fn pull_request_create(
             let _ = app.opener().open_url(page, None::<&str>);
         }
         audit(app, BridgeTool::PullRequestCreate, caller, &summary, &format!("pagina op {} geopend", repo.host_name));
+        let unlabelled = if labels.is_empty() { "" } else { " The labels are not set: once it exists, add them with pull_request_update." };
         return Ok(ToolResult::text(format!(
-            "Pushed {branch} to {remote}. Nook has no connection to {}, so it opened the page for a new {word} in the user's browser for them to finish it.",
+            "Pushed {branch} to {remote}. Nook has no connection to {}, so it opened the page for a new {word} in the user's browser for them to finish it.{unlabelled}",
             repo.host_name
         )));
     }
@@ -1055,7 +1081,11 @@ async fn pull_request_create(
     if let Some(id) = run {
         ws.manager.note(id, &format!("Pull request geopend: {link}"));
     }
-    Ok(ToolResult::text(format!("Pushed {branch} to {remote} and opened the {word}{}: {link}", if draft { " as draft" } else { "" })))
+    let labelled = pr_actions::add_labels(app, &labels, &link, caller).await;
+    Ok(ToolResult::text(format!(
+        "Pushed {branch} to {remote} and opened the {word}{}: {link}{labelled}",
+        if draft { " as draft" } else { "" }
+    )))
 }
 
 // MARK: Sessies

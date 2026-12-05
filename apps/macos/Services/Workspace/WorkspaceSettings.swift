@@ -535,6 +535,18 @@ final class WorkspaceSettings: ObservableObject {
         ProjectSettings.agentsOff(overrides: projectOverrides, folder: folder)
     }
 
+    /// Nook's MCP servers and the skills a new session in the folder's project starts with (`SessionMCP`).
+    func sessionMCPDefaults(for folder: String?) -> SessionMCPSelection {
+        ProjectSettings.sessionMCP(overrides: projectOverrides, folder: folder)
+    }
+
+    /// Keeps a project's session defaults for MCP servers and skills.
+    func setSessionMCPDefaults(_ selection: SessionMCPSelection, for project: String) {
+        for (key, value) in ProjectSettings.storing(selection) {
+            if let value { projectOverrides.set(key, value, for: project) } else { projectOverrides.reset(key, for: project) }
+        }
+    }
+
     /// Whether this agent may start sessions in the folder's project.
     func isAgentOn(_ provider: RunProvider, for folder: String?) -> Bool { !agentsOff(for: folder).contains(provider.rawValue) }
 

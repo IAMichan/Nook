@@ -20,12 +20,16 @@ extension WorkspaceBridge {
     /// folder is on, in that same repository. It only colors the approval card; it never skips it.
     private func isOwn(_ detail: PullRequestDetail, url: URL, _ caller: BridgeCaller) async -> Bool {
         let directory = caller.directory
+        let local = BridgePullRequestOwnership.readsLocalFolder(directory: directory, remote: caller.remote)
         let facts = await Task.detached(priority: .userInitiated) { () -> (branch: String?, repository: String?) in
-            guard let git = GitService.shared else { return (nil, nil) }
+            guard local, let git = GitService.shared else { return (nil, nil) }
             return (git.currentBranch(directory), SourceForge.repository(remoteURL: git.remoteURL(directory))?.key)
         }.value
+        // A session on another machine has no folder here to read its repository from, so its pull request never
+        // counts as its own without that check: the change goes through the approval card.
+        let branch = facts.branch ?? remoteSessionBranch(caller)
         return BridgePullRequestOwnership.isOwn(headBranch: detail.headBranch, headOwner: detail.headOwner,
-                                                headRepository: detail.headRepository, callerBranch: facts.branch,
+                                                headRepository: detail.headRepository, callerBranch: branch,
                                                 callerRepository: facts.repository,
                                                 pullRequestRepository: BridgePullRequestOwnership.repositoryKey(of: url))
     }

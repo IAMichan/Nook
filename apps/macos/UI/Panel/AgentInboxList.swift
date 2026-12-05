@@ -997,6 +997,16 @@ struct AgentInboxList: View {
             if app.workspace.folderGone(id) {
                 Button(tr("session.locateFolder")) { app.locateFolder(forRun: id) }
             }
+            // Goes on with the same agent on this Mac or another machine, after a confirmation.
+            let places = app.workspace.continueTargets(for: id)
+            if !places.isEmpty {
+                Menu(tr("session.continueOn.menu")) {
+                    ForEach(places, id: \.self) { place in
+                        Button(app.workspace.placeName(place)) { app.confirmContinueOn(id, place: place) }
+                    }
+                }
+                .disabled(!app.workspace.canContinueElsewhere(id))
+            }
             Divider()
             Button(tr("agents.fork")) {
                 if let forked = app.workspace.fork(id) { select("run:" + forked.uuidString) }

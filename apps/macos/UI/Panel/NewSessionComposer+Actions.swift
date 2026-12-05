@@ -377,6 +377,8 @@ extension NewSessionComposer {
         if config.projectPath != path {
             discardScratchIfUnused(config.projectPath)
             applyFolderDefaults(path)
+            // The MCP servers and skills follow the new project's defaults until you choose here again.
+            config.sessionMCP = nil
         }
         config.projectPath = path
         config.extraProjects = ScratchProjects.isScratch(path) ? [] : SessionProjects.sanitized(config.extraProjects, own: path)
@@ -548,6 +550,8 @@ extension NewSessionComposer {
                     ToastCenter.shared.success(tr("ws.remote.autoPicked", place.name))
                 }
                 let id = try await workspace.start(finalConfig, allowSharedFolder: shared)
+                // Started from an issue: the session shows it, and its pull request names it.
+                IssueSessionLinks.shared.claim(project: localProject, task: finalConfig.task, run: id, branch: finalConfig.branchName)
                 if let remote = finalConfig.remote {
                     UserDefaults.standard.set(remote.directory, forKey: "agents.remoteFolder." + remote.machineID)
                     rememberSharedFolder(remote, project: localProject)

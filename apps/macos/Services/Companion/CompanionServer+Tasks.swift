@@ -40,7 +40,8 @@ extension CompanionServer {
             case .existingSession(let id, _):
                 target = .session
                 session = id.uuidString
-            case .newSession: target = .session
+            // A workflow runs agent sessions too; the companion shows it with the session tasks.
+            case .newSession, .workflow: target = .session
             }
             let running = store.isRunning(task.id)
             return ScheduledTaskDigest(

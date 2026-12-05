@@ -67,7 +67,7 @@ Key capabilities:
 - **Settling by Itself, and Taking It Back:** with auto-settle on (**Settings › Agents › Sessions**; a new install starts with it on), a session settles once it has been quiet for the days you set (7 by default), or when its pull request merged or closed after you last wrote to it. A session that works, waits for you, has background work or queued messages, is pinned, snoozed or set to never settle by itself stays. Quiet time counts from the session's last activity, or from when a snooze ran out if that was later. Sessions that settle by themselves get the same undo line as a settle of yours (**Undo**, ⌘Z, for five seconds); after that, **Reopen** on the Settled shelf brings one back. A session you brought back (by Reopen or Undo) does not settle by itself again until it has new activity (`AutoSettlePolicy`, `UndoLog`). The rules run whether or not the Agents list is on screen (main window closed, notch off), and the first round runs a few seconds after launch, so what came due while Nook was closed settles then; the pull requests of every session's branch are found the same way (`SessionTidier`). With SSH machines added, **Rules for** sets them for all machines at once or for one: this Mac or a machine with **Own rules for this machine**. A change for all machines also reaches the machines with their own rules, and a line names those machines.
 - **Sessions per Project:** the Agents list puts its Active sessions in a folder per project: every session in the same folder sits under that folder's name, a session in an agent's worktree (`.claude/worktrees/…`, Nook's, Codex's, Cursor's) under the repository it was made from (`WorktreeOrigin`), and every session without a real project (a "No project" folder under `~/.nook/scratch`, your home folder, no folder) under one **No project** folder (`InboxProject`). Pinned projects (your favorite projects) come first in the order you pinned them and keep their folder also with no sessions; the rest keep a fixed place in name order, then No project, then archived projects, which show only while something in them is active. Inside a project the session with the newest activity comes first, with the sessions it started under it. A folded project shows how many sessions it holds and a dot for the most urgent one (waiting for you, failed, done, working); hovering swaps the count for the new-session button. Its menu starts a session, copies the path, shows it in Finder, pins, renames (Nook's own name for it, `ProjectSettingKey.name`), opens its Settings › Projects page, archives, or takes its sessions out of the list. **Add project** next to the search field (and in Settings › Projects) picks or makes a folder, pins it, and opens the composer on it. Pinned sessions keep their own section on top; the Working shelf (when on) and Snoozed and Settled sit under the projects. **Settings › General › Session list › Group sessions by project** (on by default) switches back to the plain list (`InboxLayout.projectGroups`). This is the same list for every coding agent.
 - **Where a Session Came From:** a session made with `/fork` (or **Fork**) keeps the session it came from (`WorkspaceRun.forkedFrom`, stored as its `lineage`). Its row in the Agents list carries a branch mark and sits under the original, and its header says **Forked from …** as a link that opens the original (a later model of a comparison says **Same prompt as …**). Sessions stored before this load unchanged.
-- **Syntax Colors in Diffs:** every diff (a session's changes, a pull request's files) colors Swift, TypeScript/JavaScript, Python, Rust, Go, JSON, YAML, shell, CSS, HTML and Markdown. The diff shows plain at once; the colors are worked out in a background task (`SyntaxTokenizer`, `DiffSyntax`) and kept per file and content, so going back to a diff shows them right away.
+- **Syntax Colors in Diffs:** every diff (a session's changes, a pull request's files) colors Swift, TypeScript/JavaScript, Python, Rust, Go, Ruby, PHP, Kotlin, Java (and Groovy), C, C++ and Objective-C, C#, Lua, SQL, JSON, YAML, TOML (and INI), Dockerfiles, shell (bash, zsh, fish, ksh), PowerShell, CSS, HTML and Markdown. The diff shows plain at once; the colors are worked out in a background task (`SyntaxTokenizer`, `DiffSyntax`) and kept per file and content, so going back to a diff shows them right away.
 - **Defaults per Project:** **Settings › Agents › Sessions › New session › Applies to** switches between the defaults for all projects and one of your recent project folders. A folder can set its own agent, model, access level, worktree on or off and branch prefix; every other value is marked **Inherited** and follows the global one, and the reset button next to an own value goes back to it. A new session in that folder (or a subfolder or worktree of it) starts with the result, and choices you make in the composer for a value the project sets stay out of the global defaults (`ProjectSettings`, built on `SettingsResolver`).
 - **Stopping Stops Everything It Started:** every agent Nook runs gets a process group of its own (started with `posix_spawn` and `POSIX_SPAWN_SETPGROUP`), so **Stop** signals the agent together with the builds, shells and dev servers it started (SIGINT, then SIGTERM after the grace period, then SIGKILL). Live groups are written to `workspace/process-groups.json`; after a crash the next launch stops the groups an earlier Nook left behind, but only when the group leader is provably the same process (same pid, group and start time), never by name (`ProcessGroups.swift`).
 - **Timelines That Survive a Crash:** a session's timeline is an append-only log in `~/Library/Application Support/Nook/workspace/runs.sqlite` (WAL, `0600`): each new event is written as it arrives, and a streamed answer or finished tool is written as a new version of that event, never by rewriting what is already there. Timelines are no longer cut off at 4,000 events (the panel still shows only the latest turns until you load earlier ones). The JSON timelines of earlier versions (`workspace/events/*.json`) are imported once and kept as a backup (`RunStore.swift`, `RunEventLog.swift`). A session that is settled or archived has its log folded into one snapshot (`RunStore.compactSettled`): every version a streamed answer or a tool went through is dropped, a quarter of the file on one Mac.
@@ -82,6 +82,50 @@ Key capabilities:
 ## Nook Workspace MCP for Your Agents
 
 Agents can use Nook's integrated terminal, browser, and PR workflow via a local MCP server (`~/.nook/nook-mcp`): start a dev server in a visible Nook terminal (`terminal_run`, `terminal_read`), open, inspect and drive pages in Nook's browser (`browser_open`, `browser_read`, `browser_screenshot`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_wait_for`; with `in: "user"` the same in your own Chrome, Brave, Edge or Arc through [Nook's extension](BROWSER-EXTENSION.md), every action after your approval), propose and watch a pull request (`pull_request_create`, `watch_pull_request`, `get_pull_request_status`, `pull_request_ci_logs`, `pull_request_rerun_checks`, `pull_request_update`), propose scheduled tasks (`schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `run_scheduled_task_now`, always after your approval), and ask you for a named secret (`request_secret`). Sessions started by Nook receive this automatically; external agents can be linked in **Settings › Automation**. See [WORKSPACE-AGENTS.md](WORKSPACE-AGENTS.md).
+
+## MCP Servers and Skills per Session
+
+The MCP servers you added to Nook (*Settings › Connections › MCP*) can go to a coding agent session as well. Pick them
+in the new-session composer or in a running session's options (the **Tools** pill in the model picker's footer); a
+project sets what its sessions start with in *Settings › Projects*. The same panel turns skills off for the session,
+and **Only these servers** leaves the agent's own servers out where its CLI can. Each agent gets them its own way:
+
+| Agent | MCP servers | Only these | Skills off |
+|---|---|---|---|
+| Claude Code | `--mcp-config` with a session file (0600) | `--strict-mcp-config` | `skillOverrides` in `--settings` |
+| Codex | app-server thread config `mcp_servers`; `codex exec`: `-c mcp_servers.*` | – | `skills.config` (`enabled = false`) |
+| Gemini CLI | ACP `session/new` `mcpServers` | `--allowed-mcp-server-names` | in its instructions |
+| OpenCode | its own server (`PUT /api/experimental/mcp/…`, only this session's); ACP otherwise | – | `skill` deny rules |
+| Antigravity, Cursor, Grok, ACP agents | ACP `session/new` `mcpServers` (https only with `mcpCapabilities.http`) | – | in its instructions |
+| Pi | – (no MCP) | – | in its instructions |
+
+Secrets never go on a command line: they travel in the session's own file or over the agent's protocol on stdin, and
+`codex exec` reads a program's variables from a 0600 file. A server that signs in with OAuth goes by its address; the
+agent signs in itself. A change on a running session counts from the agent's next start or resume; the panel says so
+and offers **Restart agent**. Sessions on another machine get none of Nook's servers (they run on the Mac).
+
+## Events and Webhooks for Outside Agents
+
+Agents outside Nook can follow what happens: a session finished (`session.finished`), failed (`session.failed`), needs
+you (`session.needs_attention`), or a watched pull request was merged, closed or changed its check outcome
+(`pull_request.changed`). An event says what happened and where (session id, title, project, agent, a `nook://` link),
+never what the session wrote.
+
+- **Remote MCP:** an assistant signed in to Nook in another app reads the `nook://events` resource
+  (`resources/read`, `?since=<cursor>&kinds=…`) and gets the events since its cursor and the next cursor. The relay
+  carries one answer per request, so there are no resource subscriptions; read again, or add a webhook.
+- **Outgoing webhooks** (*Settings › Automation › Webhooks*): an https address (or http on this Mac), the events it
+  wants, and a secret kept in the Keychain. Each delivery is a JSON `POST` with `X-Nook-Event`, `X-Nook-Delivery`,
+  `X-Nook-Timestamp` and `X-Nook-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the secret.
+  Check it in constant time and refuse a timestamp older than five minutes. A network error, 408, 429 or 5xx is tried
+  again after 10 s, 1 min, 5 min and 30 min (a `Retry-After` within those bounds is honoured); each try is in the
+  hook's delivery log, and adding, changing or removing a hook, a test, and every delivery's outcome are in the audit log.
+
+Incoming webhooks, which start scheduled tasks, are a separate feature (`WebhookListener`).
+
+The bridge's pull request tools (`pull_request_ci_logs`, `pull_request_rerun_checks`, `pull_request_update`) also work
+for sessions on another machine and, at the matching access level, for assistants through the remote MCP: CI logs are a
+read, re-running checks and changing a pull request ask you, and merging or closing always asks.
 
 ## Connecting a Custom Agent
 

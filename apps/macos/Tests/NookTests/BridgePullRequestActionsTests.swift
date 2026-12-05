@@ -111,11 +111,13 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertFalse(BridgePullRequestUpdate.Action.ready.isDestructive)
     }
 
-    func testTheNewToolsArePullRequestToolsAndStayOnThisMac() {
+    /// The pull request lives on its forge: a session on another machine and an assistant at the full level reach it too,
+    /// naming it by url or number (`RemoteBridgeTests`, `RemoteMCPTests`).
+    func testTheNewToolsArePullRequestToolsThatReachTheForge() {
         for tool in [BridgeTool.pullRequestCILogs, .pullRequestRerunChecks, .pullRequestUpdate] {
             XCTAssertEqual(tool.capability, .pullRequests, tool.rawValue)
-            XCTAssertFalse(RemoteBridge.allows(tool), "a session on another machine")
-            XCTAssertFalse(RemoteAccessLevel.full.allows(tool), "an assistant in another app has no project folder")
+            XCTAssertTrue(RemoteBridge.allows(tool), "a session on another machine")
+            XCTAssertTrue(RemoteAccessLevel.full.allows(tool), "an assistant in another app")
             XCTAssertEqual(BridgeTool.named("mcp__nook__" + tool.rawValue), tool)
         }
         let schema = BridgeTool.pullRequestUpdate.schema

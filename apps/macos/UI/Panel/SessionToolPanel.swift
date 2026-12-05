@@ -82,7 +82,12 @@ struct SessionToolPanel: View {
             if tool == .terminal, console == nil { SidePanelToolbar { SessionTerminalBar(directory: directory) } }
             if tool == .browser, !directory.isEmpty {
                 let browser = browsers.store(browserSession)
-                DevServerStrip(directory: directory, browser: browser).id(ObjectIdentifier(browser))
+                // A session on another machine: its servers run there, and are forwarded here with a tap.
+                if let runID, let target = workspace.run(runID)?.remote {
+                    RemoteForwardStrip(target: target, runID: runID, browser: browser).id(ObjectIdentifier(browser))
+                } else {
+                    DevServerStrip(directory: directory, browser: browser).id(ObjectIdentifier(browser))
+                }
             }
             Group {
                 switch tool {

@@ -33,6 +33,12 @@ enum ProjectSettingKey: Hashable, Sendable {
     case icon
     /// The name the project's lists show instead of its folder's (project only).
     case name
+    /// Nook's MCP servers its sessions start with: a list of `MCPServerConfig` ids (project only, `SessionMCP`).
+    case mcpServers
+    /// The skills its sessions start with turned off: a list of names (project only).
+    case skillsOff
+    /// Its sessions start with only the chosen MCP servers ("on"; project only, `ExclusiveMCPDelivery`).
+    case mcpExclusive
 
     var raw: String {
         switch self {
@@ -51,6 +57,9 @@ enum ProjectSettingKey: Hashable, Sendable {
         case .archived: return "archived"
         case .icon: return "icon"
         case .name: return "name"
+        case .mcpServers: return "mcpServers"
+        case .skillsOff: return "skillsOff"
+        case .mcpExclusive: return "mcpExclusive"
         }
     }
 }
@@ -373,6 +382,34 @@ enum ProjectSettings {
         default:
             return []
         }
+    }
+
+    /// The MCP servers and skills a new session in the folder's project starts with (`SessionMCP`).
+    static func sessionMCP(overrides: ProjectOverrides, folder: String?) -> SessionMCPSelection {
+        guard let folder, let project = overrides.project(containing: folder) else { return SessionMCPSelection() }
+        return sessionMCP(overrides.values(for: project))
+    }
+
+    /// One project's stored session defaults for MCP servers and skills.
+    static func sessionMCP(_ values: [String: SettingValue]) -> SessionMCPSelection {
+        func list(_ key: ProjectSettingKey) -> [String] {
+            switch values[key.raw] {
+            case .list(let items)?: return items.compactMap { if case .string(let raw) = $0 { return raw } else { return nil } }
+            case .string(let text)?: return text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            default: return []
+            }
+        }
+        var exclusive = false
+        if case .string("on")? = values[ProjectSettingKey.mcpExclusive.raw] { exclusive = true }
+        return SessionMCPSelection(servers: list(.mcpServers), skillsOff: list(.skillsOff), exclusive: exclusive ? true : nil).normalized
+    }
+
+    /// What to store per key for a project's session defaults; nil resets that key.
+    static func storing(_ selection: SessionMCPSelection) -> [(ProjectSettingKey, SettingValue?)] {
+        let clean = selection.normalized
+        return [(.mcpServers, clean.servers.isEmpty ? nil : .list(clean.servers.map { .string($0) })),
+                (.skillsOff, clean.skillsOff.isEmpty ? nil : .list(clean.skillsOff.map { .string($0) })),
+                (.mcpExclusive, clean.exclusive == true ? .string("on") : nil)]
     }
 
     /// `agentsOff` with one agent switched on or off; nil when none is left off (the key goes back to unset).

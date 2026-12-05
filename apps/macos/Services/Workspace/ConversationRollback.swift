@@ -105,13 +105,18 @@ enum ConversationRollback {
         case claudeResume(session: String, at: String)
         /// Back to before the first message: the next turn starts a new conversation.
         case fresh
+        /// The next turn starts a new conversation with what stays as a summary (`ConversationRollbackRoute.freshWithHistory`).
+        case freshWithHistory
         /// The conversation cannot follow (no mark, another agent or thread, turns Nook missed): files only.
         case unavailable
     }
 
     /// What it takes to bring the conversation back to `mark` (made with the checkpoint the files go back to).
     static func plan(provider: RunProvider, mark: ConversationMark?, log: ConversationLog?, currentSession: String?) -> Plan {
-        guard provider.capabilities.canRollbackConversation, let mark else { return .unavailable }
+        guard provider.capabilities.canRollbackConversation else { return .unavailable }
+        // No turns to count or drop: the timeline before the checkpoint is all it takes, mark or not.
+        if provider.capabilities.rollback == .freshWithHistory { return .freshWithHistory }
+        guard let mark else { return .unavailable }
         // Nothing yet at the mark: whatever came after goes, so a new conversation is exact.
         if mark.session == nil, mark.turns == 0 { return currentSession == nil ? .nothing : .fresh }
         guard mark.provider == provider, let session = mark.session else { return .unavailable }
@@ -145,7 +150,7 @@ enum ConversationRollback {
             return next
         case .claudeResume(let session, let at):
             return PendingRollback(resumeSession: session, resumeAt: at)
-        case .fresh:
+        case .fresh, .freshWithHistory:
             // A new conversation replaces whatever was still waiting to go out.
             return nil
         }
@@ -160,5 +165,17 @@ enum ConversationRollback {
     /// Timeline entries that came after the point you went back to: the agent no longer remembers them.
     static func rolledBackIDs(_ events: [RunEvent], after date: Date) -> Set<UUID> {
         Set(events.filter { $0.date > date && $0.rolledBack != true }.map(\.id))
+    }
+
+    /// The summary a new conversation starts with after a `freshWithHistory` rollback: the timeline entries that stay
+    /// (rolled-back ones left out), oldest first. Nil when nothing stays, so the next turn simply starts afresh.
+    static func keptHandoff(_ events: [RunEvent], source: String, session: UUID? = nil) -> ContextHandoff.Rendered? {
+        let kept = events.filter { $0.rolledBack != true }
+        return ContextHandoff.render(
+            events: kept, source: source,
+            header: "[Context handoff] Your conversation was rewound to an earlier point and starts again here. "
+                + "What happened before that point (oldest first; you cannot see that conversation):",
+            footer: "[End of handoff] Continue from here. Later work was undone; check the files yourself before relying on any of this.",
+            session: session)
     }
 }

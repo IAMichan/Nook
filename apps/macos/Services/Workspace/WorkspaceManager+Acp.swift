@@ -48,6 +48,10 @@ extension WorkspaceManager {
             input.customAgent = agent
         }
         var spec = AgentCommand.acpSpec(input)
+        // "Only these servers" where the agent takes an allow list at launch (Gemini CLI).
+        if input.customAgent == nil {
+            spec.arguments += SessionMCP.exclusiveArguments(sessionMCPLaunch(run), provider: run.provider, bridge: bridge(for: id) != nil)
+        }
         if run.provider == .antigravity {
             // Its own profile folder, harness and sign-in helper; your other Google settings stay out.
             guard let environment = prepareAntigravity(profileID: run.profileID, executable: executable) else {
@@ -186,7 +190,9 @@ extension WorkspaceManager {
         client.replaying = method == "session/load"
         client.keepsReplay = fillsTimeline
         acpReplays[id] = fillsTimeline ? AcpReplay() : nil
-        let params = AcpRPC.sessionParams(cwd: run.workingDirectory, bridge: bridge, loadID: loadID)
+        let params = AcpRPC.sessionParams(cwd: run.workingDirectory, bridge: bridge, loadID: loadID,
+                                          sessionServers: SessionMCP.acpServers(sessionMCPLaunch(run)?.servers ?? [],
+                                                                                http: capabilities.mcpHTTP))
         // A load also ends when its replay has gone quiet: some agents never answer it (see `AcpClient.load`).
         let open: (@escaping (Result<JSONBox, CodexAppServerError>) -> Void) -> Void = { completion in
             if method == "session/load" { client.load(method, params, completion: completion) } else {
@@ -289,7 +295,10 @@ extension WorkspaceManager {
 
     /// The mode the run asks for: Antigravity's follows the session's rights, the others only know Plan mode.
     private func wantedAcpMode(_ run: WorkspaceRun, _ client: AcpClient) -> String? {
-        if run.provider == .antigravity { return AntigravityAcp.mode(run.mode, permission: run.permission) }
+        if run.provider == .antigravity {
+            return AntigravityAcp.mode(run.mode, permission: run.permission,
+                                       offersAuto: AcpSessionSettings.offers(mode: "auto", info: client.sessionInfo))
+        }
         return AcpSessionSettings.mode(plan: run.mode == .plan, info: client.sessionInfo, starting: client.startingMode)
     }
 

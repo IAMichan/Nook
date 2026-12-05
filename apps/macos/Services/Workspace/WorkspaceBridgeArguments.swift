@@ -369,6 +369,7 @@ enum BridgeScheduleArguments {
         case .existingSession(let id, let fresh):
             line += " · message to session \(id.uuidString)" + (fresh ? " (fresh conversation each run)" : " (continues the conversation)")
         case .nook: line += " · answered by Nook Chat in a conversation of its own"
+        case .workflow(let name, let path): line += " · starts the workflow \"\(name)\" in \(path) (prompt as its input)"
         }
         // What a run of Nook's carries out by itself is the user's own choice (Nook Chat or the editor), not an agent's.
         if let autonomy, task.target.isNook { line += " · after a run \(autonomy.describe)" }

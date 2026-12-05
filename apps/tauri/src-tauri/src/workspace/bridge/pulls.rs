@@ -56,7 +56,7 @@ fn pr_ref_for_repo(repo: &RemoteRepository, number: i64, fallback_url: Option<St
     Ok(PullRequestRef { host, repo: repo_key, number, url })
 }
 
-async fn resolve_target(app: &AppHandle, target: PullRequestTarget, caller: &BridgeCaller) -> Result<PullRequestRef, String> {
+pub(super) async fn resolve_target(app: &AppHandle, target: PullRequestTarget, caller: &BridgeCaller) -> Result<PullRequestRef, String> {
     match target {
         PullRequestTarget::Ref(r) => Ok(r),
         PullRequestTarget::Number(number) => {

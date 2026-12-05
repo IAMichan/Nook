@@ -176,6 +176,59 @@ session is at work, and every tool that acts on this computer (terminals, pull r
 connectors, secrets) and every other session is refused, because whoever controls that machine controls what comes
 through. `localhost` in the browser is this computer. Without Perl the session simply runs without these tools.
 
+### Continue on another machine
+
+**Continue on** in a session's menu (and in the command palette) moves an idle session to this Mac or another machine and
+lets the same agent go on there, as t3code does. Nook asks first: the confirmation names the place, says how the work
+travels and whether the agent resumes its own conversation; the move is written to the audit log
+(`session_continue_on`). Then (`WorkspaceManager+RemoteHandoff`, pure plans in `RemoteHandoff`):
+
+1. **The worktree.** When the new place has the project (this Mac's own folder, or the folder a machine keeps for it in
+   `projectFolders`) under the same remote (compared as `RemoteRepository.key`, so SSH and HTTPS addresses match), the
+   work in progress becomes a snapshot commit (`checkpoint`, tracked and untracked files), is pushed to a temporary
+   branch `nook/handoff/<id>`, fetched there into a new worktree on the session's branch (with `-moved-<4>` added when
+   that branch exists there, so nothing is reset), and its changes are uncommitted again (`reset --mixed` to the commit
+   the session had). The temporary branch and refs are deleted on both sides. Without a shared remote, or when the push
+   is refused, the folder is copied with rsync into a new folder under the worktree root there (`.gitignore` files leave
+   out builds and dependencies; a worktree's `.git` pointer stays behind); between two machines it goes through a
+   temporary folder on this Mac.
+2. **The conversation.** An agent whose CLI resumes a conversation from a file wherever it is copied to has
+   `ProviderCapabilities.conversationImport` (`ConversationImportRoute`): Nook finds the file on the old place, reads
+   it, and writes it where the agent looks on the new one, under the new folder's name. Claude Code
+   (`~/.claude/projects/<folder>/<session>.jsonl`, or the account's `CLAUDE_CONFIG_DIR` here), Codex
+   (`~/.codex/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`, the account's `CODEX_HOME` here) and Pi
+   (`~/.pi/agent/sessions/--<folder>--/<file>.jsonl`, resumed by its path) resume their own conversation. Pi's session
+   header and Codex's `session_meta` name the folder the session works in (Pi does not resume a file whose header names
+   another folder), so that first line gets the new folder (`ConversationPaths.rebased`). Every other
+   agent, and any import that fails, starts from the summary a switch hands over (`ContextHandoff`), shown in the
+   timeline as usual. See the coding agent feature matrix in [INTEGRATIONS.md](INTEGRATIONS.md) for why each agent is
+   or is not imported.
+3. **The sessions.** The new session takes the old timeline, a line back to it, and how the work and the conversation
+   came along; the old session ends with "Continued on … in a new session" and **Open**. The old worktree stays as it
+   was.
+
+### Ports forwarded from a machine
+
+A dev server of a session on another machine listens on that machine's `localhost`. Above that session's browser,
+`RemoteForwardStrip` lists what listens on a port from the session's folder there (`RemotePortScan`: `ss -tlnp` with
+`/proc/<pid>/cwd` on Linux, `lsof` elsewhere, one ssh call over the shared connection, only while the browser is seen),
+and a local address the agent prints (`http://localhost:3000`, `127.0.0.1`, `0.0.0.0`, `[::1]`) adds a line to the
+timeline with **Forward and open**, once per port and session. Forwarding starts `ssh -N -L 127.0.0.1:<port>:localhost:<port>`
+(the same port here when free, else the next free one; bound to loopback only) and opens it in Nook's browser
+(`PortForwardManager`). Settings › Devices › Machines lists the forwards per machine with **Open** and **Stop**;
+removing a machine stops its forwards, and quitting Nook stops them all. Nothing polls while no browser shows a remote
+session.
+
+### Machine load in the agent's context
+
+When the place a session runs on is under heavy load, its agent hears of it once, in the hidden part of your next
+message (`<nook_context>`, `MachineLoad`), so it does not pile a parallel build on top: load per core of 1.5 or more,
+memory 92 % in use or more (on this Mac: macOS's own pressure at warning or worse), or 5 % disk free or less. The
+episode ends only when every figure is clearly back (below 1.0 per core, 85 %, 8 %), and each session hears of an
+episode at most once (`LoadEpisodes`). This Mac is read from the kernel at no cost; a machine with one small script over
+the shared ssh connection when a turn ends or you send a message, at most once a minute (`MachineLoadMonitor`). The
+timeline says the agent was told, with the note itself behind it. The same for every agent.
+
 ### A Nook computer as a machine
 
 A Windows or Linux computer with Nook can be a machine without Tailscale, an open port or an ssh config by hand, as
@@ -208,6 +261,31 @@ A computer paired as a machine gets no scopes: it reads and does nothing a phone
 computer away from home*). Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
 its ssh `ProxyCommand` is not), a Mac as the machine (it answers `machine` and `tunnel` with a refusal), and installing
 an agent there for you (Settings says how).
+
+### Sessions across several repositories
+
+A session can work in more than one repository: pick other project folders before starting (the project picker in the
+composer) or add them mid-session (the session panel's **Add project**). Every agent gets them: Claude Code and Codex
+through `--add-dir` (Codex app-server as writable roots), Gemini CLI through `--include-directories`, OpenCode through
+its `external_directory` rules, and the others (Antigravity, Cursor, Grok, Pi, ACP agents, whose CLIs have no such
+flag) through the hidden `<nook_context>` note and `workspace_info` (`ProviderCapabilities.additionalDirectories`; the
+per-agent list is in the coding agent matrix in [INTEGRATIONS.md](INTEGRATIONS.md)).
+
+- **Worktrees per repository.** A session that starts in a worktree gets a worktree of each other repository too, on
+  the same branch, made from what that repository has checked out (`HEAD`), so the agent never edits another
+  repository's main checkout (`SessionRepoWorktrees`, `WorkspaceManager.makeRepoWorktrees`). A folder inside a
+  repository (a package of a monorepo) maps to the same place in its worktree, two folders of one repository share one
+  worktree, and a folder in the session's own repository is already in its worktree. A repository whose worktree cannot
+  be made (the branch name is taken there, no commits yet) stays on its main checkout, and the conversation says so.
+- **Review per repository.** Each other repository has its own section in the session panel with its branch, commit,
+  changes and pull requests, read in that folder.
+- **Cleanup.** Worktree cleanup leaves every folder a session works in alone while the session exists
+  (`WorkspaceRun.occupiedFolders`); once the session is deleted its other worktrees follow the same rules as any unused
+  worktree.
+
+Not yet: a project that remembers its other repositories for every new session, worktrees for repositories added in
+the middle of a session (they are attached as they are), and rewinding the files of the other repositories (a rewind
+restores the session's own worktree).
 
 ### Project scripts (`nook.json`)
 
@@ -249,7 +327,12 @@ before (`ProjectScriptTrust`):
 - A command that is not allowed yet waits for you in a request above the session's composer
   (`ProjectScriptApprovalStrip`), and in the panel's top-right corner while that session is not on screen
   (`PanelApprovalBar`). It shows the exact commands with **Run** (this once), **Always allow for this project** (remember
-  these exact commands) and **Skip** (`ProjectScriptApprovals`).
+  these exact commands) and **Skip** (`ProjectScriptApprovals`). In the corner a list longer than four lines (or one
+  long enough to wrap past them) shows its first lines and **Show all**, which opens every command in place
+  (`ProjectScriptPreview`), so you never approve a command you could not read.
+- A cleanup request (`runOnSettle`) nobody answers does not wait forever: it counts as **Skip** (and is logged as one)
+  when its session is archived (by you or auto-archive) or deleted, and after a day in any case. A setup request holds
+  the session you start and ends with it.
 - Waiting never holds more than the scripts asked for: commands you allowed run at once, and the agent starts as
   before. Only a script with `"async": false` keeps the first turn waiting, now until you answered and the script ended.
   **Skip** goes on without the skipped scripts (the conversation names them), and stopping the session skips too.
@@ -350,6 +433,7 @@ How Nook makes worktrees and handles the repositories behind sessions (`Workspac
 | `session_wait` | Waits for up to eight sessions until any one (`mode: any`) or all of them are done with their turn or ask the user something, at most `timeout_seconds` (default 45, at most 840); returns each session's state and last answer. | Immediate |
 | `orchestrator_capabilities` | Lists which agents Nook can spawn for delegated subtasks, available models, and current session permissions. | Immediate |
 | `delegate_task` | Delegates a focused subtask (`research`, `review`, `design`, `test`, `implementation`) to a child agent session visible beside the parent. | Requires approval (unless session has full access); disabled in Plan mode |
+| `workflow_run` | Starts a durable workflow (saved, from nook.json, or inline steps) in the caller's folder and returns its progress; `run_id` alone reads a run. Takes `output_schema` per agent step (see Workflows). | Requires approval (unless session has full access); disabled in Plan mode |
 | `task_status` | Returns status (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`) and latest output of a delegated task. | Immediate |
 | `task_wait` | Waits for up to eight delegated tasks until any one (`mode: any`) or all of them (`mode: all`) have finished or ask a question, at most `timeout_seconds` (default 45, at most 840). Returns each task's state and which are settled; tasks keep running after a timeout and wake the parent when done. | Immediate |
 | `task_cancel` | Cancels a delegated task and any subtasks it spawned. | Immediate (disabled in Plan mode) |
@@ -410,6 +494,73 @@ Delegation rules are implemented in `Delegation.swift` (pure Foundation, tested 
 - **Results and questions come back:** A task the parent did not wait for sends its result to the parent as a message when it ends (with the branch to merge for a worktree task), and a question it asks once, so the parent answers it with `session_questions` or asks you. Agents are told not to poll.
 - **Main thread:** The **Main thread** switch in the composer (new and running sessions) makes the session an orchestrator: it hands self-contained work to delegated tasks, starts independent ones together and combines their reports, so its own conversation stays small. The agent hears of the switch once, with your next message; its system prompt does not change, so the prompt cache stays warm. Tasks at work, asking something, or ended since your last message show above the composer; click one to open it. After a compaction your next message tells the agent again. On the iPhone a new session can start as a main thread, and a session's menu turns it on or off.
 - **No two writers in one folder:** A child in Plan mode always shares the parent's folder. A child that may change files shares it too, unless another such child of the same parent is already working there: then it gets a git worktree of its own, on a branch from the parent's branch (`DelegationPolicy.placement`). The parent can choose with `isolation` (`shared` or `worktree`). The result of a worktree task names its `worktree` and `branch` and tells the parent to merge that branch.
+
+## Typed results (`output_schema`)
+
+`delegate_task`, `session_start` and a workflow's agent, fan-out and join steps take an `output_schema` (a JSON Schema
+object, at most 16 KB). The child is told to end its final message with one ```json block that matches it
+(`OutputSchema.instruction`). When a turn ends well, Nook checks the last message (`OutputContract.evaluate`, called from
+`turnDidFinish` before anyone hears the turn ended): the last fenced block that parses, else the whole reply, else the
+last balanced `{…}`/`[…]`. The supported keywords are `type` (also a list), `properties`, `required`,
+`additionalProperties`, `items`, `enum`, `const`, `minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`,
+`anyOf`, `oneOf`, `allOf`; others are ignored. A reply that does not match goes back to the child **once** with every
+problem by path (`$.issues[0].file: missing…`) and the schema, queued for right after the turn, so the task still reads
+as working and a delegating parent hears only of the corrected answer. The caller then gets `result` (the parsed value)
+in `task_status`, `task_wait`, `session_wait`, the wake message and the workflow step, or `resultError` with the problems
+after the retry also missed. The contract is kept on the session (`WorkspaceRun.outputContract`), so it survives a
+restart.
+
+Where the agent has a native option it is used as well (`ProviderCapabilities.structuredOutput`): Claude Code starts with
+`--json-schema` (checked with Claude Code 2.x: it works with `-p` and stream-json input, and the value comes back as the
+result's `structured_output`, which Nook writes into the timeline when the reply lacks it); Codex app-server gets
+`outputSchema` on each `turn/start` while the result is owed. It holds the final message to the schema; `codex exec`
+(the fallback transport) relies on the instruction. Gemini CLI, OpenCode, Cursor, Grok, Antigravity, Pi and the ACP
+agents have no schema option for a coding session: the instruction and Nook's check carry it. Claude Code's flag lasts as
+long as its process, so a session that owes a result keeps answering in that shape until its process restarts.
+
+## Workflows (`workflow_run`)
+
+A workflow is a saved list of steps that Nook carries out by itself and keeps on disk after every step, so it goes on
+after Nook restarts (`AgentWorkflow`, `AgentWorkflowEngine` in `AgentWorkflow.swift`, Foundation only and tested in
+`AgentWorkflowTests`; `AgentWorkflowRunner` drives it in the app). The step model follows t3code's durable workflows,
+kept small for v1: linear steps, a fan-out with its join, and questions.
+
+| Step | JSON | What it does |
+|------|------|--------------|
+| Agent prompt | `{"id": "plan", "prompt": "Plan {{input}}"}` | A new session in the workflow's folder; `worktree: true` gives it a new worktree, `session: "<earlier step id>"` goes on in that step's session; `agent`, `model`, `plan`, `output_schema`. It waits for the session's turn to end unless `no_wait: true` |
+| Wait | `{"wait": ["a", "b"]}` | Waits for the named earlier steps (empty: every earlier step that did not wait) |
+| Question | `{"ask": "Ship it?", "options": ["Yes", "No"], "stop_on": ["No"]}` | Asks you; the answer is the step's result. An answer in `stop_on` ends the workflow there. No options: a free answer |
+| Shell | `{"shell": "make test"}` | Runs in a visible terminal in the workflow's folder; its output (the last 8,000 characters) is the result, a non-zero exit fails the step. Never filled in from earlier results |
+| Fan-out | `{"fan_out": ["security", "speed"], "prompt": "Review {{item}}", "concurrency": 2}` | One session per item (at most 12), at most `concurrency` (1–4, default 2) at a time; a free place starts the next item. The result is a JSON array when every item returned a typed result |
+| Join | `{"join": "Combine: {{results}}"}` | The results of the fan-out before it; with text, an agent combines them |
+
+Prompts take `{{input}}`, `{{item}}` and `{{steps.<id>.result}}`. A step fails the run (the rest is skipped) when its
+session fails, is stopped, returns no matching typed result, or its command fails.
+
+**Durability.** The run (the workflow as it was when it started, every step's state, session ids and results) is written
+to `~/Library/Application Support/Nook/workflows/runs/<id>.json` after every change. After a restart
+(`AgentWorkflowEngine.resume`) sessions that run are followed again, a session that was asked for but never got an id
+starts again (a fan-out item goes back in its pool), a question shows again, and a command whose terminal went with the
+last Nook reports its exit code if it wrote one, else fails with a note rather than running twice. Finished runs are kept
+for 14 days (at most 50). The runner looks at its sessions every 1.5 s only while a run is active.
+
+**Starting one.** Settings › Automation › Workflows (saved in `workflows/library.json`, edited as JSON, with an example),
+**Run workflow: …** in the command palette (your workflows and the open project's), a scheduled task whose destination
+is a workflow (the prompt is its `{{input}}`, `ScheduledTaskTarget.workflow`), and `workflow_run` for agents. A project
+can bring its own in `nook.json` under `"workflows"` (same shape, plus `name`).
+
+**Attention.** Runs that are active or ended today show above the Agents list (`AgentWorkflowRunsStrip`): name, state,
+"3/7", the step it is at; opened, every step with its state, result, the sessions it started (a click opens one), and
+Stop or Remove. A question shows on its card with its answers and, while the Agents list is not on screen, in the
+panel's corner (`PanelApprovalBar`).
+
+**Rights and trust.** A workflow's sessions use the folder's default agent (or the step's) with at most the starter's
+rights: yours from the folder's defaults, the task's for a scheduled task (from outside: ask), the caller's for
+`workflow_run`. `workflow_run` shows the whole outline on the approval card unless the caller has full rights, belongs to
+the delegation group in Tools per agent, and tells the calling session when the run ends (`AgentWorkflowReport.wakeMessage`),
+or waits with `wait: true`; `run_id` alone reads a run. Shell commands of your own workflows run as written; those of a
+project's nook.json or an agent's workflow pass the nook.json trust gate command by command (`ProjectScriptApprovals`,
+purpose `workflow`). Every start, answer, command and end goes to the activity log.
 
 ## Security Guarantees
 

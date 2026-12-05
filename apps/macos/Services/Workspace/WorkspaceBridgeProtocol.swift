@@ -25,6 +25,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
     case taskStatus = "task_status"
     case taskWait = "task_wait"
     case taskCancel = "task_cancel"
+    case workflowRun = "workflow_run"
     case sessionRead = "session_read"
     case sessionList = "session_list"
     case sessionSend = "session_send"
@@ -73,7 +74,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
              .orchestratorCapabilities, .taskStatus, .taskWait, .sessionRead, .sessionList, .deviceList, .deviceScreenshot,
              .browserSnapshot, .browserWaitFor, .listScheduledTasks, .getPullRequestStatus, .nookTools, .nookChatList,
              .nookChatRead, .sessionSearch, .sessionWait, .chatList, .chatRead, .pullRequestCILogs: return .read
-        case .terminalRun, .terminalStop, .browserOpen, .delegateTask, .taskCancel, .sessionSend, .sessionStart, .deviceOpen, .deviceClose,
+        case .terminalRun, .terminalStop, .browserOpen, .delegateTask, .taskCancel, .workflowRun, .sessionSend, .sessionStart, .deviceOpen, .deviceClose,
              .browserClick, .browserType, .scheduleTask, .updateScheduledTask, .runScheduledTaskNow, .watchPullRequest,
              .requestSecret, .nookChatSend, .takeOverScreen, .sessionOrganize, .renderPage, .sessionSuggest: return .local
         // Reading other sessions' questions is reading; answering one is decided per call (`BridgePolicy`).
@@ -89,7 +90,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
     /// Its approval shows text written for people (a pull request, a brief, a message) as Markdown, not as a command.
     var approvalReadsAsProse: Bool {
         switch self {
-        case .pullRequestCreate, .delegateTask, .sessionSend, .sessionStart, .nookUse, .nookChatSend, .chatSend, .takeOverScreen, .sessionQuestions: return true
+        case .pullRequestCreate, .delegateTask, .workflowRun, .sessionSend, .sessionStart, .nookUse, .nookChatSend, .chatSend, .takeOverScreen, .sessionQuestions: return true
         default: return false
         }
     }
@@ -145,6 +146,8 @@ enum BridgeTool: String, CaseIterable, Sendable {
             return "Waits for delegated tasks until any (default) or all finish or ask a question (up to timeout_seconds); tasks keep running on timeout."
         case .taskCancel:
             return "Stops a delegated task and any tasks it delegated."
+        case .workflowRun:
+            return "Runs a durable multi-step workflow (a saved or nook.json one by name, or inline steps) that survives Nook restarts; the user approves unless full rights. Its questions go to the user, shell commands pass the nook.json trust gate. Returns run_id and step progress at once (Nook messages you when it ends) or waits. run_id alone reads a run."
         case .sessionStart:
             return "Starts 1-20 top-level sessions (default: beside you; or folder, worktree, or scratch; omit task to start idle with title). The user approves unless full rights. Returns ids and nook:// links (mention a session by its link). Use delegate_task instead when you need a subtask's result."
         case .sessionWait:
@@ -284,8 +287,19 @@ enum BridgeTool: String, CaseIterable, Sendable {
                               "description": "shared (same folder) or worktree (own branch to merge; auto-selected on concurrent edits)."],
                 "wait": ["type": "boolean", "description": "Wait for completion (default false)."],
                 "timeout_seconds": ["type": "integer", "description": "Max wait seconds (default 45, max 840)."],
+                "output_schema": BridgeTool.outputSchemaProperty,
                 "client_request_id": ["type": "string", "description": "Idempotency key for retries."]
             ], required: ["task"])
+        case .workflowRun:
+            return object([
+                "name": ["type": "string", "description": "Saved or nook.json workflow name."],
+                "workflow": ["type": "object", "description": "Inline {name, steps}. Step: id plus one of prompt, ask (options, stop_on), shell, fan_out (items; prompt with {{item}}; concurrency 1-4), join (prompt with {{results}}), wait (step ids). Agent steps: agent, model, plan, worktree, session (earlier step id), no_wait, output_schema. Prompts take {{input}} and {{steps.<id>.result}}."],
+                "input": ["type": "string", "description": "Text for {{input}}."],
+                "run_id": ["type": "string", "description": "Read this run instead."],
+                "wait": ["type": "boolean", "description": "Wait until it ends or asks (default false)."],
+                "timeout_seconds": ["type": "integer", "description": "Max wait seconds (default 45, max 840)."],
+                "client_request_id": ["type": "string", "description": "Idempotency key for retries."]
+            ])
         case .sessionList:
             return object(["limit": ["type": "integer", "description": "Max sessions (default 15, max 50)."]])
         case .sessionStart:
@@ -306,6 +320,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
                 "worktree": ["type": "boolean", "description": "Create a new git worktree per session."],
                 "base": ["type": "string", "description": "Worktree base ref (e.g. origin/main)."],
                 "scratch": ["type": "boolean", "description": "Start in a scratch folder."],
+                "output_schema": BridgeTool.outputSchemaProperty,
                 "client_request_id": ["type": "string", "description": "Idempotency key for retries."]
             ]) { first, _ in first })
         case .sessionSend:
@@ -504,6 +519,11 @@ enum BridgeTool: String, CaseIterable, Sendable {
         }
     }
 
+    /// `output_schema` of delegate_task and session_start (`OutputSchema`).
+    static let outputSchemaProperty: [String: Any] = [
+        "type": "object", "description": "JSON Schema the final message must match; Nook validates it and returns it parsed as result."
+    ]
+
     /// The tool as `tools/list` describes it.
     var definition: [String: Any] {
         var tool: [String: Any] = ["name": rawValue, "description": summary, "inputSchema": schema]
@@ -642,7 +662,7 @@ enum BridgePolicy {
         case .sessionQuestions:
             // A question of a task the caller delegated waits for the caller; anyone else's waits for the user.
             return ownTask || caller.permission == .bypass ? .allow : .ask(.delegation)
-        case .delegateTask:
+        case .delegateTask, .workflowRun:
             // A child never has more rights than its parent, and you see it start; with full rights it starts directly.
             return caller.permission == .bypass ? .allow : .ask(.delegation)
         case .terminalRun:
@@ -694,7 +714,7 @@ extension BridgeTool {
     /// tool. For every other tool the bridge asks centrally before the handler runs, so an `.ask` can never be skipped.
     var asksInHandler: Bool {
         switch self {
-        case .terminalRun, .browserOpen, .browserClick, .browserType, .pullRequestCreate, .delegateTask, .sessionSend,
+        case .terminalRun, .browserOpen, .browserClick, .browserType, .pullRequestCreate, .delegateTask, .workflowRun, .sessionSend,
              .sessionStart, .sessionOrganize, .sessionQuestions, .scheduleTask, .updateScheduledTask, .runScheduledTaskNow,
              .requestSecret, .nookUse, .nookChatSend, .chatSend, .takeOverScreen, .pullRequestRerunChecks, .pullRequestUpdate:
             return true
@@ -952,10 +972,19 @@ enum BridgeRPC {
         }
     }
 
+    /// Resources a caller may read besides the tools (the remote MCP's `nook://events`, `NookEventsResource`). No
+    /// subscriptions: the relay carries one answer per request and no stream, so a reader reads again with its cursor.
+    struct Resources {
+        var list: [[String: Any]]
+        var templates: [[String: Any]] = []
+        /// The JSON text of a resource; nil for an address it does not know.
+        var read: (String) async -> String?
+    }
+
     /// The answer to one message, or nil for a notification (no id), which gets none.
     /// `offered`: the tools this caller may list and call; an assistant outside Nook gets fewer (`RemoteAccessLevel`).
     static func response(to message: [String: Any], instructions: String? = BridgeLaunch.instructions,
-                         offered: [BridgeTool] = BridgeTool.allCases,
+                         offered: [BridgeTool] = BridgeTool.allCases, resources: Resources? = nil,
                          call: (BridgeTool, [String: Any]) async -> ToolResult) async -> [String: Any]? {
         guard let id = message["id"], !(id is NSNull) else { return nil }
         let method = (message["method"] as? String) ?? ""
@@ -967,9 +996,11 @@ enum BridgeRPC {
         switch method {
         case "initialize":
             let requested = (params["protocolVersion"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? protocolVersion
+            var capabilities: [String: Any] = ["tools": ["listChanged": false]]
+            if resources != nil { capabilities["resources"] = ["subscribe": false, "listChanged": false] }
             var answer: [String: Any] = [
                 "protocolVersion": requested,
-                "capabilities": ["tools": ["listChanged": false]],
+                "capabilities": capabilities,
                 "serverInfo": ["name": BridgeTool.serverName, "title": "Nook workspace", "version": "1"]
             ]
             if let instructions, !instructions.isEmpty { answer["instructions"] = instructions }
@@ -978,6 +1009,14 @@ enum BridgeRPC {
             return result([:])
         case "tools/list":
             return result(["tools": offered.map(\.definition)])
+        case "resources/list" where resources != nil:
+            return result(["resources": resources?.list ?? []])
+        case "resources/templates/list" where resources != nil:
+            return result(["resourceTemplates": resources?.templates ?? []])
+        case "resources/read" where resources != nil:
+            let uri = (params["uri"] as? String) ?? ""
+            guard let read = resources?.read, let text = await read(uri) else { return failure(-32002, "Resource not found: \(uri)") }
+            return result(["contents": [["uri": uri, "mimeType": "application/json", "text": text]]])
         case "tools/call":
             guard let name = params["name"] as? String, let tool = BridgeTool.named(name), offered.contains(tool) else {
                 return failure(-32602, "Unknown tool: \((params["name"] as? String) ?? "")")
@@ -1078,7 +1117,7 @@ extension BridgeTool {
         case .pullRequestCreate, .watchPullRequest, .getPullRequestStatus, .pullRequestCILogs, .pullRequestRerunChecks,
              .pullRequestUpdate:
             return .pullRequests
-        case .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel: return .delegation
+        case .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel, .workflowRun: return .delegation
         case .sessionRead, .sessionList, .sessionSend, .sessionStart, .sessionSearch, .sessionOrganize, .sessionQuestions,
              .sessionWait, .sessionSuggest:
             return .sessions

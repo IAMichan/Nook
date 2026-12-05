@@ -212,10 +212,13 @@ enum CodexRPC {
 
     /// `thread/start` and `thread/resume`: the folder, the model, and the thread config (Nook's MCP bridge when on).
     /// `ownSubagentsOff`: the session is the main thread, so Codex's own subagents are off (`OwnSubagentsOff.codexFeature`).
+    /// `skillsOff`: skills the session turned off (`SessionMCP.codexSkills`), in Codex's session-flags layer.
     static func threadParams(cwd: String, model: String, mcpServers: [String: Any]?, resumeID: String?,
-                             instructions: String? = nil, ownSubagentsOff: Bool = false) -> [String: Any] {
+                             instructions: String? = nil, ownSubagentsOff: Bool = false, skillsOff: [String] = []) -> [String: Any] {
         var config: [String: Any] = ["tools.update_plan.enabled": true, "mcp_optional_startup_grace_ms": 10_000]
         if let mcpServers { config["mcp_servers"] = mcpServers }
+        let skills = SessionMCP.codexSkills(skillsOff)
+        if !skills.isEmpty { config["skills"] = ["config": skills] }
         if ownSubagentsOff { config[multiAgentFeature] = false }
         var params: [String: Any] = ["cwd": cwd, "config": config]
         if !model.isEmpty { params["model"] = model }

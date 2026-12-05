@@ -40,6 +40,7 @@ struct AgentsTab: View {
         case past(PastSession)
         case run(UUID)
         case pullRequests
+        case issues
         case actions
         case terminals
         case browser
@@ -121,6 +122,7 @@ struct AgentsTab: View {
                             // Each session gets its own panel state: nothing (a pending "restore files" above all) carries over.
                             .id("run:" + id.uuidString)
                         case .pullRequests: PullRequestsPanel()
+                        case .issues: IssuesPanel()
                         case .actions: ActionsPanel()
                         case .terminals: AgentsToolPage(title: tr("agents.footer.terminals")) { TerminalsView() }
                         case .browser: AgentsToolPage(title: tr("agents.footer.browser")) { BrowserView(store: .shared) }
@@ -484,6 +486,7 @@ struct AgentsTab: View {
         let id = viewModel.selectedAgentID
         if id == "new" { return .new }
         if id == AgentsPage.pullRequests && !app.demoMode { return .pullRequests }
+        if id == AgentsPage.issues && !app.demoMode { return .issues }
         if id == AgentsPage.actions && !app.demoMode { return .actions }
         if id == AgentsPage.terminals && !app.demoMode { return .terminals }
         if id == AgentsPage.browser && !app.demoMode { return .browser }
@@ -538,6 +541,7 @@ struct AgentsTab: View {
         case .past(let session): return "past:" + session.id
         case .run(let id): return "run:" + id.uuidString
         case .pullRequests: return AgentsPage.pullRequests
+        case .issues: return AgentsPage.issues
         case .actions: return AgentsPage.actions
         case .terminals: return AgentsPage.terminals
         case .browser: return AgentsPage.browser
@@ -587,6 +591,8 @@ struct AgentsTab: View {
         // An open sub-thread has no row: its parent's row is the one that shows as open.
         let current = entries.rowID(selectedID(selection))
         return VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            // Workflows that run or ended today, with their steps and questions.
+            AgentWorkflowRunsStrip { open($0) }
             TimelineView(.nookTicks(every: 30)) { context in
                 AgentInboxList(items: entries.running, past: entries.earlier, current: current, now: context.date,
                                headerActions: sidebar == nil ? nil : AnyView(listActions(selection, isNew: current == "new"))) { open($0) }

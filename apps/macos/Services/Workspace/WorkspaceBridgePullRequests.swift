@@ -165,6 +165,12 @@ enum BridgePullRequestOwnership {
         return headBranch == callerBranch
     }
 
+    /// Whether the caller's folder is one to read with git on this Mac: not a session on another machine (its folder is
+    /// there) and not an assistant outside Nook (no folder, which would read whatever folder Nook itself runs in).
+    static func readsLocalFolder(directory: String, remote: Bool) -> Bool {
+        !remote && !directory.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// A pull request link's repository as a `RemoteRepository.key`; nil when it is not one Nook reads.
     static func repositoryKey(of url: URL) -> String? {
         guard let ref = PullRequestRef.parse(url.absoluteString), let host = ref.hostName, let path = ref.repository else { return nil }

@@ -38,6 +38,8 @@ struct ModelPickerOptions: View {
     var mainThreadOffered = false
     var mainThread = false
     var setMainThread: (Bool) -> Void = { _ in }
+    /// Nook's MCP servers and the skills for the session (`SessionMCPMenu`); nil hides the choice.
+    var mcp: SessionMCPChoice? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -45,11 +47,13 @@ struct ModelPickerOptions: View {
                 speedChoice
                 subThreads
                 Spacer(minLength: NookTheme.Spacing.sm)
+                mcpMenu
                 accessMenu
             }
             ChipFlow(spacing: NookTheme.Spacing.xs) {
                 speedChoice
                 subThreads
+                mcpMenu
                 accessMenu
             }
         }
@@ -96,6 +100,11 @@ struct ModelPickerOptions: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.nookPlain)
+    }
+
+    @ViewBuilder
+    private var mcpMenu: some View {
+        if let mcp { SessionMCPMenu(choice: mcp) }
     }
 
     @ViewBuilder

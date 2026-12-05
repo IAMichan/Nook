@@ -150,6 +150,8 @@ final class CompanionClient: ObservableObject {
     @Published var pullsAt: Date?
     @Published var linkedPulls: [String: [PullDigest]] = [:]
     @Published var pullDetails: [String: PullDetailDigest] = [:]
+    /// The issues of Agents › Issues on the Mac (`CompanionFeature.issues`), from every forge and tracker it reads.
+    @Published var issues: [IssueDigest] = []
     /// The Mac's notification settings for its phones (`CompanionFeature.notifySettings`), once read.
     @Published var notify: CompanionNotifySettings?
     /// Sessions older than the live list (`CompanionOp.history`), paged in on request as the Mac's settled sessions;
@@ -1703,6 +1705,7 @@ final class CompanionClient: ObservableObject {
         if let found = response.inboxFound, found != inboxFound { inboxFound = found }
         if let info = response.inboxInfo, inboxInfo[info.chat] != info { inboxInfo[info.chat] = info }
         takePulls(response, for: req)
+        if let list = response.issues, req.op == .issues, issues != list { issues = list }
         if let notify = response.notify, self.notify != notify { self.notify = notify }
         if let accounts = response.usage?.accounts ?? response.home?.accounts { keepUsage(accounts) }
         if response.sessions != nil || response.launch != nil || response.features != nil { writeShareTargets() }

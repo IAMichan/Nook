@@ -186,6 +186,9 @@ pub fn allows(tool: BridgeTool) -> bool {
         | PullRequestCreate
         | WatchPullRequest
         | GetPullRequestStatus
+        | PullRequestCiLogs
+        | PullRequestRerunChecks
+        | PullRequestUpdate
         | SessionList
         | SessionStart
         | SessionSend

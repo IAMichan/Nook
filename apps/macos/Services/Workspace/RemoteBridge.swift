@@ -38,13 +38,17 @@ enum RemoteBridge {
         case .browserOpen, .browserRead, .browserScreenshot, .browserSnapshot, .browserClick, .browserType, .browserWaitFor,
              .renderPage, .sessionRead:
             return true
+        // A pull request lives on its forge, not on this Mac: its CI logs, re-running failed checks and changing it go
+        // through the forge Nook is signed in to, with the same approvals (merging or closing always asks you).
+        case .pullRequestCILogs, .pullRequestRerunChecks, .pullRequestUpdate:
+            return true
         case .sessionList, .sessionSearch, .workspaceInfo, .terminalRun, .terminalRead, .terminalList, .terminalStop, .pullRequestCreate,
-             .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel, .sessionSend, .sessionStart, .sessionWait,
+             .orchestratorCapabilities, .delegateTask, .taskStatus, .taskWait, .taskCancel, .workflowRun, .sessionSend, .sessionStart, .sessionWait,
              .sessionSuggest,
              .sessionOrganize, .sessionQuestions, .deviceList, .deviceOpen, .deviceScreenshot, .deviceClose, .scheduleTask,
              .listScheduledTasks, .updateScheduledTask, .runScheduledTaskNow, .watchPullRequest, .getPullRequestStatus,
              .requestSecret, .nookTools, .nookUse, .nookChatList, .nookChatRead, .nookChatSend, .chatList, .chatRead, .chatSend,
-             .takeOverScreen, .pullRequestCILogs, .pullRequestRerunChecks, .pullRequestUpdate:
+             .takeOverScreen:
             return false
         }
     }
@@ -60,7 +64,8 @@ enum RemoteBridge {
     You are running on another machine over SSH, and the user watches you in Nook on their Mac. Through the `nook` MCP tools \
     you can open pages in Nook's browser on the Mac with browser_open and check them with browser_read, browser_snapshot or \
     browser_screenshot; localhost there is the Mac, not this machine. render_page shows the user a page in your session, and \
-    session_read reads your own session. Nook's other tools work only for sessions on the Mac: run commands, dev servers and \
-    git in your own shell here.
+    session_read reads your own session. pull_request_ci_logs, pull_request_rerun_checks and pull_request_update work on \
+    your pull request (pass url or number). Nook's other tools work only for sessions on the Mac: run commands, dev servers \
+    and git in your own shell here.
     """
 }

@@ -39,6 +39,12 @@ extension CompanionClient {
         await perform(CompanionRequest(op: .pulls), quiet: true)
     }
 
+    /// The Mac's issue list (Agents › Issues).
+    func loadIssues() async {
+        guard can(CompanionFeature.issues) else { return }
+        await perform(CompanionRequest(op: .issues), quiet: true)
+    }
+
     /// The pull requests linked to a session.
     func loadLinkedPulls(_ session: String) async {
         guard can(CompanionFeature.pullRequests) else { return }
