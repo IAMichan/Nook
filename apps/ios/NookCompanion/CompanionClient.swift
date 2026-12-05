@@ -2314,6 +2314,12 @@ extension CompanionClient {
             SessionDigest(id: "s7", title: "Fix the pricing page layout", agent: "Codex", attention: "ready",
                           folder: "website", branch: "fix/pricing", updated: now - 2400, excerpt: "", items: []),
         ]
+        // What each changed, for the row's third line as the Mac's sidebar shows it.
+        for (id, lines) in ["s1": (230, 41), "s2": (12, 3), "s6": (88, 20), "s7": (31, 9)] {
+            guard let index = sessions.firstIndex(where: { $0.id == id }) else { continue }
+            sessions[index].linesAdded = lines.0
+            sessions[index].linesRemoved = lines.1
+        }
         sessions = Self.demoAgentsTab(sessions, now: now)
         timelines["s5"] = [
             TimelineEntry(id: "r1", kind: .user, text: "Write the release notes for 2.4.", date: now - 90400, failed: false),

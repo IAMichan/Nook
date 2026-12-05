@@ -1,11 +1,11 @@
 <script lang="ts">
-  // The composer of every conversation (`SessionComposer`), laid out as the phone's own messaging apps are and the same
-  // in every composer: the "+" for pictures and a file at the start of the line (`leading`, `PhotoButton`), the text
-  // beside it, and the microphone and the round send button at its end (Stop while work runs and nothing is typed), so
-  // where you type and how it goes out is always in the same place. The field is a finger high, grows with what you
-  // write up to `maxLines` and scrolls after that; the line's buttons stay at its bottom. With `controls` the turn's
-  // choices (model, mode, steer, sources) sit in a row of their own under the text, scrolling sideways when they do not
-  // fit instead of cutting their words.
+  // The composer of every conversation (`SessionComposer`). With the turn's choices (`controls`: model, mode, steer,
+  // sources) it is laid out as the Mac's: the text across the whole box on top, and under it one row with the "+" for
+  // pictures and a file (`leading`, `PhotoButton`), the choices (scrolling sideways and fading out when they do not fit,
+  // instead of cutting their words), and the microphone and the round send button at its end (Stop while work runs and
+  // nothing is typed). Without choices (a chat) it is one line as the phone's own messaging apps are: the "+", the text
+  // beside it, and the buttons at its end. The field is a finger high, grows with what you write up to `maxLines` and
+  // scrolls after that; the buttons stay at its bottom.
   import type { Snippet } from "svelte";
   import { tr } from "../../../lib/i18n.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
@@ -46,26 +46,37 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="box" class:focused onclick={() => field?.focus()}>
-  <div class="line">
-    {#if leading}<span class="lead">{@render leading()}</span>{/if}
-    <textarea bind:this={field} bind:value {placeholder} rows="1" class:alone={!leading}
-      style:min-height="{Math.max(TARGET, minHeight)}px" style:max-height="calc({maxLines}lh + 24px)"
-      onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
-    <DictationButton bind:value />
-    {#if onstop && !typed}
-      <button class="send" aria-label={tr("Stop", "Stop")} onclick={(e) => { e.stopPropagation(); onstop?.(); }}><span class="disc on"><span class="stopsq"></span></span></button>
-    {:else}
-      <button class="send" disabled={!typed || !canSend || sending} aria-label={tr("Verstuur", "Send")} onclick={(e) => { e.stopPropagation(); send(); }}>
-        <span class="disc" class:on={typed && canSend}>{#if sending}<span class="spin"></span>{:else}<Ico name="arrow-up" size={15} stroke={3} />{/if}</span>
-      </button>
-    {/if}
-  </div>
+<div class="box" class:focused class:stacked={!!controls} onclick={() => field?.focus()}>
   {#if controls}
-    <!-- In line with the "+" above them. -->
-    <div class="controls">{@render controls()}</div>
+    <textarea bind:this={field} bind:value {placeholder} rows="1" class="alone"
+      style:min-height="{Math.max(TARGET, minHeight - TARGET)}px" style:max-height="calc({maxLines}lh + 24px)"
+      onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
+    <div class="line">
+      {#if leading}<span class="lead">{@render leading()}</span>{/if}
+      <div class="controls" class:alone={!leading}>{@render controls()}</div>
+      {@render ends()}
+    </div>
+  {:else}
+    <div class="line">
+      {#if leading}<span class="lead">{@render leading()}</span>{/if}
+      <textarea bind:this={field} bind:value {placeholder} rows="1" class:alone={!leading}
+        style:min-height="{Math.max(TARGET, minHeight)}px" style:max-height="calc({maxLines}lh + 24px)"
+        onfocus={() => (focused = true)} onblur={() => (focused = false)}></textarea>
+      {@render ends()}
+    </div>
   {/if}
 </div>
+
+{#snippet ends()}
+  <DictationButton bind:value />
+  {#if onstop && !typed}
+    <button class="send" aria-label={tr("Stop", "Stop")} onclick={(e) => { e.stopPropagation(); onstop?.(); }}><span class="disc on"><span class="stopsq"></span></span></button>
+  {:else}
+    <button class="send" disabled={!typed || !canSend || sending} aria-label={tr("Verstuur", "Send")} onclick={(e) => { e.stopPropagation(); send(); }}>
+      <span class="disc" class:on={typed && canSend}>{#if sending}<span class="spin"></span>{:else}<Ico name="arrow-up" size={15} stroke={3} />{/if}</span>
+    </button>
+  {/if}
+{/snippet}
 
 <style>
   .box { position: relative; background: var(--surface); border-radius: 16px; border: 1px solid var(--field-stroke); padding: 4px; transition: border-color var(--reveal); }
@@ -77,7 +88,12 @@
      session) starts at the top. */
   textarea { flex: 1; min-width: 0; box-sizing: border-box; resize: none; field-sizing: content; padding: 12px 4px 12px 0; line-height: 1.4; overflow-y: auto; caret-color: var(--iris); }
   textarea.alone { padding-left: 12px; }
-  .controls { display: flex; align-items: center; gap: 4px; padding: 2px 4px 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .stacked textarea { width: 100%; padding-right: 12px; }
+  .stacked .line { align-items: center; }
+  /* The choices fade out under the buttons instead of ending in a hard cut. */
+  .controls { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(to right, black 90%, transparent); mask-image: linear-gradient(to right, black 90%, transparent); }
+  .controls.alone { padding-left: 4px; }
   .controls::-webkit-scrollbar { display: none; }
   .controls > :global(*) { flex: none; }
   .send { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 !important; background: transparent !important; }

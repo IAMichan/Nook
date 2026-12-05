@@ -119,9 +119,9 @@ struct SessionDetailView: View {
         ConversationScroll(followKey: followKey(session), floatingRoom: floatingRoom(session)) { scroll in
             conversation(session, scroll)
         } floating: {
-            FloatingWorkingControl(
-                workingSince: entries.last(where: { $0.kind == .user }).map { Date(timeIntervalSince1970: $0.date) },
-                working: session.attention == "working",
+            // Work in progress reads in the conversation itself, as on the Mac: "Working for 12s" under your message and
+            // the live step at the end. Only a snoozed session floats its Wake here.
+            FloatingSnoozeControl(
                 snoozed: actions(session).contains(.unsnooze),
                 onWake: { manage(session, .unsnooze) })
         } dock: { scroll in
@@ -213,9 +213,9 @@ struct SessionDetailView: View {
                 String(session.items.count), String(client.outbox.waiting(for: session.id).count), session.attention]
     }
 
-    /// Room under the last message for the floating "Working for 12s" or "Snoozed", so it never covers the end.
+    /// Room under the last message for the floating "Snoozed", so it never covers the end.
     private func floatingRoom(_ session: SessionDigest) -> CGFloat {
-        session.attention == "working" || actions(session).contains(.unsnooze) ? 56 : Theme.Spacing.lg
+        actions(session).contains(.unsnooze) ? 56 : Theme.Spacing.lg
     }
 
     /// What a drop may add: pictures and a file where this Mac takes them.

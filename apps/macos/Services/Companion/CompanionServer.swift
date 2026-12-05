@@ -968,6 +968,12 @@ final class CompanionServer: ObservableObject {
         let sections = InboxLayout.sections(rows: rows, state: store.state, showWorking: store.showWorking, now: Date(),
                                             settledLimit: .max)
         var places: [String: SessionListPlace] = [:]
+        // What each row changed, for the third line of the phone's row as the sidebar's (`AgentRowLayout`).
+        var changes: [String: (added: Int, removed: Int)] = [:]
+        for item in entries.running where item.linesAdded + item.linesRemoved > 0 {
+            changes[item.id] = (item.linesAdded, item.linesRemoved)
+        }
+        var lines: [String: (added: Int, removed: Int)] = [:]
         var rank = 0
         for section in sections {
             for entry in section.rows {
@@ -976,6 +982,7 @@ final class CompanionServer: ObservableObject {
                 let id = entry.id.hasPrefix("run:") ? String(entry.id.dropFirst(4)) : CompanionAgents.terminalPrefix + entry.id
                 places[id] = SessionListPlace(shelf: section.kind.rawValue, rank: rank, depth: entry.depth > 0 ? entry.depth : nil,
                                               grouped: store.groupByProject ? true : nil)
+                if let change = changes[entry.id] { lines[id] = change }
                 rank += 1
             }
         }
@@ -983,6 +990,10 @@ final class CompanionServer: ObservableObject {
         return digests.map { digest in
             var digest = digest
             digest.place = places[digest.id]
+            if let change = lines[digest.id] {
+                digest.linesAdded = change.added
+                digest.linesRemoved = change.removed
+            }
             return digest
         }
     }

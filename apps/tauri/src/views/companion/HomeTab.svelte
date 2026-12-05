@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The Nook tab of the iPhone app (`ChatListView`): the header, the date and a greeting, what waits on you, works and is
-  // unread as tiles, For you (the sessions that need you and the unread chats, a tap away), Nook's recent chats, and a
-  // box to ask Nook something. With no chats yet it offers where to start.
+  // The Nook tab of the iPhone app (`ChatListView`), laid out as the Mac's home: the header, the date and a greeting,
+  // For you (the Mac's rows, or the sessions that need you and the unread chats), At a glance (the Mac's cards two by
+  // two), Start with (the starters two per row), Nook's recent chats, and a box to ask Nook something. Without the Mac's
+  // home a line of pills says what waits, works and is unread. With no chats yet it offers where to start.
   import {
     companion, has, homeGreeting, may, needsYouState, nookGroupTitle, nookMatches, nookSections, relative, unreadChats, writingWaits, Feature,
     type ChatDigest, type ClientView, type CompanionTab, type HomeDigest, type InboxChatDigest, type NookChatAction, type SessionDigest,
@@ -105,16 +106,39 @@
   const macLines = $derived(home ? home.lines.slice(0, 6) : null);
   const todayEnd = $derived(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() / 1000);
   const todays = $derived(home ? home.events.filter((e) => e.start < todayEnd) : []);
+  // Per account its fullest window, as the Mac's limits card: what you would run out of first.
   const limits = $derived(home ? home.accounts.flatMap((a) => {
     const top = [...a.limits].sort((x, y) => y.percent - x.percent)[0];
     const several = home!.accounts.filter((b) => b.agent === a.agent).length > 1;
-    return top ? [{ id: a.id, name: several ? `${a.agent} · ${a.account}` : a.agent, percent: top.percent }] : [];
+    return top ? [{ id: a.id, name: several ? `${a.agent} · ${a.account}` : `${a.agent} · ${top.label}`, percent: top.percent }] : [];
   }).slice(0, 3) : []);
-  // The next meetings, without the ones "For you" already names (the iPhone's `HomeGlanceRow.events`).
-  const events = $derived.by(() => {
-    if (!home) return [];
-    const named = home.lines.map((l) => l.title.toLowerCase());
-    return (todays.length ? todays : home.events.slice(0, 2)).filter((e) => !named.some((n) => n.includes(e.title.toLowerCase())));
+  const fullest = $derived(Math.max(0, ...limits.map((l) => l.percent)));
+  const tone = (p: number) => (p >= 95 ? "var(--coral)" : p >= 80 ? "var(--amber)" : "var(--text3)");
+  // Today's meetings, or the next two when today has none (the iPhone's `HomeGlanceRow.events`).
+  const events = $derived(home ? (todays.length ? todays : home.events.slice(0, 2)) : []);
+  // What waits on you, then what works, as the Mac's agents card lists them.
+  const glanceAgents = $derived([...waiting, ...view.sessions.filter((s) => s.attention === "working" && !needs(s))]);
+  const agentsStatus = $derived([
+    waiting.length ? tr("{n} wacht op je", "{n} need you", { n: waiting.length }) : "",
+    working ? tr("{n} bezig", "{n} working", { n: working }) : "",
+  ].filter(Boolean).join(" · "));
+  /** "25m", "1h 5m": how long until the next meeting, as the Mac's `AgentFormat.compactDuration`. */
+  function compactDuration(seconds: number): string {
+    const mins = Math.max(1, Math.round(seconds / 60));
+    if (mins < 60) return `${mins}m`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+  }
+  const nextIsNow = $derived(!!events[0] && events[0].start <= Date.now() / 1000);
+  const agendaStatus = $derived(!events[0] ? "" : nextIsNow ? tr("Nu", "Now")
+    : tr("over {time}", "in {time}", { time: compactDuration(events[0].start - Date.now() / 1000) }));
+  /** The glance's cards that have something to say, in the Mac's order (`HomeGlanceGrid`), two per row. */
+  const cards = $derived.by(() => {
+    const list: ("agents" | "agenda" | "limits" | "music")[] = ["agents", "agenda"];
+    if (limits.length) list.push("limits");
+    if (home?.track) list.push("music");
+    return list;
   });
   const time = (s: number) => new Date(s * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 
@@ -187,7 +211,8 @@
           </div>
           {#if calm && !macLines?.length}
             <p class="calm"><span style:color="var(--mint)"><Ico name="circle-check" size={16} /></span>{tr("Alles rustig. Er hoeft nu niets van je.", "All calm. Nothing needs you right now.")}</p>
-          {:else if !calm}
+          {:else if !calm && !home}
+            <!-- With the Mac's home its agents card says what works and waits ("At a glance"), as on the Mac. -->
             <!-- One quiet line of pills instead of three tiles; with all three, the grey ones keep only mark and number. -->
             {@const short = !!waiting.length && !!working && !!unread.length}
             <div class="pills">
@@ -236,9 +261,9 @@
       {/if}
     </div>
 
-    <!-- The glance as one quiet card with a line each (the iPhone's `HomeGlanceRow`); an update that waits for a decision
-         stays a card of its own above it. -->
-    {#if home && (events.length || limits.length || home.track || offer)}
+    <!-- "At a glance", the Mac's `HomeGlanceGrid`: a card each for the agents, the agenda, the limits and what plays, two
+         per row and both as tall as the taller one. An update that waits for a decision stays a card of its own above. -->
+    {#if home}
       <div class="glance">
         {#if offer}
           <div class="gcard">
@@ -247,38 +272,58 @@
             {#if offerAction}<button class="update press" onclick={installUpdate}>{offerAction}</button>{/if}
           </div>
         {/if}
-        {#if events.length || limits.length || home.track}
-          <div class="lines">
-            {#if events.length}{@const e = events[0]}
-              <button class="gline press" onclick={() => ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: e.title }))}>
-                <span class="gicon"><Ico name="calendar" size={13} /></span><span class="at">{time(e.start)}</span><strong>{e.title}</strong>
-                <span class="sp"></span>{#if events.length > 1}<small>+{events.length - 1}</small>{/if}
-              </button>
-            {/if}
-            {#if limits.length}
-              {#if events.length}<div class="gsep"></div>{/if}
-              <button class="gline press" onclick={ongear}>
-                <span class="gicon"><Ico name="gauge" size={13} /></span>
-                {#each limits as l (l.id)}<span class="limit"><span class="lname">{l.name}</span><span class="pct" class:hot={l.percent >= 80}>{Math.round(l.percent)}%</span></span>{/each}
-              </button>
-            {/if}
-            {#if home.track}{@const t = home.track}
-              {#if events.length || limits.length}<div class="gsep"></div>{/if}
-              <div class="gline">
-                <span class="gicon"><Ico name="music" size={13} /></span>
-                <span class="track"><strong>{t.title}</strong>{#if t.artist}<span>{t.artist}</span>{/if}</span>
-                {#if music}
-                  <!-- The previous and next track in sight beside play or pause, as the Mac's player has them. -->
-                  <span class="player">
-                    <button class="skipbtn press" aria-label={tr("Vorig nummer", "Previous track")} onclick={() => play("previous")}><Ico name="skip-back" size={13} /></button>
-                    <button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>
-                    <button class="skipbtn press" aria-label={tr("Volgend nummer", "Next track")} onclick={() => play("next")}><Ico name="skip-forward" size={13} /></button>
+        <span class="label">{tr("In één oogopslag", "At a glance")}</span>
+        <div class="cards">
+          {#each cards as card (card)}
+            {#if card === "agents"}
+              <button class="gcard press" onclick={() => ontab("agents")}>
+                {@render ghead("code", tr("Agents", "Agents"), agentsStatus, waiting.length ? "var(--amber)" : "var(--text3)")}
+                {#if !glanceAgents.length}<span class="empty">{tr("Geen agent aan het werk", "No agent at work")}</span>
+                {:else}
+                  <span class="glines">
+                    {#each glanceAgents.slice(0, 3) as s (s.id)}
+                      <span class="gl"><AgentMark agent={s.agent} size={14} /><span class="gt">{s.title}</span><span class="gdot" style:background={needs(s) ? "var(--amber)" : "var(--iris)"}></span></span>
+                    {/each}
+                    {#if glanceAgents.length > 3}<small>{tr("+{n} meer", "+{n} more", { n: glanceAgents.length - 3 })}</small>{/if}
                   </span>
                 {/if}
+              </button>
+            {:else if card === "agenda"}
+              <button class="gcard press" onclick={() => events[0] && ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: events[0].title }))}>
+                {@render ghead("calendar", tr("Agenda", "Agenda"), agendaStatus, nextIsNow ? "var(--mint)" : "var(--text3)")}
+                {#if !events.length}<span class="empty">{tr("Niets meer gepland vandaag", "Nothing else planned today")}</span>
+                {:else}
+                  <span class="glines">
+                    {#each events.slice(0, 3) as e, i (e.id)}
+                      <span class="gl"><span class="cap" class:first={i === 0}></span><span class="at">{time(e.start)}</span><span class="gt">{e.title}</span></span>
+                    {/each}
+                    {#if events.length > 3}<small>{tr("+{n} meer", "+{n} more", { n: events.length - 3 })}</small>{/if}
+                  </span>
+                {/if}
+              </button>
+            {:else if card === "limits"}
+              <button class="gcard press" onclick={ongear}>
+                {@render ghead("gauge", tr("Limieten", "Limits"), fullest >= 80 ? tr("Bijna vol", "Nearly full") : "", tone(fullest))}
+                <span class="glines roomy">
+                  {#each limits as l (l.id)}
+                    <span class="limit">
+                      <span class="gl"><span class="gt">{l.name}</span><span class="pct" style:color={tone(l.percent)}>{Math.round(l.percent)}%</span></span>
+                      <span class="bar"><span style:width="{Math.min(100, Math.max(0, l.percent))}%" style:background={l.percent >= 80 ? tone(l.percent) : "var(--text2)"}></span></span>
+                    </span>
+                  {/each}
+                </span>
+              </button>
+            {:else if home.track}{@const t = home.track}
+              <div class="gcard">
+                {@render ghead("music", tr("Muziek", "Music"), t.playing ? tr("Speelt", "Playing") : tr("Gepauzeerd", "Paused"), t.playing ? "var(--mint)" : "var(--text3)")}
+                <span class="gl">
+                  <span class="track"><strong>{t.title}</strong><span>{[t.artist, t.app].filter(Boolean).join(" · ")}</span></span>
+                  {#if music}<button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>{/if}
+                </span>
               </div>
             {/if}
-          </div>
-        {/if}
+          {/each}
+        </div>
       </div>
     {/if}
 
@@ -298,11 +343,12 @@
         </div>
       {:else if likeTheMac}
         {#if home}
+          <!-- "Start with": the Mac's starters two per row, as its `SuggestionGrid`. -->
           <div class="starters">
             <span class="label">{tr("Begin met", "Start with")}</span>
-            <div class="chiprow">
+            <div class="grid">
               {#each suggestions as s (s)}
-                <button class="starter press" onclick={() => ask(s)}><Ico name="sparkles" size={12} /><span>{s}</span></button>
+                <button class="suggestion row-press" onclick={() => ask(s)}><span class="spark"><Ico name="sparkles" size={11} /></span><span>{s}</span></button>
               {/each}
             </div>
           </div>
@@ -368,6 +414,10 @@
     } }]} />
 {/if}
 
+{#snippet ghead(icon: string, title: string, status: string, color: string)}
+  <span class="ghead"><Ico name={icon} size={12} /><span>{title}</span><span class="sp"></span>{#if status}<small style:color={color}>{status}</small>{/if}</span>
+{/snippet}
+
 {#snippet pill(count: number, title: string, icon: string, tint: string, urgent: boolean, short: boolean, onclick: () => void)}
   <button class="pill press" {onclick} aria-label="{count} {title}" style:border-color={urgent ? `color-mix(in srgb, ${tint} 35%, transparent)` : undefined}>
     <span style:color={tint}><Ico name={icon} size={12} stroke={2.4} /></span><strong>{count}</strong>{#if !short}<span>{title}</span>{/if}
@@ -379,20 +429,20 @@
   .scroll { flex: 1; overflow-y: auto; padding-bottom: 24px; }
   .top { display: flex; flex-direction: column; gap: 12px; padding: 0 16px; }
   .pad { padding: 12px 16px; }
-  .overview { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+  .overview { display: flex; flex-direction: column; gap: 24px; padding-top: 8px; }
   .hello { display: flex; flex-direction: column; gap: 2px; }
   .date { font: var(--pt-label); color: var(--text3); }
-  h2 { margin: 0; font: var(--pt-heading); color: var(--paper); }
+  h2 { margin: 0; font: var(--pt-display); color: var(--paper); }
   .calm { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--pt-body); color: var(--text2); }
   .pills { display: flex; gap: 6px; }
   .pill { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border-radius: var(--radius-control); background: var(--field) !important; border: 1px solid transparent !important; white-space: nowrap; }
   .pill strong { font: var(--pt-strong); color: var(--paper); font-variant-numeric: tabular-nums; }
   .pill span:last-child:not(:first-child) { font: var(--pt-detail); color: var(--text2); }
   .sp { flex: 1; }
-  .foryou { display: flex; flex-direction: column; gap: 6px; }
-  .label { font: var(--pt-label); color: var(--text3); }
-  .card { background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; padding: 4px 0; }
-  .sep { height: 0.5px; background: var(--hairline); margin-left: 52px; }
+  .foryou { display: flex; flex-direction: column; gap: 8px; }
+  .label { font: var(--pt-label); color: var(--text3); padding: 0 2px; }
+  .card { background: var(--field); border-radius: var(--radius-panel); padding: 4px 0; }
+  .sep { height: 1px; background: var(--border); margin-left: 52px; }
   .fy { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left; }
   .homelogo { width: 32px; height: 32px; border-radius: 9px; background: rgba(255, 255, 255, 0.05); display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -403,7 +453,7 @@
   .asknook p { margin: 0; font: var(--pt-body); color: var(--text2); }
   .asknook h2 { font: var(--pt-display); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .suggestion { display: flex; align-items: center; gap: 8px; padding: 8px; min-height: 52px; background: var(--field) !important; border-radius: 12px !important; text-align: left; font: var(--pt-body) !important; color: var(--text-strong) !important; }
+  .suggestion { display: flex; align-items: center; gap: 8px; padding: 8px; min-height: 52px; background: var(--field) !important; border-radius: var(--radius-panel) !important; text-align: left; font: var(--pt-body) !important; color: var(--text-strong) !important; }
   .spark { width: 26px; height: 26px; border-radius: 7.3px; background: rgba(161, 161, 161, 0.12); color: var(--text2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .section { margin: 0; padding: 16px 28px 8px; font: var(--pt-label); color: var(--text3); }
   .chats { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
@@ -413,23 +463,22 @@
   .when { font: var(--pt-detail); color: var(--text3); flex: none; }
   .l2 { font: var(--pt-detail); color: var(--text3); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .l2.busy { display: flex; align-items: center; gap: 6px; color: var(--text2); }
-  .glance { display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 0; }
-  .lines { display: flex; flex-direction: column; padding: 4px 0; border-radius: 12px; background: var(--field); }
-  .gline { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; text-align: left; width: 100%; }
-  .gline small { font: var(--pt-caption); color: var(--text3); }
-  .gline .at { font: var(--pt-detail); color: var(--text2); font-variant-numeric: tabular-nums; }
-  .gline > strong { font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .gline .track { flex: 1; }
-  .gicon { width: 16px; color: var(--text3); display: inline-flex; justify-content: center; flex: none; }
-  .gsep { height: 1px; background: var(--separator); margin: 2px 12px; }
-  .player { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-  .skipbtn { width: 40px; height: 44px; border-radius: 8px; background: transparent !important; color: var(--text2) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  .playbtn { width: 36px; height: 32px; border-radius: 8px; background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  .chiprow { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
-  .chiprow::-webkit-scrollbar { display: none; }
-  .starter { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border-radius: var(--radius-control); background: var(--field) !important; color: var(--text-strong) !important; font: var(--pt-detail) !important; white-space: nowrap; }
-  .starter :global(svg) { color: var(--text3); }
-  .gcard { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--field) !important; text-align: left; }
+  .glance { display: flex; flex-direction: column; gap: 8px; padding: 24px 16px 0; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .gl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .gt { flex: 1; min-width: 0; font: var(--pt-detail); color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .glines { display: flex; flex-direction: column; gap: 6px; }
+  .glines.roomy { gap: 8px; }
+  .glines small { font: var(--pt-caption); color: var(--text3); }
+  .gdot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .cap { width: 3px; height: 14px; border-radius: 999px; background: var(--line2); flex: none; }
+  .cap.first { background: var(--iris); }
+  .at { font-family: var(--mono); font-size: 0.8em; color: var(--text2); font-variant-numeric: tabular-nums; flex: none; }
+  .empty { font: var(--pt-detail); color: var(--text3); }
+  .bar { display: block; height: 3px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar span { display: block; height: 100%; border-radius: 999px; }
+  .playbtn { width: 36px; height: 32px; border-radius: var(--radius-control); background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .gcard { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-panel); background: var(--field) !important; text-align: left; width: 100%; min-width: 0; box-sizing: border-box; }
   .ghead { display: flex; align-items: center; gap: 6px; color: var(--text3); }
   .ghead span:not(.sp) { font: var(--pt-label); color: var(--text2); }
   .ghead small { font: var(--pt-caption); color: var(--text3); }
@@ -437,11 +486,9 @@
   .update { align-self: flex-start; min-height: 36px; padding: 0 var(--space-12); border: none; border-radius: var(--radius-control); background: var(--smoke); color: var(--paper); font: var(--pt-strong); }
   .track { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .track span { font: var(--pt-detail); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .limit { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
-  .lname { font: var(--pt-detail); color: var(--text-strong); white-space: nowrap; }
-  .pct { font: var(--pt-detail); color: var(--text3); font-variant-numeric: tabular-nums; }
-  .pct.hot { color: var(--amber); }
-  .starters { display: flex; flex-direction: column; gap: 6px; padding: 20px 16px 0; }
+  .pct { font-family: var(--mono); font-size: 0.8em; font-variant-numeric: tabular-nums; flex: none; }
+  .limit { display: flex; flex-direction: column; gap: 4px; }
+  .starters { display: flex; flex-direction: column; gap: 8px; padding: 24px 16px 0; }
   .search { padding-top: 0; padding-bottom: 4px; }
   .none { margin: 0; padding: 8px 28px; font: var(--pt-detail); color: var(--text2); }
   .attention { margin: 0 8px 8px; padding: 4px 0; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; }

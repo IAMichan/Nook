@@ -65,7 +65,8 @@ enum CompanionTab: Hashable, CaseIterable, Identifiable {
     func symbol(selected: Bool) -> String {
         switch self {
         case .nook: return "sparkles"
-        case .agents: return selected ? "square.stack.3d.up.fill" : "square.stack.3d.up"
+        // The Mac's tab icons (`PanelSplitChoice.symbol`): a prompt for Agents.
+        case .agents: return "terminal"
         case .chats: return selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
         case .pulls: return PullRequestMark.generic
         case .settings: return selected ? "gearshape.fill" : "gearshape"
@@ -136,11 +137,12 @@ struct PanelHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.lg) {
+        HStack(spacing: Theme.Spacing.md) {
             MacMenu()
             VStack(alignment: .leading, spacing: 0) {
+                // A page title as the Mac's panel sets one ("All chats"): calm, so the list under it leads.
                 Text(title ?? router.tab.title)
-                    .font(Theme.TextStyle.display)
+                    .font(Theme.TextStyle.heading)
                     .foregroundStyle(Theme.paper)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -156,9 +158,10 @@ struct PanelHeader<Trailing: View>: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, Theme.Spacing.xl)
-        .padding(.top, Theme.Spacing.md)
-        .padding(.bottom, Theme.Spacing.xl)
+        .padding(.leading, Theme.Spacing.md)
+        .padding(.trailing, Theme.Spacing.xl)
+        .padding(.top, Theme.Spacing.xs)
+        .padding(.bottom, Theme.Spacing.lg)
         // Where a tab's list scrolls back to when its tab is tapped again.
         .id(PanelHeaderTop.id)
     }
@@ -373,7 +376,7 @@ struct MacMenu: View {
                 Button("Unpair from this computer", role: .destructive) { client.unpair() }
             }
         } label: {
-            NookMark(size: 30)
+            NookMark(size: 26)
                 .overlay(alignment: .bottomTrailing) {
                     if offline {
                         Circle().fill(Theme.amber).frame(width: 9, height: 9)
@@ -578,12 +581,12 @@ struct ComposerAttach {
     var tooLargeNote: LocalizedStringKey? = nil
 }
 
-/// The box you write to an agent, to Nook or in a chat, the Mac's `SessionComposer` laid out as the phone's own
-/// messaging apps are, the same in every composer: the "+" for pictures and a file at the start of the line, the text
-/// beside it, and the microphone and the round send button at its end (a stop button while work runs), so where you
-/// type and how it goes out is always in the same place. The field grows with what you write up to `lines` and scrolls
-/// after that; the line's buttons stay at its bottom. With `controls` the turn's choices (model, mode, steer, sources)
-/// sit in a row of their own under the text, scrolling sideways when they do not fit instead of cutting their words.
+/// The box you write to an agent, to Nook or in a chat, the Mac's `SessionComposer`. With the turn's choices (`controls`:
+/// model, mode, steer, sources) it is laid out as the Mac's: the text across the whole box on top, and under it one row
+/// with the "+" for pictures and a file, the choices (scrolling sideways when they do not fit instead of cutting their
+/// words), and the microphone and the round send button at its end (a stop button while work runs). Without choices (a
+/// chat) it is one line as the phone's own messaging apps are: the "+", the text beside it, and the buttons at its end.
+/// The field grows with what you write up to `lines` and scrolls after that; the buttons stay at its bottom.
 struct SessionComposer<Controls: View>: View {
     @Binding var text: String
     let prompt: LocalizedStringKey
@@ -619,7 +622,24 @@ struct SessionComposer<Controls: View>: View {
     var body: some View {
         let focused = focus ?? $ownFocus
         VStack(alignment: .leading, spacing: 0) {
-            if minHeight > Self.target {
+            if hasControls, showsControls {
+                // The Mac's composer: the text across the box, then the "+", the choices and Send on one row under it.
+                field(focused, minHeight: max(Self.target, minHeight - Self.target), topAligned: true)
+                    .padding(.horizontal, Theme.Spacing.md)
+                HStack(spacing: 0) {
+                    attachButton
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Theme.Spacing.xs) { controls() }
+                            .padding(.leading, attach == nil ? Theme.Spacing.xxs : 0)
+                            .padding(.trailing, Theme.Spacing.xs)
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    // The choices fade out under the buttons instead of ending in a hard cut.
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    sendButtons
+                }
+            } else if minHeight > Self.target {
                 // Room for a few lines (a new session): the text takes the box's whole width from its top, and the
                 // line's buttons sit under it, so the words do not start indented beside an empty corner.
                 field(focused, minHeight: minHeight - Self.target, topAligned: true)
@@ -638,14 +658,6 @@ struct SessionComposer<Controls: View>: View {
                     sendButtons
                 }
             }
-            if hasControls, showsControls {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    // In line with the "+" above them, a finger apart.
-                    HStack(spacing: Theme.Spacing.sm) { controls() }.padding(.horizontal, Theme.Spacing.xs)
-                }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .padding(.top, Theme.Spacing.xxs)
-            }
         }
         .padding(Theme.Spacing.sm)
         .background(shape.fill(Theme.surface))
@@ -653,6 +665,7 @@ struct SessionComposer<Controls: View>: View {
         .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.paper.opacity(0.06), Theme.paper.opacity(0)],
                                                    startPoint: .top, endPoint: .center), lineWidth: 1).allowsHitTesting(false))
         .animation(Theme.reveal, value: focused.wrappedValue)
+        .animation(Theme.reveal, value: showsControls)
         .contentShape(shape)
         .onTapGesture { focused.wrappedValue = true }
     }
