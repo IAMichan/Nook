@@ -161,6 +161,14 @@ impl UpdateAction {
                 if people.is_empty() {
                     return Err("Pass reviewers: their logins.".into());
                 }
+                // Checked before the approval card (the bridge reaches GitHub only), so the card names who is asked.
+                let invalid: Vec<&str> = people.iter().map(String::as_str).filter(|p| !is_github_login(p)).collect();
+                if !invalid.is_empty() {
+                    return Err(format!(
+                        "Not GitHub logins: {}. A login has only letters, digits and \"-\" (at most 39).",
+                        invalid.join(", ")
+                    ));
+                }
                 Ok(Self::RequestReviewers(people))
             }
             "merge" => match a.get("method").and_then(Value::as_str).map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty()) {
@@ -245,6 +253,11 @@ impl PullFacts {
     fn is_open(&self) -> bool {
         self.state == "open" || self.state == "draft"
     }
+}
+
+/// A GitHub login: ASCII letters, digits and "-", at most 39 characters.
+fn is_github_login(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 39 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// One call to the forge for an update (a merge has its own).
@@ -549,6 +562,7 @@ mod tests {
             parse(json!({"action": "request_reviewers", "reviewers": ["@ada"]})).unwrap(),
             UpdateAction::RequestReviewers(vec!["ada".into()])
         );
+        assert!(parse(json!({"action": "request_reviewers", "reviewers": ["anna.b", "ada"]})).is_err(), "not a GitHub login");
         assert_eq!(parse(json!({"action": "merge", "method": "Squash"})).unwrap(), UpdateAction::Merge(Some("squash".into())));
         assert!(parse(json!({"action": "merge", "method": "octopus"})).is_err());
         assert!(parse(json!({"action": "add_labels"})).is_err());
