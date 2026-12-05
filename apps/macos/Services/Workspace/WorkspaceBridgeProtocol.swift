@@ -194,9 +194,9 @@ enum BridgeTool: String, CaseIterable, Sendable {
         case .pullRequestCILogs:
             return "Reads the failing part of each failed CI job's log of a PR/MR (default: your branch's), size-capped; check narrows it by name."
         case .pullRequestRerunChecks:
-            return "Re-runs the failed CI jobs of a PR/MR (default: your branch's). The user approves, unless full access on your own PR."
+            return "Re-runs the failed CI jobs of a PR/MR (default: your branch's). The user always approves."
         case .pullRequestUpdate:
-            return "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. User approves unless full access on your own PR; merge and close always ask the user."
+            return "Changes a PR/MR (default: your branch's): add/remove labels, ready, draft, request_reviewers, merge, close. The user always approves."
         case .requestSecret:
             return "Asks the user for a named secret (API key/token); stores it in a 0600 file and returns its path (use as \"$(cat '<path>')\", never print it; delivery: \"value\" only when a file cannot work). For sudo use `sudo -A`."
         case .nookTools:
@@ -593,12 +593,9 @@ enum BridgePolicy {
     /// `ownTask`: the question belongs to a session the caller delegated, so the caller is the one it waits for.
     /// `userAsked`: for `pull_request_create`, the user asked the session for a pull request in their own words
     /// (`PullRequestAsked`), so opening it is their decision already made.
-    /// `ownPullRequest`: for `pull_request_update` and `pull_request_rerun_checks`, the pull request's head is the branch
-    /// the caller works on (`BridgePullRequestOwnership`). `destructive`: the update merges or closes it.
     static func verdict(tool: BridgeTool, caller: BridgeCaller, command: CommandAssessment.Level? = nil,
                         enabled: Bool = true, localPage: Bool = false, nookAction: Bool = true,
-                        answers: Bool = true, ownTask: Bool = false, userAsked: Bool = false,
-                        ownPullRequest: Bool = false, destructive: Bool = false) -> BridgeVerdict {
+                        answers: Bool = true, ownTask: Bool = false, userAsked: Bool = false) -> BridgeVerdict {
         guard enabled else { return .refuse(.disabled) }
         if tool.effect == .read { return .allow }
         // Reading the user's apps through Nook is reading, also in Plan mode.
@@ -614,12 +611,8 @@ enum BridgePolicy {
             if case .run = caller.kind, userAsked { return .allow }
             return .ask(.outward)
         case .pullRequestUpdate, .pullRequestRerunChecks:
-            // Merging or closing is never taken back by the agent: always the user's yes, whatever the session's rights.
-            if destructive { return .ask(.outward) }
-            // Labels, draft, reviewers or failed CI again change what others see on the forge: the user's yes on the card,
-            // unless they gave the session every right (as for `pull_request_create`). The session's own pull request
-            // (`ownPullRequest`) is shown on the card, it does not skip it.
-            if caller.permission == .bypass, ownPullRequest { return .allow }
+            // Labels, draft, reviewers, failed CI again, merging or closing change what others see on the forge: always
+            // the user's yes on the card, whatever the session's rights or whose pull request it is.
             return .ask(.outward)
         case .scheduleTask, .updateScheduledTask, .runScheduledTaskNow:
             // Work that runs later without anyone watching: always your decision, whatever the session's rights.

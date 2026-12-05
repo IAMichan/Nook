@@ -92,24 +92,19 @@ final class BridgePullRequestActionsTests: XCTestCase {
         XCTAssertFalse(BridgeTool.pullRequestCILogs.asksInHandler)
     }
 
-    func testSmallChangesAskUnlessFullRightsOnTheSessionsOwnPullRequest() {
+    func testEveryChangeToAPullRequestAsksTheUser() {
         for tool in [BridgeTool.pullRequestUpdate, .pullRequestRerunChecks] {
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(), ownPullRequest: true), .ask(.outward),
-                           "\(tool.rawValue): its own pull request still shows the card")
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass), ownPullRequest: true), .allow, "full rights, own PR")
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass)), .ask(.outward), "someone else's pull request asks")
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: external, ownPullRequest: true), .ask(.outward))
-            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(mode: .plan), ownPullRequest: true), .refuse(.planMode))
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run()), .ask(.outward), "\(tool.rawValue)")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(.bypass)), .ask(.outward), "also with full rights")
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: external), .ask(.outward))
+            XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(mode: .plan)), .refuse(.planMode))
             XCTAssertEqual(BridgePolicy.verdict(tool: tool, caller: run(), enabled: false), .refuse(.disabled))
             XCTAssertTrue(tool.asksInHandler)
             XCTAssertEqual(tool.effect, .outward)
         }
     }
 
-    func testMergingAndClosingAlwaysAskTheUser() {
-        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: run(.bypass), ownPullRequest: true, destructive: true),
-                       .ask(.outward), "whatever the session's rights")
-        XCTAssertEqual(BridgePolicy.verdict(tool: .pullRequestUpdate, caller: run(mode: .plan), destructive: true), .refuse(.planMode))
+    func testMergingAndClosingAreDestructive() {
         XCTAssertTrue(BridgePullRequestUpdate.Action.merge(nil).isDestructive)
         XCTAssertTrue(BridgePullRequestUpdate.Action.close.isDestructive)
         XCTAssertFalse(BridgePullRequestUpdate.Action.addLabels(["bug"]).isDestructive)

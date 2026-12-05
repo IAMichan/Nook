@@ -554,10 +554,10 @@ final class WorkspaceBridge: ObservableObject {
 
     func verdict(_ tool: BridgeTool, _ caller: BridgeCaller, command: CommandAssessment.Level? = nil,
                  localPage: Bool = false, nookAction: Bool = true, answers: Bool = true, ownTask: Bool = false,
-                 userAsked: Bool = false, ownPullRequest: Bool = false, destructive: Bool = false) -> BridgeVerdict {
+                 userAsked: Bool = false) -> BridgeVerdict {
         BridgePolicy.verdict(tool: tool, caller: caller, command: command, enabled: WorkspaceSettings.shared.agentTools,
                              localPage: localPage, nookAction: nookAction, answers: answers, ownTask: ownTask,
-                             userAsked: userAsked, ownPullRequest: ownPullRequest, destructive: destructive)
+                             userAsked: userAsked)
     }
 
     /// The answer for a refused call, in words the agent can act on.
