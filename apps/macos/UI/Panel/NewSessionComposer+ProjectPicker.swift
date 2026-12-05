@@ -145,7 +145,7 @@ extension NewSessionComposer {
                 ProgressView().controlSize(.small).padding(.leading, NookTheme.Spacing.md)
             }
             // On a machine: looking for the project there, or cloning it; the session can start once it is there.
-            if let machine = remoteMachine, let work = remoteFolderWork, work.machineID == machine.id {
+            if let machine = remoteMachine, let work = remoteFolderWork, work.machineID == machine.id, work.project == config.projectPath {
                 let label = work.label(project: settings.projectDisplayName(work.project), machine: machine.name)
                 ProgressView().controlSize(.small).padding(.leading, NookTheme.Spacing.md)
                     .nookTip(label)
@@ -195,7 +195,7 @@ extension NewSessionComposer {
         return DropdownRow(symbol: "folder", projectIcon: settings.projectIcon(path), projectFolder: path, title: settings.projectDisplayName(path),
                            detail: AgentPathFormat.tilde(path), chosen: chosen, favorite: favoriteBinding(path)) {
             // On a machine the project stays there: its folder on that machine, found or cloned.
-            if let remoteMachine { pickOnMachine(path, machine: remoteMachine) } else { pick(path) }
+            pickProject(path)
         }
     }
 

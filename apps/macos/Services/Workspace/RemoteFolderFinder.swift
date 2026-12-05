@@ -96,12 +96,14 @@ enum RemoteFolderFinder {
     /// 1. a clone of the same repository (the one at the same place under the home first, then the shortest path);
     /// 2. the folder at the same place under the home, unless it is a clone of another repository;
     /// 3. the one folder with the project's name that is not a clone of another repository.
+    /// A project without a remote only matches folders without one: which repository a clone holds can not be checked.
     static func pick(_ candidates: [Candidate], for project: Project, home: String?) -> String? {
         let samePlace = home.flatMap { home in project.relativePath.map { ((home as NSString).appendingPathComponent($0) as NSString).standardizingPath } }
-        // A clone of another repository is never the project; a folder without a remote may be, when the project has one.
+        // A clone of another repository is never the project, nor is any clone when the project has no remote to tell
+        // which one it is; a folder without a remote may be, when the project has one.
         let possible = candidates.filter { candidate in
-            guard let wanted = project.repository, let found = candidate.repository else { return true }
-            return wanted == found
+            guard let found = candidate.repository else { return true }
+            return project.repository == found
         }
         let chosen: Candidate?
         if let wanted = project.repository, case let clones = possible.filter({ $0.repository == wanted }), !clones.isEmpty {

@@ -56,6 +56,16 @@ final class RemoteFolderFinderTests: XCTestCase {
                                                 candidate("/Users/michan/plain/nook")], for: nook, home: home), "~/plain/nook")
     }
 
+    func testAProjectWithoutARemoteNeverTakesAClone() {
+        var local = nook
+        local.repository = nil
+        local.remoteURL = nil
+        let home = "/Users/michan"
+        XCTAssertNil(RemoteFolderFinder.pick([candidate("/Users/michan/IMDigital/Code/Nook", "github.com/someone/nook")], for: local, home: home))
+        XCTAssertEqual(RemoteFolderFinder.pick([candidate("/Users/michan/a/nook", "github.com/someone/nook"), candidate("/Users/michan/b/nook")],
+                                               for: local, home: home), "~/b/nook")
+    }
+
     func testFoldersOutsideTheHomeKeepTheirFullPath() {
         XCTAssertEqual(RemoteFolderFinder.shortened("/srv/nook", home: "/home/me"), "/srv/nook")
         XCTAssertEqual(RemoteFolderFinder.shortened("/home/me", home: "/home/me"), "~")

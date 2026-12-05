@@ -93,6 +93,9 @@ extension NewSessionComposer {
                 .foregroundStyle(NookTheme.amber)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, NookTheme.Spacing.md)
+        } else if remoteMachine != nil {
+            // On a machine the agent and its login are that machine's: this Mac's setup notices do not apply.
+            EmptyView()
         } else if startsAutomatically {
             // "Automatic": say where it may go, or that it stays here until the project is shared with a machine.
             let shared = MachineBalance.sharedMachines(RemoteMachines.load(), project: config.projectPath)

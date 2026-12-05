@@ -153,7 +153,8 @@
     remoteFolder = "";
     const work = { id: m.id, project, cloning: false };
     folderWork = work;
-    const stillWanted = () => machine?.id === m.id && config.projectPath === project && remoteFolder === "";
+    // `select` may still turn the path into its canonical form: the same project.
+    const stillWanted = () => machine?.id === m.id && sameProjectPath(config.projectPath, project) && remoteFolder === "";
     let result: string | null = null;
     try {
       const outcome = await machinesApi.findFolder(m.id, project);
@@ -171,7 +172,7 @@
     } catch {
       // Not reachable: the folder used there last, to type.
     }
-    if (folderWork?.id === m.id && folderWork.project === project) folderWork = null;
+    if (folderWork === work || (folderWork?.id === m.id && folderWork.project === project)) folderWork = null;
     if (!stillWanted()) return;
     remoteFolder = result ?? fallback;
     folderNeedsTyping = !result;
@@ -201,7 +202,7 @@
   const archived = (path: string) => !!overrides[cleanProjectPath(path)]?.archived && cleanProjectPath(path) !== cleanProjectPath(config.projectPath);
   const displayName = (path: string) => overrides[cleanProjectPath(path)]?.name?.trim() || projectName(path);
   /// "Looking for nook on box…" or "Cloning nook on box…" while the project's folder there is not known yet.
-  const folderWorkLabel = $derived(folderWork && machine && folderWork.id === machine.id
+  const folderWorkLabel = $derived(folderWork && machine && folderWork.id === machine.id && sameProjectPath(folderWork.project, config.projectPath)
     ? (folderWork.cloning
       ? tr("{project} klonen op {machine}…", "Cloning {project} on {machine}…", { project: displayName(folderWork.project), machine: machine.name })
       : tr("{project} zoeken op {machine}…", "Looking for {project} on {machine}…", { project: displayName(folderWork.project), machine: machine.name }))
@@ -481,7 +482,10 @@
       const info = await workspaceApi.inspect(path);
       if (request !== selectionRequest) return "stale";
       project = info;
+      const chosen = config.projectPath;
       config.projectPath = info.path;
+      // On a machine: a lookup for another form of this path was dropped by `stillWanted`; look again for this one.
+      if (machine && !sameProjectPath(chosen, info.path)) followProject(machine);
       config.extraProjects = (config.extraProjects ?? []).filter(
         (p) => !sameProjectPath(p, info.path) && (!info.repoRoot || !sameProjectPath(p, info.repoRoot)),
       );
@@ -774,7 +778,7 @@
   <!-- The question and the way out of a project under it (`NewSessionComposer.heading`): "or start without a project";
        without one, the question drops the folder and "No project ⌄" opens the projects to pick one again. -->
   <div class="heading-wrap">
-    {#if machine && folderNeedsTyping && !folderWork}
+    {#if machine && folderNeedsTyping && !folderWorkLabel}
       <!-- On another machine without a project found there (`NewSessionComposer.remoteRow`): the folder there is typed,
            there is no folder panel for it. With a project, the heading below stays as on this computer. -->
       <h2 class="heading">{tr("Wat zullen we bouwen in", "What should we build in")} <span class="project static">{machineFolderLabel(machine, remoteFolder)}</span><span class="qmark">?</span></h2>

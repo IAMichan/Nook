@@ -149,6 +149,7 @@ extension NewSessionComposer {
         pendingID = draft.pendingID
         remoteMachine = draft.remoteMachine
         remoteFolder = draft.remoteFolder
+        remoteFolderNeedsTyping = draft.remoteFolderNeedsTyping
         keepCheckout = draft.keepCheckout
         for (id, text) in draft.excerpts { composerModel.keep(id, text: text) }
         // A project still being inspected when the notch closed is looked at again, and so is one that was no
@@ -178,7 +179,7 @@ extension NewSessionComposer {
         NewSessionDraft.saved[key] = NewSessionDraft(
             config: configured(task: task.text), images: images, project: project, allowShared: allowShared, showClone: showClone,
             cloneURL: cloneURL, pendingID: pendingID, remoteMachine: remoteMachine, remoteFolder: remoteFolder,
-            excerpts: composerModel.excerpts, comparing: comparing, keepCheckout: keepCheckout)
+            remoteFolderNeedsTyping: remoteFolderNeedsTyping, excerpts: composerModel.excerpts, comparing: comparing, keepCheckout: keepCheckout)
     }
 
     /// Opens `folder`'s own draft: parked as you left it, else its words from `ComposerDraftStore` with the folder's
@@ -252,6 +253,7 @@ extension NewSessionComposer {
         cloneURL = ""
         remoteMachine = nil
         remoteFolder = ""
+        remoteFolderNeedsTyping = false
         allowShared = false
         keepCheckout = false
         error = nil
@@ -278,6 +280,16 @@ extension NewSessionComposer {
         // The project open here goes along: its folder there, found or cloned.
         guard remoteMachine?.id == machine.id else { return }
         followProject(project, on: machine)
+    }
+
+    /// A project chosen in the heading's menu (picked, a folder chosen, added, made or cloned): on this Mac it opens there;
+    /// with a machine chosen it stays on that machine, in the project's folder there.
+    func pickProject(_ path: String) {
+        if let remoteMachine, !ScratchProjects.isScratch(path) {
+            pickOnMachine(path, machine: remoteMachine)
+        } else {
+            pick(path)
+        }
     }
 
     /// A project picked in the heading while the session runs on a machine: it stays on that machine and works in the
@@ -524,7 +536,7 @@ extension NewSessionComposer {
         if let current = project?.path { panel.directoryURL = URL(fileURLWithPath: current) }
         guard panel.runAboveNotch() == .OK, let url = panel.url else { return }
         settings.rememberProject(url.path)
-        pick(url.path)
+        pickProject(url.path)
     }
 
     /// "Add existing project…": a folder already on this Mac becomes a project, kept in the Agents list and the pickers
@@ -533,7 +545,7 @@ extension NewSessionComposer {
         guard let path = ProjectFolderPanel.choose(near: project.map { $0.repoRoot ?? $0.path }) else { return }
         settings.addProject(path)
         settings.rememberProject(path)
-        pick(path)
+        pickProject(path)
     }
 
     /// "New project…": a new folder where you choose, with an empty repository, then the offer to publish it on GitHub
@@ -554,7 +566,7 @@ extension NewSessionComposer {
                 // Kept as a project at once, as "Add project" in the Agents list does, not only as a recent folder.
                 settings.addProject(plan.folder)
                 settings.rememberProject(plan.folder)
-                pick(plan.folder)
+                pickProject(plan.folder)
                 newProjectPlan = plan
             } catch let failure {
                 error = failure.localizedDescription
@@ -584,7 +596,7 @@ extension NewSessionComposer {
         guard let finished, finished.id == pendingClone else { return }
         pendingClone = nil
         guard config.projectPath == pendingCloneFrom, remoteMachine == nil else { return }
-        pick(finished.path)
+        pickProject(finished.path)
     }
 
     /// `background` (⌥⌘↩): the session starts without opening, and the box stays for the next one with the same folder,

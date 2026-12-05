@@ -160,7 +160,7 @@ struct NewSessionComposer: View {
             heading
             if showClone { cloneRow }
             // On a machine the project's folder there is found by itself; the field shows only when it was not.
-            if remoteMachine != nil, remoteFolderNeedsTyping, remoteFolderWork == nil { remoteRow }
+            if remoteMachine != nil, remoteFolderNeedsTyping, remoteFolderWork?.project != config.projectPath { remoteRow }
             // A machine that logs in with a password asks for it once, before its first session in this run of Nook.
             if let machine = remoteMachine, !RemotePasswords.shared.isUnlocked(machine) {
                 RemotePasswordField(machine: machine) {
@@ -294,7 +294,7 @@ struct NewSessionComposer: View {
         if let machine = remoteMachine {
             guard RemotePasswords.shared.isUnlocked(machine) else { return tr("remote.password.needed", machine.name) }
             // The folder there is not known yet: a start now would land in the wrong one.
-            if let work = remoteFolderWork, work.machineID == machine.id { return work.label(project: settings.projectDisplayName(work.project), machine: machine.name) }
+            if let work = remoteFolderWork, work.machineID == machine.id, work.project == config.projectPath { return work.label(project: settings.projectDisplayName(work.project), machine: machine.name) }
             return nil
         }
         if project?.verdict != .ok { return tr("ws.error.config.missingWorkspace") }
@@ -388,6 +388,7 @@ struct NewSessionDraft {
     var pendingID: UUID
     var remoteMachine: RemoteMachine?
     var remoteFolder: String
+    var remoteFolderNeedsTyping = false
     var excerpts: [String: String]
     var comparing: [ComparisonTarget]
     var keepCheckout: Bool

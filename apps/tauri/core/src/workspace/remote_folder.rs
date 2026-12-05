@@ -130,17 +130,19 @@ fn last_component(path: &str) -> &str {
 /// 1. a clone of the same repository (the one at the same place under the home first, then the shortest path);
 /// 2. the folder at the same place under the home, unless it is a clone of another repository;
 /// 3. the one folder with the project's name that is not a clone of another repository.
+/// A project without a remote only matches folders without one: which repository a clone holds can not be checked.
 pub fn pick(candidates: &[Candidate], project: &Project, home: Option<&str>) -> Option<String> {
     let same_place = match (home, &project.relative_path) {
         (Some(h), Some(rel)) => Some(format!("{}/{}", h.trim_end_matches('/'), rel)),
         _ => None,
     };
-    // A clone of another repository is never the project; a folder without a remote may be, when the project has one.
+    // A clone of another repository is never the project, nor is any clone when the project has no remote to tell which
+    // one it is; a folder without a remote may be, when the project has one.
     let possible: Vec<&Candidate> = candidates
         .iter()
-        .filter(|c| match (&project.repository, &c.repository) {
-            (Some(wanted), Some(found)) => wanted == found,
-            _ => true,
+        .filter(|c| match &c.repository {
+            Some(found) => project.repository.as_ref() == Some(found),
+            None => true,
         })
         .collect();
     let clones: Vec<&Candidate> = match &project.repository {
@@ -302,6 +304,14 @@ mod tests {
         assert_eq!(pick(&[c("/Users/michan/IMDigital/Code/Nook", Some("github.com/someone/nook"))], &nook(), home), None);
         let mixed = [c("/Users/michan/fork/nook", Some("github.com/someone/nook")), c("/Users/michan/plain/nook", None)];
         assert_eq!(pick(&mixed, &nook(), home).as_deref(), Some("~/plain/nook"));
+    }
+
+    #[test]
+    fn a_project_without_a_remote_never_takes_a_clone() {
+        let local = Project { remote_url: None, repository: None, ..nook() };
+        let home = Some("/Users/michan");
+        assert_eq!(pick(&[c("/Users/michan/IMDigital/Code/Nook", Some("github.com/someone/nook"))], &local, home), None);
+        assert_eq!(pick(&[c("/Users/michan/a/nook", Some("github.com/someone/nook")), c("/Users/michan/b/nook", None)], &local, home).as_deref(), Some("~/b/nook"));
     }
 
     #[test]
