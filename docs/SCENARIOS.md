@@ -113,6 +113,11 @@ failed run as an artifact. On GitHub's macOS 15 runners xcodebuild does not exit
 stops it once the top test suite has reported and `NOOK_SCENARIO_EXIT_GRACE` seconds (default 60) have passed, and takes
 the suite's own verdict.
 
+The whole suite shares that step's 25 minutes, about 6 of which go to building it, and a runner is several times slower
+than a dev Mac. Keep each scenario to what proves its behavior once: a scenario that walks the accessibility tree or
+scrolls step by step costs a few tenths of a second per step on a runner, so prefer fewer, larger steps and shorter
+recordings over more rounds of the same thing (`ChatHistoryScrollsSmoothly` took 8 minutes with 1500 steps).
+
 ## Prove a fix
 
 ```sh

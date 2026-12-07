@@ -6,16 +6,21 @@ import SwiftUI
 /// ones. It used to jump: each page was drawn first and the view put back on the old top message a frame later (a
 /// `scrollTo`), so the chat flashed down and up again, and the view snapped to that message's top.
 ///
-/// It hosts the real transcript in a window that is never on screen, scrolls it up 30 pt a step with `Wheel` and, after
+/// It hosts the real transcript in a window that is never on screen, scrolls it up 60 pt a step with `Wheel` and, after
 /// each step, checks how far a message in view moved on screen: as far as the step, give or take a rounding step.
+///
+/// Sized to cover each way older messages come in, once or twice, and no more: every step walks the accessibility tree,
+/// and with 240 messages in 30 pt steps it took 1500 steps and 7 to 8 minutes on a CI runner, a third of the job's time.
+/// The 60 messages on this Mac are two pages (`ChatTranscript.page`), so a page is drawn above what you read before the
+/// app is asked; the 60 the app sends come in two fetches, each followed by its own pages.
 final class ChatHistoryScrollsSmoothly: Scenario {
     /// How far a message may stray from the step in one step before it counts as a jump.
     static let margin = 3.0
-    static let step = 30.0
+    static let step = 60.0
 
     func testChatHistoryScrollsSmoothly() throws {
         try scenario("Scrolling back through a long chat moves only with your fingers") { _, screen, app in
-            let model = ChatHistoryModel(count: 150, older: 90)
+            let model = ChatHistoryModel(count: 60, older: 60)
             let host = NSHostingView(rootView: ChatHistoryHost(model: model))
             host.sizingOptions = []
             // Far outside every screen and never ordered in: nothing shows, nothing takes focus.
@@ -43,7 +48,7 @@ final class ChatHistoryScrollsSmoothly: Scenario {
             screen.refresh()
             var elements = screen.elements()
             // Up through every page drawn here and every one the app sends, until the chat's start.
-            while steps < 1500, stuck < 40 {
+            while steps < 800, stuck < 40 {
                 if ProcessInfo.processInfo.environment["CHAT_SCROLL_TRACE"] != nil {
                     log(String(format: "step %d: offset %.0f, content %.0f, clip %.0f, first %@", steps,
                                scrollView.contentView.bounds.origin.y, scrollView.documentView?.frame.height ?? 0,
@@ -81,7 +86,7 @@ final class ChatHistoryScrollsSmoothly: Scenario {
             try app.screenshot("start of the chat")
             log("\(steps) steps, \(model.fetches) fetch(es) from the app, \(model.bubbles.count) messages")
             log("jumps: \(jumps.isEmpty ? "none" : jumps.prefix(12).joined(separator: "; "))")
-            guard model.fetches > 0 else { throw ScenarioFailure.couldNotRun("never reached the messages the app sends") }
+            guard model.fetches >= 2 else { throw ScenarioFailure.couldNotRun("never reached every page the app sends") }
             guard Self.position(of: model.bubbles[0].id, in: screen.elements()) != nil else {
                 throw ScenarioFailure.couldNotRun("never reached the start of the chat")
             }

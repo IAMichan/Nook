@@ -731,11 +731,21 @@ private struct ReadingAnchorScroller: NSViewRepresentable {
 /// moves), with the end still as it was while working (`settling`). In the next frame the end takes its finished look
 /// while the view stays where it is (`gliding`: the view does not hold its end meanwhile), and then the view scrolls down
 /// to the new end in one animation (`glidesToEnd`). Not state any view observes: the body asks it once per pass.
+///
+/// The second step waits until the first is laid out: the conversation's scroll view reports where it stands after the
+/// fold (`laidOut`). It used to come on the next turn of the run loop, which can run before that layout: the fold then
+/// landed with the view no longer holding its end, the answer jumped up by the height of the folded work, was put back
+/// down, and only then glided (measured in `AnswerStreamsSmoothly` on CI: up 180 pt, down 174 pt, in two frames).
 @MainActor
 final class FinishGlide {
+    /// How long the finished look waits for a layout report when none comes: a finish that folds nothing changes no
+    /// size the scroll view reports, and there the order does not matter.
+    static let fallback: TimeInterval = 0.25
     private var key: AnyHashable?
     private var wasActive = false
     private var settlingKey: AnyHashable?
+    /// Draws the finished look, once the settling pass is laid out.
+    private var pending: (() -> Void)?
 
     /// Whether the conversation `key` (a run, a transcript, a chat) still shows its end as it did while working.
     /// `glided` is bumped to draw the finished look, and `gliding` set while the view glides to its end (only when it
@@ -745,12 +755,13 @@ final class FinishGlide {
             self.key = key
             wasActive = active
             settlingKey = nil
+            pending = nil
             return false
         }
         if wasActive, !active {
             wasActive = false
             settlingKey = key
-            DispatchQueue.main.async { [weak self] in
+            pending = { [weak self] in
                 guard let self, self.settlingKey == key else { return }
                 self.settlingKey = nil
                 var still = Transaction()
@@ -760,11 +771,29 @@ final class FinishGlide {
                     glided.wrappedValue += 1
                 }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallback) { [weak self] in self?.finish() }
             return true
         }
         wasActive = active
-        if active { settlingKey = nil }
+        if active {
+            settlingKey = nil
+            pending = nil
+        }
         return settlingKey == key
+    }
+
+    /// The conversation's scroll view reported where it stands after a layout (its `onScrollGeometryChange`): the
+    /// settling pass, folded with the view still holding its end, is laid out, so the finished look may come. Not in the
+    /// report itself: a change of state there is put back by SwiftUI.
+    func laidOut() {
+        guard pending != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.finish() }
+    }
+
+    private func finish() {
+        guard let pending else { return }
+        self.pending = nil
+        pending()
     }
 }
 

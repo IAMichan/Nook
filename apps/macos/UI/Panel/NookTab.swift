@@ -528,6 +528,8 @@ struct NookChatView: View {
                 viewport.frame = frame
                 lastFrame.value = frame
                 pinRoom.viewed(container: frame.container)
+                // Nook just finished: its fold is laid out, the finished look may come (`FinishGlide`).
+                finishGlide.laidOut()
                 let resized = frame.content != old.content || frame.container != old.container || frame.insetBottom != old.insetBottom
                 if resized {
                     followEnd(proxy)
