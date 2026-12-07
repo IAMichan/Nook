@@ -1103,12 +1103,10 @@ impl CompanionClient {
             let Some(p) = i.current() else { return Err(ClientError::Closed) };
             (p.link.clone(), p.routes(), p.id(), p.signer())
         };
-        let (mut conn, route, _) = connect_best(&routes, &*self.resolver)
-            .await
-            .map_err(|e| match e {
-                ClientError::Unreachable(_) => ClientError::Unreachable(format!("{} niet gevonden", link.host)),
-                other => other,
-            })?;
+        let (mut conn, route, _) = connect_best(&routes, &*self.resolver).await.map_err(|e| match e {
+            ClientError::Unreachable(_) => ClientError::Unreachable(format!("{} niet gevonden", link.host)),
+            other => other,
+        })?;
         let mut subscribe = CompanionRequest::versioned(CompanionOp::Subscribe, &self.app_version);
         subscribe.foreground = Some(foreground());
         subscribe.compression = Some(true);

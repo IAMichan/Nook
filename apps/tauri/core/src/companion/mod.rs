@@ -230,7 +230,11 @@ mod tests {
         let s = phone.refresh().await;
         assert!(s.features.contains(&feature::DEVICE_KEY.to_string()) && s.features.contains(&feature::STREAM.to_string()));
         assert!(!s.features.contains(&feature::TIMELINE.to_string()));
-        assert_eq!(s.scopes, Some(scopes::names(&scopes::standard())), "a new pairing gets standard scopes by default (fullControl is opt-in)");
+        assert_eq!(
+            s.scopes,
+            Some(scopes::names(&scopes::standard())),
+            "a new pairing gets standard scopes by default (fullControl is opt-in)"
+        );
         let (s, answer) =
             phone.call(client::ClientCall { op: Some(CompanionOp::Timeline), session: Some("S1".into()), ..Default::default() }).await;
         assert!(answer.is_none());
