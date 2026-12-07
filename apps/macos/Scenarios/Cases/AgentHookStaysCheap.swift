@@ -4,7 +4,9 @@ import Foundation
 /// An agent in a terminal that works while you read a session in the main window costs the main thread little: each
 /// hook event it sends (a step, a reply) redraws the views that show that agent, not every view of the app. The agent hub
 /// used to pass each change on to `AppModel`, and every view holding `AppModel` drew again: 150-500 ms of the main
-/// thread per event in a Debug build, a stutter you felt in whatever you were doing.
+/// thread per event in a Debug build, a stutter you felt in whatever you were doing. The Agents list does redraw (it shows
+/// the agent), but the open session does not: its workbench and conversation stand apart from the list (`AgentsDetail`,
+/// an `Equatable` `SessionTabsContext`), where each event used to make them again too.
 final class AgentHookStaysCheap: Scenario {
     /// Main thread time per hook event, beyond what the same wait costs without one, at most: a share of the main
     /// thread time it took to open the session in the same run, so the budget holds on a fast Mac and a slow runner alike.
@@ -35,6 +37,7 @@ final class AgentHookStaysCheap: Scenario {
             for _ in 0..<Self.events { screen.settle(0.3) }
             let idleCPU = Self.mainThreadSeconds() - idleStart
 
+            let drawnBefore = RedrawCount.counts
             let eventsStart = Self.mainThreadSeconds()
             for step in 0..<Self.events {
                 guard let index = hub.sessions.firstIndex(where: { $0.id == terminal.id }) else {
@@ -48,8 +51,15 @@ final class AgentHookStaysCheap: Scenario {
             let perEvent = max(0, eventsCPU - idleCPU) / Double(Self.events)
             self.log(String(format: "%d hook events: %.0f ms main thread, %.0f ms without them, %.1f ms per event",
                             Self.events, eventsCPU * 1000, idleCPU * 1000, perEvent * 1000))
+            let list = RedrawCount.since(drawnBefore, "AgentsTab")
+            let open = ["SessionWorkbench", "AgentRunPanel"].map { ($0, RedrawCount.since(drawnBefore, $0)) }
+            self.log("redraws during the events: AgentsTab \(list), " + open.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
             try expect(screen.text("Give me a short tour").first).toBeVisible()
             try app.screenshot("after-events")
+
+            for (view, count) in open where count > 0 {
+                throw ScenarioFailure.assertion("\(view) of the open session redrew \(count) times for \(Self.events) hook events of another agent")
+            }
 
             let budget = openCPU * Self.perEventShare
             if perEvent > budget {
