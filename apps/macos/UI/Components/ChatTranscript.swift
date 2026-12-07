@@ -1261,8 +1261,9 @@ private struct ChatBubbleView: View, Equatable {
         .overlayPreferenceValue(ChatStampSlot.self) { placedStamp($0) }
         .padding(.horizontal, mediaOnly ? 0 : (bare ? NookTheme.Spacing.xs : NookTheme.Spacing.md + NookTheme.Spacing.xxs))
         .padding(.vertical, mediaOnly ? 0 : (bare ? NookTheme.Spacing.xxs : NookTheme.Spacing.sm))
-        // Room for the tail on its side, on every bubble of the run, so their edges line up.
-        .padding(bubble.fromMe ? .trailing : .leading, bare ? 0 : ChatBubbleShape.tail)
+        // Room for the tail on its side, on every message of the run, so their edges line up: a picture, sticker or
+        // emoji without a bubble keeps it too, so it starts where the bubbles' bodies start, not under their tails.
+        .padding(bubble.fromMe ? .trailing : .leading, ChatBubbleShape.tail)
         .background(ChatBubbleShape(mine: bubble.fromMe, tailed: first, joinsBelow: !last)
             .fill(bare ? Color.clear : (bubble.fromMe ? NookTheme.chatMine : NookTheme.chatTheirs)))
     }
