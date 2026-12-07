@@ -124,6 +124,21 @@ final class TurnDiffTests: XCTestCase {
         XCTAssertEqual(turns[0].end, t0.addingTimeInterval(9))
     }
 
+    func testWakeTurnStillAtWorkJoinsTheTurnForItsFinalAnswer() {
+        let events = [
+            RunEvent(kind: .user, text: "Review"),
+            RunEvent(kind: .assistant, text: "The reviewers run"),
+            RunEvent(kind: .result, text: ""),
+            RunEvent(kind: .system, text: "Background work done", tool: "wake"),
+            RunEvent(kind: .tool, text: "Bash", tool: "Bash", state: .running),
+        ]
+        // The answer above the wake line is not the end of the work: no footer and no turn's room under it.
+        let turns = TurnDiff.answerTurns(events)
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(turns[0].map(\.id), events.map(\.id))
+        XCTAssertEqual(TurnDiff.answerTurns(events + [RunEvent(kind: .user, text: "Next")]).count, 2)
+    }
+
     func testACachedCollectGivesTheSameTurnsAndReadsAChangedTurnAgain() {
         let t0 = Date(timeIntervalSince1970: 0)
         let edit = #"{"file_path":"/p/A.swift","old_string":"a","new_string":"b"}"#
