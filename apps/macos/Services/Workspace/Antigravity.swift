@@ -213,4 +213,15 @@ enum AntigravityAcp {
             || lowered.contains("claude") || lowered.contains("gpt")
             || lowered.contains("anthropic") || lowered.contains("openai")
     }
+
+    static let dailyEndpoint = "https://daily-cloudcode-pa.googleapis.com"
+    static let prodEndpoint = "https://cloudcode-pa.googleapis.com"
+
+    /// Picks the Cloud Code endpoint the account runs on, the way Antigravity itself does:
+    /// Enterprise/Workspace plans (`paidTier.usesGcpTos == true`) use `prodEndpoint`,
+    /// consumer plans (Free, Google AI Pro, Google AI Ultra) use `dailyEndpoint`.
+    static func quotaEndpoint(forLoadCodeAssist response: [String: Any]) -> String {
+        let paidTier = response["paidTier"] as? [String: Any]
+        return (paidTier?["usesGcpTos"] as? Bool) == true ? prodEndpoint : dailyEndpoint
+    }
 }

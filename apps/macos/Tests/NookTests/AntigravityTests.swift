@@ -117,6 +117,17 @@ final class AntigravityTests: XCTestCase {
         XCTAssertFalse(AntigravityAcp.isThirdPartyModel("Gemini 4 Argon"))
         XCTAssertFalse(AntigravityAcp.isThirdPartyModel("gemini-argon-wtu-weekly"))
     }
+
+    func testQuotaEndpointSelection() {
+        // Consumer plans (Free, Google AI Pro/Ultra) do not use GCP ToS and run on daily.
+        XCTAssertEqual(AntigravityAcp.quotaEndpoint(forLoadCodeAssist: [:]), AntigravityAcp.dailyEndpoint)
+        XCTAssertEqual(AntigravityAcp.quotaEndpoint(forLoadCodeAssist: ["paidTier": ["id": "g1-pro-tier"]]), AntigravityAcp.dailyEndpoint)
+        XCTAssertEqual(AntigravityAcp.quotaEndpoint(forLoadCodeAssist: ["paidTier": ["id": "g1-ultra-tier", "usesGcpTos": false]]),
+                       AntigravityAcp.dailyEndpoint)
+        // Enterprise / Workspace plans use GCP ToS and run on prod.
+        XCTAssertEqual(AntigravityAcp.quotaEndpoint(forLoadCodeAssist: ["paidTier": ["id": "standard-tier", "usesGcpTos": true]]),
+                       AntigravityAcp.prodEndpoint)
+    }
 }
 
 private final class LinesBox: @unchecked Sendable {

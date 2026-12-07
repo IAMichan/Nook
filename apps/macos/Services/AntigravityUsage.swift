@@ -101,10 +101,8 @@ final class AntigravityUsage: ObservableObject {
 
     // MARK: Background work
 
-    private nonisolated static let endpoints = [
-        "https://daily-cloudcode-pa.googleapis.com",
-        "https://cloudcode-pa.googleapis.com",
-    ]
+    nonisolated static let dailyEndpoint = AntigravityAcp.dailyEndpoint
+    nonisolated static let prodEndpoint = AntigravityAcp.prodEndpoint
 
     /// What Antigravity's sign-in file holds. Only the refresh token is required to get a fresh access token.
     private struct Credentials {
@@ -184,7 +182,16 @@ final class AntigravityUsage: ObservableObject {
 
     /// The last access token per refresh token, until a minute before it expires.
     private nonisolated(unsafe) static var tokenCache: [String: (token: String, until: Date)] = [:]
+    /// The Cloud Code endpoint resolved from `loadCodeAssist` per account, cached for an hour.
+    private nonisolated(unsafe) static var endpointCache: [String: (endpoint: String, until: Date)] = [:]
     private nonisolated static let tokenLock = NSLock()
+
+    /// Picks the Cloud Code endpoint the account runs on, the way Antigravity itself does:
+    /// Enterprise/Workspace plans (`paidTier.usesGcpTos == true`) use `prodEndpoint`,
+    /// consumer plans (Free, Google AI Pro, Google AI Ultra) use `dailyEndpoint`.
+    nonisolated static func endpoint(forLoadCodeAssist response: [String: Any]) -> String {
+        AntigravityAcp.quotaEndpoint(forLoadCodeAssist: response)
+    }
 
     private nonisolated static func read(homes: [URL]) async -> [QuotaLimit]? {
         guard let credentials = credentials(homes: homes) else { return nil }
@@ -217,38 +224,59 @@ final class AntigravityUsage: ObservableObject {
         let agent = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=\(architecture); cl=1000335682)"
         let body = (try? JSONSerialization.data(withJSONObject: project.map { ["project": $0] } ?? [:])) ?? Data("{}".utf8)
 
-        // Every endpoint at once, its answers in the endpoints' order.
-        func ask(_ operation: String) async -> [[String: Any]] {
-            let requests = endpoints.map { endpoint in
-                var request = URLRequest(url: URL(string: "\(endpoint)/v1internal:\(operation)")!)
-                request.httpMethod = "POST"
-                request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
-                request.setValue(agent, forHTTPHeaderField: "User-Agent")
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = body
-                return request
-            }
-            let answers = await withTaskGroup(of: (Int, Data?).self) { group in
-                for (index, request) in requests.enumerated() { group.addTask { (index, await sendData(request)) } }
-                var answers = [Data?](repeating: nil, count: requests.count)
-                for await (index, data) in group { answers[index] = data }
-                return answers
-            }
-            return answers.compactMap { $0.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } }
+        func makeRequest(_ endpoint: String, operation: String, payload: Data) -> URLRequest {
+            var request = URLRequest(url: URL(string: "\(endpoint)/v1internal:\(operation)")!)
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+            request.setValue(agent, forHTTPHeaderField: "User-Agent")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = payload
+            return request
         }
 
+        // Antigravity routes consumer plans (Free, Google AI Pro/Ultra) to `dailyEndpoint` and Enterprise/Workspace
+        // plans (`paidTier.usesGcpTos == true`) to `prodEndpoint`. Querying both and merging picks up stale quotas from
+        // the inactive endpoint (e.g. when Google resets quotas on the active endpoint only).
+        let accountKey = credentials.refresh.flatMap { refresh in credentials.clientID.map { $0 + "\u{0}" + refresh } } ?? access
+        let resolvedEndpoint: String?
+        if let cached = tokenLock.withLock({ endpointCache[accountKey] }), cached.until > Date() {
+            resolvedEndpoint = cached.endpoint
+        } else {
+            let loadBody = Data(#"{"metadata":{"ideType":"ANTIGRAVITY"}}"#.utf8)
+            var loadAnswer = await send(makeRequest(prodEndpoint, operation: "loadCodeAssist", payload: loadBody)) as? [String: Any]
+            if loadAnswer == nil {
+                loadAnswer = await send(makeRequest(dailyEndpoint, operation: "loadCodeAssist", payload: loadBody)) as? [String: Any]
+            }
+            if let loadAnswer {
+                let chosen = endpoint(forLoadCodeAssist: loadAnswer)
+                tokenLock.withLock { endpointCache[accountKey] = (chosen, Date().addingTimeInterval(3600)) }
+                resolvedEndpoint = chosen
+            } else {
+                resolvedEndpoint = nil
+            }
+        }
+
+        // Query only the account's own endpoint when known; if `loadCodeAssist` failed, try daily first and fall back to
+        // prod only when daily gives no windows, never merging the two.
+        let candidates = resolvedEndpoint.map { [$0] } ?? [dailyEndpoint, prodEndpoint]
+
         // The quota summary is what Antigravity's own Model Quota screen shows: per group of models a 5-hour and a weekly
-        // window. Only Gemini models that Antigravity can use are kept (third-party Claude & GPT buckets are dropped):
-        // every endpoint's windows count, the most used reading of a window wins.
-        var summary: [Window] = []
-        for answer in await ask("retrieveUserQuotaSummary") { merge(summaryWindows(answer), into: &summary) }
-        if !summary.isEmpty { return summary.map(\.limit) }
+        // window. Only Gemini models that Antigravity can use are kept (third-party Claude & GPT buckets are dropped).
+        for endpoint in candidates {
+            if let answer = await send(makeRequest(endpoint, operation: "retrieveUserQuotaSummary", payload: body)) as? [String: Any] {
+                let summary = summaryWindows(answer)
+                if !summary.isEmpty { return summary.map(\.limit) }
+            }
+        }
         // Older accounts only have a quota per model, without a window length.
-        var models: [Window] = []
-        for answer in await ask("fetchAvailableModels") { merge(modelWindows(answer), into: &models) }
-        // The model list reports every model untouched on any plan when it knows nothing; that is no reading.
-        guard models.contains(where: { $0.limit.percent > 0 }) else { return nil }
-        return models.map(\.limit)
+        for endpoint in candidates {
+            if let answer = await send(makeRequest(endpoint, operation: "fetchAvailableModels", payload: body)) as? [String: Any] {
+                let models = modelWindows(answer)
+                // The model list reports every model untouched on any plan when it knows nothing; that is no reading.
+                if models.contains(where: { $0.limit.percent > 0 }) { return models.map(\.limit) }
+            }
+        }
+        return nil
     }
 
     private nonisolated static func form(_ values: [String: String]) -> Data {
