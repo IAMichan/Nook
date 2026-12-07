@@ -936,8 +936,12 @@ pub async fn read_antigravity(homes: &[PathBuf]) -> AntigravityReading {
         (Some(id), Some(refresh)) if !id.is_empty() && !refresh.is_empty() => format!("{id}\0{refresh}"),
         _ => access.clone(),
     };
-    let cached_endpoint =
-        antigravity_endpoint_cache().lock().ok().and_then(|c| c.get(&account_key).cloned()).filter(|(_, until)| *until > Utc::now()).map(|(ep, _)| ep);
+    let cached_endpoint = antigravity_endpoint_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&account_key).cloned())
+        .filter(|(_, until)| *until > Utc::now())
+        .map(|(ep, _)| ep);
     let resolved_endpoint = match cached_endpoint {
         Some(ep) => Some(ep),
         None => {
@@ -1468,10 +1472,7 @@ mod tests {
     #[test]
     fn selects_antigravity_endpoint_from_load_code_assist() {
         assert_eq!(antigravity_endpoint_for_load_code_assist(&json!({})), ANTIGRAVITY_DAILY_ENDPOINT);
-        assert_eq!(
-            antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "g1-pro-tier"}})),
-            ANTIGRAVITY_DAILY_ENDPOINT
-        );
+        assert_eq!(antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "g1-pro-tier"}})), ANTIGRAVITY_DAILY_ENDPOINT);
         assert_eq!(
             antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "g1-ultra-tier", "usesGcpTos": false}})),
             ANTIGRAVITY_DAILY_ENDPOINT
