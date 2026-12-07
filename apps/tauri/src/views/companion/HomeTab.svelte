@@ -1,10 +1,11 @@
 <script lang="ts">
-  // The Nook tab of the iPhone app (`ChatListView`), laid out as the Mac's home: the header, the date and a greeting,
-  // For you (the Mac's rows, or the sessions that need you and the unread chats), At a glance (the Mac's cards two by
-  // two), Start with (the starters two per row), Nook's recent chats, and a box to ask Nook something. Without the Mac's
-  // home a line of pills says what waits, works and is unread. With no chats yet it offers where to start.
+  // The Nook tab of the iPhone app (`ChatListView`), calm on a phone: the header, the date and a greeting, For you (the
+  // Mac's rows, or the sessions that need you and the unread chats), one glance card with only the lines that have
+  // something to say (the next meeting, what plays, agents at work, a limit that runs full), Nook's recent chats, and a
+  // box to ask Nook something, with the starters above it while you are in it. Without the Mac's home a line of pills
+  // says what waits, works and is unread. With no chats yet it offers where to start.
   import {
-    companion, has, homeGreeting, may, needsYouState, nookGroupTitle, nookMatches, nookSections, relative, unreadChats, writingWaits, Feature,
+    companion, has, homeGreeting, may, needsYouState, nookMatches, nookSections, relative, unreadChats, writingWaits, Feature,
     type ChatDigest, type ClientView, type CompanionTab, type HomeDigest, type InboxChatDigest, type NookChatAction, type SessionDigest,
   } from "../../lib/companion";
   import { nookAct, nookMenu } from "./nook-chats";
@@ -112,16 +113,13 @@
     const several = home!.accounts.filter((b) => b.agent === a.agent).length > 1;
     return top ? [{ id: a.id, name: several ? `${a.agent} · ${a.account}` : `${a.agent} · ${top.label}`, percent: top.percent }] : [];
   }).slice(0, 3) : []);
-  const fullest = $derived(Math.max(0, ...limits.map((l) => l.percent)));
+  // The fullest of them, which only speaks once it runs full; until then Settings has your usage.
+  const fullestLimit = $derived([...limits].sort((a, b) => b.percent - a.percent)[0]);
   const tone = (p: number) => (p >= 95 ? "var(--coral)" : p >= 80 ? "var(--amber)" : "var(--text3)");
-  // Today's meetings, or the next two when today has none (the iPhone's `HomeGlanceRow.events`).
-  const events = $derived(home ? (todays.length ? todays : home.events.slice(0, 2)) : []);
-  // What waits on you, then what works, as the Mac's agents card lists them.
-  const glanceAgents = $derived([...waiting, ...view.sessions.filter((s) => s.attention === "working" && !needs(s))]);
-  const agentsStatus = $derived([
-    waiting.length ? tr("{n} wacht op je", "{n} need you", { n: waiting.length }) : "",
-    working ? tr("{n} bezig", "{n} working", { n: working }) : "",
-  ].filter(Boolean).join(" · "));
+  // Today's meetings, or the next one when today has none (the iPhone's `HomeGlanceRow.events`).
+  const events = $derived(home ? (todays.length ? todays : home.events.slice(0, 1)) : []);
+  // Agents at work; what waits on you is in For you above, so it is not said twice.
+  const workingAgents = $derived(view.sessions.filter((s) => s.attention === "working" && !needs(s)));
   /** "25m", "1h 5m": how long until the next meeting, as the Mac's `AgentFormat.compactDuration`. */
   function compactDuration(seconds: number): string {
     const mins = Math.max(1, Math.round(seconds / 60));
@@ -130,14 +128,18 @@
     const m = mins % 60;
     return m ? `${h}h ${m}m` : `${h}h`;
   }
-  const nextIsNow = $derived(!!events[0] && events[0].start <= Date.now() / 1000);
-  const agendaStatus = $derived(!events[0] ? "" : nextIsNow ? tr("Nu", "Now")
-    : tr("over {time}", "in {time}", { time: compactDuration(events[0].start - Date.now() / 1000) }));
-  /** The glance's cards that have something to say, in the Mac's order (`HomeGlanceGrid`), two per row. */
-  const cards = $derived.by(() => {
-    const list: ("agents" | "agenda" | "limits" | "music")[] = ["agents", "agenda"];
-    if (limits.length) list.push("limits");
+  const nextEvent = $derived(events.find((e) => e.start + 60 >= Date.now() / 1000) ?? events[0]);
+  const nextIsNow = $derived(!!nextEvent && nextEvent.start <= Date.now() / 1000);
+  const agendaStatus = $derived(!nextEvent ? "" : nextIsNow ? tr("Nu", "Now")
+    : tr("over {time}", "in {time}", { time: compactDuration(nextEvent.start - Date.now() / 1000) }));
+  /** The glance's lines that have something to say, as one card (the iPhone's `HomeGlanceRow`). */
+  const lines = $derived.by(() => {
+    const list: ("agenda" | "music" | "agents" | "limits")[] = [];
+    // The next meeting, unless For you above already names it.
+    if (nextEvent && !home?.lines.some((l) => l.title.includes(nextEvent.title))) list.push("agenda");
     if (home?.track) list.push("music");
+    if (workingAgents.length) list.push("agents");
+    if (fullestLimit && fullestLimit.percent >= 80) list.push("limits");
     return list;
   });
   const time = (s: number) => new Date(s * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
@@ -148,6 +150,13 @@
   let query = $state("");
   const searching = $derived(query.trim().length > 0);
   const sections = $derived(nookSections(conversations.filter((c) => nookMatches(c, query)), searching));
+  // One list under one header (each row says when): the most recent few, the rest a tap away.
+  const SHORT_LIST = 6;
+  let showAll = $state(false);
+  const rest = $derived(sections.groups.flatMap((g) => g.chats));
+  const shown = $derived(searching || showAll ? rest : rest.slice(0, SHORT_LIST));
+  // The box is in use: the starters wait above it, out of sight otherwise.
+  let composing = $state(false);
   let showArchive = $state(false);
   let archive = $state<ChatDigest[]>([]);
   async function loadArchive() {
@@ -261,9 +270,9 @@
       {/if}
     </div>
 
-    <!-- "At a glance", the Mac's `HomeGlanceGrid`: a card each for the agents, the agenda, the limits and what plays, two
-         per row and both as tall as the taller one. An update that waits for a decision stays a card of its own above. -->
-    {#if home}
+    <!-- The glance (the iPhone's `HomeGlanceRow`): one card with only the lines that have something to say. An update
+         that waits for a decision stays a card of its own above. -->
+    {#if home && (offer || lines.length)}
       <div class="glance">
         {#if offer}
           <div class="gcard">
@@ -272,58 +281,35 @@
             {#if offerAction}<button class="update press" onclick={installUpdate}>{offerAction}</button>{/if}
           </div>
         {/if}
-        <span class="label">{tr("In één oogopslag", "At a glance")}</span>
-        <div class="cards">
-          {#each cards as card (card)}
-            {#if card === "agents"}
-              <button class="gcard press" onclick={() => ontab("agents")}>
-                {@render ghead("code", tr("Agents", "Agents"), agentsStatus, waiting.length ? "var(--amber)" : "var(--text3)")}
-                {#if !glanceAgents.length}<span class="empty">{tr("Geen agent aan het werk", "No agent at work")}</span>
-                {:else}
-                  <span class="glines">
-                    {#each glanceAgents.slice(0, 3) as s (s.id)}
-                      <span class="gl"><AgentMark agent={s.agent} size={14} /><span class="gt">{s.title}</span><span class="gdot" style:background={needs(s) ? "var(--amber)" : "var(--iris)"}></span></span>
-                    {/each}
-                    {#if glanceAgents.length > 3}<small>{tr("+{n} meer", "+{n} more", { n: glanceAgents.length - 3 })}</small>{/if}
-                  </span>
-                {/if}
-              </button>
-            {:else if card === "agenda"}
-              <button class="gcard press" onclick={() => events[0] && ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: events[0].title }))}>
-                {@render ghead("calendar", tr("Agenda", "Agenda"), agendaStatus, nextIsNow ? "var(--mint)" : "var(--text3)")}
-                {#if !events.length}<span class="empty">{tr("Niets meer gepland vandaag", "Nothing else planned today")}</span>
-                {:else}
-                  <span class="glines">
-                    {#each events.slice(0, 3) as e, i (e.id)}
-                      <span class="gl"><span class="cap" class:first={i === 0}></span><span class="at">{time(e.start)}</span><span class="gt">{e.title}</span></span>
-                    {/each}
-                    {#if events.length > 3}<small>{tr("+{n} meer", "+{n} more", { n: events.length - 3 })}</small>{/if}
-                  </span>
-                {/if}
-              </button>
-            {:else if card === "limits"}
-              <button class="gcard press" onclick={ongear}>
-                {@render ghead("gauge", tr("Limieten", "Limits"), fullest >= 80 ? tr("Bijna vol", "Nearly full") : "", tone(fullest))}
-                <span class="glines roomy">
-                  {#each limits as l (l.id)}
-                    <span class="limit">
-                      <span class="gl"><span class="gt">{l.name}</span><span class="pct" style:color={tone(l.percent)}>{Math.round(l.percent)}%</span></span>
-                      <span class="bar"><span style:width="{Math.min(100, Math.max(0, l.percent))}%" style:background={l.percent >= 80 ? tone(l.percent) : "var(--text2)"}></span></span>
-                    </span>
-                  {/each}
-                </span>
-              </button>
-            {:else if home.track}{@const t = home.track}
-              <div class="gcard">
-                {@render ghead("music", tr("Muziek", "Music"), t.playing ? tr("Speelt", "Playing") : tr("Gepauzeerd", "Paused"), t.playing ? "var(--mint)" : "var(--text3)")}
-                <span class="gl">
-                  <span class="track"><strong>{t.title}</strong><span>{[t.artist, t.app].filter(Boolean).join(" · ")}</span></span>
+        {#if lines.length}
+          <div class="card">
+            {#each lines as line, i (line)}
+              {#if i > 0}<div class="sep"></div>{/if}
+              {#if line === "agenda" && nextEvent}
+                <button class="fy row-press" onclick={() => ask(tr("Bereid me voor op {title}", "Prepare me for {title}", { title: nextEvent.title }))}>
+                  <span class="homelogo" style:color={nextIsNow ? "var(--mint)" : undefined}><Ico name="calendar" size={15} /></span>
+                  <span class="text"><strong>{nextEvent.title}</strong><span>{time(nextEvent.start)} · {agendaStatus}{#if events.length > 1} · {tr("+{n} meer", "+{n} more", { n: events.length - 1 })}{/if}</span></span>
+                </button>
+              {:else if line === "music" && home.track}{@const t = home.track}
+                <div class="fy">
+                  <span class="homelogo" style:color={t.playing ? "var(--mint)" : undefined}><Ico name="music" size={15} /></span>
+                  <span class="text"><strong>{t.title}</strong><span>{[t.artist, t.app].filter(Boolean).join(" · ")}</span></span>
                   {#if music}<button class="playbtn press" aria-label={t.playing ? tr("Pauze", "Pause") : tr("Speel af", "Play")} onclick={() => play("playpause")}><Ico name={t.playing ? "pause" : "play"} size={14} /></button>{/if}
-                </span>
-              </div>
-            {/if}
-          {/each}
-        </div>
+                </div>
+              {:else if line === "agents"}
+                <button class="fy row-press" onclick={() => ontab("agents")}>
+                  <span class="homelogo" style:color="var(--iris)"><Ico name="code" size={15} /></span>
+                  <span class="text"><strong>{tr("{n} bezig", "{n} working", { n: workingAgents.length })}</strong><span>{workingAgents.slice(0, 2).map((s) => s.title).join(" · ")}</span></span>
+                </button>
+              {:else if line === "limits" && fullestLimit}
+                <button class="fy row-press" onclick={ongear}>
+                  <span class="homelogo" style:color={tone(fullestLimit.percent)}><Ico name="gauge" size={15} /></span>
+                  <span class="text"><strong>{tr("Bijna vol", "Nearly full")}</strong><span>{fullestLimit.name} · {Math.round(fullestLimit.percent)}%</span></span>
+                </button>
+              {/if}
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -342,29 +328,20 @@
           </div>
         </div>
       {:else if likeTheMac}
-        {#if home}
-          <!-- "Start with": the Mac's starters two per row, as its `SuggestionGrid`. -->
-          <div class="starters">
-            <span class="label">{tr("Begin met", "Start with")}</span>
-            <div class="grid">
-              {#each suggestions as s (s)}
-                <button class="suggestion row-press" onclick={() => ask(s)}><span class="spark"><Ico name="sparkles" size={11} /></span><span>{s}</span></button>
-              {/each}
-            </div>
-          </div>
-        {/if}
         <h3 class="section">{tr("Gesprekken", "Conversations")}</h3>
-        {#if conversations.length > 4 || searching}
+        {#if conversations.length > SHORT_LIST || searching}
           <div class="pad search"><SearchField bind:value={query} placeholder={tr("Zoek in gesprekken", "Search conversations")} /></div>
         {/if}
         {#if searching && !sections.attention.length && !sections.groups.length}<p class="none">{tr("Niets gevonden", "No matches")}</p>{/if}
         {#if sections.attention.length}
           <div class="chats attention">{#each sections.attention as c (c.id)}{@render row(c)}{/each}</div>
         {/if}
-        {#each sections.groups as g (g.group)}
-          <h3 class="section">{nookGroupTitle(g.group)}</h3>
-          <div class="chats">{#each g.chats as c (c.id)}{@render row(c)}{/each}</div>
-        {/each}
+        <div class="chats">{#each shown as c (c.id)}{@render row(c)}{/each}</div>
+        {#if shown.length < rest.length}
+          <button class="shelf row-press" onclick={() => (showAll = true)}>
+            <Ico name="chevron-down" size={13} /><span>{tr("Toon alles", "Show all")}</span><small>{rest.length}</small><span class="sp"></span>
+          </button>
+        {/if}
         {#if archived > 0}
           <button class="shelf row-press" onclick={() => (showArchive = !showArchive)} aria-expanded={showArchive}>
             <Ico name="archive" size={13} /><span>{tr("Gearchiveerd", "Archived")}</span><small>{archived}</small><span class="sp"></span>
@@ -383,7 +360,15 @@
     {/if}
   </div>
   {#if canChat}
-    <div class="dock">
+    <div class="dock" onfocusin={() => (composing = true)} onfocusout={() => (composing = false)}>
+      {#if composing && !question.trim() && conversations.length}
+        <!-- The starters, once there are conversations: a quiet row above the box while you are in it (`StarterStrip`). -->
+        <div class="strip">
+          {#each suggestions as s (s)}
+            <button class="chip press" onpointerdown={(e) => e.preventDefault()} onclick={() => ask(s)}><span class="spark-ico"><Ico name="sparkles" size={11} /></span>{s}</button>
+          {/each}
+        </div>
+      {/if}
       <OfflineStrip {view} />
       <SessionComposer bind:value={question} placeholder={tr("Vraag Nook", "Ask Nook")} onsend={ask} canSend={view.phase !== "offline" || writingWaits(view)} />
     </div>
@@ -413,10 +398,6 @@
       if (name && name !== chat.title) run(chat, { kind: "rename", text: name });
     } }]} />
 {/if}
-
-{#snippet ghead(icon: string, title: string, status: string, color: string)}
-  <span class="ghead"><Ico name={icon} size={12} /><span>{title}</span><span class="sp"></span>{#if status}<small style:color={color}>{status}</small>{/if}</span>
-{/snippet}
 
 {#snippet pill(count: number, title: string, icon: string, tint: string, urgent: boolean, short: boolean, onclick: () => void)}
   <button class="pill press" {onclick} aria-label="{count} {title}" style:border-color={urgent ? `color-mix(in srgb, ${tint} 35%, transparent)` : undefined}>
@@ -461,22 +442,12 @@
   .l1 { display: flex; align-items: center; gap: 8px; }
   .l1 strong { flex: 1; min-width: 0; font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .when { font: var(--pt-detail); color: var(--text3); flex: none; }
-  .l2 { font: var(--pt-detail); color: var(--text3); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .l2 { font: var(--pt-detail); color: var(--text3); display: -webkit-box; -webkit-line-clamp: 1; line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   .l2.busy { display: flex; align-items: center; gap: 6px; color: var(--text2); }
   .glance { display: flex; flex-direction: column; gap: 8px; padding: 24px 16px 0; }
-  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .gl { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .gt { flex: 1; min-width: 0; font: var(--pt-detail); color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .glines { display: flex; flex-direction: column; gap: 6px; }
-  .glines.roomy { gap: 8px; }
-  .glines small { font: var(--pt-caption); color: var(--text3); }
-  .gdot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
-  .cap { width: 3px; height: 14px; border-radius: 999px; background: var(--line2); flex: none; }
-  .cap.first { background: var(--iris); }
-  .at { font-family: var(--mono); font-size: 0.8em; color: var(--text2); font-variant-numeric: tabular-nums; flex: none; }
-  .empty { font: var(--pt-detail); color: var(--text3); }
-  .bar { display: block; height: 3px; border-radius: 999px; background: var(--line); overflow: hidden; }
-  .bar span { display: block; height: 100%; border-radius: 999px; }
+  .strip { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--radius-control); background: var(--field) !important; font: var(--pt-detail); color: var(--text-strong) !important; white-space: nowrap; }
+  .spark-ico { color: var(--iris); display: inline-flex; }
   .playbtn { width: 36px; height: 32px; border-radius: var(--radius-control); background: var(--smoke) !important; color: var(--paper) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .gcard { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-panel); background: var(--field) !important; text-align: left; width: 100%; min-width: 0; box-sizing: border-box; }
   .ghead { display: flex; align-items: center; gap: 6px; color: var(--text3); }
@@ -486,9 +457,6 @@
   .update { align-self: flex-start; min-height: 36px; padding: 0 var(--space-12); border: none; border-radius: var(--radius-control); background: var(--smoke); color: var(--paper); font: var(--pt-strong); }
   .track { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .track span { font: var(--pt-detail); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pct { font-family: var(--mono); font-size: 0.8em; font-variant-numeric: tabular-nums; flex: none; }
-  .limit { display: flex; flex-direction: column; gap: 4px; }
-  .starters { display: flex; flex-direction: column; gap: 8px; padding: 24px 16px 0; }
   .search { padding-top: 0; padding-bottom: 4px; }
   .none { margin: 0; padding: 8px 28px; font: var(--pt-detail); color: var(--text2); }
   .attention { margin: 0 8px 8px; padding: 4px 0; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; }

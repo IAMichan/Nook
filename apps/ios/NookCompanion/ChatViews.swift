@@ -88,20 +88,14 @@ struct ChatListView: View {
                             WaitingRow(symbol: "sparkles", title: entry.request.text ?? "",
                                        detail: String(localized: "New chat · waiting for your Mac")) { client.discardWaiting(entry.id) }
                         }
+                        // Nook's starters show with him on a first visit; later they wait above the box until you
+                        // tap into it, so the home stays calm.
                         if client.conversations.isEmpty {
                             AskNook(suggestions: ChatSuggestions.starters(client.home)) { ask($0) }
-                        } else if client.home != nil {
-                            HomeStarters(suggestions: ChatSuggestions.starters(client.home), ask: ask)
                         }
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.xl)
-                // What Nook and the agents do by themselves at set times: one quiet row with what runs next.
-                if client.showsScheduledTasks {
-                    ScheduledTasksRow()
-                        .padding(.horizontal, Theme.Spacing.md)
-                        .padding(.top, Theme.Spacing.xl)
-                }
                 if !client.conversations.isEmpty || client.nookArchived > 0 {
                     if listsLikeTheMac {
                         NookConversationList(query: $query, menu: $menu)
@@ -118,6 +112,12 @@ struct ChatListView: View {
                         .padding(.horizontal, Theme.Spacing.md)
                     }
                 }
+                // What Nook and the agents do by themselves at set times: one quiet row at the foot, beside the archive.
+                if client.showsScheduledTasks {
+                    ScheduledTasksRow()
+                        .padding(.horizontal, Theme.Spacing.md)
+                        .padding(.top, client.nookArchived > 0 ? 0 : Theme.Spacing.lg)
+                }
             }
             .padding(.bottom, Theme.Spacing.xxl)
             .animation(Theme.reveal, value: client.conversations)
@@ -127,6 +127,14 @@ struct ChatListView: View {
         .safeAreaInset(edge: .bottom) {
             if client.can(CompanionFeature.chat) {
                 ComposerDock {
+                    // The starters, once there are conversations: a quiet row above the box while you are in it.
+                    if composing, text.isEmpty, !client.conversations.isEmpty {
+                        StarterStrip(suggestions: ChatSuggestions.starters(client.home)) { suggestion in
+                            composing = false
+                            ask(suggestion)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
                     let submit = {
                         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         text = ""
@@ -138,13 +146,14 @@ struct ChatListView: View {
                                         showsControls: composing || !text.isEmpty, onSend: submit) {
                             NookComposerChoices(conversation: nil)
                         }
-                        .animation(Theme.reveal, value: composing || !text.isEmpty)
                         .keepsDraft($text, for: .newNookChat)
                     } else {
-                        SessionComposer(text: $text, prompt: "Ask Nook", canSend: client.brainReady, onSend: submit)
+                        SessionComposer(text: $text, prompt: "Ask Nook", canSend: client.brainReady, focus: $composing,
+                                        onSend: submit)
                             .keepsDraft($text, for: .newNookChat)
                     }
                 }
+                .animation(Theme.reveal, value: composing || !text.isEmpty)
             }
         }
         .nookChatMenu($menu)
@@ -193,13 +202,17 @@ struct ChatListView: View {
     }
 }
 
-/// Nook's conversations as the Mac's Nook tab lists them (`NookList`): a search, what asks something of you on a card
-/// of its own, the pinned ones, then Today, Yesterday, Previous 7 days and Older, and the archive at the foot. A long
-/// press on a row offers what its menu on the Mac does.
+/// Nook's conversations in the Mac's order (`NookList`): what asks something of you on a card of its own, then the
+/// pinned ones and the rest by age, as one list under one header (each row says when), the most recent few first with
+/// the rest a tap away, and the archive at the foot. A long press on a row offers what its menu on the Mac does.
 private struct NookConversationList: View {
     @EnvironmentObject private var client: CompanionClient
     @Binding var query: String
     @Binding var menu: NookChatMenuState
+    @State private var showsAll = false
+
+    /// The rows the list shows before "Show all".
+    private static let shortList = 6
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -208,11 +221,13 @@ private struct NookConversationList: View {
         let shown = client.conversations.filter { NookChatSections.matches($0, query: query) }
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let sections = NookChatSections.sections(shown, searching: searching, now: context.date)
+            let rest = sections.groups.flatMap(\.chats)
+            let cut = searching || showsAll ? rest.count : Self.shortList
             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                 SectionHeader(title: String(localized: "Conversations"))
                     .padding(.horizontal, Theme.Spacing.xl)
                     .padding(.top, Theme.Spacing.xl)
-                if client.conversations.count > 4 || searching {
+                if client.conversations.count > Self.shortList || searching {
                     NookSearchField(prompt: "Search conversations", text: $query)
                         .padding(.horizontal, Theme.Spacing.xl)
                         .padding(.bottom, Theme.Spacing.sm)
@@ -230,26 +245,22 @@ private struct NookConversationList: View {
                         .padding(.horizontal, Theme.Spacing.md)
                         .padding(.bottom, Theme.Spacing.sm)
                 }
-                ForEach(sections.groups) { group in
-                    SectionHeader(title: Self.title(group.group))
-                        .padding(.horizontal, Theme.Spacing.xl)
-                        .padding(.top, Theme.Spacing.md)
-                    rows(group.chats)
-                        .padding(.horizontal, Theme.Spacing.md)
+                rows(Array(rest.prefix(cut)))
+                    .padding(.horizontal, Theme.Spacing.md)
+                if rest.count > cut {
+                    Button {
+                        Haptics.tap()
+                        withAnimation(Theme.reveal) { showsAll = true }
+                    } label: {
+                        footRow(symbol: "chevron.down", title: String(localized: "Show all"), count: rest.count)
+                    }
+                    .buttonStyle(RowPress())
+                    .padding(.horizontal, Theme.Spacing.md)
                 }
                 if client.nookArchived > 0 {
                     OpenLink(value: ChatRoute.archive) {
-                        HStack(spacing: Theme.Spacing.md) {
-                            Image(icon: "archivebox").font(Theme.font(13, .medium)).foregroundStyle(Theme.textSecondary)
-                            Text("Archived").font(Theme.TextStyle.strong).foregroundStyle(Theme.textStrong)
-                            Text(client.nookArchived, format: .number)
-                                .font(Theme.TextStyle.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
-                            Spacer()
-                            Image(icon: "chevron.right").font(Theme.font(11, .semibold)).foregroundStyle(Theme.textTertiary)
-                        }
-                        .padding(.horizontal, Theme.Spacing.lg)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        footRow(symbol: "archivebox", title: String(localized: "Archived"), count: client.nookArchived,
+                                chevron: "chevron.right")
                     }
                     .buttonStyle(RowPress())
                     .padding(.horizontal, Theme.Spacing.md)
@@ -259,6 +270,23 @@ private struct NookConversationList: View {
         }
     }
 
+    /// A quiet row at the list's foot ("Show all", "Archived"), as the Scheduled row under it.
+    private func footRow(symbol: String, title: String, count: Int, chevron: String? = nil) -> some View {
+        HStack(spacing: Theme.Spacing.md) {
+            Image(icon: symbol).font(Theme.font(13, .medium)).foregroundStyle(Theme.textSecondary)
+            Text(verbatim: title).font(Theme.TextStyle.strong).foregroundStyle(Theme.textStrong)
+            Text(count, format: .number)
+                .font(Theme.TextStyle.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
+            Spacer()
+            if let chevron {
+                Image(icon: chevron).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.lg)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
     private func rows(_ chats: [ChatDigest]) -> some View {
         VStack(spacing: Theme.Spacing.xxs) {
             ForEach(chats) { conversation in
@@ -266,16 +294,6 @@ private struct NookConversationList: View {
                     .buttonStyle(RowPress())
                     .contextMenu { NookChatMenuItems(chat: conversation, menu: $menu) }
             }
-        }
-    }
-
-    static func title(_ group: NookChatSections.Group) -> String {
-        switch group {
-        case .pinned: return String(localized: "Pinned")
-        case .today: return String(localized: "Today")
-        case .yesterday: return String(localized: "Yesterday")
-        case .previousWeek: return String(localized: "Previous 7 days")
-        case .older: return String(localized: "Older")
         }
     }
 }
@@ -362,7 +380,7 @@ struct ChatRow: View {
                 }
                 .font(Theme.TextStyle.detail).foregroundStyle(Theme.textSecondary)
             } else if !conversation.preview.isEmpty {
-                Text(conversation.preview).font(Theme.TextStyle.detail).foregroundStyle(Theme.textTertiary).lineLimit(2)
+                Text(conversation.preview).font(Theme.TextStyle.detail).foregroundStyle(Theme.textTertiary).lineLimit(1)
             }
         }
         .padding(.horizontal, Theme.Spacing.lg)
@@ -516,6 +534,8 @@ struct ChatView: View {
     /// Pictures that go with the next question (`CompanionFeature.nookChats`).
     @State private var images: [CompanionImage] = []
     @State private var menu = NookChatMenuState()
+    /// The box is in use: only then do the model, access and sources show under it, so the conversation stays calm.
+    @FocusState private var composing: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(conversationID: String?, prompt: String = "") {
@@ -582,7 +602,8 @@ struct ChatView: View {
                     }
                     SessionComposer(text: $text, prompt: lines.isEmpty && waiting.isEmpty ? "Ask Nook" : "Ask a follow-up or reply…",
                                     canSend: client.brainReady, sending: sending && !likeTheMac,
-                                    allowsEmpty: !images.isEmpty, busy: busy, onStop: stop,
+                                    allowsEmpty: !images.isEmpty, busy: busy, onStop: stop, focus: $composing,
+                                    showsControls: composing || !text.isEmpty,
                                     attach: likeTheMac
                                         ? ComposerAttach(attachments: Binding(get: { InboxAttachments(images: images) },
                                                                               set: { images = $0.images }))
@@ -597,6 +618,7 @@ struct ChatView: View {
                         NookComposerChoices(conversation: id)
                     }
                     .keepsDraft($text, for: id.map { .nookChat($0) } ?? .newNookChat)
+                    .animation(Theme.reveal, value: composing || !text.isEmpty)
                     .zIndex(1)
                 }
             }

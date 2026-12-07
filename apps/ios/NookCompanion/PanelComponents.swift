@@ -884,6 +884,43 @@ struct SuggestionGrid: View {
     }
 }
 
+/// The starters as one quiet row of chips that scrolls sideways, above Nook's box while you are in it: at hand when you
+/// want an idea, out of sight otherwise.
+struct StarterStrip: View {
+    let suggestions: [String]
+    let ask: (String) -> Void
+
+    var body: some View {
+        if !suggestions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    ForEach(suggestions, id: \.self) { suggestion in
+                        Button {
+                            Haptics.tap()
+                            ask(suggestion)
+                        } label: {
+                            HStack(spacing: Theme.Spacing.sm) {
+                                Image(icon: "sparkles").font(Theme.font(11, .medium)).foregroundStyle(Theme.iris)
+                                Text(suggestion)
+                                    .font(Theme.TextStyle.detail)
+                                    .foregroundStyle(Theme.textStrong)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, Theme.Spacing.lg)
+                            .frame(minHeight: SharedMetrics.chipHeight)
+                            .roundedBackground(Theme.field, radius: Theme.Radius.control)
+                            .roundedHitShape(Theme.Radius.control)
+                        }
+                        .buttonStyle(PressFade())
+                    }
+                }
+                .padding(.horizontal, Theme.Spacing.xxs)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+    }
+}
+
 // MARK: Drafts
 
 extension View {
