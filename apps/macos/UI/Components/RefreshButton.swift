@@ -51,8 +51,12 @@ struct RefreshIconButton: View {
 /// A symbol that turns once a second while `turning`. Core Animation turns it, not a SwiftUI timeline: a refresh is
 /// exactly when the main thread is busy (the Keychain read, the app redrawing when the scan comes in), and every
 /// timeline frame waited for it there, so the arrow stuttered and looked stuck. The render server turns the layer on
-/// its own and the window is not laid out for it. It stands still with Reduce Motion on and while the energy plan
-/// pauses animations.
+/// its own and the window is not laid out for it.
+///
+/// It keeps turning when the energy plan only slows Nook down (a busy, hot or tight Mac): the turn answers a click, the
+/// render server draws it for next to nothing, and a busy Mac is exactly when a read takes long and you need to see it
+/// is running. It only stands still when nobody looks (displays asleep, screen locked, away). With Reduce Motion on it
+/// does not turn but dims while it runs, so a click still shows it was heard.
 struct TurningGlyph: View {
     let symbol: String
     let turning: Bool
@@ -65,8 +69,9 @@ struct TurningGlyph: View {
 
     var body: some View {
         TurningSymbol(symbol: symbol, color: NSColor(color), pointSize: pointSize, weight: weight,
-                      turning: turning && !reduceMotion && energy.plan.pace != .paused)
+                      turning: turning && !reduceMotion && !energy.plan.nobodyLooks)
             .frame(width: 16, height: 16)
+            .opacity(turning && reduceMotion ? 0.45 : 1)
     }
 }
 
