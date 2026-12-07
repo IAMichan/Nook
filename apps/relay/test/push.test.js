@@ -266,3 +266,56 @@ test("a body without a length is read only up to the limit", async () => {
   assert.equal((await handlePush(chunked, env, deps())).status, 413);
   assert.ok(pulled < 20, "stopped reading");
 });
+
+import { liveActivityPayload, parseLiveActivityRequest } from "../worker/push.js";
+
+test("delivers Live Activity pushes through APNs with liveactivity push type and topic", async () => {
+  const { env } = await makeEnv();
+  const d = deps();
+  const liveToken = "b2".repeat(48);
+  const body = {
+    kind: "liveactivity",
+    room,
+    auth: "11".repeat(16),
+    token: liveToken.toUpperCase(),
+    production: true,
+    event: "start",
+    timestamp: 1_760_000_000,
+    contentState: { phase: "working", title: "Fix build", model: "opus", since: 1_760_000_000 },
+    staleDate: 1_760_000_600,
+    attributesType: "NookActivityAttributes",
+    attributes: { session: "S1", project: "app", agent: "Claude Code", title: "Fix build" },
+    alertTitle: "Claude Code",
+    alertBody: "Working on Fix build",
+    urgent: true,
+  };
+  const parsed = parseLiveActivityRequest(body);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.value.token, liveToken);
+
+  const payload = liveActivityPayload(parsed.value);
+  assert.equal(payload.aps.event, "start");
+  assert.equal(payload.aps["attributes-type"], "NookActivityAttributes");
+  assert.deepEqual(payload.aps.alert, { title: "Claude Code", body: "Working on Fix build" });
+
+  const response = await handlePush(request(body), env, d);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { apns: 200 });
+  assert.equal(d.sent.length, 1);
+  assert.equal(d.sent[0].url, `https://api.push.apple.com/3/device/${liveToken}`);
+  assert.equal(d.sent[0].init.headers["apns-push-type"], "liveactivity");
+  assert.equal(d.sent[0].init.headers["apns-topic"], "nl.imdigital.nook.companion.push-type.liveactivity");
+  assert.equal(d.sent[0].init.headers["apns-priority"], "10");
+
+  assert.ok(parseLiveActivityRequest({ ...body, event: "boom" }).error);
+  assert.ok(parseLiveActivityRequest({ ...body, attributesType: "Wrong" }).error);
+  assert.ok(parseLiveActivityRequest({ ...body, token: "abc" }).error);
+});
+
+test("rejects push when verifyAuth fails", async () => {
+  const { env } = await makeEnv();
+  const d = { ...deps(), verifyAuth: async () => false };
+  const response = await handlePush(request({ room, auth: "11".repeat(16), token, production: true, sealed }), env, d);
+  assert.equal(response.status, 403);
+  assert.equal(d.sent.length, 0);
+});

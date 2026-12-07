@@ -1,4 +1,4 @@
-import { CLOSE, DATA, OPEN, decode, encode } from "./mux.js";
+import { CLOSE, DATA, OPEN, decode, encode, isRoom } from "./mux.js";
 
 /** Most phone connections one room holds at once (a live connection and a few short ones). */
 export const MAX_PHONE_CONNECTIONS = 8;
@@ -9,6 +9,31 @@ export const MAX_MESSAGE = 512 * 1024;
 export const MAC_OFFLINE = 4404;
 export const ROOM_FULL = 4429;
 export const REPLACED = 4000;
+
+/** Constant-time string comparison for 32-hex auth tokens. */
+function equalToken(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Verifies an optional Mac auth token against the room's bound token.
+ * Backward-compatible: if no token has been bound yet, a valid 32-hex token binds the room, and an older Mac without
+ * a token is still accepted. Once bound, any later Mac or push call must present the same token.
+ * Returns `{ ok: boolean, bind?: string }`.
+ */
+export function checkMacAuth(provided, stored) {
+  const validProvided = typeof provided === "string" && isRoom(provided) ? provided : null;
+  if (provided !== undefined && provided !== null && provided !== "" && !validProvided) {
+    return { ok: false };
+  }
+  if (stored) {
+    return { ok: validProvided !== null && equalToken(validProvided, stored) };
+  }
+  return validProvided ? { ok: true, bind: validProvided } : { ok: true };
+}
 
 /**
  * One paired phone's room: at most one Mac socket and a few phone sockets, with bytes passed between them. It reads
@@ -32,8 +57,9 @@ export class RoomLogic {
   accept(ws, role) {
     if (role === "mac") {
       for (const old of this.sockets.getWebSockets("mac")) safeClose(old, REPLACED, "replaced");
-      // Phones that talked to the previous Mac socket talk to nobody now.
-      for (const phone of this.sockets.getWebSockets("phone")) safeClose(phone, MAC_OFFLINE, "mac reconnected");
+      // Tell connected phones the Mac socket rotated (REPLACED, not MAC_OFFLINE) so they reconnect cleanly onto the
+      // already-open new Mac socket without diagnosing the Mac as offline.
+      for (const phone of this.sockets.getWebSockets("phone")) safeClose(phone, REPLACED, "mac reconnected");
       this.sockets.acceptWebSocket(ws, ["mac"]);
       ws.serializeAttachment({ role: "mac" });
       return true;

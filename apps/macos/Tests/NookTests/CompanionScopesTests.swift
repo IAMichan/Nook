@@ -31,8 +31,10 @@ final class CompanionScopesTests: XCTestCase {
     func testOldDevicesMayDoEverythingAndUnknownNamesAreIgnored() throws {
         let old = try JSONDecoder().decode(PairedDevice.self, from: Data(#"{"id":"d","name":"iPhone","pairedAt":0}"#.utf8))
         XCTAssertNil(old.scopes)
-        XCTAssertEqual(old.grantedScopes, Set(CompanionScope.allCases))
+        XCTAssertEqual(old.grantedScopes, CompanionScope.standard)
+        XCTAssertFalse(old.grantedScopes.contains(.fullControl), "fullControl must remain opt-in")
         XCTAssertEqual(CompanionScopes.parse(["read", "teleport", "music"]), [.read, .music])
+        XCTAssertEqual(CompanionScopes.parse(["read", "fullControl"]), [.read, .fullControl])
         XCTAssertEqual(CompanionScopes.parse([]), [])
         XCTAssertEqual(CompanionScopes.names([.music, .read]), ["read", "music"], "stable order")
     }

@@ -626,6 +626,9 @@ impl CompanionServer {
             let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(peer) = peers.get_mut(&connection) {
                 peer.last_heard = std::time::Instant::now();
+                if compress {
+                    peer.compression = true;
+                }
                 if let (Some(foreground), CompanionOp::Ping) = (request.foreground, request.op) {
                     peer.foreground = foreground;
                 }
@@ -1516,7 +1519,7 @@ impl CompanionServer {
         let envelope = relay_push::seal(&content, &key, &device.id);
         let hidden = relay_push::collapse_id(collapse, &relay_push::push_key(&key));
         let room = super::transport::relay_room(&key);
-        let Some(request) = relay_push::request(
+        let Some(mut request) = relay_push::request(
             &envelope,
             &room,
             token,
@@ -1527,6 +1530,7 @@ impl CompanionServer {
         ) else {
             return failed("could not seal");
         };
+        request.auth = Some(super::transport::relay_mac_auth(&key));
         let (outcome, status, reason) = relay_push::post(&self.relay_http, url, &request).await;
         super::apns::ApnsResult { outcome, status, reason }
     }

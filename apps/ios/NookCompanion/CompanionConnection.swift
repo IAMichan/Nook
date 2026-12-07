@@ -14,33 +14,62 @@ final class CompanionChannel: @unchecked Sendable {
     /// Through the relay: a WebSocket, one message per chunk of bytes.
     private let webSocket: Bool
     private let queue = DispatchQueue(label: "nook.companion.channel")
-    private let onUpdate: @Sendable (CompanionResponse) -> Void
+    private struct PendingRequest {
+        let continuation: CheckedContinuation<CompanionResponse, Error>
+        let sentAt: Date
+    }
 
     // Touched on `queue` only.
     private var reader = CompanionFrameReader()
-    private var waiting: [String: CheckedContinuation<CompanionResponse, Error>] = [:]
+    private var waiting: [String: PendingRequest] = [:]
     private var opening: CheckedContinuation<Void, Error>?
     private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var closedError: Error?
     private var subscription: String?
     private var lastSeq = 0
     private var lastHeard = Date()
+    private var lastPingSent = Date()
+    private var watchdogPingAt: Date?
+    private var inboundFrames = 0
+    private var compressRequests = false
+    private var updateHandler: (@Sendable (CompanionResponse) -> Void)?
+    private var bufferedUpdates: [CompanionResponse] = []
     private var heartbeat: DispatchSourceTimer?
 
-    /// `onUpdate` gets what the Mac sends by itself (the sessions after a change), on the channel's queue. Nil when the
-    /// route cannot be opened at all (a relay address that is not https).
-    init?(route: CompanionRoute, key: Data, onUpdate: @escaping @Sendable (CompanionResponse) -> Void) {
+    /// `onUpdate` gets what the Mac sends by itself (the sessions after a change), on the channel's queue. Pass `nil`
+    /// while racing candidate channels (`RouteProbe.connect`), then attach the handler on the winning channel with
+    /// `attachUpdateHandler(_:)` so losing channels never deliver updates and the winner never drops early ones.
+    init?(route: CompanionRoute, key: Data, onUpdate: (@Sendable (CompanionResponse) -> Void)? = nil) {
         guard let connection = RouteLink.connection(route, key: key) else { return nil }
         self.route = route
         self.key = key
         self.deviceID = PairedDevice.identifier(forKey: key)
-        self.onUpdate = onUpdate
+        self.updateHandler = onUpdate
         self.connection = connection
         self.webSocket = route.isRelay
     }
 
     /// Whether it is connected and not closed yet.
     var isOpen: Bool { queue.sync { closedError == nil && opening == nil } }
+
+    /// Total frames received on this channel so far, used to detect silent sockets.
+    var framesReceived: Int { queue.sync { inboundFrames } }
+
+    /// Enables outgoing DEFLATE compression for requests once the Mac has advertised `CompanionFeature.compression`.
+    func setCompressRequests(_ enabled: Bool) {
+        queue.async { [self] in compressRequests = enabled }
+    }
+
+    /// Attaches the live update handler on the winning channel and flushes any updates that arrived right after subscribe.
+    func attachUpdateHandler(_ handler: @escaping @Sendable (CompanionResponse) -> Void) {
+        queue.async { [self] in
+            guard closedError == nil else { return }
+            updateHandler = handler
+            let queued = bufferedUpdates
+            bufferedUpdates = []
+            for update in queued { handler(update) }
+        }
+    }
 
     func open(timeout: TimeInterval) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -59,7 +88,8 @@ final class CompanionChannel: @unchecked Sendable {
 
     /// Sends a request and waits for its answer; a `subscribe` also makes this the connection the Mac's updates come on.
     func request(_ request: CompanionRequest, timeout: TimeInterval) async throws -> CompanionResponse {
-        let framed = try Self.frame(request, key: key, deviceID: deviceID)
+        let shouldCompress = queue.sync { compressRequests }
+        let framed = try Self.frame(request, key: key, deviceID: deviceID, compress: shouldCompress)
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CompanionResponse, Error>) in
             queue.async { [self] in
                 if let closedError { return continuation.resume(throwing: closedError) }
@@ -67,23 +97,27 @@ final class CompanionChannel: @unchecked Sendable {
                     subscription = request.id
                     lastSeq = 0
                 }
-                waiting[request.id] = continuation
+                waiting[request.id] = PendingRequest(continuation: continuation, sentAt: Date())
                 RouteLink.send(connection, framed, webSocket: webSocket) { [weak self] error in
                     if let error { self?.fail(error) }
                 }
                 queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                    self?.waiting.removeValue(forKey: request.id)?.resume(throwing: CompanionClientError.timeout)
+                    self?.waiting.removeValue(forKey: request.id)?.continuation.resume(throwing: CompanionClientError.timeout)
                 }
             }
         }
     }
 
-    /// Pings the Mac every few seconds, and closes the connection when nothing came back for too long.
+    /// Pings the Mac periodically, watches for unanswered in-flight requests on silent sockets, and closes the
+    /// connection when nothing came back for too long.
     func startHeartbeat() {
         queue.async { [self] in
             guard closedError == nil, heartbeat == nil else { return }
+            let now = Date()
+            lastPingSent = now
+            let tick = min(CompanionTiming.pingEvery, CompanionTiming.unansweredRequestCheck)
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + CompanionTiming.pingEvery, repeating: CompanionTiming.pingEvery)
+            timer.schedule(deadline: .now() + tick, repeating: tick)
             timer.setEventHandler { [weak self] in self?.beat() }
             heartbeat = timer
             timer.resume()
@@ -106,12 +140,14 @@ final class CompanionChannel: @unchecked Sendable {
     /// A request, sealed for the Mac and framed. Its time is moved by what this phone's clock is off from that Mac's
     /// (`ClockOffsets`; the device id is the Mac's pairing id), so a phone with a wrong clock is not refused as stale.
     /// Every request says this phone opens compressed answers (`CompanionWire`): a Mac that compresses does so for its
-    /// large answers, an older one ignores it. To a Mac that holds this phone's device key it goes signed (`DeviceKeyStore`).
-    static func frame(_ request: CompanionRequest, key: Data, deviceID: String) throws -> Data {
+    /// large answers, an older one ignores it. Large requests are compressed when `compress` is set (the Mac advertised
+    /// `CompanionFeature.compression`). To a Mac that holds this phone's device key it goes signed (`DeviceKeyStore`).
+    static func frame(_ request: CompanionRequest, key: Data, deviceID: String, compress: Bool = false) throws -> Data {
         var request = request
         request.sent = CompanionClock.sent(request.sent, offset: ClockOffsets.offset(for: deviceID))
         request.compression = CompanionWire.available ? true : nil
-        let sealed = try CompanionSeal.seal(try JSONEncoder().encode(request), pairingKey: key, deviceID: deviceID, direction: .request)
+        let payload = try CompanionWire.encode(request, compress: compress && CompanionWire.available)
+        let sealed = try CompanionSeal.seal(payload, pairingKey: key, deviceID: deviceID, direction: .request)
         guard let signed = DeviceKeyStore.signIfBound(sealed, id: deviceID),
               let framed = CompanionFrameReader.frame(signed) else { throw CompanionClientError.badRequest }
         return framed
@@ -127,8 +163,12 @@ final class CompanionChannel: @unchecked Sendable {
             lastHeard = Date()
             receive()
             continuation.resume()
-        case .failed(let error), .waiting(let error):
+        case .failed(let error):
             fail(error)
+        case .waiting(let error):
+            // Fail fast on unreachable routes during initial open; once live, tolerate transient path waits and let
+            // heartbeat/probe decide whether the socket recovered.
+            if opening != nil { fail(error) }
         case .cancelled:
             fail(CompanionClientError.closed)
         default:
@@ -141,6 +181,7 @@ final class CompanionChannel: @unchecked Sendable {
             guard let self else { return }
             if let data, !data.isEmpty {
                 self.lastHeard = Date()
+                self.watchdogPingAt = nil
                 for frame in self.reader.feed(data) { self.handle(frame) }
                 if self.reader.overflowed { return self.fail(CompanionClientError.badRequest) }
             }
@@ -155,21 +196,51 @@ final class CompanionChannel: @unchecked Sendable {
               let response = try? CompanionWire.decode(CompanionResponse.self, from: plain) else {
             return fail(CompanionClientError.badRequest)
         }
+        inboundFrames += 1
         // A refusal for a clock that is off says the Mac's time: later requests correct for it.
         ClockOffsets.learn(from: response, mac: deviceID)
         if let seq = response.seq, response.id == subscription {
             // An update the Mac sent by itself; one that does not move on (played back) changes nothing.
             guard seq > lastSeq else { return }
             lastSeq = seq
-            onUpdate(response)
-        } else if let continuation = waiting.removeValue(forKey: response.id) {
-            continuation.resume(returning: response)
+            if let handler = updateHandler {
+                handler(response)
+            } else {
+                bufferedUpdates.append(response)
+            }
+        } else if let pending = waiting.removeValue(forKey: response.id) {
+            pending.continuation.resume(returning: response)
         }
         // Anything else (the answer to a ping) only showed that the connection lives.
     }
 
     private func beat() {
-        if Date().timeIntervalSince(lastHeard) > CompanionTiming.silenceLimit { return fail(CompanionClientError.timeout) }
+        let now = Date()
+        let silence = now.timeIntervalSince(lastHeard)
+        if silence > CompanionTiming.silenceLimit { return fail(CompanionClientError.timeout) }
+
+        // Unanswered-request watchdog: if a request has been waiting with zero inbound bytes, probe immediately and
+        // fail quickly if the socket does not answer within the route's probe timeout.
+        let hasStalledRequest = waiting.values.contains { now.timeIntervalSince($0.sentAt) >= CompanionTiming.unansweredRequestCheck }
+        if hasStalledRequest && silence >= CompanionTiming.unansweredRequestCheck {
+            if let probedAt = watchdogPingAt {
+                if now.timeIntervalSince(probedAt) >= CompanionTiming.probeTimeout(for: route) {
+                    return fail(CompanionClientError.timeout)
+                }
+            } else {
+                watchdogPingAt = now
+                sendPing(at: now)
+            }
+            return
+        }
+
+        if now.timeIntervalSince(lastPingSent) >= CompanionTiming.pingEvery {
+            sendPing(at: now)
+        }
+    }
+
+    private func sendPing(at now: Date) {
+        lastPingSent = now
         guard let framed = try? Self.frame(CompanionRequest(op: .ping), key: key, deviceID: deviceID) else { return }
         RouteLink.send(connection, framed, webSocket: webSocket) { _ in }
     }
@@ -179,11 +250,13 @@ final class CompanionChannel: @unchecked Sendable {
         closedError = error
         heartbeat?.cancel()
         heartbeat = nil
+        updateHandler = nil
+        bufferedUpdates = []
         opening?.resume(throwing: error)
         opening = nil
         let pending = waiting
         waiting = [:]
-        for continuation in pending.values { continuation.resume(throwing: error) }
+        for entry in pending.values { entry.continuation.resume(throwing: error) }
         let waiters = closeWaiters
         closeWaiters = []
         for continuation in waiters { continuation.resume() }
@@ -191,12 +264,14 @@ final class CompanionChannel: @unchecked Sendable {
     }
 }
 
-/// Checks routes to the Mac: one short connection with one request each.
+/// Checks routes to the Mac: one short connection with one request each, or a single-handshake race that keeps the
+/// winning live channel open.
 enum RouteProbe {
     /// The Mac's answer to `request` over `route`, or nil when nothing answered (or something that does not hold the
     /// pairing key: its answer cannot be opened).
-    static func check(_ route: CompanionRoute, key: Data, request: CompanionRequest, timeout: TimeInterval) async -> CompanionResponse? {
-        guard let framed = try? CompanionChannel.frame(request, key: key, deviceID: PairedDevice.identifier(forKey: key)),
+    static func check(_ route: CompanionRoute, key: Data, request: CompanionRequest, timeout: TimeInterval,
+                      compress: Bool = false) async -> CompanionResponse? {
+        guard let framed = try? CompanionChannel.frame(request, key: key, deviceID: PairedDevice.identifier(forKey: key), compress: compress),
               let reply = try? await Exchange.run(route: route, key: key, payload: framed, timeout: timeout),
               let opened = try? CompanionSeal.open(reply, pairingKey: key, direction: .response),
               let response = try? CompanionWire.decode(CompanionResponse.self, from: opened),
@@ -210,6 +285,11 @@ enum RouteProbe {
         let answer: CompanionResponse
     }
 
+    struct Connected: Sendable {
+        let channel: CompanionChannel
+        let answer: CompanionResponse
+    }
+
     /// Checks every route at once and returns the best one that answered (`CompanionRoutes.pick`): the earlier routes get
     /// a short head start, so a LAN the phone already left does not hold up the Tailscale route. Each route gets its own
     /// request (`makeRequest`), since the Mac refuses a repeated id.
@@ -219,7 +299,8 @@ enum RouteProbe {
         return await withTaskGroup(of: (Int, CompanionResponse?)?.self) { group in
             for (index, route) in routes.enumerated() {
                 let request = requests[index]
-                group.addTask { (index, await RouteProbe.check(route, key: key, request: request, timeout: CompanionTiming.routeCheckTimeout)) }
+                let timeout = CompanionTiming.probeTimeout(for: route)
+                group.addTask { (index, await RouteProbe.check(route, key: key, request: request, timeout: timeout)) }
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(CompanionTiming.routeHeadStart * 1_000_000_000))
@@ -247,6 +328,73 @@ enum RouteProbe {
                     continue
                 }
             }
+            return nil
+        }
+    }
+
+    /// Races every route at once with live `CompanionChannel`s and sends `makeSubscribe()` on each, returning the best
+    /// channel already open and subscribed (`CompanionRoutes.pick`) and closing every losing channel. Eliminates the
+    /// extra `list` round-trip before opening a live connection.
+    static func connect(_ routes: [CompanionRoute], key: Data, makeSubscribe: () -> CompanionRequest) async -> Connected? {
+        guard !routes.isEmpty else { return nil }
+        let requests = routes.map { _ in makeSubscribe() }
+        return await withTaskGroup(of: (Int, Connected?)?.self) { group in
+            for (index, route) in routes.enumerated() {
+                let request = requests[index]
+                let timeout = CompanionTiming.probeTimeout(for: route)
+                group.addTask {
+                    guard let channel = CompanionChannel(route: route, key: key, onUpdate: nil) else { return (index, nil) }
+                    return await withTaskCancellationHandler {
+                        do {
+                            try await channel.open(timeout: timeout)
+                            let response = try await channel.request(request, timeout: timeout)
+                            guard response.id == request.id else {
+                                channel.close()
+                                return (index, nil)
+                            }
+                            return (index, Connected(channel: channel, answer: response))
+                        } catch {
+                            channel.close()
+                            return (index, nil)
+                        }
+                    } onCancel: {
+                        channel.close()
+                    }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(CompanionTiming.routeHeadStart * 1_000_000_000))
+                return nil
+            }
+            var candidates = [Connected?](repeating: nil, count: routes.count)
+            var answered = [Bool?](repeating: nil, count: routes.count)
+            var headStartPassed = false
+            func closeAll(except keep: Int? = nil) {
+                for (i, item) in candidates.enumerated() where i != keep {
+                    item?.channel.close()
+                }
+            }
+            while let result = await group.next() {
+                if let result {
+                    candidates[result.0] = result.1
+                    answered[result.0] = result.1 != nil
+                } else {
+                    headStartPassed = true
+                }
+                switch CompanionRoutes.pick(answered, headStartPassed: headStartPassed) {
+                case .route(let index):
+                    closeAll(except: index)
+                    group.cancelAll()
+                    return candidates[index]
+                case .unreachable:
+                    closeAll()
+                    group.cancelAll()
+                    return nil
+                case .wait:
+                    continue
+                }
+            }
+            closeAll()
             return nil
         }
     }

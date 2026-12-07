@@ -21,6 +21,12 @@ enum CompanionScope: String, Codable, CaseIterable, Sendable {
     case music
     /// Chat with Nook itself.
     case nookChat
+    /// Opt-in: approve high-risk tool/command/MCP/browser requests, use full agent permission modes, run Nook plans,
+    /// and send mail drafts from this phone. Off by default.
+    case fullControl
+
+    /// The default scopes granted to new pairings and legacy pairings before scopes existed (`fullControl` is opt-in).
+    static let standard: Set<CompanionScope> = [.read, .approve, .operate, .chats, .music, .nookChat]
 }
 
 enum CompanionScopes {
@@ -60,6 +66,8 @@ enum CompanionScopes {
         .music: .scope(.music),
         .chats: .scope(.nookChat), .chat: .scope(.nookChat), .ask: .scope(.nookChat), .chatStop: .scope(.nookChat),
         .watchConversation: .scope(.nookChat), .chatAct: .scope(.nookChat), .chatSearch: .scope(.nookChat),
+        // Approving a Nook plan or sending a mail draft also requires `approve` and `fullControl` where checked by the Mac.
+        .chatConfirm: .scope(.nookChat),
         // Nook's composer choices are part of chatting with Nook; changing them also needs *operate*, which the Mac
         // checks in the handler (`CompanionServer.setNookComposer`).
         .nookComposer: .scope(.nookChat), .nookComposerSet: .scope(.nookChat),
@@ -76,13 +84,15 @@ enum CompanionScopes {
         CompanionFeature.start: .operate, CompanionFeature.manage: .operate, CompanionFeature.workspace: .operate, CompanionFeature.steer: .operate,
         CompanionFeature.images: .operate, CompanionFeature.liveTimeline: .read, CompanionFeature.resume: .read, CompanionFeature.diff: .read,
         CompanionFeature.timeline: .read, CompanionFeature.home: .read, CompanionFeature.usage: .read,
-        CompanionFeature.liveActivity: .read, CompanionFeature.pullRequests: .read, CompanionFeature.attachments: .operate,
+        CompanionFeature.liveActivity: .read, CompanionFeature.liveRelayActivity: .read, CompanionFeature.sessionDeltas: .read,
+        CompanionFeature.pullRequests: .read, CompanionFeature.attachments: .operate,
         CompanionFeature.history: .read, CompanionFeature.filePreview: .operate, CompanionFeature.fullTranscript: .read,
         CompanionFeature.chat: .nookChat, CompanionFeature.music: .music, CompanionFeature.inbox: .chats,
         CompanionFeature.liveChats: .chats, CompanionFeature.avatars: .chats, CompanionFeature.appIcons: .chats, CompanionFeature.chatActions: .chats, CompanionFeature.pullActions: .read, CompanionFeature.issues: .read, CompanionFeature.notifySettings: .read,
-        CompanionFeature.liveConversation: .nookChat, CompanionFeature.nookChats: .nookChat,
+        CompanionFeature.liveConversation: .nookChat, CompanionFeature.nookChats: .nookChat, CompanionFeature.actionCards: .nookChat,
         CompanionFeature.nookComposer: .nookChat, CompanionFeature.actionSuggestions: .operate,
         CompanionFeature.gitQuick: .operate, CompanionFeature.scheduledTasks: .read, CompanionFeature.preview: .operate,
+        CompanionFeature.fullControl: .fullControl,
     ]
 
     /// Whether `granted` allows `op`. An op missing from the table is refused: a new op must be given its scope.
@@ -94,9 +104,10 @@ enum CompanionScopes {
         }
     }
 
-    /// Scopes from stored names; names this build does not know are dropped. Nil (a device paired before scopes) is all.
+    /// Scopes from stored names; names this build does not know are dropped. Nil (a device paired before scopes) gets
+    /// `CompanionScope.standard` (`fullControl` stays opt-in).
     static func parse(_ names: [String]?) -> Set<CompanionScope> {
-        guard let names else { return Set(CompanionScope.allCases) }
+        guard let names else { return CompanionScope.standard }
         return Set(names.compactMap(CompanionScope.init(rawValue:)))
     }
 
@@ -111,7 +122,11 @@ enum CompanionScopes {
         var response = response
         if !granted.contains(.read) {
             response.sessions = response.sessions.map { _ in [] }
+            response.sessionsChanged = nil
+            response.sessionsRemoved = nil
+            response.sessionsOrder = nil
             response.timeline = nil
+            response.timelineAppend = nil
             response.entryText = nil
             response.home = nil
             response.usage = nil
@@ -160,6 +175,6 @@ enum CompanionScopes {
 }
 
 extension PairedDevice {
-    /// What this phone may do; everything for a phone paired before scopes existed.
+    /// What this phone may do; `CompanionScope.standard` for a phone paired before scopes existed.
     var grantedScopes: Set<CompanionScope> { CompanionScopes.parse(scopes) }
 }

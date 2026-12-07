@@ -557,7 +557,7 @@ struct ChatView: View {
                         AskNook { send($0) }
                     }
                 }
-                ForEach(lines) { ChatLineView(line: $0) }
+                ForEach(lines) { ChatLineView(line: $0, conversation: id) }
                 if sending, lines.last?.fromNook != true { ThinkingLine(status: "") }
                 // What waits for the Mac, dimmed, until it takes it.
                 ForEach(waiting) { entry in
@@ -691,6 +691,7 @@ struct ChatView: View {
 /// both read alike, as on the Mac.
 struct ChatLineView: View {
     let line: ChatLine
+    let conversation: String?
 
     var body: some View {
         if line.fromNook {
@@ -699,9 +700,17 @@ struct ChatLineView: View {
             } else {
                 TranscriptReply(text: line.text, date: Date(timeIntervalSince1970: line.date), failed: line.failed,
                                 footer: !line.streaming) {
+                    if let plan = line.plan {
+                        ChatPlanCardView(plan: plan, conversation: conversation, messageID: line.id)
+                    }
+                    if let mails = line.mails, !mails.isEmpty {
+                        ForEach(mails) { mail in
+                            ChatMailCardView(mail: mail, conversation: conversation)
+                        }
+                    }
                     if line.onMac {
                         Label {
-                            Text("Nook made a plan, draft or chart: see it on your Mac.").foregroundStyle(Theme.textStrong)
+                            Text("Nook made a chart or page: see it on your Mac.").foregroundStyle(Theme.textStrong)
                         } icon: {
                             Image(icon: "laptopcomputer").foregroundStyle(Theme.amber)
                         }
@@ -712,6 +721,244 @@ struct ChatLineView: View {
             }
         } else {
             TranscriptUserMessage(text: line.text)
+        }
+    }
+}
+
+/// Interactive action plan card inside a Nook chat message (`CompanionFeature.actionCards`).
+private struct ChatPlanCardView: View {
+    @EnvironmentObject private var client: CompanionClient
+    let plan: ChatPlanCard
+    let conversation: String?
+    let messageID: String
+    @State private var busy = false
+
+    private var canAct: Bool { conversation != nil && !client.isOffline && !busy }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: "checklist").foregroundStyle(Theme.iris)
+                Text("Action plan").font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: Theme.Spacing.sm)
+                statusBadge
+            }
+            ForEach(plan.steps) { step in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
+                    Image(icon: stepSymbol(step.state))
+                        .font(Theme.TextStyle.detail)
+                        .foregroundStyle(stepColor(step.state))
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                        Text(verbatim: step.text)
+                            .font(Theme.TextStyle.body)
+                            .foregroundStyle(step.included ? Theme.paper : Theme.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let detail = step.detail, !detail.isEmpty {
+                            Text(verbatim: detail)
+                                .font(Theme.TextStyle.caption)
+                                .foregroundStyle(Theme.textTertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            if let summary = plan.summary, !summary.isEmpty {
+                Text(verbatim: summary)
+                    .font(Theme.TextStyle.detail)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if plan.state == "waiting" || plan.state == "failed" {
+                HStack(spacing: Theme.Spacing.sm) {
+                    if plan.canRun {
+                        Button { trigger(.planRun) } label: {
+                            Label(plan.state == "failed" ? String(localized: "Retry") : String(localized: "Approve & Run"),
+                                  systemImage: "play.fill")
+                                .font(Theme.TextStyle.label).foregroundStyle(Theme.onIris)
+                                .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 36)
+                                .background(Capsule().fill(Theme.iris))
+                        }
+                        .buttonStyle(PressFade())
+                        .disabled(!canAct)
+                    }
+                    Button { trigger(.planCancel) } label: {
+                        Text("Cancel")
+                            .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 36)
+                            .background(Capsule().strokeBorder(Theme.hairline))
+                    }
+                    .buttonStyle(PressFade())
+                    .disabled(!canAct)
+                }
+                if plan.needsFullControl == true {
+                    Text("Enable Full Control in Nook Settings on your Mac to run plans from this iPhone.")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(Theme.Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .roundedBackground(Theme.field, radius: Theme.Radius.card)
+        .onChange(of: plan.state) { _, _ in busy = false }
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        switch plan.state {
+        case "running":
+            HStack(spacing: Theme.Spacing.xs) {
+                ProgressView().controlSize(.mini)
+                Text("Running…").font(Theme.TextStyle.caption).foregroundStyle(Theme.blue)
+            }
+        case "done":
+            Text("Done").font(Theme.TextStyle.caption).foregroundStyle(Theme.mint)
+        case "failed":
+            Text("Failed").font(Theme.TextStyle.caption).foregroundStyle(Theme.coral)
+        case "cancelled":
+            Text("Cancelled").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+        default:
+            Text("Waiting").font(Theme.TextStyle.caption).foregroundStyle(Theme.amber)
+        }
+    }
+
+    private func stepSymbol(_ state: String) -> String {
+        switch state {
+        case "done", "verified": return "checkmark.circle.fill"
+        case "running": return "circle.dotted"
+        case "failed": return "exclamationmark.triangle.fill"
+        case "skipped", "duplicate": return "minus.circle"
+        default: return "circle"
+        }
+    }
+
+    private func stepColor(_ state: String) -> Color {
+        switch state {
+        case "done", "verified": return Theme.mint
+        case "running": return Theme.blue
+        case "failed": return Theme.coral
+        default: return Theme.textTertiary
+        }
+    }
+
+    private func trigger(_ action: ChatConfirmAction) {
+        guard let conversation else { return }
+        busy = true
+        if action == .planRun { Haptics.success() } else { Haptics.tap() }
+        Task {
+            _ = await client.confirmChat(conversation: conversation, item: messageID, action: action)
+            busy = false
+        }
+    }
+}
+
+/// Interactive mail draft card inside a Nook chat message (`CompanionFeature.actionCards`).
+private struct ChatMailCardView: View {
+    @EnvironmentObject private var client: CompanionClient
+    let mail: ChatMailCard
+    let conversation: String?
+    @State private var busy = false
+
+    private var canAct: Bool { conversation != nil && !client.isOffline && !busy }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(icon: "envelope").foregroundStyle(Theme.iris)
+                Text("Mail draft").font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: Theme.Spacing.sm)
+                statusBadge
+            }
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text(verbatim: "To: \(mail.to)")
+                    .font(Theme.TextStyle.caption).foregroundStyle(Theme.textSecondary)
+                if let cc = mail.cc, !cc.isEmpty {
+                    Text(verbatim: "Cc: \(cc)")
+                        .font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+                }
+                if !mail.subject.isEmpty {
+                    Text(verbatim: mail.subject)
+                        .font(Theme.TextStyle.label).foregroundStyle(Theme.paper)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !mail.body.isEmpty {
+                    Text(verbatim: mail.body)
+                        .font(Theme.TextStyle.detail).foregroundStyle(Theme.textStrong)
+                        .lineLimit(6)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let error = mail.error, !error.isEmpty {
+                Text(verbatim: error)
+                    .font(Theme.TextStyle.caption).foregroundStyle(Theme.coral)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if mail.state == "draft" || mail.state == "failed" {
+                HStack(spacing: Theme.Spacing.sm) {
+                    if mail.canSend {
+                        Button { trigger(.mailSend) } label: {
+                            Label(mail.state == "failed" ? String(localized: "Retry") : String(localized: "Send"),
+                                  systemImage: "paperplane.fill")
+                                .font(Theme.TextStyle.label).foregroundStyle(Theme.onIris)
+                                .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 36)
+                                .background(Capsule().fill(Theme.iris))
+                        }
+                        .buttonStyle(PressFade())
+                        .disabled(!canAct)
+                    }
+                    Button { trigger(.mailDismiss) } label: {
+                        Text("Dismiss")
+                            .font(Theme.TextStyle.label).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, Theme.Spacing.lg).frame(minHeight: 36)
+                            .background(Capsule().strokeBorder(Theme.hairline))
+                    }
+                    .buttonStyle(PressFade())
+                    .disabled(!canAct)
+                }
+                if mail.needsFullControl == true {
+                    Text("Enable Full Control in Nook Settings on your Mac to send mail from this iPhone.")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(Theme.Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .roundedBackground(Theme.field, radius: Theme.Radius.card)
+        .onChange(of: mail.state) { _, _ in busy = false }
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        switch mail.state {
+        case "sending":
+            HStack(spacing: Theme.Spacing.xs) {
+                ProgressView().controlSize(.mini)
+                Text("Sending…").font(Theme.TextStyle.caption).foregroundStyle(Theme.blue)
+            }
+        case "sent":
+            Text("Sent").font(Theme.TextStyle.caption).foregroundStyle(Theme.mint)
+        case "opened":
+            Text("Opened").font(Theme.TextStyle.caption).foregroundStyle(Theme.mint)
+        case "dismissed":
+            Text("Dismissed").font(Theme.TextStyle.caption).foregroundStyle(Theme.textTertiary)
+        case "failed":
+            Text("Failed").font(Theme.TextStyle.caption).foregroundStyle(Theme.coral)
+        default:
+            Text("Draft").font(Theme.TextStyle.caption).foregroundStyle(Theme.amber)
+        }
+    }
+
+    private func trigger(_ action: ChatConfirmAction) {
+        guard let conversation else { return }
+        busy = true
+        if action == .mailSend { Haptics.success() } else { Haptics.tap() }
+        Task {
+            _ = await client.confirmChat(conversation: conversation, item: mail.id, action: action)
+            busy = false
         }
     }
 }

@@ -7,9 +7,10 @@ extension CompanionServer {
     // MARK: Starting a session
 
     /// The agents that can start here, the folders you worked in recently, and your defaults from the composer.
-    func launchOptions(_ request: CompanionRequest, app: AppModel) async -> CompanionResponse {
+    func launchOptions(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
         let workspace = app.workspace
         let settings = workspace.settings
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         let agents = launchableProviders(app).map { provider in
             // The models of the composer's menu ("" is the agent's own default), so the phone picks from the same list.
             let models = app.models(for: provider).prefix(16).map {
@@ -18,8 +19,8 @@ extension CompanionServer {
             var agent = LaunchOptions.Agent(id: provider.rawValue, name: provider.displayName, canPlan: provider.capabilities.planMode,
                                             models: Array(models), defaultModel: settings.model(for: provider),
                                             canMainThread: MainThread.offered(provider: provider, access: settings.bridgeAccess))
-            // Effort and access as the composer offers them, access never above "allow edits" (`agentsTab`).
-            let choices = launchChoices(provider, app: app)
+            // Effort and access as the composer offers them, access capped unless `fullControl` is enabled (`agentsTab`).
+            let choices = launchChoices(provider, app: app, fullControl: fullControl)
             agent.efforts = choices.efforts.isEmpty ? nil : choices.efforts
             agent.defaultEffort = choices.defaultEffort
             agent.permissions = choices.permissions
@@ -61,13 +62,14 @@ extension CompanionServer {
     }
 
     /// Starts a session the way the composer would, with your remembered account, model and effort for that agent in that folder.
-    func launch(_ request: CompanionRequest, app: AppModel) async -> CompanionResponse {
+    func launch(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
         let workspace = app.workspace
         let settings = workspace.settings
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         // Started before (from the phone's outbox, after a restart of Nook): the same session, not a second one.
         let command = SessionCommand.phone(request.id)
         if let earlier = workspace.commandReceipt(command), let created = earlier.created {
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app), created: created)
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl), created: created)
         }
         guard let launch = request.launch, let provider = RunProvider(rawValue: launch.agent),
               launchableProviders(app).contains(provider),
@@ -107,7 +109,8 @@ extension CompanionServer {
         }
         if launch.mainThread == true, MainThread.offered(provider: provider, access: settings.bridgeAccess) { config.mainThread = true }
         config.mode = plan ? .plan : .agent
-        config.permission = phonePermission(provider, asked: launch.permission, preferred: defaults.permission(for: provider), plan: plan)
+        config.permission = phonePermission(provider, asked: launch.permission, preferred: defaults.permission(for: provider),
+                                            plan: plan, fullControl: fullControl)
         config.projectPath = project
         config.worktreeRoot = settings.worktreeRoot
         if launch.worktree {
@@ -131,7 +134,7 @@ extension CompanionServer {
             let id = try await workspace.start(config, allowSharedFolder: false)
             workspace.recordCommand(command, .started, created: id.uuidString)
             audit("start", "\(provider.displayName) · \(workspace.run(id)?.title ?? "")")
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app), created: id.uuidString)
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl), created: id.uuidString)
         } catch {
             return .failure(request.id, .failed, message: error.localizedDescription)
         }
@@ -150,11 +153,10 @@ extension CompanionServer {
         }
     }
 
-    /// Your default for this agent, at most "allow edits": a session started from a phone always keeps asking. "Auto"
-    /// steps down to "allow edits" too (`PermissionPolicy.isUnattendedSafe`): its reviewer would approve commands nobody
-    /// at the Mac sees. Plan mode takes the safest policy, as the composer does.
-    func phonePermission(_ provider: RunProvider, preferred: PermissionPolicy, plan: Bool) -> PermissionPolicy {
-        let offered = provider.capabilities.policies.filter(\.isUnattendedSafe)
+    /// Your default for this agent, capped at "allow edits" unless `fullControl` is enabled for this phone. Plan mode
+    /// always takes the safest policy, as the composer does.
+    func phonePermission(_ provider: RunProvider, preferred: PermissionPolicy, plan: Bool, fullControl: Bool = false) -> PermissionPolicy {
+        let offered = fullControl ? provider.capabilities.policies : provider.capabilities.policies.filter(\.isUnattendedSafe)
         if plan { return offered.first ?? .acceptEdits }
         return offered.contains(preferred) ? preferred : (offered.contains(.acceptEdits) ? .acceptEdits : (offered.first ?? .acceptEdits))
     }
@@ -414,7 +416,8 @@ extension CompanionServer {
         return actions
     }
 
-    func manage(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func manage(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         guard let session = request.session, let action = request.item.flatMap(SessionAction.init(rawValue:)) else {
             return .failure(request.id, .badRequest)
         }
@@ -422,17 +425,17 @@ extension CompanionServer {
             // A terminal agent that is done reads as seen, as on the Mac's list (only the Mac's visit mark changes).
             if action == .markRead {
                 Self.visit(session)
-                return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
             }
             guard action == .end else { return .failure(request.id, .notAllowedFromPhone) }
             if let error = CompanionAgents.end(app, session: session) { return .failure(request.id, error) }
             audit("end", session)
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
         }
         let workspace = app.workspace
         guard let runID = UUID(uuidString: session), let run = workspace.run(runID) else { return .failure(request.id, .unknownSession) }
         // The Agents tab's own actions (`CompanionFeature.agentsTab`, `CompanionServer+Sessions.swift`).
-        if SessionAction.agentsTab.contains(action) { return manageTab(action, run: run, request: request, app: app) }
+        if SessionAction.agentsTab.contains(action) { return manageTab(action, run: run, request: request, deviceID: deviceID, app: app) }
         guard Self.actions(run, now: Date(), access: workspace.settings.bridgeAccess).contains(action) else { return .failure(request.id, .notAllowedFromPhone) }
         switch action {
         case .rename:
@@ -468,7 +471,7 @@ extension CompanionServer {
             return .failure(request.id, .notAllowedFromPhone)
         }
         audit(action.rawValue, run.title)
-        return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+        return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
     }
 
     // MARK: Nook's own chats
@@ -482,13 +485,13 @@ extension CompanionServer {
         return response
     }
 
-    func chat(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func chat(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         guard let id = request.conversation.flatMap(UUID.init(uuidString:)), let conversation = app.chat.conversation(id) else {
             return .failure(request.id, .unknownSession)
         }
         // Read on the phone is read: the Mac does not mark it as new anymore.
         if conversation.unread, !conversation.busy { app.chat.setUnread(false, [id]) }
-        return CompanionResponse(id: request.id, ok: true, messages: lines(conversation))
+        return CompanionResponse(id: request.id, ok: true, messages: lines(conversation, app: app, granted: scopes(of: deviceID)))
     }
 
     /// The Nook conversation the phone has open (`CompanionOp.watchConversation`): read as `chat` reads it, and from now
@@ -500,7 +503,7 @@ extension CompanionServer {
             peer?.sentMessages = nil
             return CompanionResponse(id: request.id, ok: true)
         }
-        var response = chat(request, app: app)
+        var response = chat(request, deviceID: deviceID, app: app)
         guard response.ok, let id = request.conversation, let messages = response.messages else { return response }
         if let peer {
             peer.watchConversation = id
@@ -517,9 +520,9 @@ extension CompanionServer {
         return response
     }
 
-    /// A question to Nook, answered by the same brain pipeline as on the Mac. Plans and drafts in the answer still wait
-    /// for approval on the Mac. The notch stays as it is.
-    func ask(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    /// A question to Nook, answered by the same brain pipeline as on the Mac. Plans and drafts in the answer appear as
+    /// interactive cards (`CompanionFeature.actionCards`) and can be approved directly when `fullControl` is enabled.
+    func ask(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         guard app.settings.brainReady else { return .failure(request.id, .failed, message: "nobrain") }
         // A picture without words asks what is on it, as on the Mac.
         let pictured = request.images?.isEmpty == false
@@ -537,35 +540,168 @@ extension CompanionServer {
         }
         // Pictures go with the question as the Mac's composer adds them (`CompanionFeature.nookChats`).
         guard let images = phoneImages(request.images) else { return .failure(request.id, .badRequest) }
+        let granted = scopes(of: deviceID)
         // Nook still answers in this conversation: the question waits in line as on the Mac (`handleUserText`) and
         // goes once the answer is done, instead of stopping it.
         if app.chat.isBusy(id) {
             guard app.chat.enqueue(text, images: images, conversation: id) else { return .failure(request.id, .busy) }
             audit("ask_queued", app.chat.conversation(id)?.title ?? "")
-            return CompanionResponse(id: request.id, ok: true, message: "queued", messages: app.chat.conversation(id).map(lines),
+            return CompanionResponse(id: request.id, ok: true, message: "queued",
+                                     messages: app.chat.conversation(id).map { lines($0, app: app, granted: granted) },
                                      created: id.uuidString)
         }
         app.ask(text, images: images, in: id, reveal: false)
         audit("ask", app.chat.conversation(id)?.title ?? "")
-        return CompanionResponse(id: request.id, ok: true, messages: app.chat.conversation(id).map(lines), created: id.uuidString)
+        return CompanionResponse(id: request.id, ok: true,
+                                 messages: app.chat.conversation(id).map { lines($0, app: app, granted: granted) },
+                                 created: id.uuidString)
     }
 
-    func stopChat(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func stopChat(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         guard let id = request.conversation.flatMap(UUID.init(uuidString:)), let conversation = app.chat.conversation(id) else {
             return .failure(request.id, .unknownSession)
         }
         app.stop(conversation: id)
         audit("chat_stop", conversation.title)
-        return CompanionResponse(id: request.id, ok: true, messages: app.chat.conversation(id).map(lines))
+        let granted = scopes(of: deviceID)
+        return CompanionResponse(id: request.id, ok: true,
+                                 messages: app.chat.conversation(id).map { lines($0, app: app, granted: granted) })
     }
 
-    func lines(_ conversation: Conversation) -> [ChatLine] {
-        let lines = conversation.messages.suffix(60).map { message in
-            ChatLine(id: message.id.uuidString, fromNook: message.role == .nook, text: CompanionPolicy.clip(message.text),
-                     date: message.date.timeIntervalSince1970, streaming: message.streaming,
-                     status: CompanionPolicy.clip(message.status, limit: 120), failed: message.isError,
-                     onMac: !message.actions.isEmpty || !message.mails.isEmpty || !message.charts.isEmpty)
+    /// Approves, cancels, sends or dismisses a Nook chat message's proposed action plan or mail draft (`CompanionOp.chatConfirm`).
+    func chatConfirm(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
+        guard let convID = request.conversation.flatMap(UUID.init(uuidString:)),
+              let itemID = request.item.flatMap(UUID.init(uuidString:)),
+              let action = request.text.flatMap(ChatConfirmAction.init(rawValue:)) else {
+            return .failure(request.id, .badRequest)
+        }
+        guard let conversation = app.chat.conversation(convID) else {
+            return .failure(request.id, .unknownSession)
+        }
+        let granted = scopes(of: deviceID)
+        guard granted.contains(.nookChat), granted.contains(.approve) else {
+            return .failure(request.id, .notAllowedFromPhone, message: "scope")
+        }
+        let needsFullControl: Bool
+        switch action {
+        case .planRun, .mailSend, .mailOpen: needsFullControl = true
+        case .planCancel, .mailDismiss: needsFullControl = false
+        }
+        if needsFullControl, !granted.contains(.fullControl) {
+            return .failure(request.id, .notAllowedFromPhone, message: "fullControl")
+        }
+        switch action {
+        case .planRun:
+            guard let message = conversation.messages.first(where: { $0.id == itemID }),
+                  !message.actions.isEmpty, !message.planArchived else {
+                return .failure(request.id, .unknownItem)
+            }
+            _ = app.runPlan(itemID, approval: "companion_plan")
+            audit("plan_run", conversation.title)
+        case .planCancel:
+            guard let message = conversation.messages.first(where: { $0.id == itemID }),
+                  !message.actions.isEmpty else {
+                return .failure(request.id, .unknownItem)
+            }
+            app.cancelPlan(itemID)
+            audit("plan_cancel", conversation.title)
+        case .mailSend, .mailDismiss, .mailOpen:
+            guard let draft = conversation.messages.lazy.flatMap(\.mails).first(where: { $0.id == itemID }) else {
+                return .failure(request.id, .unknownItem)
+            }
+            switch action {
+            case .mailSend:
+                guard draft.isOpen, draft.savedDraft == nil else { return .failure(request.id, .badRequest) }
+                _ = await app.deliverMail(draft, approval: "companion_mail")
+                audit("mail_send", draft.subject)
+            case .mailDismiss:
+                app.dismissMail(draft)
+                audit("mail_dismiss", draft.subject)
+            case .mailOpen:
+                app.openMail(draft)
+                audit("mail_open", draft.subject)
+            default:
+                break
+            }
+        }
+        let updated = app.chat.conversation(convID)
+        var response = chats(request, app: app)
+        response.messages = updated.map { lines($0, app: app, granted: granted) }
+        response.messagesConversation = convID.uuidString
+        return response
+    }
+
+    func lines(_ conversation: Conversation, app: AppModel, granted: Set<CompanionScope> = CompanionScope.standard) -> [ChatLine] {
+        let canApprove = granted.contains(.approve)
+        let hasFullControl = granted.contains(.fullControl)
+        let lines = conversation.messages.suffix(60).map { message -> ChatLine in
+            let plan = Self.planCard(for: message, app: app, canApprove: canApprove, hasFullControl: hasFullControl)
+            let mails = Self.mailCards(for: message, canApprove: canApprove, hasFullControl: hasFullControl)
+            return ChatLine(id: message.id.uuidString, fromNook: message.role == .nook, text: CompanionPolicy.clip(message.text),
+                            date: message.date.timeIntervalSince1970, streaming: message.streaming,
+                            status: CompanionPolicy.clip(message.status, limit: 120), failed: message.isError,
+                            onMac: !message.charts.isEmpty, plan: plan, mails: mails)
         }
         return CompanionPolicy.newestFitting(Array(lines))
+    }
+
+    private static func planCard(for message: ChatMessage, app: AppModel, canApprove: Bool, hasFullControl: Bool) -> ChatPlanCard? {
+        guard !message.actions.isEmpty, !message.planArchived else { return nil }
+        let formatted = app.planSteps(message.actions)
+        let steps = formatted.enumerated().map { index, step -> ChatPlanCard.Step in
+            let included = index < message.actionIncluded.count ? message.actionIncluded[index] : true
+            let rawState = index < message.actionStates.count ? message.actionStates[index] : .pending
+            let mapped = stepState(rawState)
+            return ChatPlanCard.Step(id: step.number, text: CompanionPolicy.clip(step.text, limit: 240),
+                                     tag: CompanionPolicy.clip(step.tag, limit: 40), included: included,
+                                     state: mapped.state, detail: mapped.detail)
+        }
+        let (state, summary): (String, String?)
+        let actionable: Bool
+        switch message.planState {
+        case .pending: (state, summary, actionable) = ("waiting", nil, true)
+        case .running: (state, summary, actionable) = ("running", nil, false)
+        case .done(let text): (state, summary, actionable) = ("done", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 200), false)
+        case .cancelled: (state, summary, actionable) = ("cancelled", nil, false)
+        case .failed(let text): (state, summary, actionable) = ("failed", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 200), true)
+        }
+        let canRun = actionable && canApprove && hasFullControl
+        let needsFullControl: Bool? = (actionable && canApprove && !hasFullControl) ? true : nil
+        return ChatPlanCard(state: state, summary: summary, steps: steps, canRun: canRun, needsFullControl: needsFullControl)
+    }
+
+    private static func stepState(_ state: ActionStepState) -> (state: String, detail: String?) {
+        switch state {
+        case .pending, .approved, .notRun: return ("pending", nil)
+        case .running: return ("running", nil)
+        case .done(let text): return ("done", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 160))
+        case .verified(let text): return ("verified", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 160))
+        case .failed(let text): return ("failed", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 160))
+        case .skipped: return ("skipped", nil)
+        case .duplicate(let text): return ("duplicate", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 160))
+        }
+    }
+
+    private static func mailCards(for message: ChatMessage, canApprove: Bool, hasFullControl: Bool) -> [ChatMailCard]? {
+        guard !message.mails.isEmpty else { return nil }
+        return message.mails.prefix(8).map { draft in
+            let (state, error): (String, String?)
+            switch draft.state {
+            case .draft: (state, error) = ("draft", nil)
+            case .sending: (state, error) = ("sending", nil)
+            case .sent: (state, error) = ("sent", nil)
+            case .opened: (state, error) = ("opened", nil)
+            case .dismissed: (state, error) = ("dismissed", nil)
+            case .failed(let text): (state, error) = ("failed", text.isEmpty ? nil : CompanionPolicy.clip(text, limit: 200))
+            }
+            let sendable = draft.isOpen && draft.savedDraft == nil
+            let canSend = sendable && canApprove && hasFullControl
+            let needsFullControl: Bool? = (sendable && canApprove && !hasFullControl) ? true : nil
+            return ChatMailCard(id: draft.id.uuidString, to: CompanionPolicy.clip(draft.to, limit: 200),
+                                cc: draft.cc.isEmpty ? nil : CompanionPolicy.clip(draft.cc, limit: 200),
+                                subject: CompanionPolicy.clip(draft.subject, limit: 200),
+                                body: CompanionPolicy.clip(draft.body, limit: 2_000),
+                                state: state, error: error, canSend: canSend, needsFullControl: needsFullControl)
+        }
     }
 }

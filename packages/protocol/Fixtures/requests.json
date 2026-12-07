@@ -80,6 +80,7 @@
     { "name": "servers", "core": false, "json": { "id": "PV1", "sent": 1700000400, "op": "servers", "session": "S1" } },
     { "name": "preview", "core": false, "json": { "id": "PV2", "sent": 1700000401, "op": "preview", "session": "S1",
       "preview": { "port": 5173, "method": "POST", "path": "/api/todos?x=1", "headers": { "Content-Type": "application/json" },
-        "body": "e30=", "token": "T1", "offset": 131072 } } }
+        "body": "e30=", "token": "T1", "offset": 131072 } } },
+    { "name": "chatConfirm", "core": false, "json": { "id": "CC1", "sent": 1700000402, "op": "chatConfirm", "conversation": "C1", "item": "M1", "text": "planRun" } }
   ]
 }

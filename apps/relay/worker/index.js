@@ -4,7 +4,7 @@ import { guestResponse } from "./guest.js";
 import { HookLogic, answerResponse, isHook, mayListen, readLimited } from "./hooks.js";
 import { TunnelLogic, mayListenMCP, routeMCP } from "./mcp.js";
 import { admit, handlePush } from "./push.js";
-import { RoomLogic } from "./room.js";
+import { RoomLogic, checkMacAuth } from "./room.js";
 
 // Nook's relay (docs/COMPANION.md, "Away from home"): lets the iPhone companion reach Nook on a Mac from anywhere,
 // without Tailscale and without a port opened on the router. The Mac keeps one outgoing WebSocket per paired phone;
@@ -30,6 +30,15 @@ export default {
     if (url.pathname === "/v1/push") {
       return handlePush(request, env, {
         fetch: (input, init) => fetch(input, init),
+        // Verify optional Mac auth token against the room's bound token (backward-compatible if unbound).
+        verifyAuth: async (room, auth) => {
+          const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
+          const answer = await stub.fetch("https://auth/verify-auth", {
+            method: "POST",
+            body: JSON.stringify({ auth: auth ?? null }),
+          });
+          return answer.status === 200;
+        },
         // One Durable Object per room and per token keeps the count, so the limit holds across the Worker's instances.
         limit: async (name, limits) => {
           const stub = env.ROOMS.get(env.ROOMS.idFromName(name));
@@ -94,6 +103,15 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    // Verifies or binds the room's Mac authentication token for /v1/push.
+    if (url.pathname === "/verify-auth") {
+      const { auth } = await request.json();
+      const stored = await this.ctx.storage.get("mac-auth");
+      const verdict = checkMacAuth(auth, stored);
+      if (!verdict.ok) return new Response(null, { status: 403 });
+      if (verdict.bind) await this.ctx.storage.put("mac-auth", verdict.bind);
+      return new Response(null, { status: 200 });
+    }
     // The push limiter (push.js): this object then counts pushes for one room or one token, and holds no sockets.
     if (url.pathname === "/limit") {
       const limits = await request.json();
@@ -122,6 +140,12 @@ export class Room extends DurableObject {
       return answerResponse(answer);
     }
     const role = url.searchParams.get("role");
+    if (role === "mac") {
+      const stored = await this.ctx.storage.get("mac-auth");
+      const verdict = checkMacAuth(url.searchParams.get("auth"), stored);
+      if (!verdict.ok) return new Response("Not allowed\n", { status: 403 });
+      if (verdict.bind) await this.ctx.storage.put("mac-auth", verdict.bind);
+    }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.logic.accept(server, role);

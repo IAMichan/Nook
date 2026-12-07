@@ -205,13 +205,64 @@ final class CompanionRoutesTests: XCTestCase {
     }
 
     func testEverySideEffectIsKeptAndNoRead() {
-        for op in [CompanionOp.send, .answer, .decide, .stop, .start, .ask, .inboxSend, .manage, .chatStop, .music, .inboxMark,
-                   .register, .unregister, .liveActivity] {
+        for op in [CompanionOp.send, .answer, .decide, .stop, .start, .ask, .inboxSend, .manage, .chatStop, .chatConfirm, .music,
+                   .inboxMark, .register, .unregister, .liveActivity] {
             XCTAssertTrue(CommandReceipts.keeps(op), "\(op)")
         }
         for op in [CompanionOp.hello, .list, .options, .timeline, .chats, .chat, .home, .usage, .inbox, .inboxChat, .subscribe, .ping] {
             XCTAssertFalse(CommandReceipts.keeps(op), "\(op)")
         }
+    }
+
+    func testProbeTimeoutAdaptsToRouteKind() {
+        XCTAssertEqual(CompanionTiming.probeTimeout(for: CompanionRoute(host: "192.168.1.10", port: 5000)),
+                       CompanionTiming.probeTimeoutLAN)
+        XCTAssertEqual(CompanionTiming.probeTimeout(for: CompanionRoute(host: "mac.local", port: 5000)),
+                       CompanionTiming.probeTimeoutLAN)
+        XCTAssertEqual(CompanionTiming.probeTimeout(for: CompanionRoute(host: "100.64.0.1", port: 5000, tailnet: true)),
+                       CompanionTiming.probeTimeoutRemote)
+        XCTAssertEqual(CompanionTiming.probeTimeout(for: .viaRelay("https://relay.example.com")),
+                       CompanionTiming.probeTimeoutRemote)
+        XCTAssertGreaterThan(CompanionTiming.probeTimeoutRemote, CompanionTiming.probeTimeoutLAN)
+    }
+
+    func testWakeupReplacementDelay() {
+        XCTAssertEqual(CompanionWakeup.probe.replacementDelay, CompanionTiming.resumeReplacementAfter)
+        XCTAssertEqual(CompanionWakeup.reconnect.replacementDelay, 0)
+    }
+
+    func testSilentRouteBackoffEscalatesCapsAndResets() {
+        var backoff = SilentRouteBackoff()
+        let lan = CompanionRoute(host: "192.168.1.10", port: 5000)
+        let tail = CompanionRoute(host: "100.64.0.2", port: 5000, tailnet: true)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertTrue(backoff.allows(lan, now: t0))
+        let first = backoff.recordSilent(lan, now: t0)
+        XCTAssertEqual(first, CompanionTiming.betterRouteEvery)
+        XCTAssertFalse(backoff.allows(lan, now: t0.addingTimeInterval(first - 1)))
+        XCTAssertTrue(backoff.allows(lan, now: t0.addingTimeInterval(first)))
+        XCTAssertTrue(backoff.allows(tail, now: t0), "backoff is tracked per route")
+
+        let second = backoff.recordSilent(lan, now: t0.addingTimeInterval(first))
+        XCTAssertEqual(second, CompanionTiming.betterRouteEvery * 2)
+
+        var last = second
+        var cursor = t0.addingTimeInterval(first + second)
+        for _ in 0..<8 {
+            last = backoff.recordSilent(lan, now: cursor)
+            cursor = cursor.addingTimeInterval(last)
+        }
+        XCTAssertEqual(last, CompanionTiming.silentRouteMaxBackoff)
+
+        backoff.recordAnswered(lan)
+        XCTAssertTrue(backoff.allows(lan, now: t0))
+
+        _ = backoff.recordSilent(lan, now: t0)
+        _ = backoff.recordSilent(tail, now: t0)
+        backoff.reset()
+        XCTAssertTrue(backoff.allows(lan, now: t0))
+        XCTAssertTrue(backoff.allows(tail, now: t0))
     }
 
     func testARequestThatFailedInPassingGetsThroughAgain() {

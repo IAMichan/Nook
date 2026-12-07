@@ -93,7 +93,7 @@ impl CompanionStore {
     pub fn load(path: PathBuf, secrets: Arc<dyn SecretStore>) -> Self {
         let mut stored: Stored = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         stored.devices.retain(|d| key_from(&*secrets, &d.id).is_some());
-        Self { path, secrets, stored: Mutex::new(stored), pending: Mutex::new(None), pending_scopes: Mutex::new(scopes::all()) }
+        Self { path, secrets, stored: Mutex::new(stored), pending: Mutex::new(None), pending_scopes: Mutex::new(scopes::standard()) }
     }
 
     pub fn load_default(secrets: Arc<dyn SecretStore>) -> Self {
@@ -341,7 +341,7 @@ impl CompanionStore {
             true,
         );
         self.cancel_pairing();
-        self.set_pending_scopes(scopes::all());
+        self.set_pending_scopes(scopes::standard());
         Some(device)
     }
 

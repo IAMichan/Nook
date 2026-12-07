@@ -15,6 +15,9 @@ struct CompanionScopeToggles: View {
                     if on { next.insert(scope) } else { next.remove(scope) }
                     scopes = next
                 }))
+            if scope == .fullControl {
+                SettingNote(tr("companion.scope.fullControl.note"))
+            }
         }
     }
 
@@ -26,6 +29,7 @@ struct CompanionScopeToggles: View {
         case .chats: return tr("companion.scope.chats")
         case .music: return tr("companion.scope.music")
         case .nookChat: return tr("companion.scope.nookChat")
+        case .fullControl: return tr("companion.scope.fullControl")
         }
     }
 }

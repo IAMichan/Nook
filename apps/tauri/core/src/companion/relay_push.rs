@@ -81,6 +81,9 @@ pub struct RelayPushRequest {
     /// "fcm" for an Android phone; none for Apple's push.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// Host auth token (`transport::relay_mac_auth`) proving the sender holds the pairing key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<String>,
 }
 
 /// The service name of a Firebase Cloud Messaging token (`FCMToken.service`), as `register` sends it in `item`.
@@ -130,6 +133,7 @@ fn is_room(text: &str) -> bool {
 }
 
 /// The request for one phone around an envelope `seal` made (`RelayPush.request`); none when something does not fit.
+#[allow(clippy::too_many_arguments)]
 pub fn request(
     envelope: &[u8],
     room: &str,
@@ -152,6 +156,7 @@ pub fn request(
         collapse,
         urgent,
         service: fcm.then(|| FCM.into()),
+        auth: None,
     })
 }
 

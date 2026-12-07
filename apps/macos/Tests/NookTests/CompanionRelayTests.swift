@@ -31,10 +31,18 @@ final class CompanionRelayTests: XCTestCase {
 
     func testSocketURL() throws {
         let room = CompanionRelay.room(forKey: key)
+        let auth = CompanionRelay.macAuthToken(forKey: key)
+        XCTAssertTrue(CompanionRelay.isRoom(auth))
+        XCTAssertNotEqual(auth, room, "mac auth token must use a distinct domain from room id")
+        XCTAssertEqual(auth, CompanionRelay.macAuthToken(forKey: key), "deterministic across Mac and relay")
         let url = try XCTUnwrap(CompanionRelay.socketURL(relay: "https://relay.example.com", room: room, role: .phone))
         XCTAssertEqual(url.absoluteString, "wss://relay.example.com/v1/rooms/\(room)?role=phone")
         XCTAssertEqual(CompanionRelay.socketURL(relay: "http://localhost:8787", room: room, role: .mac)?.absoluteString,
                        "ws://localhost:8787/v1/rooms/\(room)?role=mac")
+        XCTAssertEqual(CompanionRelay.socketURL(relay: "https://relay.example.com", room: room, role: .mac, auth: auth)?.absoluteString,
+                       "wss://relay.example.com/v1/rooms/\(room)?role=mac&auth=\(auth)")
+        XCTAssertEqual(CompanionRelay.socketURL(relay: "https://relay.example.com", room: room, role: .mac, auth: "bad")?.absoluteString,
+                       "wss://relay.example.com/v1/rooms/\(room)?role=mac", "invalid auth token is ignored")
         XCTAssertNil(CompanionRelay.socketURL(relay: "https://relay.example.com", room: "nope", role: .mac))
     }
 

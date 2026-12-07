@@ -57,7 +57,7 @@ final class CompanionNotifier: ObservableObject {
             liveTimer = Timer.scheduledCoalesced(withTimeInterval: 15) { [weak self] _ in
                 Task { @MainActor in
                     let store = CompanionStore.shared
-                    guard store.enabled, store.canPush, store.push.enabled,
+                    guard store.enabled, Self.canSendLiveActivities, store.push.enabled,
                           store.devices.contains(where: \.wantsLiveActivities) else { return }
                     self?.refreshLiveActivities()
                 }
@@ -79,7 +79,7 @@ final class CompanionNotifier: ObservableObject {
         let store = CompanionStore.shared
         let targets = store.devices.filter(\.wantsLiveActivities)
         live = live.filter { id, _ in targets.contains { $0.id == id } }
-        guard let app, store.enabled, store.canPush, store.push.enabled, !targets.isEmpty else { return }
+        guard let app, store.enabled, Self.canSendLiveActivities, store.push.enabled, !targets.isEmpty else { return }
         let snapshots = CompanionServer.shared.digests(app).map { LiveActivitySnapshot(digest: $0, includeTitle: store.push.includeTitle) }
         for device in targets {
             var planner = live[device.id] ?? LiveActivityPlanner()
@@ -98,11 +98,18 @@ final class CompanionNotifier: ObservableObject {
         if action.event == .start, let attributes = action.attributes {
             alert = (attributes.title.isEmpty ? attributes.agent : "\(attributes.agent) · \(attributes.title)", tr("live.started"))
         }
-        let payload = LiveActivityPayload.make(action, now: Date(), alert: alert)
         let production = device.liveProduction ?? device.pushProduction ?? true
+        let useRelay = RelayPushClient.shared.active
         Task {
-            let result = await APNsClient.shared.send(payload: payload, to: token, production: production, collapseID: nil,
+            let result: APNsClient.Result
+            if useRelay {
+                result = await RelayPushClient.shared.sendLiveActivity(action, to: device, token: token,
+                                                                       production: production, alert: alert)
+            } else {
+                let payload = LiveActivityPayload.make(action, now: Date(), alert: alert)
+                result = await APNsClient.shared.send(payload: payload, to: token, production: production, collapseID: nil,
                                                       priority: action.urgent ? 10 : 5, liveActivity: true)
+            }
             let store = CompanionStore.shared
             switch (result.outcome, action.event) {
             case (.delivered, .end):
@@ -178,6 +185,8 @@ final class CompanionNotifier: ObservableObject {
 
     /// Notifications can go out: with the user's own APNs key, or sealed through the relay (`RelayPushClient`).
     static var canSendAlerts: Bool { CompanionStore.shared.canPush || RelayPushClient.shared.active }
+    /// Live Activities can go out: with the user's own APNs key, or through the relay (`CompanionFeature.liveRelayActivity`).
+    static var canSendLiveActivities: Bool { CompanionStore.shared.canPush || RelayPushClient.shared.active }
 
     /// Sends a push within the phone's rules (`PushPolicy`) and the Mac's: the agent's app switched on in Settings ›
     /// Notifications, the session neither snoozed nor settled (`NoticeRules.allowsAgentPush`; what waits on you always
@@ -237,6 +246,11 @@ final class CompanionNotifier: ObservableObject {
             var summary: [String] = []
             for device in devices {
                 guard let token = device.pushToken else { continue }
+                var deviceEvent = event
+                if deviceEvent.kind == .approval, !deviceEvent.canAllow,
+                   device.grantedScopes.contains(.approve), device.grantedScopes.contains(.fullControl) {
+                    deviceEvent.canAllow = true
+                }
                 // Each phone is told which of its pairings this is (`mac`), so its buttons reach this Mac from anywhere.
                 let result: APNsClient.Result
                 // An Android phone (Firebase) is reached only through the relay, whatever the route for iPhones is.
@@ -246,12 +260,12 @@ final class CompanionNotifier: ObservableObject {
                     continue
                 }
                 if let relay = android ? RelayPushClient.shared : relay {
-                    let sealed = RelayPushContent(title: words.title, body: words.body, category: PushPolicy.category(event),
-                                                  thread: event.session, session: event.session, item: event.item, badge: count,
-                                                  mac: device.id)
-                    result = await relay.send(sealed, to: device, collapseKey: collapse, urgent: PushPolicy.isUrgent(event.kind))
+                    let sealed = RelayPushContent(title: words.title, body: words.body, category: PushPolicy.category(deviceEvent),
+                                                  thread: deviceEvent.session, session: deviceEvent.session, item: deviceEvent.item,
+                                                  badge: count, mac: device.id)
+                    result = await relay.send(sealed, to: device, collapseKey: collapse, urgent: PushPolicy.isUrgent(deviceEvent.kind))
                 } else {
-                    let payload = APNsPayload.make(event, title: words.title, body: words.body, badge: count, mac: device.id)
+                    let payload = APNsPayload.make(deviceEvent, title: words.title, body: words.body, badge: count, mac: device.id)
                     result = await APNsClient.shared.send(payload: payload, to: token, production: device.pushProduction ?? true,
                                                           collapseID: collapse)
                 }
