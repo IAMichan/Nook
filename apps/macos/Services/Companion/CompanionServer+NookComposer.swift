@@ -15,20 +15,21 @@ extension CompanionServer {
 
     // MARK: Reading
 
-    func nookComposer(_ request: CompanionRequest, app: AppModel) async -> CompanionResponse {
+    func nookComposer(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
         var response = CompanionResponse(id: request.id, ok: true)
-        response.nookComposer = await Self.composerDigest(conversation: request.conversation, app: app)
+        response.nookComposer = await Self.composerDigest(conversation: request.conversation, app: app,
+                                                          fullControl: scopes(of: deviceID).contains(.fullControl))
         return response
     }
 
-    static func composerDigest(conversation: String?, app: AppModel) async -> NookComposerDigest {
+    static func composerDigest(conversation: String?, app: AppModel, fullControl: Bool = false) async -> NookComposerDigest {
         let settings = AppSettings.shared
         let servers = await app.localServerModels()
         let models = Array(brainChoices(app: app, servers: servers).prefix(NookComposerDigest.modelLimit))
         let access = settings.nookAccess
         let accesses = NookAccess.allCases.map { level in
             NookComposerDigest.Choice(id: level.rawValue, title: level.label, detail: level.detail, chosen: level == access,
-                                      macOnly: level == .more ? true : nil)
+                                      macOnly: (level == .more && !fullControl) ? true : nil)
         }
         let scope = app.scope(of: conversation.flatMap(UUID.init(uuidString:)))
         let sources = app.connectors.active.map(\.id) + [SourceCatalog.web]
@@ -84,8 +85,9 @@ extension CompanionServer {
 
     // MARK: Changing
 
-    func setNookComposer(_ request: CompanionRequest, app: AppModel) async -> CompanionResponse {
+    func setNookComposer(_ request: CompanionRequest, deviceID: String, app: AppModel) async -> CompanionResponse {
         guard let change = request.text.flatMap(NookComposerChange.init(rawValue:)) else { return .failure(request.id, .badRequest) }
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         let item = request.item ?? ""
         let settings = AppSettings.shared
         switch change {
@@ -114,8 +116,10 @@ extension CompanionServer {
                 return .failure(request.id, .badRequest)
             }
         case .access:
-            // Nook's widest access (it may take over the Mac's mouse and keyboard) is chosen at the Mac.
-            guard let level = NookAccess(rawValue: item), level != .more else { return .failure(request.id, .notAllowedFromPhone) }
+            // Nook's widest access (it may take over the Mac's mouse and keyboard) requires `CompanionScope.fullControl`.
+            guard let level = NookAccess(rawValue: item), (fullControl || level != .more) else {
+                return .failure(request.id, .notAllowedFromPhone)
+            }
             settings.nookAccess = level
         case .automatic, .only, .never:
             let conversation = request.conversation.flatMap(UUID.init(uuidString:))
@@ -152,7 +156,7 @@ extension CompanionServer {
         }
         audit("nook_composer", change.rawValue + " " + item)
         var response = CompanionResponse(id: request.id, ok: true)
-        response.nookComposer = await Self.composerDigest(conversation: request.conversation, app: app)
+        response.nookComposer = await Self.composerDigest(conversation: request.conversation, app: app, fullControl: fullControl)
         return response
     }
 }

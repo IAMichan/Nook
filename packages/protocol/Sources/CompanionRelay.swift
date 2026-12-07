@@ -13,6 +13,12 @@ enum CompanionRelay {
         WebhookHex.encode(PureHMAC.sha256(key: key, message: Data("nook-companion-relay-room-v1".utf8)).prefix(16))
     }
 
+    /// Authentication token for the Mac's relay socket and relay push requests: derived from the pairing key under a
+    /// distinct domain so knowing the room ID alone cannot impersonate the Mac or send pushes for that room.
+    static func macAuthToken(forKey key: Data) -> String {
+        WebhookHex.encode(PureHMAC.sha256(key: key, message: Data("nook-companion-relay-mac-auth-v1".utf8)).prefix(16))
+    }
+
     /// Whether the relay is on before the user ever touched the switch: on when the build carries Nook's relay, so the
     /// phone reaches the computer without being on the same Wi-Fi from the first pairing on. A stored choice wins, so
     /// whoever turned it off keeps it off. Without Nook's relay there is nothing to turn on until the user sets up one.
@@ -41,12 +47,14 @@ enum CompanionRelay {
         return result.string
     }
 
-    /// The WebSocket a side opens: `wss://host/v1/rooms/<room>?role=mac|phone`.
-    static func socketURL(relay: String, room: String, role: Role) -> URL? {
+    /// The WebSocket a side opens: `wss://host/v1/rooms/<room>?role=mac|phone[&auth=<token>]`.
+    static func socketURL(relay: String, room: String, role: Role, auth: String? = nil) -> URL? {
         guard let base = normalize(relay), var parts = URLComponents(string: base), isRoom(room) else { return nil }
         parts.scheme = parts.scheme == "http" ? "ws" : "wss"
         parts.path = "/v1/rooms/" + room
-        parts.queryItems = [URLQueryItem(name: "role", value: role.rawValue)]
+        var items = [URLQueryItem(name: "role", value: role.rawValue)]
+        if let auth, isRoom(auth) { items.append(URLQueryItem(name: "auth", value: auth)) }
+        parts.queryItems = items
         return parts.url
     }
 

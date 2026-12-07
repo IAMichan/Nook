@@ -33,6 +33,46 @@ final class RelayPushTests: XCTestCase {
 
         XCTAssertEqual(RelayPush.endpoint(relay: "nook-relay.me.workers.dev")?.absoluteString, "https://nook-relay.me.workers.dev/v1/push")
         XCTAssertNil(RelayPush.endpoint(relay: "http://example.com"))
+
+        let auth = CompanionRelay.macAuthToken(forKey: pairingKey)
+        let authed = try XCTUnwrap(RelayPush.request(envelope: Data(vector.utf8), room: room, token: token,
+                                                     production: true, collapse: nil, urgent: false, auth: auth))
+        XCTAssertEqual(authed.auth, auth)
+        let invalidAuth = try XCTUnwrap(RelayPush.request(envelope: Data(vector.utf8), room: room, token: token,
+                                                          production: true, collapse: nil, urgent: false, auth: "not-hex"))
+        XCTAssertNil(invalidAuth.auth)
+    }
+
+    func testLiveActivityRequestThroughRelay() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let auth = CompanionRelay.macAuthToken(forKey: pairingKey)
+        let content = LiveActivityContent(phase: .working, title: "Fix tests", model: "sonnet", since: 1_699_999_000)
+        let attrs = NookActivityAttributes(session: "s1", project: "nook", agent: "Claude", title: "Fix tests")
+        let start = LiveActivityAction(event: .start, session: "s1", attributes: attrs, content: content,
+                                       staleDate: now.addingTimeInterval(600), dismissalDate: nil, urgent: true)
+        let req = try XCTUnwrap(RelayPush.liveActivityRequest(action: start, room: room, token: token.uppercased(),
+                                                              production: true, now: now,
+                                                              alert: (title: "Claude", body: "Working"), auth: auth))
+        XCTAssertEqual(req.kind, LiveActivityPayload.pushType)
+        XCTAssertEqual(req.room, room)
+        XCTAssertEqual(req.auth, auth)
+        XCTAssertEqual(req.token, token)
+        XCTAssertEqual(req.event, "start")
+        XCTAssertEqual(req.attributesType, "NookActivityAttributes")
+        XCTAssertEqual(req.attributes, attrs)
+        XCTAssertEqual(req.alertTitle, "Claude")
+        XCTAssertEqual(req.alertBody, "Working")
+
+        let update = LiveActivityAction(event: .update, session: "s1", attributes: attrs, content: content,
+                                        staleDate: nil, dismissalDate: nil, urgent: false)
+        let updReq = try XCTUnwrap(RelayPush.liveActivityRequest(action: update, room: room, token: token,
+                                                                 production: false, now: now,
+                                                                 alert: (title: "Ignored", body: "Ignored"), auth: nil))
+        XCTAssertNil(updReq.attributes)
+        XCTAssertNil(updReq.attributesType)
+        XCTAssertNil(updReq.alertTitle)
+        XCTAssertNil(RelayPush.liveActivityRequest(action: start, room: "bad", token: token, production: true, now: now))
+        XCTAssertNil(RelayPush.liveActivityRequest(action: start, room: room, token: "short", production: true, now: now))
     }
 
     func testAndroidTokensGoAsFCM() throws {

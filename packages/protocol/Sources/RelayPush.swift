@@ -55,6 +55,8 @@ struct RelayPushRequest: Codable, Equatable, Sendable {
 
     /// The phone's room (`CompanionRelay.room(forKey:)`): the relay limits pushes per room.
     var room: String
+    /// Optional Mac authentication token (`CompanionRelay.macAuthToken(forKey:)`) verified by relays that support it.
+    var auth: String? = nil
     var token: String
     var production: Bool
     var sealed: Sealed
@@ -63,6 +65,27 @@ struct RelayPushRequest: Codable, Equatable, Sendable {
     var urgent: Bool
     /// "fcm" for an Android phone (Firebase Cloud Messaging); nil for Apple's push, as before.
     var service: String? = nil
+}
+
+/// A Live Activity push posted to the relay's `/v1/push` (`kind: "liveactivity"`): the relay signs an APNs
+/// `liveactivity` push with Nook's key so phones get Lock Screen & Dynamic Island updates without a personal Apple
+/// Developer account. Titles and folders are still controlled by `PushSettings.includeTitle` before sending.
+struct RelayLiveActivityRequest: Codable, Equatable, Sendable {
+    var kind: String = LiveActivityPayload.pushType
+    var room: String
+    var auth: String? = nil
+    var token: String
+    var production: Bool
+    var event: String
+    var timestamp: Int
+    var contentState: LiveActivityContent
+    var staleDate: Int? = nil
+    var dismissalDate: Int? = nil
+    var attributesType: String? = nil
+    var attributes: NookActivityAttributes? = nil
+    var alertTitle: String? = nil
+    var alertBody: String? = nil
+    var urgent: Bool
 }
 
 /// A Firebase Cloud Messaging registration token, as Nook on Android registers it (`register` with `item` "fcm").
@@ -95,12 +118,36 @@ enum RelayPush {
 
     /// The request for one phone, around an envelope `CompanionSeal` made. Nil when something does not fit.
     static func request(envelope: Data, room: String, token: String, production: Bool, collapse: String?, urgent: Bool,
-                        service: String? = nil) -> RelayPushRequest? {
+                        service: String? = nil, auth: String? = nil) -> RelayPushRequest? {
         let fcm = service == FCMToken.service
         guard CompanionRelay.isRoom(room), fcm ? FCMToken.valid(token) : APNsJWT.validToken(token),
               let sealed = try? JSONDecoder().decode(RelayPushRequest.Sealed.self, from: envelope) else { return nil }
-        return RelayPushRequest(room: room, token: fcm ? token : token.lowercased(), production: production, sealed: sealed,
-                                collapse: collapse, urgent: urgent, service: fcm ? FCMToken.service : nil)
+        let validAuth = auth.flatMap { CompanionRelay.isRoom($0) ? $0 : nil }
+        return RelayPushRequest(room: room, auth: validAuth, token: fcm ? token : token.lowercased(), production: production,
+                                sealed: sealed, collapse: collapse, urgent: urgent, service: fcm ? FCMToken.service : nil)
+    }
+
+    /// A Live Activity push request through the relay. Nil when the room or token is invalid.
+    static func liveActivityRequest(action: LiveActivityAction, room: String, token: String, production: Bool, now: Date,
+                                    alert: (title: String, body: String)? = nil, auth: String? = nil) -> RelayLiveActivityRequest? {
+        guard CompanionRelay.isRoom(room), LiveActivityRegistration.validToken(token) else { return nil }
+        let validAuth = auth.flatMap { CompanionRelay.isRoom($0) ? $0 : nil }
+        return RelayLiveActivityRequest(
+            room: room,
+            auth: validAuth,
+            token: token.lowercased(),
+            production: production,
+            event: action.event.rawValue,
+            timestamp: Int(now.timeIntervalSince1970),
+            contentState: action.content,
+            staleDate: action.staleDate.map { Int($0.timeIntervalSince1970) },
+            dismissalDate: action.dismissalDate.map { Int($0.timeIntervalSince1970) },
+            attributesType: action.event == .start ? String(describing: NookActivityAttributes.self) : nil,
+            attributes: action.event == .start ? action.attributes : nil,
+            alertTitle: action.event == .start ? alert?.title : nil,
+            alertBody: action.event == .start ? alert?.body : nil,
+            urgent: action.urgent
+        )
     }
 
     /// What the relay's answer means for the token, as for a direct push. `reason` is Apple's, or the relay's own.

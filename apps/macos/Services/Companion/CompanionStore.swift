@@ -11,7 +11,7 @@ final class CompanionStore: ObservableObject {
     /// A pairing in progress: the key shown to the phone and when it stops being valid.
     @Published private(set) var pending: (key: Data, until: Date)?
     /// What the phone that pairs now may do (`CompanionScope`), chosen next to the pairing code; everything by default.
-    @Published var pendingScopes: Set<CompanionScope> = Set(CompanionScope.allCases)
+    @Published var pendingScopes: Set<CompanionScope> = CompanionScope.standard
     @Published var enabled: Bool {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.enabledKey) }
     }
@@ -86,7 +86,7 @@ final class CompanionStore: ObservableObject {
         devices.removeAll { $0.id == id }
         devices.append(device)
         pending = nil
-        pendingScopes = Set(CompanionScope.allCases)
+        pendingScopes = CompanionScope.standard
         save()
         return device
     }

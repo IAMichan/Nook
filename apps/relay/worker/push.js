@@ -19,6 +19,11 @@ export const PUSH_LIMITS = {
   room: { perMinute: 12, perHour: 120 },
   token: { perMinute: 20, perHour: 240 },
 };
+/** Live Activities send frequent phase updates and 4-minute heartbeats for up to 5 concurrent sessions. */
+export const LIVE_ACTIVITY_LIMITS = {
+  room: { perMinute: 30, perHour: 300 },
+  token: { perMinute: 40, perHour: 400 },
+};
 /** The request body; a sealed notification is a few hundred bytes. */
 export const MAX_BODY = 8 * 1024;
 /** What APNs accepts for an alert. */
@@ -29,6 +34,8 @@ export const GENERIC_ALERT = { title: "Nook", body: "Nook needs you" };
 
 const HEX = /^[0-9a-f]+$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const LIVE_EVENTS = new Set(["start", "update", "end"]);
+const LIVE_PHASES = new Set(["working", "waiting", "done", "failed"]);
 
 /** True when the worker holds Nook's APNs key. */
 export function apnsConfigured(env) {
@@ -58,10 +65,11 @@ const FCM_TOKEN = /^[A-Za-z0-9:_-]{100,4096}$/;
 /** Checks a request body (already parsed JSON); `{ value }` or `{ error }`. */
 export function parsePushRequest(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "not an object" };
-  const { room, token, production, sealed, collapse, urgent } = body;
+  const { room, auth, token, production, sealed, collapse, urgent } = body;
   const service = body.service ?? "apns";
   if (service !== "apns" && service !== "fcm") return { error: "service" };
   if (!isRoom(room)) return { error: "room" };
+  if (auth !== undefined && auth !== null && !isRoom(auth)) return { error: "auth" };
   if (service === "fcm") {
     if (typeof token !== "string" || !FCM_TOKEN.test(token)) return { error: "token" };
   } else if (typeof token !== "string" || token.length < 32 || token.length > 200 || !HEX.test(token.toLowerCase())) {
@@ -80,10 +88,94 @@ export function parsePushRequest(body) {
   if (urgent !== undefined && typeof urgent !== "boolean") return { error: "urgent" };
   return {
     value: {
-      room, token: service === "fcm" ? token : token.toLowerCase(), production, sealed: { d: sealed.d, s: sealed.s }, collapse,
-      urgent: urgent === true, service,
+      room, auth: auth ?? undefined, token: service === "fcm" ? token : token.toLowerCase(), production,
+      sealed: { d: sealed.d, s: sealed.s }, collapse, urgent: urgent === true, service,
     },
   };
+}
+
+/** Validates a Live Activity push body (`kind: "liveactivity"`). */
+export function parseLiveActivityRequest(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "not an object" };
+  const { room, auth, token, production, event, timestamp, contentState, staleDate, dismissalDate, attributesType, attributes, alertTitle, alertBody, urgent } = body;
+  if (!isRoom(room)) return { error: "room" };
+  if (auth !== undefined && auth !== null && !isRoom(auth)) return { error: "auth" };
+  if (typeof token !== "string" || token.length < 32 || token.length > 512 || token.length % 2 !== 0 || !HEX.test(token.toLowerCase())) {
+    return { error: "token" };
+  }
+  if (typeof production !== "boolean") return { error: "production" };
+  if (typeof event !== "string" || !LIVE_EVENTS.has(event)) return { error: "event" };
+  if (typeof timestamp !== "number" || !Number.isInteger(timestamp) || timestamp <= 0) return { error: "timestamp" };
+  if (!contentState || typeof contentState !== "object" || Array.isArray(contentState)) return { error: "contentState" };
+  if (typeof contentState.phase !== "string" || !LIVE_PHASES.has(contentState.phase)) return { error: "contentState" };
+  if (typeof contentState.title !== "string" || contentState.title.length > 200) return { error: "contentState" };
+  if (typeof contentState.model !== "string" || contentState.model.length > 100) return { error: "contentState" };
+  if (typeof contentState.since !== "number" || !Number.isFinite(contentState.since)) return { error: "contentState" };
+  if (staleDate !== undefined && staleDate !== null && (typeof staleDate !== "number" || !Number.isInteger(staleDate) || staleDate <= 0)) {
+    return { error: "staleDate" };
+  }
+  if (dismissalDate !== undefined && dismissalDate !== null && (typeof dismissalDate !== "number" || !Number.isInteger(dismissalDate) || dismissalDate <= 0)) {
+    return { error: "dismissalDate" };
+  }
+  if (urgent !== undefined && typeof urgent !== "boolean") return { error: "urgent" };
+  let cleanAttributes;
+  if (event === "start") {
+    if (attributesType !== "NookActivityAttributes") return { error: "attributesType" };
+    if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) return { error: "attributes" };
+    for (const key of ["session", "project", "agent", "title"]) {
+      if (typeof attributes[key] !== "string" || attributes[key].length > 200) return { error: "attributes" };
+    }
+    cleanAttributes = {
+      session: attributes.session,
+      project: attributes.project,
+      agent: attributes.agent,
+      title: attributes.title,
+    };
+  }
+  if (alertTitle !== undefined && alertTitle !== null && (typeof alertTitle !== "string" || alertTitle.length > 120)) return { error: "alert" };
+  if (alertBody !== undefined && alertBody !== null && (typeof alertBody !== "string" || alertBody.length > 240)) return { error: "alert" };
+  return {
+    value: {
+      room,
+      auth: auth ?? undefined,
+      token: token.toLowerCase(),
+      production,
+      event,
+      timestamp,
+      contentState: {
+        phase: contentState.phase,
+        title: contentState.title,
+        model: contentState.model,
+        since: contentState.since,
+      },
+      staleDate: staleDate ?? undefined,
+      dismissalDate: dismissalDate ?? undefined,
+      attributesType: event === "start" ? attributesType : undefined,
+      attributes: cleanAttributes,
+      alertTitle: alertTitle ?? undefined,
+      alertBody: alertBody ?? undefined,
+      urgent: urgent === true,
+    },
+  };
+}
+
+/** The APNs JSON payload for a Live Activity push. */
+export function liveActivityPayload(request) {
+  const aps = {
+    timestamp: request.timestamp,
+    event: request.event,
+    "content-state": request.contentState,
+  };
+  if (request.staleDate !== undefined) aps["stale-date"] = request.staleDate;
+  if (request.dismissalDate !== undefined) aps["dismissal-date"] = request.dismissalDate;
+  if (request.event === "start" && request.attributes) {
+    aps["attributes-type"] = request.attributesType;
+    aps.attributes = request.attributes;
+    if (request.alertTitle || request.alertBody) {
+      aps.alert = { title: request.alertTitle ?? "Nook", body: request.alertBody ?? "" };
+    }
+  }
+  return { aps };
 }
 
 /** The data message Google delivers to the Android app: only the blob (and how to group it); the app shows the rest. */
@@ -234,9 +326,15 @@ export async function handlePush(request, env, deps) {
   } catch {
     return json(400, { error: "not JSON" });
   }
+  if (body && typeof body === "object" && body.kind === "liveactivity") {
+    return handleLiveActivity(body, env, deps);
+  }
   const parsed = parsePushRequest(body);
   if (parsed.error) return json(400, { error: parsed.error });
   const push = parsed.value;
+  if (deps.verifyAuth && !(await deps.verifyAuth(push.room, push.auth))) {
+    return json(403, { error: "unauthorized" });
+  }
   if (push.service === "fcm") return handleFCM(push, env, deps);
   if (!apnsConfigured(env)) return json(501, { error: "push to iPhones is not set up on this relay" });
 
@@ -258,9 +356,43 @@ export async function handlePush(request, env, deps) {
     "content-type": "application/json",
   };
   if (push.collapse) headers["apns-collapse-id"] = push.collapse;
+  return deliverAPNs(host, push.token, headers, payload, deps);
+}
+
+async function handleLiveActivity(body, env, deps) {
+  if (!apnsConfigured(env)) return json(501, { error: "push to iPhones is not set up on this relay" });
+  const parsed = parseLiveActivityRequest(body);
+  if (parsed.error) return json(400, { error: parsed.error });
+  const push = parsed.value;
+  if (deps.verifyAuth && !(await deps.verifyAuth(push.room, push.auth))) {
+    return json(403, { error: "unauthorized" });
+  }
+
+  const payload = JSON.stringify(liveActivityPayload(push));
+  if (new TextEncoder().encode(payload).byteLength > MAX_PAYLOAD) return json(413, { error: "too large" });
+
+  const tokenName = `live:${await sha256Hex(push.token)}`;
+  if (!(await deps.limit(`live-room:${push.room}`, LIVE_ACTIVITY_LIMITS.room)) || !(await deps.limit(tokenName, LIVE_ACTIVITY_LIMITS.token))) {
+    return json(429, { error: "slow down" });
+  }
+
+  const now = deps.now();
+  const host = push.production ? "api.push.apple.com" : "api.sandbox.push.apple.com";
+  const topic = `${env.APNS_TOPIC || DEFAULT_TOPIC}.push-type.liveactivity`;
+  const headers = {
+    authorization: `bearer ${await apnsJWT(env, now, deps.cache)}`,
+    "apns-topic": topic,
+    "apns-push-type": "liveactivity",
+    "apns-priority": push.urgent ? "10" : "5",
+    "content-type": "application/json",
+  };
+  return deliverAPNs(host, push.token, headers, payload, deps);
+}
+
+async function deliverAPNs(host, token, headers, payload, deps) {
   let response;
   try {
-    response = await deps.fetch(`https://${host}/3/device/${push.token}`, { method: "POST", headers, body: payload });
+    response = await deps.fetch(`https://${host}/3/device/${token}`, { method: "POST", headers, body: payload });
   } catch {
     return json(502, { error: "apns unreachable" });
   }

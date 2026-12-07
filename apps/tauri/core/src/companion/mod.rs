@@ -230,7 +230,7 @@ mod tests {
         let s = phone.refresh().await;
         assert!(s.features.contains(&feature::DEVICE_KEY.to_string()) && s.features.contains(&feature::STREAM.to_string()));
         assert!(!s.features.contains(&feature::TIMELINE.to_string()));
-        assert_eq!(s.scopes, Some(scopes::names(&scopes::all())), "a new pairing may do everything by default");
+        assert_eq!(s.scopes, Some(scopes::names(&scopes::standard())), "a new pairing gets standard scopes by default (fullControl is opt-in)");
         let (s, answer) =
             phone.call(client::ClientCall { op: Some(CompanionOp::Timeline), session: Some("S1".into()), ..Default::default() }).await;
         assert!(answer.is_none());
@@ -945,7 +945,7 @@ mod tests {
                     .unwrap();
                     let path = path.lock().unwrap().clone();
                     let room = path.trim_start_matches("/v1/rooms/").split('?').next().unwrap().to_string();
-                    let mac = path.ends_with("role=mac");
+                    let mac = path.contains("role=mac");
                     let (mut sink, mut stream) = ws.split();
                     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
                     tokio::spawn(async move {

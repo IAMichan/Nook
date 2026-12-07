@@ -267,6 +267,8 @@ pub enum CompanionOp {
     /// `allow` true searches the archive; `conversationsFound`).
     ChatAct,
     ChatSearch,
+    /// Confirms or cancels an interactive Nook action plan or mail draft card (`feature::ACTION_CARDS`).
+    ChatConfirm,
     /// The computer's notification settings for its phones (`feature::NOTIFY_SETTINGS`, `CompanionNotifySettings`): read
     /// them (`notify` in the answer), and change them for every paired phone (`notify` in the request).
     NotifySettings,
@@ -384,6 +386,14 @@ pub mod feature {
     pub const CLOCK: &str = "clock";
     pub const REVOKE: &str = "revoke";
     pub const RESUME: &str = "resume";
+    /// Opt-in per-device full control (`CompanionScope::FullControl`).
+    pub const FULL_CONTROL: &str = "fullControl";
+    /// Interactive Nook action plan and mail draft cards (`CompanionOp::ChatConfirm`).
+    pub const ACTION_CARDS: &str = "actionCards";
+    /// Live Activities delivered through the relay's `/v1/live-activity` endpoint.
+    pub const LIVE_RELAY_ACTIVITY: &str = "liveRelayActivity";
+    /// Incremental session list and timeline append deltas over a subscribed connection.
+    pub const SESSION_DELTAS: &str = "sessionDeltas";
 }
 
 /// A new session as the phone asks for it (`LaunchRequest`). The Mac decides the rest from its own defaults.
@@ -484,6 +494,9 @@ pub struct CompanionRequest {
     /// With `answer` (`feature::AGENTS_TAB`): every question's answer by question id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// With `subscribe`: client opts in to incremental `sessionsChanged`/`timelineAppend` deltas (`feature::SESSION_DELTAS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deltas: Option<bool>,
 }
 
 /// Where the computer can be reached (`CompanionEndpoint`), as it says with `hello`, `list` and `subscribe`.
@@ -758,6 +771,7 @@ impl CompanionRequest {
             nook_action: None,
             decision: None,
             answers: None,
+            deltas: None,
         }
     }
 
@@ -916,6 +930,16 @@ pub struct CompanionResponse {
     /// What `machine` found: who logs in over SSH here and whether it is ready.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineDigest>,
+    /// Incremental session list delta fields (`feature::SESSION_DELTAS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_changed: Option<Vec<SessionDigest>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_removed: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_order: Option<Vec<String>>,
+    /// Character-level append to the last timeline entry (`feature::SESSION_DELTAS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_append: Option<serde_json::Value>,
 }
 
 /// This computer as a machine for another one's sessions (`CompanionOp::Machine`).

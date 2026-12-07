@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::models::PairedDevice;
 use super::server::CompanionServer;
-use super::transport::{normalize_relay, relay_room};
+use super::transport::{normalize_relay, relay_mac_auth, relay_room};
 
 /// The keep-alive goes this often; the relay answers "ping" with "pong" without waking the room.
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
@@ -68,11 +68,14 @@ pub fn mux_decode(data: &[u8]) -> Option<(MuxKind, u32, &[u8])> {
     Some((kind, u32::from_be_bytes([data[1], data[2], data[3], data[4]]), &data[5..]))
 }
 
-/// The WebSocket the computer opens: `wss://host/v1/rooms/<room>?role=mac` (the relay calls every computer "mac").
-pub fn host_socket(relay: &str, room: &str) -> Option<String> {
+/// The WebSocket the computer opens: `wss://host/v1/rooms/<room>?role=mac[&auth=<token>]` (the relay calls every computer "mac").
+pub fn host_socket(relay: &str, room: &str, auth: Option<&str>) -> Option<String> {
     let base = normalize_relay(relay)?;
     let ws = base.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-    Some(format!("{ws}/v1/rooms/{room}?role=mac"))
+    match auth {
+        Some(token) if !token.is_empty() => Some(format!("{ws}/v1/rooms/{room}?role=mac&auth={token}")),
+        _ => Some(format!("{ws}/v1/rooms/{room}?role=mac")),
+    }
 }
 
 /// The wait before trying again after `failures` failures in a row (`RetryBackoff`): up to a minute, with jitter.
@@ -164,7 +167,8 @@ impl RelayHost {
             if rooms.contains_key(&id) {
                 continue;
             }
-            let Some(url) = host_socket(&relay, &relay_room(&key)) else { continue };
+            let auth = relay_mac_auth(&key);
+            let Some(url) = host_socket(&relay, &relay_room(&key), Some(&auth)) else { continue };
             let state = Arc::new(RoomState::default());
             let task = self.runtime.spawn(run_room(self.server.clone(), url, state.clone())).abort_handle();
             rooms.insert(id, Room { relay: relay.clone(), task, state });
@@ -392,9 +396,13 @@ mod tests {
 
     #[test]
     fn host_socket_is_the_mac_role() {
-        assert_eq!(host_socket("relay.example.com", "ab"), Some("wss://relay.example.com/v1/rooms/ab?role=mac".into()));
-        assert_eq!(host_socket("http://localhost:8787", "ab"), Some("ws://localhost:8787/v1/rooms/ab?role=mac".into()));
-        assert_eq!(host_socket("http://relay.example.com", "ab"), None, "plain http only on this machine");
+        assert_eq!(host_socket("relay.example.com", "ab", None), Some("wss://relay.example.com/v1/rooms/ab?role=mac".into()));
+        assert_eq!(
+            host_socket("relay.example.com", "ab", Some("deadbeef")),
+            Some("wss://relay.example.com/v1/rooms/ab?role=mac&auth=deadbeef".into())
+        );
+        assert_eq!(host_socket("http://localhost:8787", "ab", None), Some("ws://localhost:8787/v1/rooms/ab?role=mac".into()));
+        assert_eq!(host_socket("http://relay.example.com", "ab", None), None, "plain http only on this machine");
     }
 
     #[test]

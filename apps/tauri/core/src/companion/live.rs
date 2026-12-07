@@ -72,7 +72,7 @@ impl Peer {
             compression: false,
             foreground: false,
             last_heard: Instant::now(),
-            scopes: super::scopes::all(),
+            scopes: super::scopes::standard(),
             sent_sessions: None,
             watch: None,
             sent_timeline: Vec::new(),
@@ -148,6 +148,7 @@ pub fn keeps(op: CompanionOp) -> bool {
             | Stop
             | Start
             | Ask
+            | ChatConfirm
             | InboxSend
             | Manage
             | ChatStop

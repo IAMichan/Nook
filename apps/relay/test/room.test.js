@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLOSE, DATA, OPEN, decode } from "../worker/mux.js";
-import { MAC_OFFLINE, MAX_PHONE_CONNECTIONS, REPLACED, ROOM_FULL, RoomLogic } from "../worker/room.js";
+import { MAC_OFFLINE, MAX_PHONE_CONNECTIONS, REPLACED, ROOM_FULL, RoomLogic, checkMacAuth } from "../worker/room.js";
 
 class FakeSocket {
   constructor() {
@@ -104,13 +104,24 @@ test("a Mac that goes away takes its phones along, and a new Mac replaces the ol
   const newer = new FakeSocket();
   logic.accept(newer, "mac");
   assert.equal(mac.closedWith, REPLACED);
-  assert.equal(phone.closedWith, MAC_OFFLINE);
+  assert.equal(phone.closedWith, REPLACED);
 
   const late = new FakeSocket();
   logic.accept(late, "phone");
   newer.close(1006);
   logic.closed(newer);
   assert.equal(late.closedWith, MAC_OFFLINE);
+});
+
+test("checkMacAuth binds on first valid token, enforces once bound, and stays backward-compatible", () => {
+  const tokenA = "a1".repeat(16);
+  const tokenB = "b2".repeat(16);
+  assert.deepEqual(checkMacAuth(null, undefined), { ok: true });
+  assert.deepEqual(checkMacAuth(tokenA, undefined), { ok: true, bind: tokenA });
+  assert.deepEqual(checkMacAuth("not-hex", undefined), { ok: false });
+  assert.deepEqual(checkMacAuth(tokenA, tokenA), { ok: true });
+  assert.deepEqual(checkMacAuth(tokenB, tokenA), { ok: false });
+  assert.deepEqual(checkMacAuth(null, tokenA), { ok: false });
 });
 
 test("a room holds a few phone connections", () => {

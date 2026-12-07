@@ -283,7 +283,7 @@ impl GuestShares {
 
     fn open(self: &Arc<Self>, share: GuestShare) {
         let Some(relay) = (self.callbacks.relay_url)() else { return };
-        let Some(ws_url) = host_socket(&relay, &share.room()) else { return };
+        let Some(ws_url) = host_socket(&relay, &share.room(), None) else { return };
         let run_id = share.run_id;
         let wait_secs = (share.until - Utc::now()).num_seconds().max(0) as u64;
         let link = Arc::new(LinkState::new(share));

@@ -132,8 +132,68 @@ async fn exchange_on(
     tokio::time::timeout(EXCHANGE_TIMEOUT, attempt).await.map_err(|_| ClientError::Timeout)?
 }
 
-/// Sends a request with this pairing over the first route that answers; the route that did comes back with the answer.
-/// `signer` is the private device key once the computer holds its public half (`device_key`).
+/// Head start given to earlier (LAN) routes before accepting a slower route (Tailscale/relay) that connected first.
+const ROUTE_HEAD_START: Duration = Duration::from_millis(400);
+
+/// Races all routes concurrently and returns the best connected route, giving earlier routes a brief head start
+/// (`ROUTE_HEAD_START`) so a dead LAN IP does not stall Tailscale or relay connections.
+async fn connect_best(routes: &[Route], resolver: &dyn HostResolver) -> Result<(transport::Conn, Route, usize), ClientError> {
+    use futures_util::stream::{FuturesUnordered, StreamExt};
+    if routes.is_empty() {
+        return Err(ClientError::Unreachable("geen routes".into()));
+    }
+    if routes.len() == 1 {
+        let conn = transport::connect(&routes[0], resolver).await?;
+        return Ok((conn, routes[0].clone(), 0));
+    }
+    let mut pending = FuturesUnordered::new();
+    for (index, route) in routes.iter().enumerate() {
+        pending.push(async move { (index, transport::connect(route, resolver).await) });
+    }
+    let mut best: Option<(usize, transport::Conn)> = None;
+    let mut settled = vec![false; routes.len()];
+    let mut last_err = ClientError::Timeout;
+    let head_start = tokio::time::sleep(ROUTE_HEAD_START);
+    tokio::pin!(head_start);
+    let mut head_start_passed = false;
+
+    loop {
+        let pick_ready = best.as_ref().is_some_and(|(idx, _)| head_start_passed || (0..*idx).all(|i| settled[i]));
+        if pick_ready {
+            let (idx, conn) = best.take().unwrap();
+            return Ok((conn, routes[idx].clone(), idx));
+        }
+        tokio::select! {
+            _ = &mut head_start, if !head_start_passed => {
+                head_start_passed = true;
+            }
+            next = pending.next() => {
+                match next {
+                    Some((idx, Ok(conn))) => {
+                        settled[idx] = true;
+                        let better = best.as_ref().is_none_or(|(cur, _)| idx < *cur);
+                        if better {
+                            best = Some((idx, conn));
+                        }
+                    }
+                    Some((idx, Err(e))) => {
+                        settled[idx] = true;
+                        last_err = e;
+                    }
+                    None => {
+                        if let Some((idx, conn)) = best.take() {
+                            return Ok((conn, routes[idx].clone(), idx));
+                        }
+                        return Err(last_err);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Sends a request with this pairing over the best route that answers (probed in parallel); the route that did comes
+/// back with the answer. `signer` is the private device key once the computer holds its public half (`device_key`).
 pub async fn request(
     link: &PairingLink,
     routes: &[Route],
@@ -141,8 +201,22 @@ pub async fn request(
     signer: Option<&[u8]>,
     resolver: &dyn HostResolver,
 ) -> Result<(CompanionResponse, Route), ClientError> {
-    let mut last = ClientError::Unreachable(format!("{} niet gevonden", link.host));
-    for route in routes {
+    let mut tried_index = None;
+    let mut last = match connect_best(routes, resolver).await {
+        Ok((mut conn, route, idx)) => {
+            tried_index = Some(idx);
+            match exchange_on(&mut conn, link, req, signer).await {
+                Ok(r) => return Ok((r, route)),
+                Err(e) if e.is_unreachable() => e,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(e) => e,
+    };
+    for (idx, route) in routes.iter().enumerate() {
+        if tried_index == Some(idx) {
+            continue;
+        }
         let mut conn = match transport::connect(route, resolver).await {
             Ok(c) => c,
             Err(e) => {
@@ -1029,18 +1103,12 @@ impl CompanionClient {
             let Some(p) = i.current() else { return Err(ClientError::Closed) };
             (p.link.clone(), p.routes(), p.id(), p.signer())
         };
-        let mut conn = None;
-        let mut last = ClientError::Unreachable(format!("{} niet gevonden", link.host));
-        for route in &routes {
-            match transport::connect(route, &*self.resolver).await {
-                Ok(c) => {
-                    conn = Some((c, route.clone()));
-                    break;
-                }
-                Err(e) => last = e,
-            }
-        }
-        let (mut conn, route) = conn.ok_or(last)?;
+        let (mut conn, route, _) = connect_best(&routes, &*self.resolver)
+            .await
+            .map_err(|e| match e {
+                ClientError::Unreachable(_) => ClientError::Unreachable(format!("{} niet gevonden", link.host)),
+                other => other,
+            })?;
         let mut subscribe = CompanionRequest::versioned(CompanionOp::Subscribe, &self.app_version);
         subscribe.foreground = Some(foreground());
         subscribe.compression = Some(true);
@@ -1060,6 +1128,7 @@ impl CompanionClient {
             let Some(bytes) = bytes else {
                 let mut p = CompanionRequest::new(CompanionOp::Ping);
                 p.foreground = Some(foreground());
+                p.compression = Some(true);
                 conn.send(&sealed_frame(&link, &p, signer.as_deref())?).await?;
                 continue;
             };

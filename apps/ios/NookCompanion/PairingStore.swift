@@ -44,7 +44,7 @@ enum PairingStore {
         if pairings.isEmpty { return true }
         let attributes: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                          kSecAttrAccount as String: pairingsAccount, kSecValueData as String: data,
-                                         kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+                                         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 

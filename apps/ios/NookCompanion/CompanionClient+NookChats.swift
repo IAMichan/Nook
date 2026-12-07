@@ -79,6 +79,16 @@ extension CompanionClient {
         return true
     }
 
+    /// Confirms or cancels an interactive Nook action plan or mail draft card (`CompanionOp.chatConfirm`).
+    @discardableResult
+    func confirmChat(conversation: String, item: String, action: ChatConfirmAction) async -> Bool {
+        guard can(CompanionFeature.actionCards), !Self.isDemo else { return false }
+        var request = CompanionRequest(op: .chatConfirm, conversation: conversation)
+        request.item = item
+        request.text = action.rawValue
+        return await perform(request) != nil
+    }
+
     /// The conversation as Markdown, as "Copy conversation" on the Mac writes it, from the messages this phone has.
     func nookMarkdown(_ conversationID: String) -> String {
         let title = conversations.first { $0.id == conversationID }?.title
