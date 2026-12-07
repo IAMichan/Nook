@@ -10,6 +10,11 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Fixed
+
+- The refresh arrows on the Pull requests page, a pull request's page and the update banner turn again when you click
+  them while your Mac is busy, hot or short on memory; with Reduce Motion on they dim while the read runs.
+
 ## [0.1.7-beta.2] - 2026-12-06
 
 ### Changed
