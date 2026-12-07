@@ -14,6 +14,8 @@ struct ComposerDropdown<Trigger: View, Content: View>: View {
     /// The trigger may be narrower than its label asks (a toolbar in a narrow side panel): its text is cut instead of
     /// pushing the bar wider than the panel.
     var shrinks = false
+    /// The trigger is a full-width row (the session panel's rows), so it takes the whole width like its neighbours.
+    var fillsWidth = false
     /// The keybinding command that opens and closes it (the model picker's ⇧⌘M).
     var command: String? = nil
     /// More commands that open it too (the model picker also holds access and effort: ⇧⌘A and ⇧⌘E).
@@ -29,7 +31,8 @@ struct ComposerDropdown<Trigger: View, Content: View>: View {
         let flexible = takesRoom && density.logosTakeRoom
         Button { open.toggle() } label: { trigger() }
             .buttonStyle(.nookPlain)
-            .fixedSize(horizontal: !flexible && !shrinks, vertical: true)
+            .fixedSize(horizontal: !flexible && !shrinks && !fillsWidth, vertical: true)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
             .modifier(DropdownKeyCommand(command: command, others: alsoOpenedBy, open: $open))
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 // The panel takes the height its rows ask for at this width, so wrapped text grows it instead of
