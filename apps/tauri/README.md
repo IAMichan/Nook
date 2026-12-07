@@ -97,7 +97,8 @@ Launch options: `nook --window` opens the main window right away, `nook --settin
 - **The bar** at the top of the screen: at rest a pill with Nook (a dot per running or waiting Nook). Hover over it or
   press **Alt+Ctrl+Space** and it opens with the tabs **Nook** (chat and open items), **Agents**, and **Workspace**
   (*Werkruimte*). Prefer it floating? **Settings › General › Position** (*Instellingen › Algemeen › Plek*); drag it
-  wherever you like and the position is remembered.
+  wherever you like and the position is remembered. On Windows the bar is off until you turn on **Settings › General ›
+  Bar & windows › Nook in the bar**.
 - **The main window** (**Alt+Ctrl+W** or the tray): all your Nooks on the left, the chat on the right, and settings.
 - **Home**, where the main window opens: a greeting, the **Inbox** (the few things that need you or that you missed,
   from agents, conversations, open items, calendars, WhatsApp, pull requests, Think Along, and Gamer Mode), and **Your

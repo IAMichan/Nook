@@ -130,7 +130,8 @@ pub struct Settings {
     /// Confirmations; `nook.quit.confirmWorking` on the Mac). On by default.
     pub confirm_quit: bool,
     /// The bar at the top of the screen shows (`showNotch` on the Mac); off, Nook stays out of sight until a shortcut or
-    /// the tray opens him, and goes again when he closes. On by default.
+    /// the tray opens him, and goes again when he closes. Off by default on Windows, where the main window is where
+    /// Nook starts and the bar is opt-in; on by default elsewhere.
     pub show_bar: bool,
     /// Every connected screen gets a bar; Nook opens on the screen the pointer is on (Settings › General › Bar &
     /// windows, `notchOnAllScreens` on the Mac). Only for the bar at the top; off by default.
@@ -362,7 +363,7 @@ impl Default for Settings {
             open_on_hover: true,
             panel_large: false,
             confirm_quit: true,
-            show_bar: true,
+            show_bar: !cfg!(windows),
             bar_on_all_screens: false,
             never_read_apps: Vec::new(),
             open_window_at_launch: true,
@@ -633,6 +634,14 @@ mod tests {
         s.language = "auto".into();
         s.app_language = "xx".into();
         assert_eq!(s.own_language(), "en");
+    }
+
+    #[test]
+    fn the_bar_is_off_by_default_only_on_windows() {
+        assert_eq!(Settings::default().show_bar, !cfg!(windows));
+        // A saved file without the field gets the same default.
+        let saved: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(saved.show_bar, !cfg!(windows));
     }
 
     #[test]

@@ -784,7 +784,8 @@
   // "Hide Nook when idle" (Settings › General › Bar & windows): closed, without a notice, card or chip and with nothing
   // working or waiting, the bar hides; anything new shows it again, as do a shortcut and the tray.
   // "Nook on the bar" off (`showBar`): closed, he is out of sight altogether until a shortcut or the tray opens him.
-  const idleHidden = $derived(!expanded && (nook.settings?.showBar === false || (!!nook.settings?.hideWhenIdle && !strip && !nudgeStrip && !momentStrip && !cardOpen && !chipVisible && mood === "idle")));
+  // Until the settings are in he stays out of sight too, so the bar does not flash where it is off (Windows by default).
+  const idleHidden = $derived(!expanded && (nook.settings?.showBar !== true || (!!nook.settings?.hideWhenIdle && !strip && !nudgeStrip && !momentStrip && !cardOpen && !chipVisible && mood === "idle")));
   $effect(() => {
     api.barVisible(!idleHidden).catch(() => {});
   });

@@ -138,7 +138,7 @@ const DUTCH_LEFT: &[(&str, usize)] = &[
     ("core/src/brain/undo.rs", 1),
     ("core/src/brain/weather.rs", 2),
     ("core/src/brain/web.rs", 3),
-    ("core/src/companion/client.rs", 19),
+    ("core/src/companion/client.rs", 18),
     ("core/src/companion/remote_digest.rs", 1),
     ("core/src/companion/seal.rs", 1),
     ("core/src/companion/server.rs", 3),
