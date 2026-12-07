@@ -5,8 +5,15 @@ import SwiftUI
 /// Agents list, never as sessions of their own.
 struct SideChatStrip: View {
     @EnvironmentObject private var app: AppModel
-    @ObservedObject var workspace: WorkspaceManager
+    let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let chats: [WorkspaceRun]
+
+    init(workspace: WorkspaceManager, chats: [WorkspaceRun]) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: (chats.first?.lineage?.parentID).map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.chats = chats
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {

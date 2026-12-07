@@ -100,7 +100,7 @@ extension AgentRunPanel {
             AutoSettledLine(finishKey: FinishedSessions.key(run: run)).chatColumn()
             // Redrawn on its own with every keystroke, without the conversation above it; and not for every streamed
             // token, which redraws the conversation (`timelines`) but changes nothing the composer shows.
-            RunComposerHost(state: composerState, workspace: workspace, app: app, pullRequests: pullRequestSync,
+            RunComposerHost(state: composerState, sessionChanges: sessionChanges, app: app, pullRequests: pullRequestSync,
                             key: RunComposerHost.Key(run: run, subagents: derived.subagents, commands: derived.commands, skills: skills,
                                                      repository: repository, shownSubagents: outputsLink.subagentsShown,
                                                      olderBranchesShown: showsOlderBranches,

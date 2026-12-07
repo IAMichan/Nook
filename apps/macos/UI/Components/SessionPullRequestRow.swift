@@ -6,7 +6,8 @@ import SwiftUI
 /// session, mark a draft ready, or merge, which asks for a second click. Resting on the row shows its branches and size.
 struct SessionPullRequestRow: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     @ObservedObject private var store = PullRequestStore.shared
     /// The checks come from the status every place shares (the tray above the composer, the pull request page), which a
     /// watch or the page updates long before the list is read again, so this row never says CI failed while those say
@@ -20,6 +21,17 @@ struct SessionPullRequestRow: View {
     @State private var armed = false
     @State private var running = false
     @State private var gate = AttentionGate()
+
+    init(link: PullRequestLink, glyph: PullRequestBadge.Glyph, runID: UUID?, directory: String,
+         open: @escaping () -> Void, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: runID.map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.link = link
+        self.glyph = glyph
+        self.runID = runID
+        self.directory = directory
+        self.open = open
+    }
 
     /// What the list knows of it: only GitHub's pull requests are listed, so another forge's row has no checks.
     private var listed: (account: String, item: PullRequestItem)? {

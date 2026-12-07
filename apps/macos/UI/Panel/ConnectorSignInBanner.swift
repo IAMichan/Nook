@@ -4,9 +4,16 @@ import SwiftUI
 /// connector gets its own "Sign in"; several share one menu, since an agent can list dozens. Hiding it leaves out these
 /// connectors in every session (the session menu still lists them, see `ConnectorSignInMenu`).
 struct ConnectorSignInBanner: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID
     @State private var dismissed = ConnectorSignIns.dismissed
+
+    init(runID: UUID, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
+        self.runID = runID
+    }
 
     var body: some View {
         let shown = ConnectorSignIns.shown(workspace.connectorSignIns[runID] ?? [], dismissed: dismissed)
@@ -45,7 +52,7 @@ struct ConnectorSignInBanner: View {
 
 /// "Sign in" as a menu of the connectors that need you; one already waiting on its page is dimmed.
 struct ConnectorSignInMenu: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     let runID: UUID
     let connectors: [ConnectorSignIn]
     @State private var hovering = false
@@ -91,7 +98,7 @@ struct ConnectorSignInMenu: View {
 /// The connectors in the session menu: a few are listed as they are; a longer list folds into one row that opens a
 /// short scrolling list in place, so twenty plugin connectors do not push the rest of the menu off the screen.
 struct ConnectorSignInGroup: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     let runID: UUID
     let connectors: [ConnectorSignIn]
     @State private var expanded = false

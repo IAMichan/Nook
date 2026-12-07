@@ -172,6 +172,109 @@ final class AgentSessionToolsTests: XCTestCase {
         XCTAssertEqual(RunTables(runs).comparisons, [parent: 2], "archived ones count too")
     }
 
+    func testSessionChangeRoutingForRuns() {
+        let parent = session()
+        var child = session()
+        child.delegation = DelegationLink(parentID: parent.id, key: "a", depth: 1, role: .general, wake: false)
+        var side = session()
+        side.lineage = RunLineage(kind: .side, parentID: parent.id, atEvent: 1)
+        let other = session()
+
+        let base = [parent, child, side, other]
+        let positions = Dictionary(uniqueKeysWithValues: base.enumerated().map { ($0.element.id, $0.offset) })
+
+        // Fast path 1: in-place mutation of an unrelated session notifies no watched session.
+        var editOther = base
+        editOther[3].updatedAt = Date().addingTimeInterval(60)
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, child.id], old: base, new: editOther,
+                                                                 changedIndices: [3], oldPositions: positions), [])
+
+        // Fast path 1: editing a child notifies the child and its watched parent, not an unrelated session.
+        var editChild = base
+        editChild[1].status = .running
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, other.id], old: base, new: editChild,
+                                                                 changedIndices: [1], oldPositions: positions), [parent.id])
+
+        // Fast path 1: editing the parent notifies the parent and its watched child/side-chat.
+        var editParent = base
+        editParent[0].title = "renamed"
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [child.id, side.id, other.id], old: base, new: editParent,
+                                                                 changedIndices: [0], oldPositions: positions), [child.id, side.id])
+
+        // Fast path 1: reparenting notifies both old and new parents.
+        var reparent = base
+        reparent[1].delegation = DelegationLink(parentID: other.id, key: "a", depth: 1, role: .general, wake: false)
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, other.id], old: base, new: reparent,
+                                                                 changedIndices: [1], oldPositions: positions), [parent.id, other.id])
+
+        // Fast path 2: inserting an unrelated session at index 0 notifies nobody.
+        let insertedOther = [session()] + base
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, other.id], old: base, new: insertedOther,
+                                                                 oldPositions: positions), [])
+
+        // Fast path 2: inserting a child at index 0 notifies its watched parent only.
+        var newChild = session()
+        newChild.lineage = RunLineage(kind: .fork, parentID: parent.id, atEvent: 2)
+        let insertedChild = [newChild] + base
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, other.id], old: base, new: insertedChild,
+                                                                 oldPositions: positions), [parent.id])
+
+        // Fallback: deleting a child notifies its watched parent only.
+        let deletedChild = [parent, side, other]
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, other.id], old: base, new: deletedChild,
+                                                                 oldPositions: positions), [parent.id])
+
+        // Fallback: deleting an unrelated session notifies nobody.
+        let deletedOther = [parent, child, side]
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, child.id], old: base, new: deletedOther,
+                                                                 oldPositions: positions), [])
+
+        // Fallback: direct mutation without changedIndices still notifies watched self and child.
+        XCTAssertEqual(SessionChangeRouting.affectedByRunsChange(watched: [parent.id, child.id, other.id], old: base, new: editParent),
+                       [parent.id, child.id])
+    }
+
+    func testSessionChangeRoutingForMapsAndSets() {
+        let parent = UUID()
+        let child = UUID()
+        let other = UUID()
+        let parentsOf: (UUID) -> [UUID] = { $0 == child ? [parent] : [] }
+
+        // Per-session dictionary (including Optional value like contextBreakdownMissing: [UUID: Int?]).
+        let oldMissing: [UUID: Int?] = [parent: nil]
+        let newMissing: [UUID: Int?] = [parent: 42, other: nil]
+        XCTAssertEqual(SessionChangeRouting.affectedByDictionaryChange(watched: [parent, child], old: oldMissing, new: newMissing), [parent])
+        XCTAssertEqual(SessionChangeRouting.affectedByDictionaryChange(watched: [child], old: oldMissing, new: newMissing), [])
+
+        // Per-session set.
+        XCTAssertEqual(SessionChangeRouting.affectedBySetChange(watched: [parent, child], old: [other], new: [other, child]), [child])
+
+        // Sparse map with parent/child propagation: child change wakes parent, parent change wakes child, unrelated wakes nobody.
+        XCTAssertEqual(SessionChangeRouting.affectedBySparseMapWithParents(watched: [parent, other], old: [:], new: [child: 1],
+                                                                           parentsOf: parentsOf), [parent])
+        XCTAssertEqual(SessionChangeRouting.affectedBySparseMapWithParents(watched: [child, other], old: [:], new: [parent: 1],
+                                                                           parentsOf: parentsOf), [child])
+        XCTAssertEqual(SessionChangeRouting.affectedBySparseMapWithParents(watched: [parent, child], old: [:], new: [other: 1],
+                                                                           parentsOf: parentsOf), [])
+
+        // Set with parent/child propagation (`subagentsWorking`).
+        XCTAssertEqual(SessionChangeRouting.affectedBySetWithParents(watched: [parent, other], old: [], new: [child],
+                                                                     parentsOf: parentsOf), [parent])
+        XCTAssertEqual(SessionChangeRouting.affectedBySetWithParents(watched: [child, other], old: [parent], new: [],
+                                                                     parentsOf: parentsOf), [child])
+        XCTAssertEqual(SessionChangeRouting.affectedBySetWithParents(watched: [parent, child], old: [], new: [other],
+                                                                     parentsOf: parentsOf), [])
+
+        // String-keyed map (`quickGitProgress`, `folderPullRequests`).
+        let keysFor: (UUID) -> [String] = { id in
+            id == parent ? [parent.uuidString, "/repo/a"] : [id.uuidString, "/repo/b"]
+        }
+        XCTAssertEqual(SessionChangeRouting.affectedByStringMap(watched: [parent, child], old: [:], new: ["/repo/a": "ok"],
+                                                                keysFor: keysFor), [parent])
+        XCTAssertEqual(SessionChangeRouting.affectedByStringMap(watched: [parent, child], old: [:], new: ["/repo/c": "ok"],
+                                                                keysFor: keysFor), [])
+    }
+
     private func session() -> WorkspaceRun {
         WorkspaceRun(id: UUID(), title: "t", task: "t", provider: .claude, profileID: "p", model: "", resolvedModel: nil,
                      mode: .agent, permission: .acceptEdits, isolation: .folder, projectPath: "/w", workingDirectory: "/w",

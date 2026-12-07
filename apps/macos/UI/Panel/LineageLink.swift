@@ -4,9 +4,16 @@ import SwiftUI
 /// link that opens that session. A parent that was deleted says so and leads nowhere.
 struct LineageLink: View {
     @EnvironmentObject private var app: AppModel
-    @ObservedObject var workspace: WorkspaceManager
+    let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let lineage: RunLineage
     @State private var hovering = false
+
+    init(workspace: WorkspaceManager, lineage: RunLineage) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: lineage.parentID))
+        self.lineage = lineage
+    }
 
     var body: some View {
         let parent = workspace.run(lineage.parentID)

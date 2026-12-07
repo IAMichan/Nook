@@ -5,10 +5,17 @@ import SwiftUI
 /// (each with a stop button), the ones that ended under "Previous agents" (folded), and its side chats. Delegated tasks
 /// and side chats have no row in the Agents list (`SubThreadListing`), so this is where you open them.
 struct LineageControl: View {
-    @EnvironmentObject private var app: AppModel
-    @ObservedObject var workspace: WorkspaceManager
+    private var app: AppModel { AppModel.shared }
+    let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID
     @State private var previousOpen = false
+
+    init(workspace: WorkspaceManager, runID: UUID) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
+        self.runID = runID
+    }
 
     var body: some View {
         let groups = workspace.lineageGroups(of: runID)

@@ -7,8 +7,11 @@ import Combine
 /// messages, and the settings for the next turn (mode, permissions, model). Everything you would otherwise do in a
 /// terminal happens here.
 struct AgentRunPanel: View {
-    @EnvironmentObject var app: AppModel
-    @ObservedObject var workspace: WorkspaceManager
+    let app: AppModel
+    let workspace: WorkspaceManager
+    /// Only this session's state changes in `WorkspaceManager` (its run, queue, approvals, questions, git, context,
+    /// family ties and catalogs), so activity in other sessions does not redraw the open conversation.
+    @ObservedObject var sessionChanges: SessionChanges
     /// The timeline changes as the agent streams (`WorkspaceManager.timelines`); only this panel redraws for it.
     @ObservedObject var timelines: TimelineChanges
     let runID: UUID
@@ -120,8 +123,11 @@ struct AgentRunPanel: View {
     /// sessions with the arrow keys starts no process for each.
     @State private var settleTask: Task<Void, Never>?
 
-    init(workspace: WorkspaceManager, timelines: TimelineChanges, runID: UUID, headerAccessory: AnyView? = nil) {
-        _workspace = ObservedObject(wrappedValue: workspace)
+    init(workspace: WorkspaceManager, timelines: TimelineChanges, runID: UUID, headerAccessory: AnyView? = nil,
+         app: AppModel = AppModel.shared) {
+        self.app = app
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
         _timelines = ObservedObject(wrappedValue: timelines)
         self.runID = runID
         self.headerAccessory = headerAccessory

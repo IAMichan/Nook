@@ -346,7 +346,7 @@ extension EnvironmentValues {
 /// The session panel as a card beside the conversation, as tall as what it holds, for a window with room for it, until
 /// you close it. It is the same panel the branch button opens as a popover when the window is narrower or it is closed.
 struct DockedSessionPanel: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     @StateObject private var model: FolderGitModel
     let runID: UUID?
     let agentWorking: Bool

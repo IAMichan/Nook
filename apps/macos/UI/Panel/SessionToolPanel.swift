@@ -63,7 +63,7 @@ struct SessionToolPanel: View {
     var file: Binding<FileTarget?>? = nil
     /// Buttons before the one that closes the panel (a tab's own window: back into the side panel, the agent).
     var headerAccessory: AnyView? = nil
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     @ObservedObject private var bridge = WorkspaceBridge.shared
     @ObservedObject private var files = FileViewerStore.shared
     /// Says when this session's browser was started.
@@ -77,7 +77,8 @@ struct SessionToolPanel: View {
     private var startedBrowser: BrowserStore? { browsers.existing(browserSession) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Observing(runID.map { workspace.sessionChanges(for: $0) } ?? .never) {
+            VStack(alignment: .leading, spacing: 0) {
             header
             if tool == .terminal, console == nil { SidePanelToolbar { SessionTerminalBar(directory: directory) } }
             if tool == .browser, !directory.isEmpty {
@@ -186,6 +187,7 @@ struct SessionToolPanel: View {
             .transaction(value: selectedTab) { transaction in
                 transaction.animation = nil
                 transaction.disablesAnimations = true
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
