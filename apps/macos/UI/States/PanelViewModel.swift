@@ -92,7 +92,10 @@ final class PanelViewModel: ObservableObject {
     }
     /// "Add project" asked for in the Agents list: the Agents tab shows `AddProjectPalette` while this is on.
     @Published var addsProject = false
-    func requestAddProject() {
+    /// "Add project" opens on the Git URL field instead of the list of sources ("Clone a repository…" in the palette).
+    @Published var addsProjectByClone = false
+    func requestAddProject(clone: Bool = false) {
+        addsProjectByClone = clone
         addsProject = true
     }
     @Published var selectedAgentID: String = UserDefaults.standard.string(forKey: "notch.lastAgentPage") ?? "cc" {

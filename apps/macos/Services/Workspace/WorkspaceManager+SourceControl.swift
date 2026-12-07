@@ -117,6 +117,8 @@ extension WorkspaceManager {
         let result = try await Task.detached(priority: progress == nil ? .userInitiated : .utility) {
             try git.clone(url: url, into: parent, hostLayout: layout, progress: progress, cancel: cancel)
         }.value
+        // A clone is a project at once, wherever it was started (Add project, the composer, the palette).
+        settings.addProject(result.path)
         settings.rememberProject(result.path)
         return result
     }

@@ -226,7 +226,7 @@ struct AgentsTab: View {
         // "Add project" from the list: the same kind of palette, on the sources a project comes from.
         .overlay(alignment: .top) {
             if viewModel.addsProject {
-                AddProjectPalette(workspace: app.workspace,
+                AddProjectPalette(workspace: app.workspace, startsAtClone: viewModel.addsProjectByClone,
                                   added: { path in viewModel.addsProject = false; addProject(path) },
                                   cloning: { id in viewModel.addsProject = false; pendingClones.insert(id) },
                                   close: { viewModel.addsProject = false })

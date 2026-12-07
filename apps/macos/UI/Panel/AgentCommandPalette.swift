@@ -426,6 +426,13 @@ struct AgentCommandPalette: View {
             }
             return false
         })
+        // A repository cloned in the background; once it is done it becomes a project and the composer opens on it
+        // (the composer's "Clone a repository…"). It takes a Git URL, a GitHub page or "owner/repo".
+        out.append(Entry(id: "p:clone", group: .projects, symbol: "arrow.down.circle", title: tr("ws.new.clone"),
+                         detail: tr("inbox.project.source.urlDetail"), pinned: true) {
+            viewModel.requestAddProject(clone: true)
+            return false
+        })
         // A new folder with a repository in it, offered to publish on GitHub at once (the composer's "New project…").
         out.append(Entry(id: "p:new", group: .projects, symbol: "plus.rectangle.on.folder", title: tr("sc.newProject"),
                          detail: tr("sc.newProject.detail"), pinned: true) {
