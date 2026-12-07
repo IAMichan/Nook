@@ -322,7 +322,8 @@ struct SessionWorkbench<Conversation: View>: View {
 
     /// The sub-thread the Sub-thread tab shows: only one this session delegated (`SubThreadBeside.belongs`).
     private var shownSubThread: UUID? {
-        let id = viewModel.sideSubThread
+        // Asked for every tab on every redraw: without a sub-thread to show, the session's tasks are not looked up.
+        guard let id = viewModel.sideSubThread else { return nil }
         let children = runID.map { workspace.children(of: $0).map(\.id) } ?? []
         return SubThreadBeside.belongs(id, to: runID, children: children) ? id : nil
     }

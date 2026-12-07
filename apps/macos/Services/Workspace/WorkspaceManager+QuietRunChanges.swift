@@ -42,11 +42,14 @@ extension WorkspaceManager {
         quietChanges.flush?.cancel()
         quietChanges.flush = nil
         guard !quietChanges.isEmpty else { return }
+        // Only the sessions that wait, found by position: this runs every second while agents stream, and walking (and
+        // copying) every session to find the few that changed cost more than the change itself.
+        let waiting = Set(quietChanges.activity.keys).union(quietChanges.heads.keys)
+        let positions = waiting.compactMap { runIndex($0) }.sorted()
         var list = runs
         var changed = false
-        for index in list.indices {
+        for index in positions {
             let id = list[index].id
-            guard quietChanges.waits(id) else { continue }
             let before = list[index]
             applyQuietChanges(id, to: &list[index])
             if list[index] != before { changed = true }

@@ -119,11 +119,8 @@ private struct AgentListBuilder {
 
     func entries(live: [AgentSession], past: [PastSession], transcripts: [String: PastSession]) -> AgentListEntries {
         let runs = app.demoMode ? [] : WorkspaceRunsSection.recent(app.workspace)
-        // How many models each first session of a comparison has: counted once, not once per run.
-        var comparisons: [UUID: Int] = [:]
-        for run in app.workspace.runs where run.lineage?.kind == .comparison {
-            if let parent = run.lineage?.parentID { comparisons[parent, default: 0] += 1 }
-        }
+        // How many models each first session of a comparison has: counted once per change of the sessions.
+        let comparisons = app.workspace.tables.comparisons
         let all = runs.map { item($0, comparisons: comparisons) } + live.map { item($0, transcript: transcripts[$0.id]) }
         let busyKeys = Set(all.filter(\.isBusy).map(\.finishKey))
         let (built, standIn) = Self.subThreadsUnderParents(all, runs: app.workspace.runs)

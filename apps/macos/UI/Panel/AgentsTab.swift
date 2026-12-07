@@ -1421,11 +1421,11 @@ enum WorkspaceRunsSection {
     private static func make(_ workspace: WorkspaceManager, finished: FinishedSessions, now: Date) -> [WorkspaceRun] {
         // Sorted by position, and each session copied once into the result: the notch and the Agents list ask for this on
         // every redraw, and sorting and filtering the sessions themselves copied every one (a large struct) several times.
+        // Working sessions first, newest first within each part: the newest-first order is kept per change of the list
+        // (`RunTables.newest`), so this only splits it.
         let runs = workspace.runs
-        let order = runs.indices.filter { !runs[$0].archived }.sorted { a, b in
-            let (x, y) = (runs[a], runs[b])
-            return (x.status.isActive ? 0 : 1, y.updatedAt) < (y.status.isActive ? 0 : 1, x.updatedAt)
-        }
+        let newest = workspace.tables.newest
+        let order = newest.filter { runs[$0].status.isActive } + newest.filter { !runs[$0].status.isActive }
         var open: [WorkspaceRun] = []
         var settled: [WorkspaceRun] = []
         for index in order {
