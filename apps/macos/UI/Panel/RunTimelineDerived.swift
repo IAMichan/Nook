@@ -167,7 +167,7 @@ final class RunTimelineDerived {
         func answer(of turn: [RunEvent]) -> RunEvent? {
             turn.last(where: { $0.kind == .assistant && $0.tool != "plan" && BackgroundWork.notice($0.text).isEmpty })
         }
-        let split = TimelinePresentation.split(all)
+        let split = TurnDiff.answerTurns(all)
         for (index, turn) in split.enumerated() where index < split.count - 1 || !active {
             // A turn still at work gets its final answer when it is done.
             if let answer = answer(of: turn) { finalAnswers.insert(answer.id) }

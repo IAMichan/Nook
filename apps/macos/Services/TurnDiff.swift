@@ -333,6 +333,21 @@ struct TurnDiff: Equatable, Identifiable, Sendable {
         return turns
     }
 
+    /// `TimelinePresentation.split`'s turns, with every wake turn joined to the turn before it, also while it still works:
+    /// the turns whose last answer is a final one (footer, room under it). The answer just above a wake line is not the
+    /// end of the work, so no footer and no turn's room open up between it and the line.
+    static func answerTurns(_ events: [RunEvent]) -> [[RunEvent]] {
+        var turns: [[RunEvent]] = []
+        for turn in TimelinePresentation.split(events) {
+            if let first = turn.first, TimelinePresentation.isWake(first), !turns.isEmpty {
+                turns[turns.count - 1] += turn
+            } else {
+                turns.append(turn)
+            }
+        }
+        return turns
+    }
+
     /// One turn's files, from its events; nil for a turn without a result (still at work).
     private static func turnDiff(of events: [RunEvent], number: Int) -> TurnDiff? {
         guard let first = events.first, let end = events.last(where: { $0.kind == .result }) else { return nil }
