@@ -595,6 +595,9 @@ struct PullRequestDetailView: View {
 
     /// The split button at the bottom right that opens the composer (a comment or a review): the bubble
     /// writes a comment, the chevron beside it starts straight as a comment, an approval or a request for changes.
+    /// Room at the end of a tab's content for the write button that floats over its bottom corner.
+    static let writeButtonRoom = NookTheme.Spacing.xxxl + NookTheme.Spacing.xxl
+
     func writeButton(_ detail: PullRequestDetail) -> some View {
         HStack(spacing: 0) {
             Button {
@@ -750,6 +753,8 @@ struct PullRequestDetailView: View {
                     DispatchQueue.main.async { revealChecks() }
                 }
                 .padding(.top, NookTheme.Spacing.md)
+                // Its live footer and log end where the write button floats, so they stop above it.
+                .padding(.bottom, Self.writeButtonRoom)
                 .pullRequestPageColumn()
                 .id(check.id)
             } else {
@@ -791,8 +796,7 @@ struct PullRequestDetailView: View {
                     .padding(.top, NookTheme.Spacing.md)
                     // The column inside the scroll view, so the wheel scrolls beside it too.
                     .pullRequestPageColumn()
-                    // Room for the round write button over the end of the page.
-                    .padding(.bottom, NookTheme.Spacing.xxxl + NookTheme.Spacing.xxl)
+                    .padding(.bottom, Self.writeButtonRoom)
             }
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
