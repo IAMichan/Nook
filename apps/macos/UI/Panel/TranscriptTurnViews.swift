@@ -42,9 +42,17 @@ struct TurnDiffSelection: Equatable {
 /// Calls `changed` when git's view of a session Nook runs changes. Apart from the panel, which then does not redraw with
 /// every change to every session.
 private struct RunGitWatcher: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID
     let changed: () -> Void
+
+    init(runID: UUID, changed: @escaping () -> Void, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
+        self.runID = runID
+        self.changed = changed
+    }
 
     var body: some View {
         Color.clear.onChange(of: workspace.git[runID]?.status?.files ?? []) { _, _ in changed() }

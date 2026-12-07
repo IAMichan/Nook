@@ -97,7 +97,8 @@ struct SessionUsageSnapshot: Equatable {
 /// popover and the composer's alert all show this.
 struct SessionUsageSection: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let source: SessionUsageSource
     /// Closes the popover it is in, before All limits opens the usage modal.
     var close: () -> Void = {}
@@ -105,6 +106,13 @@ struct SessionUsageSection: View {
     /// Whether the context's breakdown is open, the same in every session and kept across launches.
     @AppStorage("agents.panel.contextBreakdownOpen") private var breakdownOpen = false
     @State private var breakdownHovering = false
+
+    init(source: SessionUsageSource, close: @escaping () -> Void = {}, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: source.runID.map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.source = source
+        self.close = close
+    }
 
     var body: some View {
         let snapshot = SessionUsageSnapshot.read(source, app: app, workspace: workspace)
@@ -322,7 +330,8 @@ struct ContextUsageBar: View {
 /// 5h 38% · W 12%") for a short column; right-click hides it, as the panel's rows.
 struct SessionUsageCard: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let source: SessionUsageSource
     /// Docked: a card of its own, as the panel above it.
     var boxed = false
@@ -332,6 +341,15 @@ struct SessionUsageCard: View {
     /// Shared with the session panel's rows (`SessionPanel.optionalRows`), so its menu can turn this back on.
     @AppStorage("agents.panel.hidden") private var hiddenRaw = ""
     @State private var hovering = false
+
+    init(source: SessionUsageSource, boxed: Bool = false, divided: Bool = false,
+         workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: source.runID.map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.source = source
+        self.boxed = boxed
+        self.divided = divided
+    }
 
     static let row = "usage"
 
@@ -625,11 +643,18 @@ struct SessionUsageRingLegend: View {
 /// popover. Nothing when the session reports neither a context nor limits.
 struct SessionUsageButton: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let source: SessionUsageSource
 
-    /// Reads the usage on every change of the workspace or the app model (both publish often while an agent works); the
-    /// button itself, its help and its ring are drawn again only when what they show changed.
+    init(source: SessionUsageSource, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: source.runID.map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.source = source
+    }
+
+    /// Reads the usage on every change of this session or the app model; the button itself, its help and its ring are
+    /// drawn again only when what they show changed.
     var body: some View {
         let snapshot = SessionUsageSnapshot.read(source, app: app, workspace: workspace)
         if !snapshot.isEmpty {
@@ -672,10 +697,20 @@ private struct SessionUsageButtonLabel: View, Equatable {
 /// with the legend that says which ring is which.
 struct SessionUsagePopover: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let source: SessionUsageSource
     var legend = false
     let close: () -> Void
+
+    init(source: SessionUsageSource, legend: Bool = false, close: @escaping () -> Void,
+         workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: source.runID.map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.source = source
+        self.legend = legend
+        self.close = close
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {

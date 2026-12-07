@@ -7,11 +7,18 @@ import SwiftUI
 /// picker over every agent, account and model, and Go on), then "Resume at reset" (sends "Continue where you left
 /// off." once it has) and a banked reset credit.
 struct UsageLimitCard: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     @EnvironmentObject private var app: AppModel
     let run: WorkspaceRun
     /// The model you picked per account to go on with, instead of the one Nook suggests.
     @State private var picked: [String: String] = [:]
+
+    init(run: WorkspaceRun, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: run.id))
+        self.run = run
+    }
 
     /// Whether this session shows the limit card instead of the stopped/failed one.
     static func shows(_ run: WorkspaceRun) -> Bool { run.limitedAt != nil && !run.status.isActive }

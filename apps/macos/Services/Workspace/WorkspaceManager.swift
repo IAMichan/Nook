@@ -108,11 +108,22 @@ final class WorkspaceManager: ObservableObject {
     /// Settable within the module: the stop and handoff extensions settle open work and add forked sessions.
     @Published var runs: [WorkspaceRun] = [] {
         didSet {
+            let oldPositions = runPositions
+            let hint = changingRunIndices
+            changingRunIndices = nil
             runPositions = nil
             subThreadCounts = nil
             runTables = nil
+            let watched = watchedSessionIDs()
+            if !watched.isEmpty {
+                notifySessionChanges(SessionChangeRouting.affectedByRunsChange(
+                    watched: watched, old: oldValue, new: runs, changedIndices: hint, oldPositions: oldPositions))
+            }
         }
     }
+    /// Indices changed in place by the next `runs` write (`update`, `replace`, `flushQuietChanges`), so `runs.didSet`
+    /// routes to `sessionChanges` in O(changed) without scanning `runs`. Cleared immediately in `runs.didSet`.
+    var changingRunIndices: [Int]?
     /// The order and family ties of the sessions (`RunTables`), made again on the first read after `runs` changed. The
     /// keep-awake check, the phone, the Agents list and every open session's composer asked for them on each redraw,
     /// and filtering or sorting well over a thousand sessions (a large struct, copied per comparison) each time was a
@@ -160,6 +171,12 @@ final class WorkspaceManager: ObservableObject {
     /// The same per session: a view that draws one session's timeline observes only its own (`timelineChanges(for:)`), so
     /// five agents streaming elsewhere do not redraw the session you are reading twenty times a second each.
     var sessionTimelines: [UUID: TimelineChanges] = [:]
+    /// Per-session state changes (`sessionChanges(for:)`): views of one session observe only its own entry instead of
+    /// the whole manager, so other sessions' git status, context usage, sub-agents and activity flushes do not redraw it.
+    /// Held weakly so only mounted sessions stay live.
+    var sessionChanges: [UUID: WeakSessionChanges] = [:]
+    /// Folder-keyed git progress and PR updates for session views without a `runID` (terminal-detected sessions).
+    let folderGitChanges = SessionChanges()
 
     /// What tells the views of session `id` that its timeline changed.
     func timelineChanges(for id: UUID) -> TimelineChanges {
@@ -168,18 +185,110 @@ final class WorkspaceManager: ObservableObject {
         sessionTimelines[id] = made
         return made
     }
+
+    /// What tells the views of session `id` that its own state (or its family, or workspace-wide agent catalogs) changed.
+    func sessionChanges(for id: UUID) -> SessionChanges {
+        if let known = sessionChanges[id]?.value { return known }
+        let made = SessionChanges()
+        sessionChanges[id] = WeakSessionChanges(value: made)
+        if sessionChanges.count > 16 { pruneSessionChanges() }
+        return made
+    }
+
+    private func pruneSessionChanges() {
+        sessionChanges = sessionChanges.filter { $0.value.value != nil }
+    }
+
+    private func watchedSessionIDs() -> [UUID] {
+        guard !sessionChanges.isEmpty else { return [] }
+        var ids: [UUID] = []
+        var hasNil = false
+        for (id, box) in sessionChanges {
+            if box.value != nil { ids.append(id) } else { hasNil = true }
+        }
+        if hasNil { pruneSessionChanges() }
+        return ids
+    }
+
+    private func notifySessionChanges(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids { sessionChanges[id]?.value?.objectWillChange.send() }
+    }
+
+    private func notifyAllWatchedSessions() {
+        guard !sessionChanges.isEmpty else { return }
+        var hasNil = false
+        for box in sessionChanges.values {
+            if let changes = box.value { changes.objectWillChange.send() } else { hasNil = true }
+        }
+        if hasNil { pruneSessionChanges() }
+    }
+
+    private func notifyPerSession<Value: Equatable>(_ old: [UUID: Value], _ new: [UUID: Value]) {
+        let watched = watchedSessionIDs()
+        guard !watched.isEmpty else { return }
+        notifySessionChanges(SessionChangeRouting.affectedByDictionaryChange(watched: watched, old: old, new: new))
+    }
+
+    private func notifyPerSessionSet(_ old: Set<UUID>, _ new: Set<UUID>) {
+        let watched = watchedSessionIDs()
+        guard !watched.isEmpty else { return }
+        notifySessionChanges(SessionChangeRouting.affectedBySetChange(watched: watched, old: old, new: new))
+    }
+
+    private func notifySparseWithParents<Value: Equatable>(_ old: [UUID: Value], _ new: [UUID: Value]) {
+        let watched = Set(watchedSessionIDs())
+        guard !watched.isEmpty else { return }
+        notifySessionChanges(SessionChangeRouting.affectedBySparseMapWithParents(
+            watched: watched, old: old, new: new, parentsOf: { [self] id in run(id).map(SessionChangeRouting.parents(of:)) ?? [] }))
+    }
+
+    private func notifySetWithParents(_ old: Set<UUID>, _ new: Set<UUID>) {
+        let watched = Set(watchedSessionIDs())
+        guard !watched.isEmpty else { return }
+        notifySessionChanges(SessionChangeRouting.affectedBySetWithParents(
+            watched: watched, old: old, new: new, parentsOf: { [self] id in run(id).map(SessionChangeRouting.parents(of:)) ?? [] }))
+    }
+
+    private func notifyFolderOrSessionMap<Value: Equatable>(_ old: [String: Value], _ new: [String: Value]) {
+        let watched = watchedSessionIDs()
+        if !watched.isEmpty {
+            notifySessionChanges(SessionChangeRouting.affectedByStringMap(
+                watched: watched, old: old, new: new, keysFor: gitKeys(for:)))
+        }
+        let folderChanged = old.keys.contains { $0.hasPrefix("/") && old[$0] != new[$0] }
+            || new.keys.contains { $0.hasPrefix("/") && old[$0] == nil }
+        if folderChanged { folderGitChanges.objectWillChange.send() }
+    }
+
+    private func gitKeys(for id: UUID) -> [String] {
+        var keys = [id.uuidString]
+        if let run = run(id) {
+            if let root = run.repoRoot, !root.isEmpty { keys.append(root) }
+            if !run.workingDirectory.isEmpty, run.workingDirectory != run.repoRoot { keys.append(run.workingDirectory) }
+        }
+        return keys
+    }
     /// Settable within the module: the Codex app-server extension adds and answers requests too.
     @Published var approvals: [UUID: [PendingPermission]] = [:] {
-        didSet { waitingChanged(approvals.keys, oldValue.keys) }
+        didSet {
+            waitingChanged(approvals.keys, oldValue.keys)
+            notifySparseWithParents(oldValue, approvals)
+        }
     }
     /// Follow-up messages typed while the agent was working; the first goes out as soon as the turn has ended.
     @Published private(set) var queued: [UUID: MessageQueue] = [:] {
         // Saved with the session list, so a restart keeps it (`RestartRequests`).
-        didSet { if runsLoaded { scheduleSave() } }
+        didSet {
+            if runsLoaded { scheduleSave() }
+            notifyPerSession(oldValue, queued)
+        }
     }
     /// Sessions whose next message of yours starts a new conversation (`/clear`, see `FreshConversation`). In memory only,
     /// as a draft is: "Keep this conversation" takes it back.
-    @Published var freshArmed: Set<UUID> = []
+    @Published var freshArmed: Set<UUID> = [] {
+        didSet { notifyPerSessionSet(oldValue, freshArmed) }
+    }
     /// What each session's model writes now that has no row yet (a hidden thought, a tool call whose input streams),
     /// for the live line (`AgentActivity.current(_:composing:)`). Not `@Published`: it changes many times a turn and only
     /// the session's own timeline draws it, so a change is announced on that session's `timelineChanges(for:)`
@@ -187,16 +296,25 @@ final class WorkspaceManager: ObservableObject {
     var composing: [UUID: AgentComposing] = [:]
     /// Questions an agent asked in a session and that wait for your answer.
     @Published var questions: [UUID: [PendingQuestion]] = [:] {
-        didSet { waitingChanged(questions.keys, oldValue.keys) }
+        didSet {
+            waitingChanged(questions.keys, oldValue.keys)
+            notifySparseWithParents(oldValue, questions)
+        }
     }
     /// Connectors (MCP servers) each session's agent has but cannot use until you sign in (see ConnectorSignIn).
-    @Published var connectorSignIns: [UUID: [ConnectorSignIn]] = [:]
+    @Published var connectorSignIns: [UUID: [ConnectorSignIn]] = [:] {
+        didSet { notifyPerSession(oldValue, connectorSignIns) }
+    }
     /// Sessions whose title is being written again on request (`regenerateTitle`): a second request waits for the first.
     /// Published: the row and the header show the title shimmering meanwhile. It changes only on that request.
-    @Published var regeneratingTitles: Set<UUID> = []
+    @Published var regeneratingTitles: Set<UUID> = [] {
+        didSet { notifyPerSessionSet(oldValue, regeneratingTitles) }
+    }
     /// The message you will likely send next, per session, shown as ghost text in its empty composer
     /// (`NextPromptSuggestion`, WorkspaceManager+NextPrompt).
-    @Published var nextPrompts: [UUID: NextPromptState] = [:]
+    @Published var nextPrompts: [UUID: NextPromptState] = [:] {
+        didSet { notifyPerSession(oldValue, nextPrompts) }
+    }
     /// The request writing a session's suggestion; cancelled when you type or a turn starts.
     var nextPromptTasks: [UUID: Task<Void, Never>] = [:]
 
@@ -248,7 +366,9 @@ final class WorkspaceManager: ObservableObject {
     var heldWakeCompletions: Set<UUID> = []
     /// Sessions whose turn ended while their subagents or commands still work in the background: the list keeps showing
     /// them as working. Published, unlike the timelines it comes from: a list row has to change when the last one ends.
-    @Published var subagentsWorking: Set<UUID> = []
+    @Published var subagentsWorking: Set<UUID> = [] {
+        didSet { notifySetWithParents(oldValue, subagentsWorking) }
+    }
     /// The line the next wake of a parked Claude Code shows, naming the subagent or command whose end it is for.
     var wakeLine: [UUID: String] = [:]
     /// What MCP apps want the agent to know on its next turn, per session and app (see McpApp).
@@ -268,7 +388,9 @@ final class WorkspaceManager: ObservableObject {
     var limitResetHint: ((WorkspaceRun) -> Date?)?
     /// Claude Code reported how full a subscription window is, for the account (`AgentProfile.id`) the session runs with.
     var onPlanWindow: ((UsageLimits.PlanReading, String) -> Void)?
-    @Published var git: [UUID: GitSnapshot] = [:]
+    @Published var git: [UUID: GitSnapshot] = [:] {
+        didSet { notifyPerSession(oldValue, git) }
+    }
     @Published var worktreeRows: [WorktreeRow] = []
     @Published var worktreesLoading = false
     /// Whether a Worktrees list is on screen (`worktreesShown(_:)`). Its rows are refreshed only then: a removal or a
@@ -276,33 +398,62 @@ final class WorkspaceManager: ObservableObject {
     var worktreesListShown = 0
     /// Read off the main thread by a running refresh, which stops once the list is closed.
     nonisolated let worktreesListOpen = WorktreeListFlag()
-    @Published private(set) var gitAvailable: Bool?
+    @Published private(set) var gitAvailable: Bool? {
+        didSet { if gitAvailable != oldValue { notifyAllWatchedSessions() } }
+    }
     @Published var selectedRunID: UUID?
     /// The models each agent offers itself (Codex `model/list`, ACP sessions); see WorkspaceManager+Models.
-    @Published var agentModels: [RunProvider: [AgentModel]] = [:]
+    @Published var agentModels: [RunProvider: [AgentModel]] = [:] {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// The models of each ACP agent you added, by its `AgentProfile.id`: each runs its own command line and models.
-    @Published var customAgentModels: [String: [AgentModel]] = [:]
+    @Published var customAgentModels: [String: [AgentModel]] = [:] {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// The thinking levels each ACP agent offers (its "thought_level" config option), by `effortKey`.
-    @Published var agentEfforts: [String: [AgentModel]] = [:]
+    @Published var agentEfforts: [String: [AgentModel]] = [:] {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// The `/` commands each session's agent offers itself: an ACP agent's `available_commands_update`, OpenCode's
     /// commands, Claude Code's `initialize` reply.
-    @Published var acpCommands: [UUID: [AgentSlashCommand]] = [:]
+    @Published var acpCommands: [UUID: [AgentSlashCommand]] = [:] {
+        didSet { notifyPerSession(oldValue, acpCommands) }
+    }
     /// What fills each session's context window, as its agent last said it (`refreshContextUsage`), with the session's
     /// context size at that moment: an answer from before a later turn is not shown.
-    @Published var contextUsages: [UUID: (usage: ContextUsage, contextTokens: Int?)] = [:]
+    @Published var contextUsages: [UUID: (usage: ContextUsage, contextTokens: Int?)] = [:] {
+        didSet {
+            let watched = watchedSessionIDs()
+            guard !watched.isEmpty else { return }
+            var affected: Set<UUID> = []
+            for id in watched {
+                let a = oldValue[id], b = contextUsages[id]
+                if a?.usage != b?.usage || a?.contextTokens != b?.contextTokens { affected.insert(id) }
+            }
+            notifySessionChanges(affected)
+        }
+    }
     /// Sessions whose agent could not be asked what fills its window (no process runs, or it answered with an error), with
     /// the session's context size then: for that context the breakdown shows the estimate instead of a skeleton that never
     /// fills. A later turn changes the size, so the agent is waited for again.
-    @Published var contextBreakdownMissing: [UUID: Int?] = [:]
+    @Published var contextBreakdownMissing: [UUID: Int?] = [:] {
+        didSet { notifyPerSession(oldValue, contextBreakdownMissing) }
+    }
     /// Sessions whose agent is being asked what fills its window now (`refreshContextUsage`): one question at a time.
     var contextUsageAsking: Set<UUID> = []
     /// The open pull request of a session's branch, when GitHub says there is one (for the git button).
-    @Published var openPullRequests: [UUID: URL] = [:]
+    @Published var openPullRequests: [UUID: URL] = [:] {
+        didSet { notifyPerSession(oldValue, openPullRequests) }
+    }
     /// The same for sessions Nook only sees, by repository root.
-    @Published var folderPullRequests: [String: URL] = [:]
+    @Published var folderPullRequests: [String: URL] = [:] {
+        didSet { notifyFolderOrSessionMap(oldValue, folderPullRequests) }
+    }
     /// The git action the button is carrying out, by session (its id) or, for one Nook only sees, repository root: the
     /// tray above the composer and the session panel show its step until it is done, also when the panel was closed.
-    @Published var quickGitProgress: [String: QuickGitProgress] = [:]
+    @Published var quickGitProgress: [String: QuickGitProgress] = [:] {
+        didSet { notifyFolderOrSessionMap(oldValue, quickGitProgress) }
+    }
     /// GitHub through Nook's connector, configured by AppModel: the open pull request of a branch (and whether an earlier
     /// one was merged or closed), and opening one (nil while GitHub is not connected: the git button then opens GitHub's
     /// compare page with title and description filled in).
@@ -324,15 +475,21 @@ final class WorkspaceManager: ObservableObject {
     /// Codex's subagents per session: the thread each runs on, and the timeline event that stands for it.
     var codexSubagents: [UUID: [String: UUID]] = [:]
     /// Comments on a session's diff, waiting to go to the agent together.
-    @Published var reviewComments: [UUID: [ReviewComment]] = [:]
+    @Published var reviewComments: [UUID: [ReviewComment]] = [:] {
+        didSet { notifyPerSession(oldValue, reviewComments) }
+    }
     var modelsRefreshed: [String: Date] = [:]
     /// When each agent account was last asked for its sessions (see `listAgentSessions`).
     var sessionsListed: [String: Date] = [:]
     /// The model manifest in use: the bundled one, or a newer valid copy from Nook's repository (see
     /// WorkspaceManager+ModelManifest).
-    @Published var modelManifest: ModelManifest?
+    @Published var modelManifest: ModelManifest? {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// What `claude --version` and `codex --version` printed, for the models that need a newer agent.
-    @Published var agentVersions: [RunProvider: String] = [:]
+    @Published var agentVersions: [RunProvider: String] = [:] {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// Nook is quitting (`shutdown()` ran): agents are being stopped and nothing new starts.
     private(set) var quitting = false
     /// When the repository was last asked for the manifest, and when each agent's version was read (with its path).
@@ -356,7 +513,9 @@ final class WorkspaceManager: ObservableObject {
     var idleCompacting: Set<UUID> = []
     /// Sessions where you chose Keep on the "compact first" chip (`ReturnCompaction`): your next message goes with the
     /// whole history. Cleared once it went out.
-    @Published var keepsHistory: Set<UUID> = []
+    @Published var keepsHistory: Set<UUID> = [] {
+        didSet { notifyPerSessionSet(oldValue, keepsHistory) }
+    }
     /// Claude Code's `autoCompactWindow` per settings folder and model, read at most once a minute (`AutoCompactMark`).
     var claudeCompactWindows: [String: (window: Int?, read: Date)] = [:]
     /// The part of `idleCompacting` that Nook started because the context grew past your limit (`SizeCompaction`).
@@ -476,11 +635,15 @@ final class WorkspaceManager: ObservableObject {
     var acpForks: [String: Bool] = [:]
     /// The terminal sign-in of an agent you added whose session needed you to sign in (by `profileID`): its failed turn
     /// offers "Sign in again", which runs it (`signInAcpInTerminal`).
-    @Published var acpTerminalSignIns: [String: AcpAuthMethod] = [:]
+    @Published var acpTerminalSignIns: [String: AcpAuthMethod] = [:] {
+        didSet { notifyAllWatchedSessions() }
+    }
     /// Accounts (`AgentProfile.id`) whose login no longer works, as a failed turn or the agent itself said: Nook does not
     /// send a session there on its own, and the usage limit card does not offer them. Cleared by a turn that ends
     /// normally on the account and by signing in again (`signedIn`).
-    @Published var accountsNeedingSignIn: Set<String> = []
+    @Published var accountsNeedingSignIn: Set<String> = [] {
+        didSet { if accountsNeedingSignIn != oldValue { notifyAllWatchedSessions() } }
+    }
     /// Sessions that a switch moved to an account whose login had run out: signing in again goes on with
     /// "Continue where you left off." instead of running the last message again.
     var heldForSignIn: Set<UUID> = []
@@ -499,7 +662,9 @@ final class WorkspaceManager: ObservableObject {
     var prepareTasks: [UUID: Task<Void, Never>] = [:]
     /// A new worktree's steps (fetch, check out, setup script, agent) while it is being set up, shown as a checklist in
     /// the conversation; gone once the agent answers (see WorkspaceManager+WorktreeSetup).
-    @Published var worktreeSetups: [UUID: WorktreeSetupProgress] = [:]
+    @Published var worktreeSetups: [UUID: WorktreeSetupProgress] = [:] {
+        didSet { notifyPerSession(oldValue, worktreeSetups) }
+    }
     /// Sessions whose removed worktree is being made again for a message (see `reopenWorktree`).
     var reopeningWorktrees: Set<UUID> = []
     /// Folders a restore is putting back (`revertFiles`, `restoreHolds`), normalized, and the sessions whose message
@@ -1595,6 +1760,7 @@ final class WorkspaceManager: ObservableObject {
         // Per-session state that would otherwise stay for every session ever made, until Nook quits.
         gitRefresh.forget(id)
         sessionTimelines[id] = nil
+        sessionChanges[id] = nil
         heldForSignIn.remove(id)
         codexTotals[id] = nil
         composing[id] = nil
@@ -1748,6 +1914,7 @@ final class WorkspaceManager: ObservableObject {
     func replace(_ run: WorkspaceRun) {
         guard let index = runIndex(run.id) else { return }
         if !runs[index].status.isActive, run.status.isActive { dropNextPrompt(run.id) }
+        changingRunIndices = [index]
         runs[index] = run
         scheduleSave()
     }
@@ -1769,6 +1936,7 @@ final class WorkspaceManager: ObservableObject {
         // active" and its read state, instead of jumping up while it runs and landing first among the idle ones after.
         if idleCompacting.contains(id) { run.updatedAt = runs[index].updatedAt }
         let atOnce = save && runsLoaded && RunDurability.savesAtOnce(runs[index], run)
+        changingRunIndices = [index]
         runs[index] = run
         if atOnce {
             timelineStore.saveTask?.cancel()
@@ -1788,3 +1956,17 @@ final class WorkspaceManager: ObservableObject {
 /// the manager in a view that reads `timeline(_:)`.
 @MainActor
 final class TimelineChanges: ObservableObject {}
+
+/// Tells the views of one session that its state in `WorkspaceManager` changed (`WorkspaceManager.sessionChanges(for:)`),
+/// so they do not redraw when *other* sessions change git status, context usage, sub-agents, queues or activity time.
+@MainActor
+final class SessionChanges: ObservableObject {
+    /// Never fires: for views whose session is not a `WorkspaceRun` (`runID == nil`).
+    static let never = SessionChanges()
+}
+
+/// Weak holder for `WorkspaceManager.sessionChanges` so unmounted sessions leave no live observer behind.
+@MainActor
+struct WeakSessionChanges {
+    weak var value: SessionChanges?
+}

@@ -4,7 +4,7 @@ import SwiftUI
 /// `line` when given), show it in Finder, and copy its path. A remote session's file has no path on this Mac, so only its
 /// path in the repository can be copied.
 struct FileContextMenu: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     let absolutePath: String?
     let relativePath: String
     var line: Int? = nil

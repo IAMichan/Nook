@@ -4,9 +4,16 @@ import SwiftUI
 /// "34 % · 512 MB" in the session's header. Read every three seconds while the session works and is on screen; hidden
 /// otherwise.
 struct ResourceUsageBadge: View {
-    @ObservedObject var workspace: WorkspaceManager
+    let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID
     @State private var usage: ResourceUsage?
+
+    init(workspace: WorkspaceManager, runID: UUID) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
+        self.runID = runID
+    }
 
     var body: some View {
         let working = workspace.run(runID)?.status.isActive == true

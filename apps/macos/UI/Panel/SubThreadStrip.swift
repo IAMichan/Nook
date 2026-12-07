@@ -9,10 +9,17 @@ import AppKit
 struct SubThreadStrip: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.sessionSide) private var side
-    @ObservedObject var workspace: WorkspaceManager
+    let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let threads: [WorkspaceRun]
     /// The strip's width: a narrow one leaves out the agents' names before the stats (`SubThreadStats.providerWidth`).
     @State private var width: Double = 0
+
+    init(workspace: WorkspaceManager, threads: [WorkspaceRun]) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: (threads.first?.delegation?.parentID).map { workspace.sessionChanges(for: $0) } ?? .never)
+        self.threads = threads
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {

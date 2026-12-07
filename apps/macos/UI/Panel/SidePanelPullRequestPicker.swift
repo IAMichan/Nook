@@ -9,7 +9,8 @@ struct SidePanelPullRequestPicker: View {
     let directory: String
     let runID: UUID?
     let choose: (PullRequestOpenRequest) -> Void
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     @ObservedObject private var store = PullRequestStore.shared
     @ObservedObject private var sync = PullRequestSync.shared
     @StateObject private var git: FolderGitModel
@@ -29,8 +30,11 @@ struct SidePanelPullRequestPicker: View {
     @State private var stackCache = LastValue<[AccountPullRequests], [String: [String: (index: Int, count: Int, merged: Int)]]>()
 
     init(directory: String, runID: UUID? = nil, choose: @escaping (PullRequestOpenRequest) -> Void) {
+        let workspace = AppModel.shared.workspace
         self.directory = directory
         self.runID = runID
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: runID.map { workspace.sessionChanges(for: $0) } ?? .never)
         self.choose = choose
         _git = StateObject(wrappedValue: FolderGitModel.make(directory: directory))
     }

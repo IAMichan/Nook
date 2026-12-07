@@ -10,7 +10,9 @@ extension AgentRunPanel {
         if run.status == .stopped, run.statusDetail != "interrupted" {
             stoppedMarker(run)
         } else {
-            recoveryCard(run, events: events, blocks: blocks, proxy: proxy)
+            Observing(app) {
+                recoveryCard(run, events: events, blocks: blocks, proxy: proxy)
+            }
         }
     }
 

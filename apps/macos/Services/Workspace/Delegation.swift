@@ -471,3 +471,145 @@ struct RunTables {
         sideChats = sides.mapValues { $0.sorted { $0.created > $1.created }.map(\.index) }
     }
 }
+
+/// Which open sessions (`watched`) a change in `WorkspaceManager` affects, so views of one session do not redraw when
+/// another session's git status, context, sub-agents, queue or activity time changes. Kept here (Foundation only) so
+/// `core-tests.sh` tests every routing rule directly.
+enum SessionChangeRouting {
+    /// Whether `run` belongs to `parent` (a delegated sub-thread, a fork/side-chat/comparison child, or started by it).
+    static func isChild(_ run: WorkspaceRun, of parent: UUID) -> Bool {
+        run.delegation?.parentID == parent || run.lineage?.parentID == parent || run.starter?.parentID == parent
+    }
+
+    /// Every parent session `run` points to (deduplicated, in order).
+    static func parents(of run: WorkspaceRun) -> [UUID] {
+        var result: [UUID] = []
+        if let id = run.delegation?.parentID { result.append(id) }
+        if let id = run.lineage?.parentID, !result.contains(id) { result.append(id) }
+        if let id = run.starter?.parentID, !result.contains(id) { result.append(id) }
+        return result
+    }
+
+    /// Which `watched` sessions are affected when `runs` changed from `old` to `new`.
+    /// When `changedIndices` is given (in-place `update`, `replace`, `flushQuietChanges`) or a single run was inserted at
+    /// index 0, this runs in O(watched * changed) without walking `runs`. Any other change (deletes, reloads, reorders)
+    /// falls back to comparing each watched session's own run, its parents and its children.
+    static func affectedByRunsChange(watched: [UUID], old: [WorkspaceRun], new: [WorkspaceRun],
+                                     changedIndices: [Int]? = nil, oldPositions: [UUID: Int]? = nil) -> Set<UUID> {
+        guard !watched.isEmpty else { return [] }
+        // Fast path 1: in-place mutations at known indices (the hot path: once-a-second flush and `update`).
+        if let changedIndices, old.count == new.count,
+           changedIndices.allSatisfy({ $0 >= 0 && $0 < new.count && old[$0].id == new[$0].id }) {
+            var affected: Set<UUID> = []
+            for index in changedIndices {
+                let changedID = new[index].id
+                for w in watched where !affected.contains(w) {
+                    if changedID == w || isChild(old[index], of: w) || isChild(new[index], of: w) {
+                        affected.insert(w)
+                    } else if let wIndex = indexOf(w, in: new, hint: oldPositions), isChild(new[wIndex], of: changedID) {
+                        affected.insert(w)
+                    }
+                }
+                if affected.count == watched.count { break }
+            }
+            return affected
+        }
+        // Fast path 2: a single session inserted at the front (`runs.insert(run, at: 0)`).
+        if new.count == old.count + 1,
+           old.isEmpty || (new[0].id != old[0].id && new[1].id == old[0].id) {
+            let insertedID = new[0].id
+            var affected: Set<UUID> = []
+            for w in watched {
+                if insertedID == w || isChild(new[0], of: w) {
+                    affected.insert(w)
+                } else if let wIndex = indexOf(w, in: old, hint: oldPositions), isChild(old[wIndex], of: insertedID) {
+                    affected.insert(w)
+                }
+            }
+            return affected
+        }
+        // Fallback: delete, load, shutdown, reorder, or a direct write without `changedIndices`.
+        var affected: Set<UUID> = []
+        for w in watched {
+            let oldMe = indexOf(w, in: old, hint: oldPositions).map { old[$0] }
+            let newMe = new.first { $0.id == w }
+            if oldMe != newMe {
+                affected.insert(w)
+                continue
+            }
+            // Any parent of `w` added, removed or edited.
+            var parentIDs = oldMe.map(parents(of:)) ?? []
+            if let newMe {
+                for id in parents(of: newMe) where !parentIDs.contains(id) { parentIDs.append(id) }
+            }
+            if parentIDs.contains(where: { pid in
+                let oldParent = indexOf(pid, in: old, hint: oldPositions).map { old[$0] }
+                let newParent = new.first { $0.id == pid }
+                return oldParent != newParent
+            }) {
+                affected.insert(w)
+                continue
+            }
+            // Any child of `w` added, removed or edited.
+            if old.filter({ isChild($0, of: w) }) != new.filter({ isChild($0, of: w) }) {
+                affected.insert(w)
+            }
+        }
+        return affected
+    }
+
+    static func affectedByDictionaryChange<Value: Equatable>(watched: [UUID], old: [UUID: Value], new: [UUID: Value]) -> Set<UUID> {
+        var affected: Set<UUID> = []
+        for id in watched where old[id] != new[id] { affected.insert(id) }
+        return affected
+    }
+
+    static func affectedBySetChange(watched: [UUID], old: Set<UUID>, new: Set<UUID>) -> Set<UUID> {
+        var affected: Set<UUID> = []
+        for id in watched where old.contains(id) != new.contains(id) { affected.insert(id) }
+        return affected
+    }
+
+    /// For sparse per-session maps (`approvals`, `questions`) that parent strips and lineage controls also display.
+    static func affectedBySparseMapWithParents<Value: Equatable>(watched: Set<UUID>, old: [UUID: Value], new: [UUID: Value],
+                                                                 parentsOf: (UUID) -> [UUID]) -> Set<UUID> {
+        guard !watched.isEmpty else { return [] }
+        var affected: Set<UUID> = []
+        func note(_ key: UUID) {
+            if watched.contains(key) { affected.insert(key) }
+            for parent in parentsOf(key) where watched.contains(parent) { affected.insert(parent) }
+            for w in watched where !affected.contains(w) && parentsOf(w).contains(key) { affected.insert(w) }
+        }
+        for key in old.keys where old[key] != new[key] { note(key) }
+        for key in new.keys where old[key] == nil { note(key) }
+        return affected
+    }
+
+    /// For sparse per-session sets (`subagentsWorking`) that parent lineage controls also display.
+    static func affectedBySetWithParents(watched: Set<UUID>, old: Set<UUID>, new: Set<UUID>,
+                                         parentsOf: (UUID) -> [UUID]) -> Set<UUID> {
+        guard !watched.isEmpty else { return [] }
+        var affected: Set<UUID> = []
+        for key in old.symmetricDifference(new) {
+            if watched.contains(key) { affected.insert(key) }
+            for parent in parentsOf(key) where watched.contains(parent) { affected.insert(parent) }
+            for w in watched where !affected.contains(w) && parentsOf(w).contains(key) { affected.insert(w) }
+        }
+        return affected
+    }
+
+    /// For maps keyed by session id string or folder path (`quickGitProgress`, `folderPullRequests`).
+    static func affectedByStringMap<Value: Equatable>(watched: [UUID], old: [String: Value], new: [String: Value],
+                                                      keysFor: (UUID) -> [String]) -> Set<UUID> {
+        guard !watched.isEmpty else { return [] }
+        var affected: Set<UUID> = []
+        for id in watched where keysFor(id).contains(where: { old[$0] != new[$0] }) { affected.insert(id) }
+        return affected
+    }
+
+    private static func indexOf(_ id: UUID, in runs: [WorkspaceRun], hint: [UUID: Int]?) -> Int? {
+        if let i = hint?[id], i >= 0, i < runs.count, runs[i].id == id { return i }
+        return runs.firstIndex { $0.id == id }
+    }
+}
+

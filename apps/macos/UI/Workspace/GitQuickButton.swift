@@ -4,7 +4,8 @@ import AppKit
 /// Single git action button for a session: commit, push and pull request in one go, as far as the branch needs. The
 /// agent writes the commit message and the pull request; pushing to the default branch asks first.
 struct GitQuickButton: View {
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID
     @State private var state: GitQuickState?
     /// The step of the action under way, kept by the workspace so every view of the session shows it.
@@ -13,6 +14,12 @@ struct GitQuickButton: View {
     /// A project without a remote can be published to GitHub (`PublishRepositorySheet`).
     @State private var publishPlan: PublishPlan?
     @State private var publishing: PublishPlan?
+
+    init(runID: UUID, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: workspace.sessionChanges(for: runID))
+        self.runID = runID
+    }
 
     var body: some View {
         let active = workspace.run(runID)?.status.isActive == true
@@ -162,13 +169,21 @@ enum PullRequestViewer {
 /// only sees (a terminal, another app) through its folder, so every coding agent gets it. Nothing shows while there is
 /// nothing to do. Clicks keep the card open: it shows the step under way and asks before pushing to the default branch.
 struct HoverCardGitAction: View {
-    @ObservedObject private var workspace = AppModel.shared.workspace
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     let runID: UUID?
     let directory: String
     @State private var state: GitQuickState?
     /// The repository root of a session Nook only sees.
     @State private var root: String?
     @State private var confirmDefault: GitQuickAction?
+
+    init(runID: UUID?, directory: String, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: runID.map { workspace.sessionChanges(for: $0) } ?? workspace.folderGitChanges)
+        self.runID = runID
+        self.directory = directory
+    }
 
     /// The step under way, kept by the workspace so the row, the panel and this card show the same.
     private var progress: String? {

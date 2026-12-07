@@ -95,7 +95,8 @@ enum MachineName {
 /// pull request.
 struct SessionPanel: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private let workspace: WorkspaceManager
+    @ObservedObject private var sessionChanges: SessionChanges
     @Environment(\.sessionPullRequest) private var linkedPullRequest
     @ObservedObject var model: FolderGitModel
     /// A session Nook runs: commit, push and pull request go through its workspace (and its agent writes the texts).
@@ -139,7 +140,9 @@ struct SessionPanel: View {
 
     init(model: FolderGitModel, runID: UUID?, agentWorking: Bool, showChanges: @escaping () -> Void,
          close: @escaping () -> Void, docked: Bool = false, project: String? = nil,
-         onRemoveProject: (() -> Void)? = nil) {
+         onRemoveProject: (() -> Void)? = nil, workspace: WorkspaceManager = AppModel.shared.workspace) {
+        self.workspace = workspace
+        _sessionChanges = ObservedObject(wrappedValue: runID.map { workspace.sessionChanges(for: $0) } ?? workspace.folderGitChanges)
         self.model = model
         self.runID = runID
         self.agentWorking = agentWorking
@@ -885,7 +888,7 @@ private struct PanelRow: View {
 /// action it needs, its changes and pull requests, read from its own folder.
 struct SessionProjectSection: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
+    private var workspace: WorkspaceManager { AppModel.shared.workspace }
     @StateObject private var model: FolderGitModel
     let agentWorking: Bool
     let close: () -> Void

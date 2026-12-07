@@ -266,10 +266,30 @@ struct SessionWorkbench<Conversation: View>: View {
     /// is no branch or session yet. It docks without a folder too, and only while the account reports limits.
     var usageOnlyPanel = false
     @ViewBuilder var conversation: (AnyView) -> Conversation
-    @EnvironmentObject var app: AppModel
-    @EnvironmentObject private var workspace: WorkspaceManager
-    @ObservedObject private var bridge = WorkspaceBridge.shared
+    let app: AppModel
+    private let workspace: WorkspaceManager
+    /// Observes only this session's changes in `WorkspaceManager` (its sub-threads and remote flag), not the whole
+    /// workspace or `AppModel`: changes in other sessions do not redraw the workbench.
+    @ObservedObject private var sessionChanges: SessionChanges
     @ObservedObject private var fileViewer = FileViewerStore.shared
+
+    init(viewModel: PanelViewModel, directory: String, runID: UUID? = nil, dockSessionPanel: Bool = false,
+         agentWorking: Bool = false, usageProfileID: String? = nil, usageOnlyPanel: Bool = false,
+         app: AppModel = AppModel.shared, workspace: WorkspaceManager? = nil,
+         @ViewBuilder conversation: @escaping (AnyView) -> Conversation) {
+        _viewModel = ObservedObject(wrappedValue: viewModel)
+        self.directory = directory
+        self.runID = runID
+        self.dockSessionPanel = dockSessionPanel
+        self.agentWorking = agentWorking
+        self.usageProfileID = usageProfileID
+        self.usageOnlyPanel = usageOnlyPanel
+        self.app = app
+        let ws = workspace ?? app.workspace
+        self.workspace = ws
+        _sessionChanges = ObservedObject(wrappedValue: runID.map { ws.sessionChanges(for: $0) } ?? .never)
+        self.conversation = conversation
+    }
     /// This session's tabs in windows of their own (`SessionTabWindows`).
     @ObservedObject private var tabWindows = SessionTabWindows.shared
     @Environment(\.sessionHeaderInset) private var headerInset

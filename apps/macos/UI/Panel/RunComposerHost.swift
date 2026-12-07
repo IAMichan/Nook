@@ -110,14 +110,14 @@ struct RunComposerHost<Content: View>: View, Equatable {
     }
 
     @ObservedObject var state: RunComposerState
-    @ObservedObject var workspace: WorkspaceManager
+    @ObservedObject var sessionChanges: SessionChanges
     @ObservedObject var app: AppModel
     @ObservedObject var pullRequests: PullRequestSync
     let key: Key
     @ViewBuilder let content: () -> Content
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.key == rhs.key && lhs.state === rhs.state && lhs.workspace === rhs.workspace
+        lhs.key == rhs.key && lhs.state === rhs.state && lhs.sessionChanges === rhs.sessionChanges
     }
 
     var body: some View { content() }

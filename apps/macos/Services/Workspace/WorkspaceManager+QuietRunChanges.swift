@@ -47,16 +47,20 @@ extension WorkspaceManager {
         let waiting = Set(quietChanges.activity.keys).union(quietChanges.heads.keys)
         let positions = waiting.compactMap { runIndex($0) }.sorted()
         var list = runs
-        var changed = false
+        var changedIndices: [Int] = []
+        changedIndices.reserveCapacity(positions.count)
         for index in positions {
             let id = list[index].id
             let before = list[index]
             applyQuietChanges(id, to: &list[index])
-            if list[index] != before { changed = true }
+            if list[index] != before { changedIndices.append(index) }
         }
         // Sessions no longer in the list leave nothing behind.
         quietChanges.removeAll()
-        if changed { runs = list }
+        if !changedIndices.isEmpty {
+            changingRunIndices = changedIndices
+            runs = list
+        }
     }
 
     private func scheduleQuietFlush() {
