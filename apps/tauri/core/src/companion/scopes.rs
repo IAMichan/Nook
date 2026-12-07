@@ -27,11 +27,17 @@ pub enum CompanionScope {
     Music,
     /// Chat with Nook itself.
     NookChat,
+    /// Opt-in per-device full control: approve all tools/commands, run Nook plans, send mail drafts, full permissions.
+    FullControl,
 }
 
 impl CompanionScope {
     /// In the Mac's order (`CompanionScope.allCases`).
-    pub const ALL: [CompanionScope; 6] = [Self::Read, Self::Approve, Self::Operate, Self::Chats, Self::Music, Self::NookChat];
+    pub const ALL: [CompanionScope; 7] =
+        [Self::Read, Self::Approve, Self::Operate, Self::Chats, Self::Music, Self::NookChat, Self::FullControl];
+
+    /// Standard default scopes for a new or legacy pairing (`CompanionScope.standard`): everything except `FullControl`.
+    pub const STANDARD: [CompanionScope; 6] = [Self::Read, Self::Approve, Self::Operate, Self::Chats, Self::Music, Self::NookChat];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -41,6 +47,7 @@ impl CompanionScope {
             Self::Chats => "chats",
             Self::Music => "music",
             Self::NookChat => "nookChat",
+            Self::FullControl => "fullControl",
         }
     }
 
@@ -51,9 +58,14 @@ impl CompanionScope {
 
 pub type Scopes = BTreeSet<CompanionScope>;
 
-/// Everything: a new pairing's default, and a phone paired before scopes.
+/// Every scope including opt-in `FullControl`.
 pub fn all() -> Scopes {
     CompanionScope::ALL.into_iter().collect()
+}
+
+/// Default scopes for new and legacy pairings: everything except opt-in `FullControl`.
+pub fn standard() -> Scopes {
+    CompanionScope::STANDARD.into_iter().collect()
 }
 
 /// What one op needs (`CompanionScopes.table`): `None` keeps the connection and the phone's own registrations, which
@@ -66,7 +78,7 @@ pub fn requirement(op: CompanionOp) -> Option<CompanionScope> {
         // Only a computer paired as a machine gets an answer (`PairedDevice::machine`, checked where they are handled).
         Machine | Tunnel => None,
         Timeline | Home | Usage | Watch | Diff | Pulls | Pull | History | Entry => Some(Read),
-        Decide | Answer => Some(Approve),
+        Decide | Answer | ChatConfirm => Some(Approve),
         Send | Stop | Options | Start | Manage => Some(Operate),
         // Reviewing, merging and working on a pull request act for you, as sending and starting do.
         PullAct | PullWork => Some(Operate),
@@ -108,10 +120,13 @@ pub fn feature_scope(name: &str) -> Option<CompanionScope> {
         | feature::FULL_TRANSCRIPT
         | feature::PULL_ACTIONS
         | feature::NOTIFY_SETTINGS
-        | feature::LIVE_ACTIVITY => Read,
-        feature::CHAT | feature::LIVE_CONVERSATION | feature::NOOK_CHATS => NookChat,
+        | feature::LIVE_ACTIVITY
+        | feature::LIVE_RELAY_ACTIVITY
+        | feature::SESSION_DELTAS => Read,
+        feature::CHAT | feature::LIVE_CONVERSATION | feature::NOOK_CHATS | feature::ACTION_CARDS => NookChat,
         feature::MUSIC => Music,
         feature::INBOX | feature::LIVE_CHATS | feature::AVATARS | feature::APP_ICONS | feature::CHAT_ACTIONS => Chats,
+        feature::FULL_CONTROL => FullControl,
         _ => return None,
     })
 }
@@ -121,10 +136,11 @@ pub fn allows(op: CompanionOp, granted: &Scopes) -> bool {
     requirement(op).is_none_or(|s| granted.contains(&s))
 }
 
-/// Scopes from stored names; names this build does not know are dropped. `None` (a phone paired before scopes) is all.
+/// Scopes from stored names; names this build does not know are dropped. `None` (a phone paired before scopes) gets
+/// `standard()` (never opt-in `FullControl`).
 pub fn parse(names: Option<&[String]>) -> Scopes {
     match names {
-        None => all(),
+        None => standard(),
         Some(names) => names.iter().filter_map(|n| CompanionScope::from_name(n)).collect(),
     }
 }
@@ -135,7 +151,7 @@ pub fn names(scopes: &Scopes) -> Vec<String> {
 }
 
 impl PairedDevice {
-    /// What this phone may do; everything for a phone paired before scopes existed.
+    /// What this phone may do; standard scopes for a phone paired before scopes existed.
     pub fn granted_scopes(&self) -> Scopes {
         // A machine reads nothing and acts on nothing a phone does: it only runs sessions here over SSH.
         if self.is_machine() {
@@ -151,7 +167,11 @@ pub fn redact(mut r: CompanionResponse, granted: &Scopes) -> CompanionResponse {
     use CompanionScope::*;
     if !granted.contains(&Read) {
         r.sessions = r.sessions.map(|_| Vec::new());
+        r.sessions_changed = None;
+        r.sessions_removed = None;
+        r.sessions_order = None;
         r.timeline = None;
+        r.timeline_append = None;
         r.entry_text = None;
         r.home = None;
         r.usage = None;
@@ -206,6 +226,8 @@ mod tests {
         assert!(allows(CompanionOp::BindKey, &Scopes::new()));
         assert!(allows(CompanionOp::Timeline, &read));
         assert!(!allows(CompanionOp::Decide, &read));
+        assert!(!allows(CompanionOp::ChatConfirm, &read));
+        assert!(allows(CompanionOp::ChatConfirm, &[CompanionScope::Approve].into()));
         assert!(!allows(CompanionOp::Send, &read));
         assert!(!allows(CompanionOp::Files, &read), "a project's files go further than reading");
         assert!(!allows(CompanionOp::InboxSend, &read));
@@ -218,12 +240,15 @@ mod tests {
 
     #[test]
     fn names_round_trip_and_unknown_ones_drop() {
-        assert_eq!(parse(None), all(), "a phone paired before scopes may do everything");
+        assert_eq!(parse(None), standard(), "a phone paired before scopes gets standard scopes, not opt-in fullControl");
+        assert!(!parse(None).contains(&CompanionScope::FullControl));
         let stored = vec!["music".to_string(), "read".into(), "teleport".into()];
         let scopes = parse(Some(&stored));
         assert_eq!(names(&scopes), vec!["read", "music"]);
-        assert_eq!(names(&all()), vec!["read", "approve", "operate", "chats", "music", "nookChat"]);
+        assert_eq!(names(&standard()), vec!["read", "approve", "operate", "chats", "music", "nookChat"]);
+        assert_eq!(names(&all()), vec!["read", "approve", "operate", "chats", "music", "nookChat", "fullControl"]);
         assert_eq!(serde_json::to_value(CompanionScope::NookChat).unwrap(), "nookChat");
+        assert_eq!(serde_json::to_value(CompanionScope::FullControl).unwrap(), "fullControl");
     }
 
     #[test]

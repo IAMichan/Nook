@@ -27,8 +27,9 @@ enum CompanionAgents {
         session.hasPrefix(terminalPrefix) || session.hasPrefix(bridgePrefix)
     }
 
-    /// Allowed from the phone only when it is low risk; a dangerous command never.
-    static func canAllow(_ approval: AgentApproval) -> Bool {
+    /// Allowed from the phone when low risk, or for any approval when the phone has `CompanionScope.fullControl`.
+    static func canAllow(_ approval: AgentApproval, fullControl: Bool = false) -> Bool {
+        if fullControl { return true }
         guard !approval.danger else { return false }
         return CompanionPolicy.canAllow(tool: approval.tool, commandIsSafe: CommandRisk.assess(approval.command).level == .safe)
     }
@@ -36,18 +37,18 @@ enum CompanionAgents {
     /// The phone allows or denies a request; nil when it was decided, else why not.
     /// `always`: "Always allow" (`CompanionRequest.decision`), where the agent can remember it.
     static func decide(_ app: AppModel, session: String, item: String, allow: Bool, always: Bool = false,
-                       reason: String = "") -> CompanionError? {
+                       fullControl: Bool = false, reason: String = "") -> CompanionError? {
         guard let approval = app.approvals.pending.first(where: { $0.id == item && sessionID($0, hub: app.hub) == session }) else {
             return .unknownItem
         }
-        if allow, !canAllow(approval) { return .notAllowedFromPhone }
+        if allow, !canAllow(approval, fullControl: fullControl) { return .notAllowedFromPhone }
         app.approvals.decide(approval, allow ? (always && approval.canAlways ? .always : .allow) : .deny, source: .phone, reason: reason)
         return nil
     }
 
     /// Terminal sessions (newest first) and bridge requests, each with what waits on you. `unseen` says whether a
     /// session that finished at a time is news to you (`CompanionServer.unseen`): it reads as done (`ready`) then.
-    static func digests(_ app: AppModel, unseen: (String, Date) -> Bool = { _, _ in false }) -> [SessionDigest] {
+    static func digests(_ app: AppModel, fullControl: Bool = false, unseen: (String, Date) -> Bool = { _, _ in false }) -> [SessionDigest] {
         let hub = app.hub
         var waiting: [String: [AgentApproval]] = [:]
         for approval in app.approvals.pending {
@@ -70,7 +71,8 @@ enum CompanionAgents {
                 attention: attention(session.status, approvals: !items.isEmpty, unseen: done),
                 folder: folder, branch: nil,
                 updated: updated.timeIntervalSince1970,
-                excerpt: CompanionPolicy.excerpt(session.summary), items: items.map(item), canSend: app.canReply(to: session),
+                excerpt: CompanionPolicy.excerpt(session.summary), items: items.map { item($0, fullControl: fullControl) },
+                canSend: app.canReply(to: session),
                 actions: actions.map(\.rawValue),
                 // Grouped as the Mac's Agents list groups it: a worktree under its repository.
                 project: session.cwd.isEmpty ? session.project
@@ -84,7 +86,7 @@ enum CompanionAgents {
             digests.append(SessionDigest(
                 id: id, title: CompanionPolicy.excerpt(first.project), agent: first.agentName, attention: "approval",
                 folder: first.project, branch: nil, updated: first.created.timeIntervalSince1970, excerpt: "",
-                items: approvals.map(item), canSend: false
+                items: approvals.map { item($0, fullControl: fullControl) }, canSend: false
             ))
         }
         return digests
@@ -179,8 +181,8 @@ enum CompanionAgents {
         }
     }
 
-    private static func item(_ approval: AgentApproval) -> SessionDigest.Item {
-        let allow = canAllow(approval)
+    private static func item(_ approval: AgentApproval, fullControl: Bool = false) -> SessionDigest.Item {
+        let allow = canAllow(approval, fullControl: fullControl)
         var item = SessionDigest.Item(id: approval.id, kind: .approval, title: CompanionPolicy.excerpt(approval.command),
                                       detail: CompanionPolicy.excerpt(approval.tool), canAllow: allow, options: [])
         // "Always allow" where the agent can remember it, and only for what the phone may allow at all.

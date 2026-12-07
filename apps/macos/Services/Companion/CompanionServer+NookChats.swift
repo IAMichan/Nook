@@ -40,7 +40,7 @@ extension CompanionServer {
 
     /// An action on one conversation (`CompanionOp.chatAct`): answered with the list as it is after it, and with the
     /// conversation's messages while it still exists.
-    func chatAct(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func chatAct(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         guard let id = request.conversation.flatMap(UUID.init(uuidString:)), let conversation = app.chat.conversation(id) else {
             return .failure(request.id, .unknownSession)
         }
@@ -60,7 +60,7 @@ extension CompanionServer {
         }
         audit("nook_" + action.kind.rawValue, conversation.title)
         var response = chats(request, app: app)
-        response.messages = app.chat.conversation(id).map(lines)
+        response.messages = app.chat.conversation(id).map { lines($0, app: app, granted: scopes(of: deviceID)) }
         return response
     }
 

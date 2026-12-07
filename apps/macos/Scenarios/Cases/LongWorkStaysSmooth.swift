@@ -9,8 +9,14 @@ final class LongWorkStaysSmooth: Scenario {
     /// The budgets are shares of the main thread time it took to open the session in the same run, so they hold on a fast
     /// Mac and on a CI runner several times slower alike (an absolute budget passed locally and failed on CI).
     /// Main thread time per event while the session is open and the agent works, at most: on a Mac that opens the
-    /// session in ~1 s (a Debug build) that is ~4 ms; a new event used to cost about as much as the open.
-    static let perEventShare = 0.004
+    /// session in ~1 s (a Debug build) that is ~10 ms; a new event used to cost about as much as the open.
+    ///
+    /// Per event is not as machine-independent as the fold: a dev Mac measures ~0.22% of the open (2.2 ms per event), a
+    /// GitHub macOS runner 0.43% to 0.49% on the same code (11.05 to 12.79 ms per event against a 2.4 to 3.0 s open, in
+    /// every run from 2026-12-03 to 2026-12-07), as an event's small updates slow down more on the runner than the one
+    /// big open does. Its absolute cost there has not grown since the budget was set (12.2 ms per event on 2026-11-23).
+    /// 1% keeps the check about a hundred times under the cost it guards against.
+    static let perEventShare = 0.01
     /// Main thread time to open a finished turn's fold and draw it, at most: ~0.2 of the open with folds scoped per
     /// block, ~0.65 when opening one fold drew every block again.
     static let foldShare = 0.4

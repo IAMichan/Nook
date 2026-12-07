@@ -275,9 +275,10 @@ final class CompanionServer: ObservableObject {
             send(.failure(request.id, .notAllowedFromPhone, message: "signature"), key: key, deviceID: claimed, on: connection)
             return
         }
-        // Every answer to this request, and on a subscribe all that follows on it, compressed when large.
-        let compress = request.compression == true
-        peer.compression = compress
+        // Remember compression once the phone advertises it: a later ping or request without `compression: true`
+        // must never silently turn compression back off on a subscribed stream.
+        if request.compression == true { peer.compression = true }
+        let compress = request.compression == true || peer.compression
         peer.lastHeard = Date()
         // What this phone may do is decided on the Mac (Settings › Connections › iPhone); anything else is refused before it runs.
         if !pairing, !CompanionScopes.allows(request.op, granted: scopes(of: claimed)) {
@@ -405,10 +406,11 @@ final class CompanionServer: ObservableObject {
         peer.deviceID = deviceID
         peer.key = key
         peer.streamID = request.id
+        peer.deltas = request.deltas == true
         peer.seq = 0
         CompanionDiagnosticsLog.mac.record("subscribed", ["device": deviceID, "via": peer.counted ? "direct" : "relay",
                                                           "protocol": request.protocolVersion.map { String($0) } ?? "1"])
-        let sessions = digests(app)
+        let sessions = digests(app, fullControl: scopes(of: deviceID).contains(.fullControl))
         peer.sent = sessions
         if !streams.contains(where: { $0 === peer }) { streams.append(peer) }
         KeepAwake.shared.update()
@@ -437,11 +439,29 @@ final class CompanionServer: ObservableObject {
     /// Sends every subscribed phone the sessions, when they changed since it last got them.
     private func pushChanges() {
         guard let app, !streams.isEmpty else { return }
-        let sessions = digests(app)
-        for peer in streams where peer.sent != sessions {
+        var byControl: [Bool: [SessionDigest]] = [:]
+        for peer in streams {
             guard let key = peer.key, let deviceID = peer.deviceID, let id = peer.streamID, mayPush(peer) else { continue }
+            let fullControl = scopes(of: deviceID).contains(.fullControl)
+            let sessions = byControl[fullControl] ?? {
+                let built = digests(app, fullControl: fullControl)
+                byControl[fullControl] = built
+                return built
+            }()
+            guard peer.sent != sessions else { continue }
             peer.seq += 1
+            let previous = peer.sent
             peer.sent = sessions
+            if peer.deltas, let previous,
+               case .delta(let changed, let removed, let order) = SessionListDelta.change(from: previous, to: sessions)
+            {
+                var update = CompanionResponse(id: id, ok: true, seq: peer.seq)
+                update.sessionsChanged = changed.isEmpty ? nil : changed
+                update.sessionsRemoved = removed.isEmpty ? nil : removed
+                update.sessionsOrder = order
+                send(update, key: key, deviceID: deviceID, on: peer.transport, compress: peer.compression)
+                continue
+            }
             send(CompanionResponse(id: id, ok: true, sessions: sessions, seq: peer.seq), key: key, deviceID: deviceID, on: peer.transport,
                  compress: peer.compression)
         }
@@ -509,7 +529,7 @@ final class CompanionServer: ObservableObject {
             guard changed else { continue }
             peer.seq += 1
             update.seq = peer.seq
-            send(update, key: key, deviceID: deviceID, on: peer.transport)
+            send(update, key: key, deviceID: deviceID, on: peer.transport, compress: peer.compression)
         }
         pushConversations()
     }
@@ -522,18 +542,21 @@ final class CompanionServer: ObservableObject {
         var heldBack = false
         for peer in streams {
             guard let conversation = peer.watchConversation, let key = peer.key, let deviceID = peer.deviceID,
-                  let id = peer.streamID, scopes(of: deviceID).contains(.nookChat) else { continue }
-            if read[conversation] == nil {
+                  let id = peer.streamID else { continue }
+            let granted = scopes(of: deviceID)
+            guard granted.contains(.nookChat) else { continue }
+            let cacheKey = "\(conversation)|\(granted.contains(.approve))|\(granted.contains(.fullControl))"
+            if read[cacheKey] == nil {
                 guard let uuid = UUID(uuidString: conversation), let found = app.chat.conversation(uuid) else {
                     peer.watchConversation = nil
                     peer.sentMessages = nil
                     continue
                 }
-                read[conversation] = lines(found)
+                read[cacheKey] = lines(found, app: app, granted: granted)
                 // Nook's answer just ended: what it could do next (gated, so once per answer).
                 Self.lookForSuggestion(conversation: uuid, app: app)
             }
-            guard let messages = read[conversation], messages != peer.sentMessages else { continue }
+            guard let messages = read[cacheKey], messages != peer.sentMessages else { continue }
             // The network has not taken the last updates yet (a slow or shaky connection): wait, and send everything
             // that changed meanwhile as one update once it has, so the phone never falls further and further behind.
             if peer.transport.pending > Self.conversationBacklog {
@@ -651,6 +674,14 @@ final class CompanionServer: ObservableObject {
                         app.workspace.requestNextPrompt(run, composerEmpty: true)
                         Self.lookForSuggestion(session: run, app: app)
                     }
+                    if peer.deltas, let append = TimelineDelta.append(from: peer.sentTimeline, to: entries) {
+                        peer.seq += 1
+                        peer.sentTimeline = entries
+                        var update = CompanionResponse(id: id, ok: true, seq: peer.seq, timelineSession: session)
+                        update.timelineAppend = append
+                        send(update, key: key, deviceID: deviceID, on: peer.transport, compress: peer.compression)
+                        continue
+                    }
                     let change = TimelineDelta.delta(from: peer.sentTimeline, to: entries)
                     // A tail too big for one answer goes whole instead, which `newestFitting` already cut to size.
                     let fits = CompanionPolicy.newestFitting(change.entries).count == change.entries.count
@@ -675,7 +706,7 @@ final class CompanionServer: ObservableObject {
     }
 
     /// What a paired phone may do; nothing beyond keeping the connection for a key without a device.
-    private func scopes(of deviceID: String) -> Set<CompanionScope> {
+    func scopes(of deviceID: String) -> Set<CompanionScope> {
         CompanionStore.shared.devices.first { $0.id == deviceID }?.grantedScopes ?? []
     }
 
@@ -694,9 +725,11 @@ final class CompanionServer: ObservableObject {
         guard let app else { return .failure(request.id, .failed) }
         let workspace = app.workspace
         let macName = MachineName.local
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         switch request.op {
         case .hello, .list, .subscribe:
-            return Self.versioned(CompanionResponse(id: request.id, ok: true, macName: macName, sessions: digests(app),
+            return Self.versioned(CompanionResponse(id: request.id, ok: true, macName: macName,
+                                                    sessions: digests(app, fullControl: fullControl),
                                                     features: CompanionFeature.all, endpoints: endpoints(),
                                                     relay: CompanionRelayClient.shared.advertised))
         case .ping:
@@ -728,7 +761,7 @@ final class CompanionServer: ObservableObject {
             CompanionStore.shared.setPush(device: deviceID, token: token.lowercased(), production: request.item != "development")
             audit("push_registered", CompanionStore.shared.devices.first { $0.id == deviceID }?.name ?? "")
             return CompanionResponse(id: request.id, ok: true, macName: macName,
-                                     message: CompanionStore.shared.canPush && CompanionStore.shared.push.enabled ? "push" : "nopush")
+                                     message: CompanionNotifier.canSendAlerts && CompanionStore.shared.push.enabled ? "push" : "nopush")
         case .unregister:
             CompanionStore.shared.setPush(device: deviceID, token: nil, production: nil)
             return CompanionResponse(id: request.id, ok: true)
@@ -740,7 +773,7 @@ final class CompanionServer: ObservableObject {
             }
             CompanionNotifier.shared.refreshLiveActivities()
             return CompanionResponse(id: request.id, ok: true, macName: macName,
-                                     message: CompanionStore.shared.canPush && CompanionStore.shared.push.enabled ? "push" : "nopush")
+                                     message: CompanionNotifier.canSendLiveActivities && CompanionStore.shared.push.enabled ? "push" : "nopush")
         case .decide:
             // An agent in a terminal on the Mac, or a request through the workspace bridge.
             if let session = request.session, CompanionAgents.handles(session) {
@@ -748,40 +781,45 @@ final class CompanionServer: ObservableObject {
                 // On a denial the request's text is the reason you gave with it.
                 if let error = CompanionAgents.decide(app, session: session, item: request.item ?? "", allow: allow,
                                                       always: request.decision == ApprovalChoice.always.rawValue,
+                                                      fullControl: fullControl,
                                                       reason: allow ? "" : request.text ?? "") {
                     return .failure(request.id, error)
                 }
-                return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
             }
             guard let runID = request.session.flatMap(UUID.init(uuidString:)), workspace.run(runID) != nil else {
                 return .failure(request.id, .unknownSession)
             }
             // Decided before (a retry after a restart of Nook): answered as the first time.
             let command = SessionCommand.phone(request.id)
-            if workspace.commandReceipt(command) != nil { return CompanionResponse(id: request.id, ok: true, sessions: digests(app)) }
+            if workspace.commandReceipt(command) != nil {
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
+            }
             guard let pending = workspace.approvals[runID]?.first(where: { $0.id == request.item }) else {
                 return .failure(request.id, .unknownItem)
             }
             let allow = request.allow == true
-            if allow, !canAllow(pending) { return .failure(request.id, .notAllowedFromPhone) }
+            if allow, !canAllow(pending, fullControl: fullControl) { return .failure(request.id, .notAllowedFromPhone) }
             _ = workspace.claimCommand(command, provisional: .decided)
             // "Always allow" (`CompanionFeature.agentsTab`) where the agent can remember it; else allow this once.
             let always = allow && request.decision == ApprovalChoice.always.rawValue && pending.canAlways
             app.approvals.decide(run: runID, requestID: pending.id, allow ? (always ? .always : .allow) : .deny, source: .phone,
                                  reason: allow ? "" : request.text ?? "")
             workspace.recordCommand(command, .decided)
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
         case .answer:
             guard let runID = request.session.flatMap(UUID.init(uuidString:)), workspace.run(runID) != nil else {
                 return .failure(request.id, .unknownSession)
             }
             let command = SessionCommand.phone(request.id)
-            if workspace.commandReceipt(command) != nil { return CompanionResponse(id: request.id, ok: true, sessions: digests(app)) }
+            if workspace.commandReceipt(command) != nil {
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
+            }
             guard let question = workspace.questions[runID]?.first(where: { $0.id == request.item }) else {
                 return .failure(request.id, .unknownItem)
             }
             // Every question at once, with multi-select (`CompanionFeature.agentsTab`).
-            if let answered = answerAll(request, runID: runID, pending: question, app: app) { return answered }
+            if let answered = answerAll(request, runID: runID, pending: question, deviceID: deviceID, app: app) { return answered }
             guard question.questions.count == 1, let first = question.questions.first,
                   let text = CompanionPolicy.cleanMessage(request.text ?? "") else {
                 return .failure(request.id, .notAllowedFromPhone)
@@ -792,14 +830,14 @@ final class CompanionServer: ObservableObject {
             workspace.answer(runID, questionID: question.id, answers: [first.id: [text]])
             workspace.recordCommand(command, .answered)
             audit("answer", workspace.run(runID)?.title ?? "")
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
         case .send:
             // An agent outside Nook (the Claude app, a terminal): answered as on the Mac, by continuing it in Nook.
             if let session = request.session, CompanionAgents.handles(session) {
                 guard let text = Self.message(request) else { return .failure(request.id, .badRequest) }
                 if let error = await CompanionAgents.send(app, session: session, text: text) { return .failure(request.id, error) }
                 audit("send", session)
-                return CompanionResponse(id: request.id, ok: true, sessions: digests(app), message: "sent")
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl), message: "sent")
             }
             guard let runID = request.session.flatMap(UUID.init(uuidString:)), let run = workspace.run(runID) else {
                 return .failure(request.id, .unknownSession)
@@ -807,7 +845,8 @@ final class CompanionServer: ObservableObject {
             let command = SessionCommand.phone(request.id, turn: request.turn)
             // Sent before (from the phone's outbox, after a restart of Nook): the first outcome, nothing sent twice.
             if let earlier = workspace.commandReceipt(command) {
-                return CompanionResponse(id: request.id, ok: true, sessions: digests(app), message: earlier.outcome.rawValue)
+                return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl),
+                                         message: earlier.outcome.rawValue)
             }
             guard let text = Self.message(request) else { return .failure(request.id, .badRequest) }
             // While it works: into the running turn when the phone asks to steer, that turn is still the one the phone saw
@@ -815,7 +854,8 @@ final class CompanionServer: ObservableObject {
             // `/clear`, and the message after it, start a new conversation as on the Mac (`FreshConversation`).
             let outcome = workspace.message(runID, text: text, steer: request.steer == true, command: command)
             audit(outcome == .steered ? "steer" : "send", run.title)
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app), message: outcome.rawValue)
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl),
+                                     message: outcome.rawValue)
         case .stop:
             guard let runID = request.session.flatMap(UUID.init(uuidString:)), let run = workspace.run(runID) else {
                 return .failure(request.id, .unknownSession)
@@ -823,12 +863,12 @@ final class CompanionServer: ObservableObject {
             // Only the turn the phone saw: a Stop that comes late or again never stops work that started after it.
             let outcome = workspace.stop(runID, command: SessionCommand.phone(request.id, turn: request.turn))
             if outcome == .stopped { audit("stop", run.title) }
-            return CompanionResponse(id: request.id, ok: true, sessions: digests(app),
+            return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl),
                                      message: outcome == .stale ? outcome.rawValue : nil)
         case .options:
-            return await launchOptions(request, app: app)
+            return await launchOptions(request, deviceID: deviceID, app: app)
         case .start:
-            return await launch(request, app: app)
+            return await launch(request, deviceID: deviceID, app: app)
         case .timeline:
             return await timeline(request, app: app)
         case .watch:
@@ -840,25 +880,27 @@ final class CompanionServer: ObservableObject {
         case .files:
             return await files(request, app: app)
         case .manage:
-            return manage(request, app: app)
+            return manage(request, deviceID: deviceID, app: app)
         case .chats:
             return chats(request, app: app)
         case .chat:
-            return chat(request, app: app)
+            return chat(request, deviceID: deviceID, app: app)
         case .ask:
-            return ask(request, app: app)
+            return ask(request, deviceID: deviceID, app: app)
         case .chatStop:
-            return stopChat(request, app: app)
+            return stopChat(request, deviceID: deviceID, app: app)
         case .chatAct:
-            return chatAct(request, app: app)
+            return chatAct(request, deviceID: deviceID, app: app)
         case .chatSearch:
             return chatSearch(request, app: app)
+        case .chatConfirm:
+            return await chatConfirm(request, deviceID: deviceID, app: app)
         case .nookComposer:
-            return await nookComposer(request, app: app)
+            return await nookComposer(request, deviceID: deviceID, app: app)
         case .nookComposerSet:
             // Changing what Nook may do and read acts for you, as managing a session does.
             guard scopes(of: deviceID).contains(.operate) else { return .failure(request.id, .notAllowedFromPhone) }
-            return await setNookComposer(request, app: app)
+            return await setNookComposer(request, deviceID: deviceID, app: app)
         case .suggestionAct:
             return suggestionAct(request, app: app)
         case .git:
@@ -915,7 +957,7 @@ final class CompanionServer: ObservableObject {
         case .notifySet:
             return notifySet(request, deviceID: deviceID, app: app)
         case .history:
-            return history(request, app: app)
+            return history(request, deviceID: deviceID, app: app)
         case .fileData:
             return await fileData(request, app: app)
         case .servers:
@@ -944,17 +986,19 @@ final class CompanionServer: ObservableObject {
         return response
     }
 
-    private func canAllow(_ pending: PendingPermission) -> Bool {
+    private func canAllow(_ pending: PendingPermission, fullControl: Bool = false) -> Bool {
         var safe: Bool?
         if let command = (pending.input.object as? [String: Any])?["command"] as? String {
             safe = CommandRisk.assess(command).level == .safe
         }
-        return CompanionPolicy.canAllow(tool: pending.tool, commandIsSafe: safe)
+        return CompanionPolicy.canAllow(tool: pending.tool, commandIsSafe: safe, fullControl: fullControl)
     }
 
     /// Workspace sessions, then agents running in a terminal and bridge requests (`CompanionAgents`).
-    func digests(_ app: AppModel) -> [SessionDigest] {
-        Self.placed(digests(app.workspace) + CompanionAgents.digests(app, unseen: { self.unseen($0, finished: $1) }), app: app)
+    func digests(_ app: AppModel, fullControl: Bool = false) -> [SessionDigest] {
+        Self.placed(digests(app.workspace, fullControl: fullControl)
+                    + CompanionAgents.digests(app, fullControl: fullControl, unseen: { self.unseen($0, finished: $1) }),
+                    app: app)
     }
 
     /// The sessions with their place in the Mac's Agents list (`SessionListPlace`): the same rows, sections, order and
@@ -1014,10 +1058,10 @@ final class CompanionServer: ObservableObject {
         }
     }
 
-    private func digests(_ workspace: WorkspaceManager) -> [SessionDigest] {
+    private func digests(_ workspace: WorkspaceManager, fullControl: Bool = false) -> [SessionDigest] {
         let now = Date()
         let runs = workspace.newestRuns(CompanionHistory.liveCount)
-        return runs.map { digest($0, workspace: workspace, now: now) }
+        return runs.map { digest($0, workspace: workspace, now: now, fullControl: fullControl) }
     }
 
     /// The sessions a phone has open in front right now: they never read as done, as the session open on the Mac never
@@ -1041,8 +1085,9 @@ final class CompanionServer: ObservableObject {
 
     /// Older sessions than the live list holds, a page at a time, or every session that matches the words of `text`
     /// (`CompanionOp.history`). Only the runs of one page become digests, so a long history costs nothing extra.
-    func history(_ request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func history(_ request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         let workspace = app.workspace
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
         let query = CompanionHistory.clean(request.text)
         let runs = workspace.runs.filter { !$0.archived }.sorted { $0.updatedAt > $1.updatedAt }
         let candidates: [WorkspaceRun]
@@ -1052,7 +1097,7 @@ final class CompanionServer: ObservableObject {
             let wanted = Set(ids.prefix(LineageDigest.limit).compactMap(UUID.init(uuidString:)))
             let now = Date()
             return CompanionResponse(id: request.id, ok: true,
-                                     sessions: workspace.runs.filter { wanted.contains($0.id) }.map { digest($0, workspace: workspace, now: now) })
+                                     sessions: workspace.runs.filter { wanted.contains($0.id) }.map { digest($0, workspace: workspace, now: now, fullControl: fullControl) })
         }
         if query.isEmpty {
             candidates = Array(runs.dropFirst(CompanionHistory.liveCount))
@@ -1065,15 +1110,15 @@ final class CompanionServer: ObservableObject {
         let page = CompanionHistory.page(candidates, updated: { $0.updatedAt.timeIntervalSince1970 }, id: { $0.id.uuidString },
                                          after: request.item)
         let now = Date()
-        var response = CompanionResponse(id: request.id, ok: true, sessions: page.items.map { digest($0, workspace: workspace, now: now) })
+        var response = CompanionResponse(id: request.id, ok: true, sessions: page.items.map { digest($0, workspace: workspace, now: now, fullControl: fullControl) })
         response.cursor = page.cursor
         return response
     }
 
-    private func digest(_ run: WorkspaceRun, workspace: WorkspaceManager, now: Date) -> SessionDigest {
+    private func digest(_ run: WorkspaceRun, workspace: WorkspaceManager, now: Date, fullControl: Bool = false) -> SessionDigest {
         var items: [SessionDigest.Item] = []
         for pending in workspace.approvals[run.id] ?? [] {
-            let allow = canAllow(pending)
+            let allow = canAllow(pending, fullControl: fullControl)
             var item = SessionDigest.Item(id: pending.id, kind: .approval, title: CompanionPolicy.excerpt(pending.summary),
                                           detail: CompanionPolicy.excerpt(pending.tool), canAllow: allow, options: [])
             // "Always allow" where the agent can remember it, and only for what the phone may allow at all.
@@ -1111,8 +1156,8 @@ final class CompanionServer: ObservableObject {
                              agentID: run.provider.rawValue,
                              modelChoice: run.autoModel == true ? AutoModel.id : run.model)
         // The Agents tab's menus, shelves, composer choices and queue (`CompanionFeature.agentsTab`).
-        digest.actions = (digest.actions ?? []) + Self.tabActions(run, workspace: workspace).map(\.rawValue)
-        Self.addTabFields(&digest, run: run, workspace: workspace, now: now)
+        digest.actions = (digest.actions ?? []) + Self.tabActions(run, workspace: workspace, fullControl: fullControl).map(\.rawValue)
+        Self.addTabFields(&digest, run: run, workspace: workspace, now: now, fullControl: fullControl)
         return digest
     }
 }
@@ -1156,8 +1201,10 @@ final class CompanionPeer {
     /// Nook's conversation the phone has open (`watchConversation`), and its messages as the phone has them.
     var watchConversation: String?
     var sentMessages: [ChatLine]?
-    /// The phone opens compressed answers (`CompanionRequest.compression`), as its last request said.
+    /// The phone opens compressed answers (`CompanionRequest.compression`), remembered for the connection's lifetime.
     var compression = false
+    /// The phone applies incremental session list and timeline append deltas (`CompanionRequest.deltas`).
+    var deltas = false
     /// Since when live updates wait for this phone's connection to catch up (`StreamBackpressure`); nil while it keeps up.
     var heldSince: Date?
 

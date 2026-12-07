@@ -220,6 +220,15 @@ enum CompanionOp: String, Codable, Sendable, CaseIterable {
     /// the server on the computer's loopback address (`preview` in the request and the answer; `CompanionPreview.swift`,
     /// `CompanionFeature.preview`).
     case servers, preview
+    /// Confirms or cancels a Nook chat message's proposed action plan or mail draft (`CompanionFeature.actionCards`):
+    /// `conversation` is the Nook chat id, `item` is the message id (for a plan) or mail draft id (for a mail), and
+    /// `text` is one of `ChatConfirmAction` ("planRun", "planCancel", "mailSend", "mailDismiss", "mailOpen").
+    case chatConfirm
+}
+
+/// What `CompanionOp.chatConfirm` does to a proposed plan or mail draft in a Nook chat.
+enum ChatConfirmAction: String, Codable, Sendable, CaseIterable {
+    case planRun, planCancel, mailSend, mailDismiss, mailOpen
 }
 
 /// What the phone may do to a session besides answering it, as the Mac's Agents list offers it. The Mac lists the ones
@@ -250,8 +259,8 @@ enum SessionAction: String, Codable, Sendable, CaseIterable {
     /// agent's default), the mode ("agent" or "plan"), or the model id. And a message waiting in line taken out (`text` its
     /// id, `SessionDigest.queued`).
     case setEffort, setMode, setModel, unqueue
-    /// The access of the next turns (`SessionControls.accesses`): `text` is a `PermissionPolicy` raw value, never above
-    /// "allow edits" from a phone. Listed only while the session is not in Plan, where the agent only reads.
+    /// The access of the next turns (`SessionControls.accesses`): `text` is a `PermissionPolicy` raw value, capped at
+    /// "allow edits" unless the phone has `CompanionScope.fullControl`. Listed only while the session is not in Plan.
     case setAccess
     /// A message waiting in line, as the Mac's queue tray handles it: its words changed (`items` its id, `text` the new
     /// words), moved to another place in the line (`items` its id, `text` the place from 0), or sent now, ahead of the rest
@@ -275,6 +284,8 @@ enum CompanionFeature {
     static let inbox = "inbox"
     /// The Mac takes `liveActivity` requests and sends Live Activity pushes.
     static let liveActivity = "liveActivity"
+    /// The Mac can deliver Live Activity pushes through the relay without a personal APNs key.
+    static let liveRelayActivity = "liveRelayActivity"
     /// The Mac takes `manage` requests and lists `SessionDigest.actions`; terminal sessions come with their transcript.
     static let manage = "manage"
     /// The Mac takes `subscribe` and `ping`, and keeps a subscribed connection open.
@@ -294,6 +305,9 @@ enum CompanionFeature {
     static let steer = "steer"
     /// The Mac takes `watch` and sends the open session's conversation as it changes (`TimelineDelta`).
     static let liveTimeline = "liveTimeline"
+    /// The Mac sends incremental session list diffs (`sessionsChanged`/`sessionsRemoved`) and streaming timeline appends
+    /// (`timelineAppend`) over subscribed connections.
+    static let sessionDeltas = "sessionDeltas"
     /// The Mac answers `diff` with a session's changed files.
     static let diff = "diff"
     /// The Mac answers `terminals` and `files`.
@@ -353,6 +367,8 @@ enum CompanionFeature {
     /// `ChatDigest` (pinned, archived, unread, created, scheduled, queued), `conversationsArchived`, a question to a
     /// busy conversation that waits in line instead of stopping the answer, and pictures with `ask`.
     static let nookChats = "nookChats"
+    /// `ChatLine` carries interactive `plan` and `mails` cards, and the Mac handles `CompanionOp.chatConfirm`.
+    static let actionCards = "actionCards"
     /// Nook's composer has the Mac's model, access and source choices (`CompanionNookComposer.swift`).
     static let nookComposer = "nookComposer"
     /// What Nook could do next shows in a session, a chat with Nook and a chat of your apps (`CompanionSuggestions.swift`).
@@ -369,10 +385,13 @@ enum CompanionFeature {
     static let scheduledTasks = "scheduledTasks"
     /// The Mac answers `servers` and `preview`: a session's dev server opens on the phone (`CompanionPreview.swift`).
     static let preview = "preview"
-    static let all = [agentsTab, gitQuick, scheduledTasks, preview, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
-                      steer, liveTimeline, diff, images, clock, revoke, foreground, resume, pullRequests, attachments, history,
-                      compression, filePreview, liveChats, avatars, fullTranscript, appIcons, liveConversation, deviceKey, chatActions, nookChats, pullActions, notifySettings,
-                      nookComposer, actionSuggestions, issues]
+    /// Opt-in per device (`CompanionScope.fullControl`): allows all tool/command/MCP/browser approvals, full permission
+    /// modes, Nook `more` access, plan execution, and mail sending from the phone.
+    static let fullControl = "fullControl"
+    static let all = [agentsTab, gitQuick, scheduledTasks, preview, workspace, start, timeline, chat, home, usage, music, inbox, liveActivity, liveRelayActivity, manage, stream, routes, retry, relay, requestUpdate, installUpdate,
+                      steer, liveTimeline, sessionDeltas, diff, images, clock, revoke, foreground, resume, pullRequests, attachments, history,
+                      compression, filePreview, liveChats, avatars, fullTranscript, appIcons, liveConversation, deviceKey, chatActions, nookChats, actionCards, pullActions, notifySettings,
+                      nookComposer, actionSuggestions, issues, fullControl]
 }
 
 /// A new session, as the phone asks for it. The Mac decides the rest (account, model, permissions) from its own defaults.
@@ -505,6 +524,10 @@ struct CompanionRequest: Codable, Equatable, Sendable {
     var answers: [String: [String]]? = nil
     /// What `chatAct` does to the Nook conversation `conversation`.
     var nookAction: NookChatAction? = nil
+    /// With `subscribe`: true when the phone applies incremental `sessionsChanged`/`sessionsRemoved` and
+    /// `timelineAppend` updates (`CompanionFeature.sessionDeltas`). Nil from older phones, which keep receiving
+    /// full session snapshots and full timeline entries.
+    var deltas: Bool? = nil
 
     init(id: String = UUID().uuidString, sent: Double = Date().timeIntervalSince1970, op: CompanionOp, session: String? = nil,
          item: String? = nil, text: String? = nil, allow: Bool? = nil, conversation: String? = nil, launch: LaunchRequest? = nil,
@@ -639,6 +662,13 @@ struct CompanionResponse: Codable, Equatable, Sendable {
     /// A session's dev servers (`servers`), and the server's answer to one `preview` request, or a piece of it.
     var servers: [PreviewServerDigest]? = nil
     var preview: PreviewAnswer? = nil
+    /// Incremental text appended to the last streaming entry of `timelineSession` (`CompanionFeature.sessionDeltas`).
+    var timelineAppend: TimelineAppend? = nil
+    /// Incremental session list updates over a subscribed connection (`CompanionFeature.sessionDeltas`): sessions that
+    /// were added or changed, ids that were removed, and optionally the new id order when positions changed.
+    var sessionsChanged: [SessionDigest]? = nil
+    var sessionsRemoved: [String]? = nil
+    var sessionsOrder: [String]? = nil
 
     static func failure(_ id: String, _ error: CompanionError, message: String? = nil) -> CompanionResponse {
         CompanionResponse(id: id, ok: false, error: error, message: message)
@@ -852,6 +882,46 @@ struct ChatDigest: Codable, Equatable, Identifiable, Sendable {
     var suggestion: ActionSuggestionDigest? = nil
 }
 
+/// A proposed action plan attached to a Nook chat message (`CompanionFeature.actionCards`), so the phone can inspect
+/// every step and approve or cancel it directly instead of deferring to the Mac.
+struct ChatPlanCard: Codable, Equatable, Sendable {
+    struct Step: Codable, Equatable, Identifiable, Sendable {
+        var id: Int
+        var text: String
+        var tag: String
+        var included: Bool
+        /// "pending", "running", "done", "verified", "failed", "duplicate", "skipped"
+        var state: String
+        var detail: String? = nil
+    }
+
+    /// "waiting", "running", "done", "failed", "cancelled"
+    var state: String
+    var summary: String? = nil
+    var steps: [Step]
+    /// Whether this phone may run the plan right now (requires `approve` and `fullControl`).
+    var canRun: Bool
+    /// True when enabling `fullControl` on the Mac would unlock running this plan from the phone.
+    var needsFullControl: Bool? = nil
+}
+
+/// A mail draft attached to a Nook chat message (`CompanionFeature.actionCards`), so the phone can review and send or
+/// dismiss it directly.
+struct ChatMailCard: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var to: String
+    var cc: String? = nil
+    var subject: String
+    var body: String
+    /// "draft", "sending", "sent", "opened", "dismissed", "failed"
+    var state: String
+    var error: String? = nil
+    /// Whether this phone may send this draft right now (requires `approve` and `fullControl`).
+    var canSend: Bool
+    /// True when enabling `fullControl` on the Mac would unlock sending this draft from the phone.
+    var needsFullControl: Bool? = nil
+}
+
 /// One message of a Nook chat.
 struct ChatLine: Codable, Equatable, Identifiable, Sendable {
     var id: String
@@ -862,8 +932,12 @@ struct ChatLine: Codable, Equatable, Identifiable, Sendable {
     /// What Nook is doing while the answer has no text yet ("Looking in your calendar…").
     var status: String
     var failed: Bool
-    /// The answer carries a plan, a mail draft or a chart: those are handled on the Mac.
+    /// The answer carries something only the Mac can render (e.g. a chart or interactive page).
     var onMac: Bool
+    /// A proposed action plan on this message (`CompanionFeature.actionCards`); nil when none or from an older Mac.
+    var plan: ChatPlanCard? = nil
+    /// Mail drafts attached to this message (`CompanionFeature.actionCards`); nil when none or from an older Mac.
+    var mails: [ChatMailCard]? = nil
 }
 
 /// One chat of the Chats tab on the Mac: a WhatsApp chat through the linked phone, or a chat collected from another chat
@@ -1225,9 +1299,10 @@ struct RequestGuard: Sendable {
 }
 
 enum CompanionPolicy {
-    /// Whether an approval may be allowed from the phone. A command only when it was judged safe; edits and reads of files
-    /// in the session's folder, yes; anything else (dangerous or unjudgeable commands, web, MCP tools, unknown tools) no.
-    static func canAllow(tool: String, commandIsSafe: Bool?) -> Bool {
+    /// Whether an approval may be allowed from the phone. With `fullControl` (opt-in per device in Settings), every
+    /// approval may be allowed from the phone; otherwise only safe commands and file reads/edits in the session's folder.
+    static func canAllow(tool: String, commandIsSafe: Bool?, fullControl: Bool = false) -> Bool {
+        if fullControl { return true }
         switch tool {
         case "Bash", "bash", "shell", "command", "Shell": return commandIsSafe == true
         case "Read", "Glob", "Grep", "LS", "Edit", "MultiEdit", "Write", "NotebookEdit", "fileChange": return true
@@ -1433,7 +1508,8 @@ enum ConversationDelta {
     private static func append(from old: [ChatLine], to new: [ChatLine]) -> ChatAppend? {
         guard old.count == new.count, let before = old.last, let after = new.last, before.id == after.id,
               old.dropLast() == new.dropLast(), before.fromNook == after.fromNook, before.date == after.date,
-              before.failed == after.failed, before.onMac == after.onMac else { return nil }
+              before.failed == after.failed, before.onMac == after.onMac,
+              before.plan == after.plan, before.mails == after.mails else { return nil }
         let had = before.text.unicodeScalars, has = after.text.unicodeScalars
         guard has.count >= had.count, has.starts(with: had) else { return nil }
         var added = String.UnicodeScalarView()
@@ -1470,9 +1546,17 @@ enum ConversationDelta {
     }
 }
 
+/// New text at the end of a streaming `TimelineEntry`: `text` appends after the first `at` Unicode scalars of entry `id`.
+struct TimelineAppend: Codable, Equatable, Sendable {
+    var id: String
+    var at: Int
+    var text: String
+    var clipped: Bool? = nil
+}
+
 /// How the open session's conversation travels after the first answer to `watch`: only the entries after the last one
-/// both sides still have alike. The phone puts them after that entry; when it does not have it (it missed an update), it
-/// asks for the whole conversation once.
+/// both sides still have alike (or a small `TimelineAppend` when only the last entry grew). The phone puts them after
+/// that entry; when it does not have it (it missed an update), it asks for the whole conversation once.
 enum TimelineDelta {
     /// What to send to move a phone that has `old` to `new`: the entry to put the rest after (nil: send `new` whole).
     static func delta(from old: [TimelineEntry], to new: [TimelineEntry]) -> (after: String?, entries: [TimelineEntry]) {
@@ -1483,10 +1567,91 @@ enum TimelineDelta {
         return (new[shared - 1].id, Array(new[shared...]))
     }
 
+    /// Only the last entry changed, and only by characters appended to `text` (and optionally `clipped`).
+    static func append(from old: [TimelineEntry], to new: [TimelineEntry]) -> TimelineAppend? {
+        guard old.count == new.count, let before = old.last, let after = new.last, before.id == after.id,
+              old.dropLast() == new.dropLast(), before.kind == after.kind, before.detail == after.detail,
+              before.date == after.date, before.failed == after.failed, before.output == after.output else { return nil }
+        let had = before.text.unicodeScalars, has = after.text.unicodeScalars
+        guard has.count > had.count, has.starts(with: had) else { return nil }
+        var added = String.UnicodeScalarView()
+        added.append(contentsOf: has.dropFirst(had.count))
+        return TimelineAppend(id: after.id, at: had.count, text: String(added), clipped: after.clipped)
+    }
+
+    /// Applies an incremental `TimelineAppend` to the phone's conversation; nil on mismatch (phone re-syncs).
+    static func applyAppend(_ append: TimelineAppend, to old: [TimelineEntry]?) -> [TimelineEntry]? {
+        guard var current = old, var last = current.last, last.id == append.id,
+              last.text.unicodeScalars.count == append.at else { return nil }
+        last.text += append.text
+        last.clipped = append.clipped
+        current[current.count - 1] = last
+        return current
+    }
+
     /// The phone's conversation after an update; nil when it lacks the entry the update builds on (ask for all of it).
     static func apply(_ entries: [TimelineEntry], after: String?, to old: [TimelineEntry]?, limit: Int = 400) -> [TimelineEntry]? {
         guard let after else { return entries }
         guard let old, let index = old.lastIndex(where: { $0.id == after }) else { return nil }
         return Array((Array(old[...index]) + entries).suffix(limit))
+    }
+}
+
+/// Incremental session list diffs over a subscribed connection (`CompanionFeature.sessionDeltas`): sends only sessions
+/// that were added or changed, plus removed IDs and an optional order vector when ordering changed.
+enum SessionListDelta {
+    enum Change: Equatable, Sendable {
+        case same
+        case full([SessionDigest])
+        case delta(changed: [SessionDigest], removed: [String], order: [String]?)
+    }
+
+    static func change(from old: [SessionDigest]?, to new: [SessionDigest]) -> Change {
+        guard let old else { return .full(new) }
+        if old == new { return .same }
+        let oldByID = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let newIDs = Set(new.map(\.id))
+        let changed = new.filter { oldByID[$0.id] != $0 }
+        let removed = old.map(\.id).filter { !newIDs.contains($0) }
+        // If most sessions changed (or the list became empty), a full snapshot is simpler and just as small.
+        if new.isEmpty || changed.count * 2 >= new.count {
+            return .full(new)
+        }
+        let naturalOrder = old.map(\.id).filter { newIDs.contains($0) } + new.map(\.id).filter { oldByID[$0] == nil }
+        let newOrder = new.map(\.id)
+        let order = naturalOrder == newOrder ? nil : newOrder
+        return .delta(changed: changed, removed: removed, order: order)
+    }
+
+    static func apply(changed: [SessionDigest], removed: [String], order: [String]?, to old: [SessionDigest]?) -> [SessionDigest]? {
+        guard let old else { return nil }
+        let removedSet = Set(removed)
+        var byID = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var next: [SessionDigest] = []
+        next.reserveCapacity(old.count + changed.count)
+        for session in old where !removedSet.contains(session.id) {
+            if let updated = byID.removeValue(forKey: session.id) {
+                next.append(updated)
+            } else {
+                next.append(session)
+            }
+        }
+        // Append newly added sessions in the order they arrived in `changed`.
+        for session in changed where byID[session.id] != nil {
+            byID.removeValue(forKey: session.id)
+            next.append(session)
+        }
+        if let order {
+            let map = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            guard map.count == order.count else { return nil }
+            var reordered: [SessionDigest] = []
+            reordered.reserveCapacity(order.count)
+            for id in order {
+                guard let session = map[id] else { return nil }
+                reordered.append(session)
+            }
+            return reordered
+        }
+        return next
     }
 }

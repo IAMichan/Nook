@@ -499,7 +499,19 @@ pub struct AntigravityReading {
     pub no_login: bool,
 }
 
-const ANTIGRAVITY_ENDPOINTS: [&str; 2] = ["https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"];
+pub const ANTIGRAVITY_DAILY_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com";
+pub const ANTIGRAVITY_PROD_ENDPOINT: &str = "https://cloudcode-pa.googleapis.com";
+
+/// Picks the Cloud Code endpoint the account runs on, the way Antigravity itself does:
+/// Enterprise/Workspace plans (`paidTier.usesGcpTos == true`) use `ANTIGRAVITY_PROD_ENDPOINT`,
+/// consumer plans (Free, Google AI Pro, Google AI Ultra) use `ANTIGRAVITY_DAILY_ENDPOINT`.
+pub fn antigravity_endpoint_for_load_code_assist(response: &Value) -> &'static str {
+    if response.get("paidTier").and_then(|t| t.get("usesGcpTos")).and_then(Value::as_bool) == Some(true) {
+        ANTIGRAVITY_PROD_ENDPOINT
+    } else {
+        ANTIGRAVITY_DAILY_ENDPOINT
+    }
+}
 
 /// Whether a model or bucket belongs to a third-party provider (Claude, GPT, etc.) not counted under Antigravity.
 pub fn antigravity_is_third_party(text: &str) -> bool {
@@ -834,13 +846,19 @@ pub fn antigravity_credentials(homes: &[PathBuf]) -> Option<AntigravityCreds> {
 }
 
 type AntigravityTokenCache = Mutex<BTreeMap<String, (String, DateTime<Utc>)>>;
+type AntigravityEndpointCache = Mutex<BTreeMap<String, (&'static str, DateTime<Utc>)>>;
 
 fn antigravity_token_cache() -> &'static AntigravityTokenCache {
     static CACHE: OnceLock<AntigravityTokenCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// Reads Antigravity's quota windows from Google's Cloud Code endpoints using the local sign-in token.
+fn antigravity_endpoint_cache() -> &'static AntigravityEndpointCache {
+    static CACHE: OnceLock<AntigravityEndpointCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Reads Antigravity's quota windows from Google's Cloud Code endpoint using the local sign-in token.
 pub async fn read_antigravity(homes: &[PathBuf]) -> AntigravityReading {
     let Some(creds) = antigravity_credentials(homes) else {
         return AntigravityReading { limits: vec![], no_login: true };
@@ -897,41 +915,74 @@ pub async fn read_antigravity(homes: &[PathBuf]) -> AntigravityReading {
         _ => json!({}),
     };
 
-    let ask = |op: &'static str| {
+    let send_json = |endpoint: &'static str, op: &'static str, payload: Value| {
         let client = client.clone();
         let access = access.clone();
         let user_agent = user_agent.clone();
-        let body = body.clone();
         async move {
-            let mut answers = Vec::new();
-            for endpoint in ANTIGRAVITY_ENDPOINTS {
-                let url = format!("{endpoint}/v1internal:{op}");
-                if let Ok(resp) = client.post(url).bearer_auth(&access).header("User-Agent", &user_agent).json(&body).send().await {
-                    if resp.status().is_success() {
-                        if let Ok(v) = resp.json::<Value>().await {
-                            answers.push(v);
-                        }
-                    }
-                }
+            let url = format!("{endpoint}/v1internal:{op}");
+            let resp = client.post(url).bearer_auth(&access).header("User-Agent", &user_agent).json(&payload).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
             }
-            answers
+            resp.json::<Value>().await.ok()
         }
     };
 
-    let mut summary = Vec::new();
-    for answer in ask("retrieveUserQuotaSummary").await {
-        antigravity_merge(antigravity_summary_windows(&answer), &mut summary);
-    }
-    if !summary.is_empty() {
-        return AntigravityReading { limits: summary, no_login: false };
+    // Antigravity routes consumer plans (Free, Google AI Pro/Ultra) to `ANTIGRAVITY_DAILY_ENDPOINT` and
+    // Enterprise/Workspace plans (`paidTier.usesGcpTos == true`) to `ANTIGRAVITY_PROD_ENDPOINT`. Querying both and
+    // merging picks up stale quotas from the inactive endpoint (e.g. when Google resets quotas on the active one only).
+    let account_key = match (creds.client_id.as_deref(), creds.refresh_token.as_deref()) {
+        (Some(id), Some(refresh)) if !id.is_empty() && !refresh.is_empty() => format!("{id}\0{refresh}"),
+        _ => access.clone(),
+    };
+    let cached_endpoint = antigravity_endpoint_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&account_key).cloned())
+        .filter(|(_, until)| *until > Utc::now())
+        .map(|(ep, _)| ep);
+    let resolved_endpoint = match cached_endpoint {
+        Some(ep) => Some(ep),
+        None => {
+            let load_body = json!({"metadata": {"ideType": "ANTIGRAVITY"}});
+            let mut load_answer = send_json(ANTIGRAVITY_PROD_ENDPOINT, "loadCodeAssist", load_body.clone()).await;
+            if load_answer.is_none() {
+                load_answer = send_json(ANTIGRAVITY_DAILY_ENDPOINT, "loadCodeAssist", load_body).await;
+            }
+            load_answer.map(|answer| {
+                let chosen = antigravity_endpoint_for_load_code_assist(&answer);
+                if let Ok(mut cache) = antigravity_endpoint_cache().lock() {
+                    cache.insert(account_key.clone(), (chosen, Utc::now() + chrono::Duration::hours(1)));
+                }
+                chosen
+            })
+        }
+    };
+
+    // Query only the account's own endpoint when known; if `loadCodeAssist` failed, try daily first and fall back to
+    // prod only when daily gives no windows, never merging the two.
+    let candidates: Vec<&'static str> = match resolved_endpoint {
+        Some(ep) => vec![ep],
+        None => vec![ANTIGRAVITY_DAILY_ENDPOINT, ANTIGRAVITY_PROD_ENDPOINT],
+    };
+
+    for &endpoint in &candidates {
+        if let Some(answer) = send_json(endpoint, "retrieveUserQuotaSummary", body.clone()).await {
+            let summary = antigravity_summary_windows(&answer);
+            if !summary.is_empty() {
+                return AntigravityReading { limits: summary, no_login: false };
+            }
+        }
     }
 
-    let mut models = Vec::new();
-    for answer in ask("fetchAvailableModels").await {
-        antigravity_merge(antigravity_model_windows(&answer), &mut models);
-    }
-    if models.iter().any(|w| w.percent > 0.0) {
-        return AntigravityReading { limits: models, no_login: false };
+    for &endpoint in &candidates {
+        if let Some(answer) = send_json(endpoint, "fetchAvailableModels", body.clone()).await {
+            let models = antigravity_model_windows(&answer);
+            if models.iter().any(|w| w.percent > 0.0) {
+                return AntigravityReading { limits: models, no_login: false };
+            }
+        }
     }
     AntigravityReading { limits: vec![], no_login: false }
 }
@@ -1416,6 +1467,20 @@ mod tests {
         assert_eq!(mwindows.len(), 1);
         assert!(mwindows[0].label.starts_with("Gemini 2.5 Pro · "));
         assert!((mwindows[0].percent - 75.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn selects_antigravity_endpoint_from_load_code_assist() {
+        assert_eq!(antigravity_endpoint_for_load_code_assist(&json!({})), ANTIGRAVITY_DAILY_ENDPOINT);
+        assert_eq!(antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "g1-pro-tier"}})), ANTIGRAVITY_DAILY_ENDPOINT);
+        assert_eq!(
+            antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "g1-ultra-tier", "usesGcpTos": false}})),
+            ANTIGRAVITY_DAILY_ENDPOINT
+        );
+        assert_eq!(
+            antigravity_endpoint_for_load_code_assist(&json!({"paidTier": {"id": "standard-tier", "usesGcpTos": true}})),
+            ANTIGRAVITY_PROD_ENDPOINT
+        );
     }
 
     #[test]

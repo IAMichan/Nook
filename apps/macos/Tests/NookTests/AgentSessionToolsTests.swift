@@ -142,6 +142,36 @@ final class AgentSessionToolsTests: XCTestCase {
         XCTAssertEqual(side.lineage?.labelKey, "lineage.sideOf")
     }
 
+    /// The tables kept per change of the session list say what sorting and filtering the sessions themselves said.
+    func testRunTablesMatchSortingAndFilteringTheSessions() {
+        let now = Date()
+        var runs: [WorkspaceRun] = []
+        for offset in [30, 10, 50, 20, 40] {
+            var run = session()
+            run.updatedAt = now.addingTimeInterval(-Double(offset))
+            run.createdAt = now.addingTimeInterval(-Double(offset))
+            runs.append(run)
+        }
+        runs[2].archived = true
+        let parent = runs[0].id
+        runs[1].delegation = DelegationLink(parentID: parent, key: "a", depth: 1, role: .general, wake: false)
+        runs[2].delegation = DelegationLink(parentID: parent, key: "b", depth: 1, role: .general, wake: false)
+        runs[3].lineage = RunLineage(kind: .side, parentID: parent, atEvent: 1)
+        runs[4].lineage = RunLineage(kind: .side, parentID: parent, atEvent: 2)
+        let tables = RunTables(runs)
+
+        let sorted = runs.filter { !$0.archived }.sorted { $0.updatedAt > $1.updatedAt }.map(\.id)
+        XCTAssertEqual(tables.newest.map { runs[$0].id }, sorted, "newest first, archived ones left out")
+        XCTAssertEqual(tables.delegated[parent]?.map { runs[$0].id }, runs.filter { $0.delegation?.parentID == parent }.map(\.id),
+                       "every delegated task, archived ones too, in list order")
+        XCTAssertEqual(tables.sideChats[parent]?.map { runs[$0].id }, SideChat.children(of: parent, in: runs).map(\.id))
+        XCTAssertNil(tables.delegated[runs[1].id])
+        XCTAssertEqual(tables.comparisons, [:])
+        runs[1].lineage = RunLineage(kind: .comparison, parentID: parent, atEvent: 0)
+        runs[2].lineage = RunLineage(kind: .comparison, parentID: parent, atEvent: 0)
+        XCTAssertEqual(RunTables(runs).comparisons, [parent: 2], "archived ones count too")
+    }
+
     private func session() -> WorkspaceRun {
         WorkspaceRun(id: UUID(), title: "t", task: "t", provider: .claude, profileID: "p", model: "", resolvedModel: nil,
                      mode: .agent, permission: .acceptEdits, isolation: .folder, projectPath: "/w", workingDirectory: "/w",

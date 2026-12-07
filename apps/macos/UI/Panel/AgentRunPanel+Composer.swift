@@ -338,7 +338,7 @@ extension AgentRunPanel {
             ProjectScriptApprovalStrip(runID: runID)
             ResourceWaitStrip(runID: runID)
             // Its side chats (/btw): open one, or bring its result back here.
-            let sideChats = SideChat.children(of: runID, in: workspace.runs)
+            let sideChats = workspace.sideChats(of: runID)
             if !sideChats.isEmpty { SideChatStrip(workspace: workspace, chats: sideChats) }
             // The tasks it delegated: at work, asking something, or ended since your last message (its sub-threads).
             let subThreads = workspace.subThreads(of: runID)

@@ -435,3 +435,39 @@ enum MainThread {
         access.isOn(.delegation, agent: provider.rawValue)
     }
 }
+
+/// What lists ask of the sessions over and over, worked out in one walk over `runs`: positions only, so a session (a
+/// large struct) is never copied to sort or filter. Stale as soon as `runs` changes (`WorkspaceManager.runTables`).
+struct RunTables {
+    /// The positions of the sessions that are not archived, most recently active first.
+    let newest: [Int]
+    /// The positions of the sessions each session delegated (`DelegationLink.parentID`), in list order.
+    let delegated: [UUID: [Int]]
+    /// The positions of each session's side chats (/btw) that are not archived, newest first.
+    let sideChats: [UUID: [Int]]
+    /// How many sessions compare models with each first session of a comparison (`RunLineage.Kind.comparison`), archived
+    /// ones too.
+    let comparisons: [UUID: Int]
+
+    init(_ runs: [WorkspaceRun]) {
+        var dates: [(index: Int, date: Date)] = []
+        dates.reserveCapacity(runs.count)
+        var delegated: [UUID: [Int]] = [:]
+        var sides: [UUID: [(index: Int, created: Date)]] = [:]
+        var comparisons: [UUID: Int] = [:]
+        for index in runs.indices {
+            // Each field read straight from the array: binding the session to a name would copy all of it.
+            if let parent = runs[index].delegation?.parentID { delegated[parent, default: []].append(index) }
+            if let lineage = runs[index].lineage, lineage.kind == .comparison { comparisons[lineage.parentID, default: 0] += 1 }
+            guard !runs[index].archived else { continue }
+            dates.append((index, runs[index].updatedAt))
+            if let lineage = runs[index].lineage, lineage.kind == .side {
+                sides[lineage.parentID, default: []].append((index, runs[index].createdAt))
+            }
+        }
+        newest = dates.sorted { $0.date > $1.date }.map(\.index)
+        self.delegated = delegated
+        self.comparisons = comparisons
+        sideChats = sides.mapValues { $0.sorted { $0.created > $1.created }.map(\.index) }
+    }
+}

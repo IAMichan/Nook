@@ -102,7 +102,11 @@ final class CompanionRelayClient: ObservableObject {
     private func pathChanged(_ signature: String) {
         defer { pathSignature = signature }
         guard let previous = pathSignature, previous != signature else { return }
-        reconnect()
+        guard !rooms.isEmpty else { return }
+        // Probe active relay rooms first instead of blindly closing healthy sockets when a secondary interface changes
+        // (e.g. Tailscale tunnel blip or Ethernet/Wi-Fi DNS update). Unresponsive rooms tear down and reconnect on their own.
+        CompanionDiagnosticsLog.mac.record("relayPathChanged", ["rooms": String(rooms.count)])
+        for room in rooms.values { room.probe() }
     }
 
     /// Opens every room again now (after sleep, on another network).
@@ -328,13 +332,16 @@ final class RelayRoom {
     private(set) var connected = false
     private(set) var lastError: String?
     private var lastHeard = Date()
+    private var probeTask: Task<Void, Never>?
 
     /// The keep-alive goes this often; a socket that heard nothing for `silenceLimit` is replaced.
     private static let keepAlive: TimeInterval = 30
     private static let silenceLimit: TimeInterval = 75
+    private static let probeTimeout: TimeInterval = 3
 
     init?(relay: String, key: Data, onChange: @escaping () -> Void) {
-        guard let url = CompanionRelay.socketURL(relay: relay, room: CompanionRelay.room(forKey: key), role: .mac) else { return nil }
+        let auth = CompanionRelay.macAuthToken(forKey: key)
+        guard let url = CompanionRelay.socketURL(relay: relay, room: CompanionRelay.room(forKey: key), role: .mac, auth: auth) else { return nil }
         self.relay = relay
         self.url = url
         self.onChange = onChange
@@ -345,7 +352,30 @@ final class RelayRoom {
         loop = Task { [weak self] in await self?.run() }
     }
 
+    /// Probes the open socket with a ping after a network path change; cancels it only if it stays silent.
+    func probe() {
+        probeTask?.cancel()
+        guard let currentTask = task else { return }
+        let before = lastHeard
+        currentTask.send(.string("ping")) { [weak self] error in
+            if error != nil {
+                Task { @MainActor [weak self] in
+                    if self?.task === currentTask { currentTask.cancel(with: .goingAway, reason: nil) }
+                }
+            }
+        }
+        probeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.probeTimeout * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.task === currentTask else { return }
+            if self.lastHeard <= before {
+                currentTask.cancel(with: .goingAway, reason: nil)
+            }
+        }
+    }
+
     func stop() {
+        probeTask?.cancel()
+        probeTask = nil
         loop?.cancel()
         loop = nil
         task?.cancel(with: .goingAway, reason: nil)

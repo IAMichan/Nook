@@ -110,8 +110,14 @@ final class WorkspaceManager: ObservableObject {
         didSet {
             runPositions = nil
             subThreadCounts = nil
+            runTables = nil
         }
     }
+    /// The order and family ties of the sessions (`RunTables`), made again on the first read after `runs` changed. The
+    /// keep-awake check, the phone, the Agents list and every open session's composer asked for them on each redraw,
+    /// and filtering or sorting well over a thousand sessions (a large struct, copied per comparison) each time was a
+    /// visible share of the main thread while agents streamed.
+    var runTables: RunTables?
     /// Where each session is in `runs`, made again on the first lookup after `runs` changed. Rows, panels and the
     /// handlers of every streamed line look a session up by id, many times per redraw: walking a few hundred sessions
     /// (and copying the one found) each time was a visible share of drawing the Agents list.

@@ -37,6 +37,14 @@
         "nextRun": 1700040000, "lastRun": 1699953600, "lastStatus": "succeeded", "conversation": "C1" } ] } },
     { "name": "servers", "core": false, "json": { "id": "PV1", "ok": true, "servers": [ { "port": 5173, "command": "node" } ] } },
     { "name": "preview", "core": false, "json": { "id": "PV2", "ok": true, "preview": { "status": 200,
-      "headers": { "Content-Type": "text/html" }, "total": 15, "offset": 0, "data": "PGgxPkhpPC9oMT4K", "token": "T1", "path": "/home" } } }
+      "headers": { "Content-Type": "text/html" }, "total": 15, "offset": 0, "data": "PGgxPkhpPC9oMT4K", "token": "T1", "path": "/home" } } },
+    { "name": "actionCards", "core": false, "json": { "id": "AC1", "ok": true, "messages": [
+      { "id": "M1", "fromNook": true, "text": "Here is the plan.", "date": 1700000405, "streaming": false, "status": "", "failed": false, "onMac": false,
+        "plan": { "state": "waiting", "steps": [ { "id": 0, "text": "Create reminder", "tag": "Reminders", "included": true, "state": "pending" } ], "canRun": true },
+        "mails": [ { "id": "D1", "to": "alice@example.com", "subject": "Update", "body": "All set.", "state": "draft", "canSend": true } ] } ] } },
+    { "name": "sessionAndTimelineDeltas", "core": false, "json": { "id": "SD1", "ok": true, "seq": 4,
+      "timelineSession": "S1", "timelineAppend": { "id": "E7", "at": 5, "text": " world" },
+      "sessionsChanged": [ { "id": "S1", "title": "Fix the build", "agent": "Claude Code", "attention": "working", "folder": "app", "updated": 1700000410, "excerpt": "Testing", "items": [] } ],
+      "sessionsRemoved": ["S2"], "sessionsOrder": ["S1"] } }
   ]
 }

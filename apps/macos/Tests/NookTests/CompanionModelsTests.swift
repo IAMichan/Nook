@@ -537,4 +537,97 @@ final class CompanionModelsTests: XCTestCase {
         let old = try JSONDecoder().decode(TimelineEntry.self, from: Data(#"{"id":"a","kind":"assistant","text":"Hi","date":0,"failed":false}"#.utf8))
         XCTAssertNil(old.clipped)
     }
+
+    func testTimelineAppendDeltaAndMismatch() {
+        let old = [entry("a", "hi"), entry("b", "Hello")]
+        let grown = [entry("a", "hi"), entry("b", "Hello world")]
+        let append = TimelineDelta.append(from: old, to: grown)
+        XCTAssertEqual(append, TimelineAppend(id: "b", at: 5, text: " world", clipped: nil))
+        XCTAssertEqual(TimelineDelta.applyAppend(append!, to: old), grown)
+        // Wrong offset or wrong entry returns nil so the phone re-syncs cleanly.
+        XCTAssertNil(TimelineDelta.applyAppend(TimelineAppend(id: "b", at: 3, text: "!"), to: old))
+        XCTAssertNil(TimelineDelta.applyAppend(TimelineAppend(id: "z", at: 5, text: "!"), to: old))
+        // Replacing text (not appending) does not produce an append.
+        XCTAssertNil(TimelineDelta.append(from: old, to: [entry("a", "hi"), entry("b", "Different")]))
+    }
+
+    private func session(_ id: String, title: String = "T", working: Bool = false) -> SessionDigest {
+        SessionDigest(id: id, title: title, agent: "Claude", attention: working ? "working" : "idle", folder: "nook",
+                      branch: nil, updated: 1, excerpt: "", items: [])
+    }
+
+    func testSessionListDeltaRoundTripAndSelfHeal() {
+        let s1 = session("s1", title: "One")
+        let s2 = session("s2", title: "Two")
+        let s3 = session("s3", title: "Three")
+        let base = [s1, s2, s3]
+
+        XCTAssertEqual(SessionListDelta.change(from: nil, to: base), .full(base))
+        XCTAssertEqual(SessionListDelta.change(from: base, to: base), .same)
+
+        // Updating one of three sessions produces a compact delta without an order vector.
+        let s2Busy = session("s2", title: "Two", working: true)
+        let updated = [s1, s2Busy, s3]
+        guard case let .delta(changed, removed, order) = SessionListDelta.change(from: base, to: updated) else {
+            return XCTFail("expected delta")
+        }
+        XCTAssertEqual(changed, [s2Busy])
+        XCTAssertEqual(removed, [])
+        XCTAssertNil(order)
+        XCTAssertEqual(SessionListDelta.apply(changed: changed, removed: removed, order: order, to: base), updated)
+
+        // Removing + adding + reordering sends an order vector and reconstructs the exact order.
+        let s4 = session("s4", title: "Four")
+        let reordered = [s4, s3, s1]
+        guard case let .delta(ch2, rem2, ord2) = SessionListDelta.change(from: base, to: reordered) else {
+            return XCTFail("expected delta on partial reorder")
+        }
+        XCTAssertEqual(ch2, [s4])
+        XCTAssertEqual(rem2, ["s2"])
+        XCTAssertEqual(ord2, ["s4", "s3", "s1"])
+        XCTAssertEqual(SessionListDelta.apply(changed: ch2, removed: rem2, order: ord2, to: base), reordered)
+
+        // Order mismatch or missing base returns nil so the client requests a fresh full list.
+        XCTAssertNil(SessionListDelta.apply(changed: [], removed: [], order: ["s1", "missing"], to: base))
+        XCTAssertNil(SessionListDelta.apply(changed: [s1], removed: [], order: nil, to: nil))
+
+        // When most sessions change or list empties, falls back to .full.
+        XCTAssertEqual(SessionListDelta.change(from: base, to: []), .full([]))
+        let mostlyChanged = [session("s1", title: "A"), session("s2", title: "B"), s3]
+        XCTAssertEqual(SessionListDelta.change(from: base, to: mostlyChanged), .full(mostlyChanged))
+    }
+
+    func testPolicyCanAllowWithFullControl() {
+        XCTAssertFalse(CompanionPolicy.canAllow(tool: "Bash", commandIsSafe: false))
+        XCTAssertFalse(CompanionPolicy.canAllow(tool: "mcp__gmail__send", commandIsSafe: nil))
+        XCTAssertTrue(CompanionPolicy.canAllow(tool: "Bash", commandIsSafe: false, fullControl: true))
+        XCTAssertTrue(CompanionPolicy.canAllow(tool: "mcp__gmail__send", commandIsSafe: nil, fullControl: true))
+        XCTAssertTrue(CompanionPolicy.canAllow(tool: "Bash", commandIsSafe: true, fullControl: false))
+    }
+
+    func testChatPlanAndMailCardsCodableRoundTrip() throws {
+        let plan = ChatPlanCard(
+            state: "waiting",
+            summary: "Create calendar invite",
+            steps: [ChatPlanCard.Step(id: 0, text: "Add event", tag: "Calendar", included: true, state: "pending", detail: nil)],
+            canRun: true,
+            needsFullControl: false
+        )
+        let mail = ChatMailCard(
+            id: "mail-1",
+            to: "a@example.com",
+            cc: "b@example.com",
+            subject: "Update",
+            body: "All good",
+            state: "draft",
+            error: nil,
+            canSend: false,
+            needsFullControl: true
+        )
+        let line = ChatLine(id: "m1", fromNook: true, text: "Ready", date: 100, streaming: false, status: "",
+                            failed: false, onMac: false, plan: plan, mails: [mail])
+        let data = try JSONEncoder().encode(line)
+        let decoded = try JSONDecoder().decode(ChatLine.self, from: data)
+        XCTAssertEqual(decoded, line)
+    }
 }

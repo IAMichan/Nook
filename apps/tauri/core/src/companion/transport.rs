@@ -36,11 +36,17 @@ impl Route {
             Route::Relay { .. } => "relay",
             Route::Direct { host, .. } => {
                 let h = host.to_ascii_lowercase();
-                if h.ends_with(".local") || h.starts_with("192.168.") || h.starts_with("10.") || is_private_172(&h) || h.starts_with("fe80")
+                if h.starts_with("fd7a:115c:a1e0:") || h.starts_with("100.") || h.ends_with(".ts.net") {
+                    "tailnet"
+                } else if h.ends_with(".local")
+                    || h.starts_with("192.168.")
+                    || h.starts_with("10.")
+                    || is_private_172(&h)
+                    || h.starts_with("fe80")
+                    || h.starts_with("fc")
+                    || h.starts_with("fd")
                 {
                     "lan"
-                } else if h.starts_with("100.") || h.ends_with(".ts.net") {
-                    "tailnet"
                 } else {
                     "internet"
                 }
@@ -57,6 +63,13 @@ fn is_private_172(h: &str) -> bool {
 pub fn relay_room(key: &[u8]) -> String {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any key length");
     mac.update(b"nook-companion-relay-room-v1");
+    mac.finalize().into_bytes()[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The host-side relay auth token (`CompanionRelay.macAuthToken`): first 16 bytes of HMAC-SHA256(key, label), as hex.
+pub fn relay_mac_auth(key: &[u8]) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any key length");
+    mac.update(b"nook-companion-relay-auth-v1");
     mac.finalize().into_bytes()[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 

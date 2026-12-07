@@ -213,8 +213,27 @@ enum CompanionTiming {
     static let pingEvery: TimeInterval = 5
     /// … and gives up on a connection that sent nothing back for this long.
     static let silenceLimit: TimeInterval = 15
-    /// A quick look whether the connection still works (after a network change, or back from a short break).
+    /// A quick look whether the connection still works (default fallback).
     static let probeTimeout: TimeInterval = 3
+    /// Route-aware probe timeouts: short on local networks, longer over VPN/Tailscale/relay where cellular jitter
+    /// would otherwise tear down a healthy connection.
+    static let probeTimeoutLAN: TimeInterval = 2.5
+    static let probeTimeoutRemote: TimeInterval = 6
+    static func probeTimeout(for route: CompanionRoute) -> TimeInterval {
+        guard !route.isRelay else { return probeTimeoutRemote }
+        switch route.kind {
+        case .loopback, .lan: return probeTimeoutLAN
+        case .tailnet, .vpn, .internet: return probeTimeoutRemote
+        }
+    }
+    /// On a short resume from background, if the existing socket does not answer a probe within this window, race a
+    /// fresh replacement connection beside it so the handoff happens without waiting for the full probe timeout.
+    static let resumeReplacementAfter: TimeInterval = 0.75
+    /// An in-flight request that saw zero inbound frames for this long triggers a liveness probe to catch silent
+    /// half-open sockets while the user is interacting.
+    static let unansweredRequestCheck: TimeInterval = 3
+    /// Delay before running a quick host check when a live socket stays silent on resume or probe.
+    static let silentSocketCheckAfter: TimeInterval = 0.5
     /// Nook writes in the open conversation, but no update came for this long: the phone asks again from where it is
     /// (`ConversationDelta.resume`), in case one got stuck on a bad connection.
     static let conversationStall: TimeInterval = 6
@@ -223,6 +242,8 @@ enum CompanionTiming {
     static let routeHeadStart: TimeInterval = 0.5
     /// While connected over a later route, how often the earlier ones are checked …
     static let betterRouteEvery: TimeInterval = 60
+    /// … capped at this interval when an earlier route stays repeatedly silent (reset on network change or wakeup).
+    static let silentRouteMaxBackoff: TimeInterval = 15 * 60
     /// … and how long a route that answered the check but then failed to connect is left alone.
     static let routeCooldown: TimeInterval = 300
     /// The Mac closes a live connection that sent nothing for this long.
@@ -263,7 +284,8 @@ struct ConnectionGrace: Equatable, Sendable {
 }
 
 /// What to do when the app comes back to the front. iOS can kill a suspended socket without telling it, so after a real
-/// break the connection is replaced at once; after a glance elsewhere a quick probe is enough.
+/// break the phone races a fresh replacement immediately while still probing the existing socket; after a glance
+/// elsewhere it probes first and only races a replacement if the socket stays silent past `resumeReplacementAfter`.
 enum CompanionWakeup: Equatable, Sendable {
     case probe, reconnect
 
@@ -272,6 +294,47 @@ enum CompanionWakeup: Equatable, Sendable {
     static func onActive(backgroundedAt: Date?, now: Date) -> CompanionWakeup {
         guard let backgroundedAt else { return .probe }
         return now.timeIntervalSince(backgroundedAt) >= reconnectAfter ? .reconnect : .probe
+    }
+
+    /// How long to wait on the existing socket before starting a parallel replacement connection: 0 after a long break
+    /// (race immediately), `resumeReplacementAfter` after a short break.
+    var replacementDelay: TimeInterval {
+        switch self {
+        case .probe: return CompanionTiming.resumeReplacementAfter
+        case .reconnect: return 0
+        }
+    }
+}
+
+/// Exponential backoff for higher-priority routes that stayed silent while connected over a fallback route (such as a
+/// relay), so the phone does not hammer unreachable LAN addresses every minute on cellular. Reset on network change
+/// or app wakeup.
+struct SilentRouteBackoff: Equatable, Sendable {
+    private var misses: [String: Int] = [:]
+    private var nextAllowed: [String: Date] = [:]
+
+    func allows(_ route: CompanionRoute, now: Date) -> Bool {
+        (nextAllowed[route.hostKey] ?? .distantPast) <= now
+    }
+
+    @discardableResult
+    mutating func recordSilent(_ route: CompanionRoute, now: Date) -> TimeInterval {
+        let count = (misses[route.hostKey] ?? 0) + 1
+        misses[route.hostKey] = count
+        let delay = min(CompanionTiming.silentRouteMaxBackoff,
+                        CompanionTiming.betterRouteEvery * Double(1 << min(count - 1, 6)))
+        nextAllowed[route.hostKey] = now.addingTimeInterval(delay)
+        return delay
+    }
+
+    mutating func recordAnswered(_ route: CompanionRoute) {
+        misses[route.hostKey] = nil
+        nextAllowed[route.hostKey] = nil
+    }
+
+    mutating func reset() {
+        misses.removeAll()
+        nextAllowed.removeAll()
     }
 }
 
@@ -406,7 +469,7 @@ struct CommandReceipts: Sendable {
     static func keeps(_ op: CompanionOp) -> Bool {
         switch op {
         case .send, .answer, .decide, .stop, .start, .ask, .inboxSend, .manage, .chatStop, .music, .inboxMark, .inboxAct, .chatAct,
-             .register, .unregister, .liveActivity, .requestUpdate, .installUpdate, .pullAct, .pullWork, .bindKey, .notifySet,
+             .chatConfirm, .register, .unregister, .liveActivity, .requestUpdate, .installUpdate, .pullAct, .pullWork, .bindKey, .notifySet,
              .nookComposerSet, .suggestionAct, .gitAct, .taskAct:
             return true
         case .hello, .list, .options, .timeline, .terminals, .files, .chats, .chat, .home, .usage, .inbox, .inboxChat, .subscribe, .ping, .watch, .diff,

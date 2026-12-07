@@ -51,13 +51,35 @@ final class RelayPushClient: ObservableObject {
             return APNsClient.Result(outcome: .configuration, status: 0, reason: "not configured")
         }
         let collapse = RelayPush.collapseID(collapseKey, pushKey: RelayPush.pushKey(pairingKey: key))
+        let auth = CompanionRelay.macAuthToken(forKey: key)
         guard let envelope = try? RelayPush.seal(content, pairingKey: key, deviceID: device.id),
               let request = RelayPush.request(envelope: envelope, room: CompanionRelay.room(forKey: key), token: token,
                                               production: device.pushProduction ?? true, collapse: collapse, urgent: urgent,
-                                              service: device.pushService),
+                                              service: device.pushService, auth: auth),
               let body = try? JSONEncoder().encode(request) else {
             return APNsClient.Result(outcome: .configuration, status: 0, reason: "could not seal")
         }
+        return await post(body: body, to: url)
+    }
+
+    /// Sends a Live Activity start/update/end payload through the relay (`CompanionFeature.liveRelayActivity`).
+    func sendLiveActivity(_ action: LiveActivityAction, to device: PairedDevice, token: String, production: Bool,
+                          alert: (title: String, body: String)?) async -> APNsClient.Result {
+        guard let key = CompanionStore.key(for: device.id),
+              let url = relay.flatMap(RelayPush.endpoint(relay:)) else {
+            return APNsClient.Result(outcome: .configuration, status: 0, reason: "not configured")
+        }
+        let auth = CompanionRelay.macAuthToken(forKey: key)
+        guard let request = RelayPush.liveActivityRequest(action: action, room: CompanionRelay.room(forKey: key),
+                                                          token: token, production: production, now: Date(),
+                                                          alert: alert, auth: auth),
+              let body = try? JSONEncoder().encode(request) else {
+            return APNsClient.Result(outcome: .configuration, status: 0, reason: "invalid live activity request")
+        }
+        return await post(body: body, to: url)
+    }
+
+    private func post(body: Data, to url: URL) async -> APNsClient.Result {
         var http = URLRequest(url: url)
         http.httpMethod = "POST"
         http.httpBody = body

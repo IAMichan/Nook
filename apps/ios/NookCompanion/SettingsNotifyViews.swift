@@ -178,6 +178,7 @@ struct PhoneScopesGroup: View {
         case .chats: return String(localized: "Read and answer chats")
         case .music: return String(localized: "Control music")
         case .nookChat: return String(localized: "Chat with Nook")
+        case .fullControl: return String(localized: "Full control (approve all, run plans, send mail)")
         }
     }
 }

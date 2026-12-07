@@ -9,7 +9,7 @@ extension CompanionServer {
     // MARK: What the phone may do
 
     /// The Agents tab's actions that apply to `run` now, as the Mac's row menu and header offer them.
-    static func tabActions(_ run: WorkspaceRun, workspace: WorkspaceManager) -> [SessionAction] {
+    static func tabActions(_ run: WorkspaceRun, workspace: WorkspaceManager, fullControl: Bool = false) -> [SessionAction] {
         let id = run.id
         let busy = run.status.isActive
         var actions: [SessionAction] = []
@@ -29,7 +29,7 @@ extension CompanionServer {
                 actions.append(.deleteWithWorktree)
             }
         }
-        if let controls = controls(run, workspace: workspace) {
+        if let controls = controls(run, workspace: workspace, fullControl: fullControl) {
             if (controls.efforts?.count ?? 0) > 1 { actions.append(.setEffort) }
             if controls.mode != nil { actions.append(.setMode) }
             if (controls.models?.count ?? 0) > 1 { actions.append(.setModel) }
@@ -62,7 +62,7 @@ extension CompanionServer {
 
     /// The composer's choices for the next turns: effort, mode and model, as the Mac's model picker offers them for the
     /// session's own agent and account. Nil when there is nothing to change.
-    static func controls(_ run: WorkspaceRun, workspace: WorkspaceManager) -> SessionControls? {
+    static func controls(_ run: WorkspaceRun, workspace: WorkspaceManager, fullControl: Bool = false) -> SessionControls? {
         var controls = SessionControls()
         let levels = workspace.effortLevels(for: run.provider, profileID: run.profileID, model: run.model)
         if !levels.isEmpty {
@@ -79,9 +79,9 @@ extension CompanionServer {
                 LaunchOptions.Model(id: $0, name: CompanionPolicy.clip(app.modelName($0, for: run.provider, profileID: run.profileID), limit: 80))
             }
         }
-        // The access menu at the foot of the model picker, with what a phone may pick (never above "allow edits") and the
-        // one chosen now, so the pill says it even when it is more than a phone may choose.
-        let offered = run.provider.capabilities.policies.filter(\.isUnattendedSafe)
+        // The access menu at the foot of the model picker: capped at "allow edits" unless `fullControl` is enabled for
+        // this phone, while still including the active policy so the pill reflects it accurately.
+        let offered = fullControl ? run.provider.capabilities.policies : run.provider.capabilities.policies.filter(\.isUnattendedSafe)
         if offered.count > 1 {
             let listed = offered.contains(run.permission) ? offered : offered + [run.permission]
             controls.access = run.permission.rawValue
@@ -92,12 +92,12 @@ extension CompanionServer {
 
     /// What the Agents tab adds to a session's digest: where it sits in the list, its folder, its composer's choices
     /// and the messages in line.
-    static func addTabFields(_ digest: inout SessionDigest, run: WorkspaceRun, workspace: WorkspaceManager, now: Date) {
+    static func addTabFields(_ digest: inout SessionDigest, run: WorkspaceRun, workspace: WorkspaceManager, now: Date, fullControl: Bool = false) {
         digest.pinned = InboxStore.shared.state.pinned.contains(listID(run)) ? true : nil
         digest.settled = settled(run) ? true : nil
         if let until = run.snoozedUntil, until > now { digest.snoozedUntil = until.timeIntervalSince1970 }
         digest.path = run.workingDirectory
-        digest.controls = controls(run, workspace: workspace)
+        digest.controls = controls(run, workspace: workspace, fullControl: fullControl)
         let queue = workspace.queued[run.id]?.messages ?? []
         digest.queued = queue.isEmpty ? nil : queue.prefix(10).map { QueuedDigest.clipped(id: $0.id.uuidString, text: $0.text) }
         digest.nextPrompt = workspace.nextPrompt(run.id).map { String($0.prefix(SessionDigest.nextPromptLimit)) }
@@ -154,9 +154,10 @@ extension CompanionServer {
     // MARK: Doing it
 
     /// One of the Agents tab's actions on a session Nook runs (`SessionAction.agentsTab`).
-    func manageTab(_ action: SessionAction, run: WorkspaceRun, request: CompanionRequest, app: AppModel) -> CompanionResponse {
+    func manageTab(_ action: SessionAction, run: WorkspaceRun, request: CompanionRequest, deviceID: String, app: AppModel) -> CompanionResponse {
         let workspace = app.workspace
-        guard Self.tabActions(run, workspace: workspace).contains(action) else { return .failure(request.id, .notAllowedFromPhone) }
+        let fullControl = scopes(of: deviceID).contains(.fullControl)
+        guard Self.tabActions(run, workspace: workspace, fullControl: fullControl).contains(action) else { return .failure(request.id, .notAllowedFromPhone) }
         let id = run.id
         let listID = Self.listID(run)
         let key = FinishedSessions.key(run: run)
@@ -194,7 +195,7 @@ extension CompanionServer {
         case .deleteWithWorktree:
             workspace.deleteWithWorktree(id)
         case .setEffort:
-            guard Self.controls(run, workspace: workspace)?.efforts?.contains(where: { $0.id == text }) == true else {
+            guard Self.controls(run, workspace: workspace, fullControl: fullControl)?.efforts?.contains(where: { $0.id == text }) == true else {
                 return .failure(request.id, .badRequest)
             }
             workspace.setEffort(id, text.isEmpty ? nil : text)
@@ -202,12 +203,12 @@ extension CompanionServer {
             guard let mode = ExecutionMode(rawValue: text) else { return .failure(request.id, .badRequest) }
             workspace.configure(id, mode: mode)
         case .setAccess:
-            // Only what a phone may start a session with: never more than "allow edits".
-            guard let policy = PermissionPolicy(rawValue: text), policy.isUnattendedSafe,
+            // Capped at "allow edits" unless this phone has `CompanionScope.fullControl`.
+            guard let policy = PermissionPolicy(rawValue: text), (fullControl || policy.isUnattendedSafe),
                   run.provider.capabilities.policies.contains(policy) else { return .failure(request.id, .badRequest) }
             workspace.configure(id, permission: policy)
         case .setModel:
-            guard Self.controls(run, workspace: workspace)?.models?.contains(where: { $0.id == text }) == true else {
+            guard Self.controls(run, workspace: workspace, fullControl: fullControl)?.models?.contains(where: { $0.id == text }) == true else {
                 return .failure(request.id, .badRequest)
             }
             workspace.applySelection(id, provider: run.provider, profileID: run.profileID, model: text)
@@ -239,14 +240,14 @@ extension CompanionServer {
             return .failure(request.id, .notAllowedFromPhone)
         }
         audit(action.rawValue, run.title)
-        var response = CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+        var response = CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: fullControl))
         response.created = created
         return response
     }
 
     /// An answer to every question of an ask at once (`CompanionRequest.answers`), checked against the ask as the Mac's
     /// question card would take it. Nil when the request has no such answers (a single answer in `text` instead).
-    func answerAll(_ request: CompanionRequest, runID: UUID, pending: PendingQuestion, app: AppModel) -> CompanionResponse? {
+    func answerAll(_ request: CompanionRequest, runID: UUID, pending: PendingQuestion, deviceID: String, app: AppModel) -> CompanionResponse? {
         guard request.answers != nil else { return nil }
         let workspace = app.workspace
         // Checked against the full labels, not the cut ones the phone shows.
@@ -261,13 +262,13 @@ extension CompanionServer {
         workspace.answer(runID, questionID: pending.id, answers: answers)
         workspace.recordCommand(command, .answered)
         audit("answer", workspace.run(runID)?.title ?? "")
-        return CompanionResponse(id: request.id, ok: true, sessions: digests(app))
+        return CompanionResponse(id: request.id, ok: true, sessions: digests(app, fullControl: scopes(of: deviceID).contains(.fullControl)))
     }
 
     // MARK: Starting a session
 
     /// The reasoning levels and access levels a phone may start `provider` with, as the composer offers them.
-    func launchChoices(_ provider: RunProvider, app: AppModel) -> (efforts: [LaunchOptions.Model], defaultEffort: String?,
+    func launchChoices(_ provider: RunProvider, app: AppModel, fullControl: Bool = false) -> (efforts: [LaunchOptions.Model], defaultEffort: String?,
                                                                    permissions: [LaunchOptions.Model], defaultPermission: String?) {
         let workspace = app.workspace
         let settings = workspace.settings
@@ -275,18 +276,18 @@ extension CompanionServer {
         let levels = workspace.effortLevels(for: provider, model: model)
         let efforts = levels.isEmpty ? [] : [LaunchOptions.Model(id: "", name: workspace.effortTitle(nil, for: provider))]
             + levels.map { LaunchOptions.Model(id: $0, name: workspace.effortTitle($0, for: provider)) }
-        let offered = provider.capabilities.policies.filter(\.isUnattendedSafe)
-        let preferred = phonePermission(provider, preferred: settings.permission(for: provider), plan: false)
+        let offered = fullControl ? provider.capabilities.policies : provider.capabilities.policies.filter(\.isUnattendedSafe)
+        let preferred = phonePermission(provider, preferred: settings.permission(for: provider), plan: false, fullControl: fullControl)
         return (efforts, levels.isEmpty ? nil : (settings.effort(for: provider) ?? ""),
                 offered.map { LaunchOptions.Model(id: $0.rawValue, name: $0.label) }, preferred.rawValue)
     }
 
-    /// The access a phone asked for, when it is one a phone may start with; else the capped default.
-    func phonePermission(_ provider: RunProvider, asked: String?, preferred: PermissionPolicy, plan: Bool) -> PermissionPolicy {
-        if !plan, let asked, let policy = PermissionPolicy(rawValue: asked), policy.isUnattendedSafe,
+    /// The access a phone asked for, when it is one a phone may start with; else the default.
+    func phonePermission(_ provider: RunProvider, asked: String?, preferred: PermissionPolicy, plan: Bool, fullControl: Bool = false) -> PermissionPolicy {
+        if !plan, let asked, let policy = PermissionPolicy(rawValue: asked), (fullControl || policy.isUnattendedSafe),
            provider.capabilities.policies.contains(policy) {
             return policy
         }
-        return phonePermission(provider, preferred: preferred, plan: plan)
+        return phonePermission(provider, preferred: preferred, plan: plan, fullControl: fullControl)
     }
 }

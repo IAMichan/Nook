@@ -206,6 +206,11 @@ final class CompanionClient: ObservableObject {
     /// A better route found while connected over a later one, tried first next; held back for a while when it then fails.
     private var preferredRoute: CompanionRoute?
     private var cooldowns = RouteCooldowns()
+    private var silentBackoff = SilentRouteBackoff()
+    /// In-flight parallel replacement race started on foreground resume (`appBecameActive`).
+    private var replacementTask: Task<Void, Never>?
+    /// A pre-opened, pre-subscribed channel handed over from a parallel replacement race or zero-drop better-route upgrade.
+    private var handedOff: RouteProbe.Connected?
     private var backgroundedAt: Date?
     private let pathMonitor = NWPathMonitor()
     private var pathSignature: String?
@@ -408,6 +413,7 @@ final class CompanionClient: ObservableObject {
         activeRoute = nil
         preferredRoute = nil
         cooldowns = RouteCooldowns()
+        silentBackoff.reset()
         lastRefusal = nil
         lastSearch = nil
         failures = 0
@@ -473,8 +479,10 @@ final class CompanionClient: ObservableObject {
 
     // MARK: Staying connected
 
-    /// The app came to the front: connect, or check the connection. After a real break the connection is replaced at
-    /// once (iOS may have killed the socket without a word); after a glance elsewhere a quick probe is enough.
+    /// The app came to the front: connect, or check the connection. Probes the existing socket while racing a fresh
+    /// replacement in parallel (`CompanionWakeup.replacementDelay` — immediate after a real break, 0.75s after a quick
+    /// switch away): if the existing socket answers first, we keep it and resync; if the replacement connects first,
+    /// we hand off with zero drop.
     func appBecameActive() {
         let wakeup = CompanionWakeup.onActive(backgroundedAt: backgroundedAt, now: Date())
         backgroundedAt = nil
@@ -493,17 +501,10 @@ final class CompanionClient: ObservableObject {
         }
         wakeUp(resetBackoff: true)
         guard let channel else { return }
-        switch wakeup {
-        case .reconnect:
+        if wakeup == .reconnect {
             CompanionDiagnosticsLog.phone.record("wakeup", ["action": "reconnect"])
-            replacing = true
-            channel.close()
-        case .probe:
-            Task {
-                await probe(channel)
-                await resynchronize()
-            }
         }
+        raceReplacement(current: channel, delay: wakeup.replacementDelay)
     }
 
     func appWentToBackground() {
@@ -516,7 +517,8 @@ final class CompanionClient: ObservableObject {
         guard let channel, channel.isOpen, can(CompanionFeature.foreground) else { return }
         let work = BackgroundWork("Nook: going to the background")
         Task {
-            _ = try? await channel.request(CompanionRequest(op: .ping, foreground: false), timeout: CompanionTiming.probeTimeout)
+            _ = try? await channel.request(CompanionRequest(op: .ping, foreground: false),
+                                           timeout: CompanionTiming.probeTimeout(for: channel.route))
             work.end()
         }
     }
@@ -533,10 +535,113 @@ final class CompanionClient: ObservableObject {
     }
 
     private func stopConnection() {
+        replacementTask?.cancel()
+        replacementTask = nil
+        handedOff?.channel.close()
+        handedOff = nil
         supervisor?.cancel()
         supervisor = nil
         channel?.close()
         channel = nil
+    }
+
+    /// Builds a `subscribe` request with the current foreground state and opt-in incremental deltas.
+    private func makeSubscribeRequest() -> CompanionRequest {
+        var req = CompanionRequest.versioned(.subscribe)
+        req.foreground = inFront
+        req.deltas = true
+        return req
+    }
+
+    /// Races a liveness probe on `current` against a fresh `RouteProbe.connect` started after `delay` seconds.
+    /// If `current` answers the probe first, the replacement race is cancelled and we resync; if a replacement
+    /// connects first, we hand it off before closing `current` for a zero-drop swap.
+    private func raceReplacement(current: CompanionChannel, delay: TimeInterval) {
+        guard let link else { return }
+        replacementTask?.cancel()
+        let key = link.key
+        let candidateRoutes = attemptOrder()
+        let pingReq = CompanionRequest(op: .ping, foreground: can(CompanionFeature.foreground) ? inFront : nil)
+        let probeTimeout = CompanionTiming.probeTimeout(for: current.route)
+        let subscribeFactory: @Sendable () -> CompanionRequest = { [inFront] in
+            var req = CompanionRequest.versioned(.subscribe)
+            req.foreground = inFront
+            req.deltas = true
+            return req
+        }
+        replacementTask = Task { [weak self] in
+            enum Outcome: Sendable {
+                case alive
+                case dead
+                case replaced(RouteProbe.Connected?)
+            }
+            let outcome = await withTaskGroup(of: Outcome.self) { group -> Outcome in
+                group.addTask {
+                    do {
+                        _ = try await current.request(pingReq, timeout: probeTimeout)
+                        return .alive
+                    } catch {
+                        return .dead
+                    }
+                }
+                group.addTask {
+                    if delay > 0 {
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        if Task.isCancelled { return .replaced(nil) }
+                    }
+                    return .replaced(await RouteProbe.connect(candidateRoutes, key: key, makeSubscribe: subscribeFactory))
+                }
+                var probeFailed = false
+                while let result = await group.next() {
+                    switch result {
+                    case .alive:
+                        group.cancelAll()
+                        return .alive
+                    case .replaced(let connected):
+                        if let connected, connected.answer.ok {
+                            group.cancelAll()
+                            return .replaced(connected)
+                        }
+                        connected?.channel.close()
+                        if probeFailed {
+                            group.cancelAll()
+                            return .dead
+                        }
+                    case .dead:
+                        probeFailed = true
+                        // When replacement had a head-start delay, cut straight to supervisor reconnect instead of
+                        // waiting out the remaining delay; when delay == 0, let the already-running race finish.
+                        if delay > 0 {
+                            group.cancelAll()
+                            return .dead
+                        }
+                    }
+                }
+                return .dead
+            }
+            guard let self, !Task.isCancelled else {
+                if case .replaced(let connected) = outcome { connected?.channel.close() }
+                return
+            }
+            guard self.channel === current else {
+                if case .replaced(let connected) = outcome { connected?.channel.close() }
+                return
+            }
+            switch outcome {
+            case .alive:
+                await self.resynchronize()
+            case .replaced(let connected?):
+                CompanionDiagnosticsLog.phone.record("wakeupReplaced", ["route": connected.channel.route.logKind])
+                self.handedOff?.channel.close()
+                self.handedOff = connected
+                self.replacing = true
+                current.close()
+            case .dead, .replaced(nil):
+                CompanionDiagnosticsLog.phone.record("probeFailed", ["route": current.route.logKind, "error": "wakeup"])
+                self.replacing = true
+                current.close()
+            }
+        }
     }
 
     /// Ends a wait between attempts; after a new network or the app coming back, the backoff starts over.
@@ -568,6 +673,7 @@ final class CompanionClient: ObservableObject {
         pathSignature = online ? signature : nil
         guard online, previous != signature, previous != nil || phase != .connected else { return }
         CompanionDiagnosticsLog.phone.record("network", ["changed": previous == nil ? "online" : "other"])
+        silentBackoff.reset()
         wakeUp(resetBackoff: true)
         if let channel {
             Task {
@@ -620,12 +726,85 @@ final class CompanionClient: ObservableObject {
 
     private func supervise() async {
         while !Task.isCancelled, let link {
+            // Fast path: a parallel replacement race or zero-drop better-route upgrade already opened and subscribed
+            // the next channel before closing the previous one.
+            if let preconnected = handedOff {
+                handedOff = nil
+                replacing = false
+                if preconnected.channel.isOpen {
+                    await runConnectedChannel(preconnected)
+                    if Task.isCancelled { return }
+                    if replacing {
+                        replacing = false
+                        continue
+                    }
+                    await pause(grace.retryWait(RetryBackoff.delay(failures: max(failures, 1), random: Double.random(in: 0...1)), at: Date()))
+                    continue
+                } else {
+                    preconnected.channel.close()
+                }
+            }
+
             let macID = PairedDevice.identifier(forKey: link.key)
             let clockBefore = ClockOffsets.offset(for: macID)
-            // Every route is asked for the list: any Mac answers it, and the answer says whether it keeps a live
-            // connection, so a Mac that was updated (or rolled back) in the meantime is met as it is now.
-            guard let picked = await RouteProbe.pick(attemptOrder(), key: link.key, makeRequest: { CompanionRequest.versioned(.list) }) else {
+
+            // Single-handshake connect: race every route with live `CompanionChannel`s sending `subscribe`, keeping
+            // the winning channel open and closing losers. Falls back to `list` polling for pre-streaming Macs.
+            let connected: RouteProbe.Connected?
+            if featuresKnown && !can(CompanionFeature.stream) {
+                connected = nil
+            } else {
+                connected = await RouteProbe.connect(attemptOrder(), key: link.key, makeSubscribe: { self.makeSubscribeRequest() })
+            }
+
+            if Task.isCancelled {
+                connected?.channel.close()
+                return
+            }
+
+            // Pre-streaming Mac fallback (either known non-streaming or refused `subscribe` with `.badRequest`).
+            if connected == nil && featuresKnown && !can(CompanionFeature.stream) ||
+                (connected != nil && connected?.answer.ok == false && connected?.answer.error == .badRequest) {
+                connected?.channel.close()
+                guard let picked = await RouteProbe.pick(attemptOrder(), key: link.key, makeRequest: { CompanionRequest.versioned(.list) }) else {
+                    if Task.isCancelled { return }
+                    CompanionDiagnosticsLog.phone.record("unreachable", ["routes": attemptOrder().map(\.logKind).joined(separator: ","),
+                                                                         "failures": String(failures)])
+                    if await relocate() { continue }
+                    failures += 1
+                    unreachable(CompanionClientError.timeout.localizedDescription)
+                    await pause(grace.retryWait(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)), at: Date()))
+                    continue
+                }
                 if Task.isCancelled { return }
+                if let preferred = preferredRoute, preferred.hostKey != picked.route.hostKey { cooldowns.hold(preferred, now: Date()) }
+                preferredRoute = nil
+                lastRefusal = picked.answer.ok ? nil : picked.answer.error
+                guard picked.answer.ok else {
+                    if picked.answer.error == .stale {
+                        if CompanionClock.changed(clockBefore, ClockOffsets.offset(for: macID)) { continue }
+                        failures = max(failures + 1, 6)
+                    } else {
+                        failures += 1
+                    }
+                    phase = .offline(refusalText(picked.answer.error))
+                    await pause(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)))
+                    continue
+                }
+                activeRoute = picked.route
+                apply(picked.answer, to: CompanionRequest(op: .list))
+                phase = .connected
+                await runPolling()
+                if Task.isCancelled { return }
+                if replacing {
+                    replacing = false
+                    continue
+                }
+                await pause(grace.retryWait(RetryBackoff.delay(failures: max(failures, 1), random: Double.random(in: 0...1)), at: Date()))
+                continue
+            }
+
+            guard let connected else {
                 // Nothing answered: the Mac may listen on another port now; Bonjour finds it on the local network.
                 CompanionDiagnosticsLog.phone.record("unreachable", ["routes": attemptOrder().map(\.logKind).joined(separator: ","),
                                                                      "failures": String(failures)])
@@ -635,15 +814,17 @@ final class CompanionClient: ObservableObject {
                 await pause(grace.retryWait(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)), at: Date()))
                 continue
             }
-            if Task.isCancelled { return }
-            if let preferred = preferredRoute, preferred.hostKey != picked.route.hostKey { cooldowns.hold(preferred, now: Date()) }
+
+            let route = connected.channel.route
+            if let preferred = preferredRoute, preferred.hostKey != route.hostKey { cooldowns.hold(preferred, now: Date()) }
             preferredRoute = nil
-            lastRefusal = picked.answer.ok ? nil : picked.answer.error
-            CompanionDiagnosticsLog.phone.record(picked.answer.ok ? "route" : "refused",
-                                                 ["route": picked.route.logKind, "error": picked.answer.error?.rawValue ?? "",
+            lastRefusal = connected.answer.ok ? nil : connected.answer.error
+            CompanionDiagnosticsLog.phone.record(connected.answer.ok ? "route" : "refused",
+                                                 ["route": route.logKind, "error": connected.answer.error?.rawValue ?? "",
                                                   "failures": String(failures)])
-            guard picked.answer.ok else {
-                if picked.answer.error == .stale {
+            guard connected.answer.ok else {
+                connected.channel.close()
+                if connected.answer.error == .stale {
                     // The Mac said its time (`CompanionFeature.clock`): the next attempt carries the corrected time, now.
                     if CompanionClock.changed(clockBefore, ClockOffsets.offset(for: macID)) { continue }
                     // A clock that is off does not get better by asking fast: straight to the longest wait.
@@ -651,15 +832,17 @@ final class CompanionClient: ObservableObject {
                 } else {
                     failures += 1
                 }
-                phase = .offline(refusalText(picked.answer.error))
+                phase = .offline(refusalText(connected.answer.error))
                 await pause(RetryBackoff.delay(failures: failures, random: Double.random(in: 0...1)))
                 continue
             }
-            activeRoute = picked.route
-            apply(picked.answer, to: CompanionRequest(op: .list))
-            if can(CompanionFeature.stream) {
-                await runChannel(on: picked.route, link: link)
+
+            if connected.answer.features?.contains(CompanionFeature.stream) == true {
+                await runConnectedChannel(connected)
             } else {
+                connected.channel.close()
+                activeRoute = route
+                apply(connected.answer, to: CompanionRequest(op: .subscribe))
                 phase = .connected
                 await runPolling()
             }
@@ -672,60 +855,47 @@ final class CompanionClient: ObservableObject {
         }
     }
 
-    /// One live connection over `route`, until it closes.
-    private func runChannel(on route: CompanionRoute, link: PairingLink) async {
-        guard let channel = CompanionChannel(route: route, key: link.key, onUpdate: { [weak self] update in
+    /// Runs an already-open, already-subscribed `CompanionChannel` until it closes.
+    private func runConnectedChannel(_ connected: RouteProbe.Connected) async {
+        let channel = connected.channel
+        let route = channel.route
+        activeRoute = route
+        self.channel = channel
+        let since = Date()
+        apply(connected.answer, to: CompanionRequest(op: .subscribe))
+        channel.setCompressRequests(can(CompanionFeature.compression))
+        channel.attachUpdateHandler { [weak self] update in
             Task { @MainActor in self?.received(update) }
-        }) else {
-            failures += 1
-            return
         }
-        do {
-            try await channel.open(timeout: 5)
-            var subscribe = CompanionRequest.versioned(.subscribe)
-            if can(CompanionFeature.foreground) { subscribe.foreground = inFront }
-            let response = try await channel.request(subscribe, timeout: 10)
-            guard response.ok else {
-                channel.close()
-                failures += 1
-                lastRefusal = response.error
-                phase = .offline(refusalText(response.error))
-                return
-            }
-            self.channel = channel
-            let since = Date()
-            apply(response, to: CompanionRequest(op: .list))
-            phase = .connected
-            channel.startHeartbeat()
-            synchronizing = true
-            Task {
-                await afterConnecting()
-                synchronizing = false
-            }
-            await watch(channel)
-            if self.channel === channel { self.channel = nil }
-            CompanionDiagnosticsLog.phone.record("closed", ["route": route.logKind, "up": String(Int(Date().timeIntervalSince(since))),
-                                                            "replacing": replacing ? "yes" : "no"])
-            if Task.isCancelled { return }
-            if Date().timeIntervalSince(since) >= RetryBackoff.stableAfter { failures = 0 }
-            if !replacing {
-                failures += 1
-                unreachable("")
-            }
-        } catch {
-            channel.close()
-            if self.channel === channel { self.channel = nil }
-            CompanionDiagnosticsLog.phone.record("channelFailed", ["route": route.logKind, "error": error.localizedDescription])
+        phase = .connected
+        channel.startHeartbeat()
+        synchronizing = true
+        Task {
+            await afterConnecting()
+            synchronizing = false
+        }
+        await watch(channel)
+        if self.channel === channel { self.channel = nil }
+        CompanionDiagnosticsLog.phone.record("closed", ["route": route.logKind, "up": String(Int(Date().timeIntervalSince(since))),
+                                                        "replacing": replacing ? "yes" : "no"])
+        if Task.isCancelled { return }
+        if Date().timeIntervalSince(since) >= RetryBackoff.stableAfter { failures = 0 }
+        if !replacing {
             failures += 1
-            if !Task.isCancelled { unreachable(error.localizedDescription) }
+            unreachable("")
         }
     }
 
-    /// While the channel lives: look for a better route now and then, and keep the Chats badge current (the inbox is not
-    /// part of what the Mac sends by itself).
+    /// While the channel lives: detect silent sockets, look for a better route now and then, and keep the Chats badge
+    /// current (the inbox is not part of what the Mac sends by itself).
     private func watch(_ channel: CompanionChannel) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await channel.waitClosed() }
+            group.addTask { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(CompanionTiming.silentSocketCheckAfter * 1_000_000_000))
+                guard !Task.isCancelled, channel.framesReceived == 0 else { return }
+                await self?.probe(channel)
+            }
             group.addTask { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: UInt64(CompanionTiming.betterRouteEvery * 1_000_000_000))
@@ -813,7 +983,7 @@ final class CompanionClient: ObservableObject {
         do {
             // Says too whether the app is in front, which may have changed since the connection was made.
             _ = try await channel.request(CompanionRequest(op: .ping, foreground: can(CompanionFeature.foreground) ? inFront : nil),
-                                          timeout: CompanionTiming.probeTimeout)
+                                          timeout: CompanionTiming.probeTimeout(for: channel.route))
         } catch {
             guard self.channel === channel else { return }
             CompanionDiagnosticsLog.phone.record("probeFailed", ["route": channel.route.logKind, "error": error.localizedDescription])
@@ -822,28 +992,50 @@ final class CompanionClient: ObservableObject {
         }
     }
 
-    /// While connected over a later route, checks the earlier ones; when one answers, the connection moves to it.
+    /// While connected over a later route, checks earlier routes that are not backed off; when one answers, opens and
+    /// subscribes a new channel over it BEFORE closing the current channel so upgrades are zero-drop.
     private func checkBetterRoutes(_ channel: CompanionChannel) async {
         guard let link, self.channel === channel,
               let index = routes.firstIndex(where: { $0.hostKey == channel.route.hostKey }), index > 0 else { return }
         let now = Date()
-        let better = routes[..<index].filter { cooldowns.allows($0, now: now) }
+        let better = routes[..<index].filter { cooldowns.allows($0, now: now) && silentBackoff.allows($0, now: now) }
         guard !better.isEmpty else { return }
         let key = link.key
         let answered = await withTaskGroup(of: (Int, Bool).self) { group -> [Bool] in
             for (position, route) in better.enumerated() {
                 let request = CompanionRequest(op: .ping)
+                let timeout = CompanionTiming.probeTimeout(for: route)
                 group.addTask {
-                    (position, await RouteProbe.check(route, key: key, request: request, timeout: CompanionTiming.routeCheckTimeout) != nil)
+                    (position, await RouteProbe.check(route, key: key, request: request, timeout: timeout) != nil)
                 }
             }
             var results = [Bool](repeating: false, count: better.count)
             for await (position, ok) in group { results[position] = ok }
             return results
         }
+        let checkedAt = Date()
+        for (position, ok) in answered.enumerated() {
+            if ok {
+                silentBackoff.recordAnswered(better[position])
+            } else {
+                silentBackoff.recordSilent(better[position], now: checkedAt)
+            }
+        }
         guard let first = answered.firstIndex(of: true), self.channel === channel else { return }
-        preferredRoute = better[first]
-        CompanionDiagnosticsLog.phone.record("betterRoute", ["from": channel.route.logKind, "to": better[first].logKind])
+        let target = better[first]
+        // Open and subscribe the better route BEFORE closing the current channel so frames are never dropped.
+        guard let upgraded = await RouteProbe.connect([target], key: key, makeSubscribe: { self.makeSubscribeRequest() }),
+              upgraded.answer.ok else {
+            cooldowns.hold(target, now: Date())
+            return
+        }
+        guard self.channel === channel else {
+            upgraded.channel.close()
+            return
+        }
+        CompanionDiagnosticsLog.phone.record("betterRoute", ["from": channel.route.logKind, "to": target.logKind])
+        handedOff?.channel.close()
+        handedOff = upgraded
         replacing = true
         channel.close()
     }
@@ -1104,7 +1296,10 @@ final class CompanionClient: ObservableObject {
     var writingWaits: Bool { can(CompanionFeature.retry) }
 
     /// Whether the Mac lets this phone do what `scope` covers; the screens hide what it may not.
-    func allows(_ scope: CompanionScope) -> Bool { scopes?.contains(scope.rawValue) ?? true }
+    func allows(_ scope: CompanionScope) -> Bool {
+        if let scopes { return scopes.contains(scope.rawValue) }
+        return scope != .fullControl
+    }
 
     /// `can`, after asking the Mac first when its features are not known yet (a screen that loads right after launch,
     /// before the first `list` came back).
@@ -1598,8 +1793,26 @@ final class CompanionClient: ObservableObject {
     /// changed, so the screens are not redrawn each time.
     private func apply(_ response: CompanionResponse, to req: CompanionRequest) {
         // The badge is set on (re)connecting too, so one left from before is corrected. Older sessions (`history`) are
-        // no live list: they are taken in where they were asked for.
-        let live = req.op == .history ? nil : response.sessions.map { settledItems.hiding($0, now: Date()) }
+        // no live list: they are taken in where they were asked for. Incremental session deltas (`sessionDeltas`)
+        // update the current list in place and self-heal with a full `list` fetch if an order mismatch occurs.
+        let rawSessions: [SessionDigest]?
+        if req.op == .history {
+            rawSessions = nil
+        } else if let full = response.sessions {
+            rawSessions = full
+        } else if response.sessionsChanged != nil || response.sessionsRemoved != nil || response.sessionsOrder != nil {
+            if let merged = SessionListDelta.apply(changed: response.sessionsChanged ?? [],
+                                                   removed: response.sessionsRemoved ?? [],
+                                                   order: response.sessionsOrder, to: sessions) {
+                rawSessions = merged
+            } else {
+                rawSessions = nil
+                Task { await refresh() }
+            }
+        } else {
+            rawSessions = nil
+        }
+        let live = rawSessions.map { settledItems.hiding($0, now: Date()) }
         if let list = live, list != sessions || phase != .connected {
             if list.needingYou != sessions.needingYou || phase != .connected { Notifications.setBadge(list.needingYou) }
             if list != sessions { sessions = list }
@@ -1636,6 +1849,7 @@ final class CompanionClient: ObservableObject {
         if let features = response.features, Set(features) != self.features {
             self.features = Set(features)
             UserDefaults.standard.set(features, forKey: featuresKey)
+            channel?.setCompressRequests(can(CompanionFeature.compression))
         }
         // A Mac that takes device keys gets this phone's once, right after pairing (`CompanionDeviceKey`).
         if response.features?.contains(CompanionFeature.deviceKey) == true, let id = pairings.active?.id,
@@ -1649,15 +1863,26 @@ final class CompanionClient: ObservableObject {
             routes = relay
             saveRoutes(relay)
         }
-        if req.op == .list || req.op == .hello { featuresKnown = true }
+        if req.op == .list || req.op == .hello || req.op == .subscribe { featuresKnown = true }
         if let options = response.launch, options != launchOptions {
             launchOptions = options
             // Kept, so a new session can be written (and wait in the outbox) while the Mac cannot be reached.
             cache.launch = options
             scheduleCacheSave()
         }
-        if let timeline = response.timeline, let session = response.timelineSession ?? req.session,
+        if let append = response.timelineAppend, let session = response.timelineSession ?? req.session,
            response.timelineBefore == nil, req.item == nil || req.op != .timeline {
+            if let merged = TimelineDelta.applyAppend(append, to: timelines[session]) {
+                if timelines[session] != merged {
+                    timelines[session] = merged
+                    cache.record(timeline: merged, session: session, at: Date())
+                    scheduleCacheSave()
+                }
+            } else {
+                Task { await loadTimeline(session) }
+            }
+        } else if let timeline = response.timeline, let session = response.timelineSession ?? req.session,
+                  response.timelineBefore == nil, req.item == nil || req.op != .timeline {
             // An update builds on the entry the phone already has; missing it, the whole conversation is asked for once.
             if let merged = TimelineDelta.apply(timeline, after: response.timelineAfter, to: timelines[session]) {
                 if timelines[session] != merged {
@@ -1708,7 +1933,7 @@ final class CompanionClient: ObservableObject {
         if let list = response.issues, req.op == .issues, issues != list { issues = list }
         if let notify = response.notify, self.notify != notify { self.notify = notify }
         if let accounts = response.usage?.accounts ?? response.home?.accounts { keepUsage(accounts) }
-        if response.sessions != nil || response.launch != nil || response.features != nil { writeShareTargets() }
+        if rawSessions != nil || response.launch != nil || response.features != nil { writeShareTargets() }
         // A Mac that says nothing of typing leaves it empty, never standing from an earlier answer.
         if response.inboxLines != nil, response.inboxBefore == nil, let chat = response.inboxChat ?? req.item {
             let typing = response.inboxTyping ?? []
@@ -1921,7 +2146,8 @@ final class CompanionClient: ObservableObject {
     }
 
     private func exchange(_ req: CompanionRequest, link: PairingLink, route: CompanionRoute) async throws -> CompanionResponse {
-        let framed = try CompanionChannel.frame(req, key: link.key, deviceID: PairedDevice.identifier(forKey: link.key))
+        let framed = try CompanionChannel.frame(req, key: link.key, deviceID: PairedDevice.identifier(forKey: link.key),
+                                                compress: can(CompanionFeature.compression))
         let key = link.key
         let reply = try await Exchange.run(route: route, key: key, payload: framed)
         // Opened and decoded off the main thread: a timeline, a diff, a file or a picture can be a large answer, and the
@@ -2039,12 +2265,10 @@ private enum MacFinder {
         }
     }
 
-    /// Where a service listens, as an IPv4 address and port: connect to it and read the other end.
+    /// Where a service listens, as an IPv4 or IPv6 address and port: connect to it and read the other end.
     private static func resolve(_ endpoint: NWEndpoint) async -> Place? {
         await withCheckedContinuation { continuation in
-            let parameters = NWParameters.tcp
-            if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
-            let connection = NWConnection(to: endpoint, using: parameters)
+            let connection = NWConnection(to: endpoint, using: .tcp)
             let queue = DispatchQueue(label: "nook.companion.resolve")
             let once = OnceValue<Place?>(continuation)
             func finish(_ place: Place?) {
@@ -2055,13 +2279,14 @@ private enum MacFinder {
                 switch state {
                 case .ready:
                     if case .hostPort(let host, let port)? = connection.currentPath?.remoteEndpoint {
-                        let text: String
+                        let raw: String
                         switch host {
-                        case .ipv4(let address): text = "\(address)"
-                        case .ipv6(let address): text = "\(address)"
-                        case .name(let name, _): text = name
-                        @unknown default: text = "\(host)"
+                        case .ipv4(let address): raw = "\(address)"
+                        case .ipv6(let address): raw = "\(address)"
+                        case .name(let name, _): raw = name
+                        @unknown default: raw = "\(host)"
                         }
+                        let text = raw.split(separator: "%", maxSplits: 1).first.map(String.init) ?? raw
                         finish(Place(host: text, port: port.rawValue))
                     } else {
                         finish(nil)

@@ -303,6 +303,8 @@ extension AgentRunPanel {
             } action: { old, frame in
                 lastFrame.value = frame
                 pinRoom.viewed(container: frame.container)
+                // The agent just finished: its fold is laid out, the finished look may come (`FinishGlide`).
+                finishGlide.laidOut()
                 // Reading back: what you read stays put while the rows above it change height.
                 reading.moved(offset: frame.offset, container: frame.container, insetTop: frame.insetTop, holding: holdsReading)
                 keepEnd(old, frame, proxy)

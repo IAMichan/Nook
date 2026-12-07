@@ -5,7 +5,22 @@ import Foundation
 
 extension WorkspaceManager {
     func children(of parent: UUID) -> [WorkspaceRun] {
-        runs.filter { $0.delegation?.parentID == parent }
+        let all = runs
+        return (tables.delegated[parent] ?? []).map { all[$0] }
+    }
+
+    /// The sessions' order and family ties, made once per change of `runs` (`RunTables`).
+    var tables: RunTables {
+        if let runTables { return runTables }
+        let made = RunTables(runs)
+        runTables = made
+        return made
+    }
+
+    /// The side chats of session `parent` that are not archived, newest first (`SideChat.children`).
+    func sideChats(of parent: UUID) -> [WorkspaceRun] {
+        let all = runs
+        return (tables.sideChats[parent] ?? []).map { all[$0] }
     }
 
     func activeChildren(of parent: UUID) -> [WorkspaceRun] {

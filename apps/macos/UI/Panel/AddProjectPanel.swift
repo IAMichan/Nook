@@ -20,6 +20,8 @@ struct AddProjectButton: View {
 /// (`added`); a clone reports its id so the tab can do that once it is done (`cloning`).
 struct AddProjectPalette: View {
     let workspace: WorkspaceManager
+    /// Opens on the Git URL field ("Clone a repository…" in the new-session palette); Escape still goes to the sources.
+    var startsAtClone = false
     let added: (String) -> Void
     let cloning: (UUID) -> Void
     let close: () -> Void
@@ -72,6 +74,7 @@ struct AddProjectPalette: View {
         }
         .paletteCard()
         .focusOnAppear($focused)
+        .onAppear { if startsAtClone { go(.gitURL) } }
         .onChange(of: text) { _, _ in
             index = 0
             error = nil
@@ -207,10 +210,14 @@ struct AddProjectPalette: View {
 
     private var newPath: String { URL(fileURLWithPath: parent, isDirectory: true).appendingPathComponent(name).path }
 
-    /// What the field holds as an address to clone: a GitHub "owner/repo" becomes its HTTPS address.
+    /// What the field holds as an address to clone: a GitHub "owner/repo" becomes its HTTPS address, also in the Git URL
+    /// field when what is typed is no address of its own.
     private var cloneURL: String {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard step == .github else { return CloneLayout.repositoryURL(fromPage: typed) }
+        guard step == .github else {
+            let url = CloneLayout.repositoryURL(fromPage: typed)
+            return GitService.isCloneURL(url) ? url : AddProjectSource.githubURL(typed) ?? url
+        }
         return AddProjectSource.githubURL(typed) ?? ""
     }
 
