@@ -170,7 +170,7 @@ extension SettingsView {
 /// many windows it holds, so an empty line never looks like something is broken. Observes the screen reader itself: its
 /// `shown` is published, the app model is not told about it.
 private struct ScreenStatusText: View {
-    @ObservedObject var screenContext: ScreenContext
+    var screenContext: ScreenContext
     @ObservedObject var energy = EnergyMonitor.shared
     let enabled: Bool
 

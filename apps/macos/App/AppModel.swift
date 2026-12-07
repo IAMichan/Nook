@@ -298,16 +298,17 @@ final class AppModel: ObservableObject {
         // Every view of the app redraws when one of these changes. Launching sends dozens of changes in a row (each
         // connector, history, usage, the first screen read), so they are combined: the first change redraws at once, a
         // burst at most four times a second. A full redraw costs the main thread 150-500 ms in a Debug build, so a part
-        // that changes often should not be here: the agent hub and the history are `@Observable` (a hook event or new
-        // token counts redraw only the views that read what changed), and so should the others become, one at a time.
+        // that changes often should not be here: the agent hub, the history, the screen context and the Codex and
+        // Antigravity usage are `@Observable` (a hook event, new token counts, another window in front redraw only the
+        // views that read what changed), and so should the others become, one at a time. Not the workspace: many views
+        // read it through this model and redraw only when a session's status changes (below); observed per property they
+        // follow every change of the session list instead, about ten times the main thread per change in another
+        // session (`OtherSessionsStayCheap`).
         let children: [AnyPublisher<Void, Never>] = [
             nowPlaying.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             settings.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             connectors.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            codex.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            antigravityUsage.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             profiles.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            screenContext.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             thinkAlong.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             memory.objectWillChange.map { _ in () }.eraseToAnyPublisher()
         ]

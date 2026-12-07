@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import AppKit
 import ScreenCaptureKit
 import CoreGraphics
@@ -11,7 +12,8 @@ import CoreGraphics
 /// - The frontmost window is read accurately; others use fast recognition and refresh less frequently.
 /// - Idles when the Mac is inactive for several minutes or when disabled.
 @MainActor
-final class ScreenContext: ObservableObject {
+@Observable
+final class ScreenContext {
     struct WindowText: Identifiable, Equatable {
         var id: CGWindowID
         var app: String
@@ -36,7 +38,7 @@ final class ScreenContext: ObservableObject {
         }
     }
     private(set) var lastUpdate: Date?
-    @Published private(set) var isRunning = false
+    private(set) var isRunning = false
 
     /// What views read of `windows`: how many, on how many displays, and which window is in front.
     struct Shown: Equatable {
@@ -46,18 +48,18 @@ final class ScreenContext: ObservableObject {
         var frontBundle = ""
         var frontTitle = ""
     }
-    @Published private(set) var shown = Shown()
+    private(set) var shown = Shown()
 
-    var enabled: () -> Bool = { true }
+    @ObservationIgnored var enabled: () -> Bool = { true }
     /// Whether anything reads the cache the timer keeps between questions (Think Along, Double Tap, the screen with every
     /// question). When nothing does, the timer reads nothing and a question reads the screen on demand (`snapshot`).
-    var periodicReadsWanted: () -> Bool = { true }
+    @ObservationIgnored var periodicReadsWanted: () -> Bool = { true }
 
-    private var timer: Timer?
-    private var busy = false
-    private var pendingFrontRefresh: Task<Void, Never>?
-    private var observers: [NSObjectProtocol] = []
-    private var cache: [CGWindowID: WindowText] = [:]
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var busy = false
+    @ObservationIgnored private var pendingFrontRefresh: Task<Void, Never>?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var cache: [CGWindowID: WindowText] = [:]
 
     /// How many windows a read for a question keeps; the timer's own reads follow the energy plan (`EnergyPlan.screenWindowLimit`).
     private let maxWindows = 10
@@ -67,12 +69,12 @@ final class ScreenContext: ObservableObject {
     private let interval: TimeInterval = 20
     /// Non-frontmost windows are refreshed at most this frequently by a read for a question; the timer follows the plan.
     private let backgroundMaxAge: TimeInterval = 30
-    private var lastFailure: Date?
+    @ObservationIgnored private var lastFailure: Date?
     private let failureCooldown: TimeInterval = 60
     /// When the timer last read the screen: on battery or in saver mode it reads less often than the timer fires.
-    private var lastPeriodic: Date = .distantPast
+    @ObservationIgnored private var lastPeriodic: Date = .distantPast
     /// The windows on screen at the last timer read (see `windowSignature`).
-    private var lastWindows: [String] = []
+    @ObservationIgnored private var lastWindows: [String] = []
 
     /// Every window on screen, by number and frame: cheap to read, unlike the shareable content a capture needs.
     private static func windowSignature() -> [String] {
@@ -88,8 +90,8 @@ final class ScreenContext: ObservableObject {
     /// Per window: on how many periodic ticks in a row its picture changed, and when its text was last read. A window
     /// that changes on every tick (a video, a scrolling log, a game) is read at most every `volatileReadInterval`
     /// instead of a full capture and OCR on every tick; a question still reads it fresh (`snapshot`).
-    private var changeStreak: [CGWindowID: Int] = [:]
-    private var lastRead: [CGWindowID: Date] = [:]
+    @ObservationIgnored private var changeStreak: [CGWindowID: Int] = [:]
+    @ObservationIgnored private var lastRead: [CGWindowID: Date] = [:]
     private let volatileAfter = 3
     private let volatileReadInterval: TimeInterval = 30
 
