@@ -794,53 +794,38 @@ struct ToolTally {
 
 // MARK: Floating status
 
-/// What the session is doing, floating over the end of the conversation right above the composer (beside the arrow
-/// back to the newest message, `ConversationScroll`): "Working for 12s" while the agent works, "Snoozed" with Wake while
-/// it sleeps. Glass on iOS 26, a material before.
-struct FloatingWorkingControl: View {
-    var workingSince: Date?
-    var working = false
+/// A snoozed session's state, floating over the end of the conversation right above the composer (beside the arrow back
+/// to the newest message, `ConversationScroll`): "Snoozed" with Wake. Work in progress is not floated: it reads in the
+/// conversation, as on the Mac (`TranscriptWorkingLine`, the live step). Glass on iOS 26, a material before.
+struct FloatingSnoozeControl: View {
     var snoozed = false
     var onWake: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: Theme.Spacing.md) {
-            if working || snoozed {
+            if snoozed {
                 HStack(spacing: Theme.Spacing.md) {
-                    if working {
-                        PulseDot(color: Theme.blue, size: 7)
-                        if let workingSince {
-                            TimelineView(.periodic(from: .now, by: 1)) { context in
-                                Text(verbatim: String(localized: "Working for \(TranscriptDuration.text(max(0, context.date.timeIntervalSince(workingSince))))"))
-                                    .monospacedDigit()
-                            }
-                        } else {
-                            Text("Working")
+                    Image(icon: "moon.zzz.fill").foregroundStyle(Theme.textSecondary)
+                    Text("Snoozed")
+                    if let onWake {
+                        Button(action: onWake) {
+                            Text("Wake").font(Theme.TextStyle.label).foregroundStyle(Theme.ink)
+                                .padding(.horizontal, Theme.Spacing.lg)
+                                .frame(height: 28)
+                                .background(Theme.paper, in: Capsule())
                         }
-                    } else {
-                        Image(icon: "moon.zzz.fill").foregroundStyle(Theme.textSecondary)
-                        Text("Snoozed")
-                        if let onWake {
-                            Button(action: onWake) {
-                                Text("Wake").font(Theme.TextStyle.label).foregroundStyle(Theme.ink)
-                                    .padding(.horizontal, Theme.Spacing.lg)
-                                    .frame(height: 28)
-                                    .background(Theme.paper, in: Capsule())
-                            }
-                            .buttonStyle(PressFade())
-                        }
+                        .buttonStyle(PressFade())
                     }
                 }
                 .font(Theme.TextStyle.label)
                 .foregroundStyle(Theme.textStrong)
                 .padding(.leading, Theme.Spacing.lg)
-                .padding(.trailing, snoozed && onWake != nil ? Theme.Spacing.sm : Theme.Spacing.lg)
+                .padding(.trailing, onWake != nil ? Theme.Spacing.sm : Theme.Spacing.lg)
                 .frame(height: 40)
                 .floatingGlass(Capsule())
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .animation(Theme.reveal, value: working)
         .animation(Theme.reveal, value: snoozed)
     }
 }

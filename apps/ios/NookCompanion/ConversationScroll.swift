@@ -5,7 +5,7 @@ import UIKit
 //
 // It keeps what you read where it is. It opens at the newest message and follows what arrives only while you are at the
 // end; once you scroll up it holds still, however much the agent writes, and an arrow over the composer brings you back.
-// What floats over the end (the arrow, "Working for 12s") is an overlay, so it never changes the room the conversation
+// What floats over the end (the arrow, "Snoozed") is an overlay, so it never changes the room the conversation
 // has: a floating control that took room in the layout moved the text each time it came and went, and with the end
 // tracked by distance that could flip back and forth while you read.
 
@@ -54,7 +54,7 @@ struct ConversationScroll<Content: View, Floating: View, Dock: View>: View {
     /// Room kept free under the last message for what floats over the end.
     var floatingRoom: CGFloat = 0
     @ViewBuilder var content: (ConversationScrollControl) -> Content
-    /// Over the end of the conversation, beside the arrow back to it: "Working for 12s", for instance.
+    /// Over the end of the conversation, beside the arrow back to it: "Snoozed" with Wake, for instance.
     @ViewBuilder var floating: () -> Floating
     /// Under the conversation: the composer, or what waits on you.
     @ViewBuilder var dock: (ConversationScrollControl) -> Dock
@@ -118,7 +118,7 @@ struct ConversationScroll<Content: View, Floating: View, Dock: View>: View {
                 dock(control)
                     // The dock grows and shrinks (the queue, sub-agents, a reply tray, a taller message): that changes
                     // the room the conversation has, not its content, so the scroll view keeps its offset and the end
-                    // would slide under the dock and the floating "Working for…". While you read the end, it stays in
+                    // would slide under the dock and the floating "Snoozed". While you read the end, it stays in
                     // sight. On the next turn of the run loop: the scroll view takes the dock's new inset only after
                     // this layout pass, and a scroll before that lands where the end was.
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in

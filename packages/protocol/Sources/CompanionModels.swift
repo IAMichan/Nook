@@ -765,6 +765,10 @@ struct SessionDigest: Codable, Equatable, Identifiable, Sendable {
     /// Where the Mac's Agents list shows it (`SessionListPlace`), so the phone lists the sessions exactly as the Mac's
     /// sidebar does; nil for a session that list does not show, and from an older Mac (the phone then shelves it itself).
     var place: SessionListPlace? = nil
+    /// The lines the session changed, as the Mac's row shows them on its third line ("+120 −8"); nil while it changed
+    /// none, and from an older Mac.
+    var linesAdded: Int? = nil
+    var linesRemoved: Int? = nil
 
     static let nextPromptLimit = 600
 }

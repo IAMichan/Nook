@@ -363,7 +363,7 @@
     agents: needingYou(view?.sessions ?? []),
     chats: unreadChats(inbox),
   });
-  const tabIcons: Record<CompanionTab, string> = { home: "sparkles", agents: "layers", chats: "messages-square" };
+  const tabIcons: Record<CompanionTab, string> = { home: "sparkles", agents: "terminal", chats: "messages-square" };
   const tabLabels: Record<CompanionTab, string> = { home: "Nook", agents: "Agents", chats: "Chats" };
   const barTabs = $derived(tabs.map((t) => ({ id: t, icon: tabIcons[t], label: tabLabels[t], count: counts[t] })));
 

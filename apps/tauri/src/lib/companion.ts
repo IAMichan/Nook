@@ -65,6 +65,9 @@ export interface SessionDigest {
   /** Where the Mac's Agents list shows it (`SessionListPlace`): its section, its place from the top, how far it is
    * nested under the session it came from, and whether the Mac groups Active by project. Absent from an older Mac. */
   place?: { shelf: string; rank: number; depth?: number; grouped?: boolean };
+  /** The lines it changed, for the row's third line as the Mac's sidebar shows them ("+120 −8"); absent while none. */
+  linesAdded?: number;
+  linesRemoved?: number;
 }
 
 export type ServerState =

@@ -236,7 +236,7 @@ struct CompanionSplitView: View {
             if let id = sessionPath.first {
                 page(id) { SessionDetailView(sessionID: id) }
             } else {
-                placeholder(symbol: "square.stack.3d.up", message: String(localized: "Choose a session on the left, or start one with ⌘N."))
+                placeholder(symbol: "terminal", message: String(localized: "Choose a session on the left, or start one with ⌘N."))
             }
         }
     }

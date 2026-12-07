@@ -4,8 +4,9 @@
 </script>
 
 <script lang="ts">
-  // One session on a shelf (`AgentRow`): the agent's logo, the title with its state or age in the corner, and the folder
-  // and branch under it. Touch and hold for what you can do with it. With `left` and `right` it swipes as the iPhone's
+  // One session on a shelf (`AgentRow`), the Mac's sidebar row (`AgentRowLayout`): the folder with the state or age on
+  // the right; the title; and the branch with what it changed ("+120 −8") and the agent's logo at its end. Without a
+  // branch or changes the logo moves up beside the title and the row keeps two lines. Touch and hold for what you can do with it. With `left` and `right` it swipes as the iPhone's
   // row (`SessionSwipes`) and the Chats list: to the right one action (read or unread), to the left its buttons, the
   // outermost of which a full swipe runs when `full` allows it. With `onsettle` a finished row shows its Settle check at
   // its end, the Mac's checkmark under the pointer (`SettleCheck` on the iPhone).
@@ -14,6 +15,7 @@
   import { haptic } from "../../../lib/haptics";
   import AgentMark from "./AgentMark.svelte";
   import StatusPill from "../../../components/ui/StatusPill.svelte";
+  import MiddleText from "./MiddleText.svelte";
   import Ico from "../../../components/ui/Ico.svelte";
   let { session, onopen, onhold, left = [], right = null, full = false, onsettle, settleLabel = "Settle" }: {
     session: SessionDigest;
@@ -31,6 +33,13 @@
   const needs = $derived(session.items.length > 0 || needsYouState(session.attention));
   const done = $derived(session.attention === "ready");
   const pill = $derived(needs || session.attention === "working" || done);
+  /** Only what needs you, and what is done since you last looked, is set in full strength, as on the Mac. */
+  const receded = $derived(!needs && !done);
+  const branch = $derived(session.branch && session.branch !== session.folder ? session.branch : "");
+  const added = $derived(session.linesAdded ?? 0);
+  const removed = $derived(session.linesRemoved ?? 0);
+  const changes = $derived(added + removed > 0);
+  const meta = $derived(!!branch || changes);
   let press: ReturnType<typeof setTimeout> | undefined;
   let held = false;
   let el = $state<HTMLButtonElement | null>(null);
@@ -98,16 +107,24 @@
   {/if}
   <div class="slide" class:dragging={drag?.axis === "horizontal"} style:transform={offset ? `translateX(${offset}px)` : undefined}>
     <button bind:this={el} class="row row-press" class:swipes onclick={tap} onpointerdown={down} onpointermove={move} onpointerup={release} onpointerleave={() => drag?.axis !== "horizontal" && up()} onpointercancel={() => { up(); drag = null; }} oncontextmenu={(e) => e.preventDefault()}>
-      <span class="logo"><AgentMark agent={session.agent} size={20} quiet={!needs && session.attention !== "working" && !done} /></span>
       <span class="body">
         <span class="l1">
-          <strong class:needs={needs || done}>{session.title}</strong>
-          {#if pill}<StatusPill attention={session.items[0]?.kind === "approval" ? "approval" : session.items[0]?.kind === "question" ? "input" : session.attention} />{:else}<span class="age">{age(session.updated)}</span>{/if}
-        </span>
-        <span class="meta">
           <Ico name="folder" size={11} stroke={2} /><span class="folder">{session.folder}</span>
-          {#if session.branch && session.branch !== session.folder}<span>·</span><code>{session.branch}</code>{/if}
+          <span class="slot">{#if pill}<StatusPill attention={session.items[0]?.kind === "approval" ? "approval" : session.items[0]?.kind === "question" ? "input" : session.attention} />{:else}<span class="age">{age(session.updated)}</span>{/if}</span>
         </span>
+        <span class="l2">
+          {#if session.pinned}<span class="pin" aria-label="Pinned"><Ico name="pin" size={10} stroke={2} /></span>{/if}
+          <strong class:receded>{session.title}</strong>
+          {#if !meta}<span class="logo"><AgentMark agent={session.agent} size={14} quiet={receded && session.attention !== "working"} /></span>{/if}
+        </span>
+        {#if meta}
+          <span class="l3">
+            {#if branch}<span class="branch"><MiddleText text={branch} /></span>{/if}
+            <span class="fill"></span>
+            {#if changes}<span class="changes"><span class="add">+{added}</span><span class="rem">−{removed}</span></span>{/if}
+            <span class="logo"><AgentMark agent={session.agent} size={14} quiet={receded && session.attention !== "working"} /></span>
+          </span>
+        {/if}
       </span>
     </button>
     {#if onsettle}
@@ -134,15 +151,23 @@
   .tone-mint { background: var(--mint) !important; color: var(--ink) !important; }
   .tone-coral { background: var(--coral) !important; color: var(--ink) !important; }
   .tone-smoke { background: var(--smoke) !important; color: var(--paper) !important; }
-  .row { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px; text-align: left; box-sizing: border-box; -webkit-touch-callout: none; user-select: none; }
+  .row { width: 100%; display: flex; align-items: flex-start; padding: 12px 10px; text-align: left; box-sizing: border-box; -webkit-touch-callout: none; user-select: none; }
   .row.swipes { touch-action: pan-y; }
-  .logo { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; padding-top: 1px; flex: none; }
-  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .l1 { display: flex; align-items: baseline; gap: 8px; }
-  strong { flex: 1; min-width: 0; font: var(--pt-strong); color: var(--text-strong); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  strong.needs { color: var(--paper); }
-  .age { font: var(--pt-detail); color: var(--text3); flex: none; }
-  .meta { display: flex; align-items: center; gap: 6px; font: var(--pt-detail); color: var(--text3); min-width: 0; }
-  .folder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 50%; }
-  code { font: var(--pt-code); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text3); }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .l1, .l2, .l3 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .l1 { font: var(--pt-detail); color: var(--text3); min-height: 20px; }
+  .l2 { margin-top: 6px; min-height: 20px; gap: 8px; }
+  .l3 { margin-top: 2px; font: var(--pt-detail); color: var(--text3); min-height: 16px; gap: 8px; }
+  .folder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .slot { flex: none; margin-left: 8px; }
+  .age { font: var(--pt-detail); color: var(--text3); }
+  .pin { color: var(--text3); display: inline-flex; flex: none; }
+  strong { flex: 1; min-width: 0; font: var(--pt-strong); color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  strong.receded { font: var(--pt-body); color: var(--text2); }
+  .branch { min-width: 0; display: inline-flex; }
+  .fill { flex: 1; }
+  .changes { flex: none; display: inline-flex; gap: 4px; font-family: var(--mono); font-size: 0.85em; }
+  .add { color: var(--added); }
+  .rem { color: var(--removed); }
+  .logo { flex: none; display: inline-flex; padding-right: 3px; }
 </style>
