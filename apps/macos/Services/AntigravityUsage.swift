@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SQLite3
 
 /// Antigravity's quota windows (per model family: 5-hour and weekly), read the way Antigravity itself does.
@@ -11,29 +12,30 @@ import SQLite3
 /// to the per-model quotas of `fetchAvailableModels`. The token never leaves this
 /// request and is not stored or logged; nothing is written to Antigravity's files.
 @MainActor
-final class AntigravityUsage: ObservableObject {
+@Observable
+final class AntigravityUsage {
     /// The windows of the account, as far as Google reports them.
-    @Published private(set) var limits: [QuotaLimit] = []
+    private(set) var limits: [QuotaLimit] = []
     /// No sign-in file was found, so no limits can be read: the app shows a hint instead of "not available".
-    @Published private(set) var noLogin = false
+    private(set) var noLogin = false
 
     /// The account directory to read, set by the app. Defaults to Antigravity's own (`~/.gemini`).
-    var home: () -> URL = { AgentKind.antigravity.defaultHome }
+    @ObservationIgnored var home: () -> URL = { AgentKind.antigravity.defaultHome }
     /// The profile folders of Nook's own Antigravity sessions (where signing in in Nook leaves its token), set by the app.
-    var sessionProfiles: () -> [URL] = { [] }
+    @ObservationIgnored var sessionProfiles: () -> [URL] = { [] }
 
-    private var timer: Timer?
-    private var busy = false
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var busy = false
     /// A forced read came in while one was running: read again once that one is done.
-    private var again = false
-    private var lastFetch = Date.distantPast
+    @ObservationIgnored private var again = false
+    @ObservationIgnored private var lastFetch = Date.distantPast
     private static let minimumInterval: TimeInterval = 30
     /// The timer's pace at full speed (`UsageBackgroundRead`): a usage view, a turn and signing in read sooner.
     private static let interval = UsageBackgroundRead.interval
     /// How often the timer looks again for a sign-in while there is none (signing in in Nook reads at once).
     private static let retryInterval = UsageBackgroundRead.retryInterval
     /// When the timer last tried while there was no sign-in.
-    private var lastRetry = Date.distantPast
+    @ObservationIgnored private var lastRetry = Date.distantPast
 
     func start() {
         timer?.invalidate()

@@ -1,14 +1,16 @@
 import Foundation
+import Observation
 
 /// Reads Codex plan usage matching Codex's native `/status`: via `codex app-server` (`account/rateLimits/read`),
 /// falling back to the latest session log under ~/.codex/sessions. No-op if ~/.codex does not exist.
 @MainActor
-final class CodexUsage: ObservableObject {
+@Observable
+final class CodexUsage {
     /// Latest limits per Codex account, by the account's home directory (`CODEX_HOME`).
-    @Published private(set) var snapshots: [String: CodexUsageSnapshot] = [:]
+    private(set) var snapshots: [String: CodexUsageSnapshot] = [:]
 
     /// The account directories to read, set by the app from its Codex accounts. Without it, only the default one is read.
-    var homes: () -> [URL] = { [CodexUsage.codexHome] }
+    @ObservationIgnored var homes: () -> [URL] = { [CodexUsage.codexHome] }
 
     private struct HomeState {
         /// Last modified timestamp of newest session log; changes indicate Codex activity.
@@ -17,9 +19,9 @@ final class CodexUsage: ObservableObject {
         var busy = false
     }
 
-    private var timer: Timer?
+    @ObservationIgnored private var timer: Timer?
     private let queue = DispatchQueue(label: "nl.imdigital.nook.codexusage", qos: .utility)
-    private var states: [String: HomeState] = [:]
+    @ObservationIgnored private var states: [String: HomeState] = [:]
 
     /// Query `codex app-server` on the timer at most this often (`UsageBackgroundRead`): a running session's log carries
     /// the same limits, and a usage view that is open asks sooner (`maxAge`).
@@ -90,7 +92,7 @@ final class CodexUsage: ObservableObject {
     }
 
     /// Accounts whose reset is being redeemed: one at a time, so a double click never spends two credits.
-    @Published private(set) var redeeming = Set<String>()
+    private(set) var redeeming = Set<String>()
 
     /// Uses one reset credit of an account through the official `codex app-server`, then reads its limits again so the
     /// emptied windows show. One idempotency key per click: a retry inside Codex never spends a second credit.
