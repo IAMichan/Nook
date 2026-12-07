@@ -20,6 +20,25 @@ final class WorktreeSetupProgressTests: XCTestCase {
         XCTAssertNil(progress.failure)
     }
 
+    func testChecksOutUntilTheCheckoutEnds() {
+        var progress = WorktreeSetupProgress()
+        XCTAssertTrue(progress.checksOut)
+        progress.begin(.fetchBase)
+        XCTAssertTrue(progress.checksOut)
+        progress.finish(.fetchBase)
+        progress.begin(.checkOut)
+        XCTAssertTrue(progress.checksOut)
+        progress.finish(.checkOut)
+        XCTAssertFalse(progress.checksOut)
+        progress.begin(.runSetup)
+        XCTAssertFalse(progress.checksOut)
+
+        var failed = WorktreeSetupProgress()
+        failed.begin(.fetchBase)
+        failed.fail(.fetchBase, "offline")
+        XCTAssertFalse(failed.checksOut)
+    }
+
     func testAFailedStepSaysWhy() {
         var progress = WorktreeSetupProgress()
         progress.begin(.checkOut)

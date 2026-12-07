@@ -274,6 +274,8 @@ extension WorkspaceManager {
                     $0.note(.checkOut, made.0 ? tr("ws.setup.note.cached") : tr("ws.setup.note.gitCheckout"))
                     if let submoduleProblem = made.1 { $0.note(.checkOut, tr("sc.submodules.failed", submoduleProblem)) }
                 }
+                // Reads asked for during the checkout were skipped (`refreshGit`): read the finished worktree now.
+                self?.refreshGit(id, quiet: true)
             } catch {
                 guard let self, !Task.isCancelled, self.run(id) != nil else { return }
                 self.prepareTasks[id] = nil
