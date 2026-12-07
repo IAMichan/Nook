@@ -10,6 +10,8 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+## [0.1.7-beta.3] - 2026-12-07
+
 ### Fixed
 
 - The refresh arrows on the Pull requests page, a pull request's page and the update banner turn again when you click
@@ -686,6 +688,7 @@ Only internal changes; the release page lists them.
 
 First public beta of the macOS app, published from `.github/workflows/release.yml`.
 
+[0.1.7-beta.3]: https://github.com/IAMichan/Nook/releases/tag/v0.1.7-beta.3
 [0.1.7-beta.2]: https://github.com/IAMichan/Nook/releases/tag/v0.1.7-beta.2
 [0.1.6]: https://github.com/IAMichan/Nook/releases/tag/v0.1.6
 [0.1.5]: https://github.com/IAMichan/Nook/releases/tag/v0.1.5
