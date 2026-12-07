@@ -677,6 +677,9 @@ private struct ReadingAnchorScroller: NSViewRepresentable {
         private func saw(_ event: NSEvent) {
             guard let scrollView = enclosingScrollView, let window, event.window === window,
                   abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+                  // A wheel step outside this conversation is not its own: checked against its frame first, because hit
+                  // testing the window walks all of SwiftUI's views, for every step and every conversation that watches.
+                  scrollView.convert(scrollView.bounds, to: nil).contains(event.locationInWindow),
                   let hit = window.contentView?.hitTest(event.locationInWindow), hit.isDescendant(of: scrollView) else { return }
             let deltaY = Double(event.scrollingDeltaY)
             var view: NSView? = hit
