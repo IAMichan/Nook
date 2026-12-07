@@ -6,7 +6,11 @@ import Foundation
 /// time 16 of the working turn's rows moved into the lazy part of the conversation (until 2026-11-27 it had one), the
 /// content shrank and grew back, and the scroll view's clip view kept the offset of the shrink, thousands of points up,
 /// without SwiftUI reporting a move. It failed again on 2026-11-27 (783 pt up while hands off) before the lazy part was
-/// removed (`ConversationRows`).
+/// removed (`ConversationRows`). With every row drawn in full, the rounds hold no more batches to wait for: a few do.
+///
+/// Then it stays at the end, hands off, until the agent is done and a moment after: the view stays at the end as the
+/// turn folds, and glides down to the card that comes in under the answer. It moved 362 pt up there on CI (2026-12-05) when the fold landed before the view held
+/// its end (`FinishGlide`).
 ///
 /// It scrolls in trackpad strokes: each step goes through the app's event monitors first (where the conversation
 /// learns of your step, `readingScroller`), with the window and the place under the pointer filled in, which an event
@@ -16,7 +20,12 @@ import Foundation
 final class LongSessionStaysAtEnd: Scenario {
     /// How far the view may stand from its end once it got there and still count as at it (`ScrollFrame.endMargin`).
     static let endMargin = 40.0
-    static let rounds = 10
+    static let rounds = 2
+    /// How far the view may stand from its end as the agent finishes: the answer's footer and the turn's card under it
+    /// (about 90 pt here), which come in before the view glides down to them (`FinishGlide`).
+    static let finishLook = 160.0
+    /// Seconds after the agent is done that its finish takes, the glide included.
+    static let finishing = 3.0
     /// Seconds hands off at the end after each round.
     static let hold = 6.0
 
@@ -28,7 +37,7 @@ final class LongSessionStaysAtEnd: Scenario {
             try nook.open(session)
             try expect(screen.text(prompts[5])).toBeVisible()
             screen.settle(1.0)
-            // The last turn works for about three minutes: hundreds of calls with large outputs.
+            // The last turn works for about a minute: hundreds of calls with large outputs.
             try nook.send(session, "Now the long job", wait: false)
             screen.settle(4.0)
 
@@ -42,14 +51,25 @@ final class LongSessionStaysAtEnd: Scenario {
 
             var worst = 0.0
             var worstWhen = ""
+            // When the agent was done. For a moment after, the answer's footer and the turn's card come in under it with
+            // the view still, and the view glides down to the new end (`FinishGlide`): off the end by that much for the
+            // glide, never more, and at the end once it is over. It may finish during a round or after them.
+            var doneAt: Date?
+            var finishAway = 0.0
+            var finishWhen = ""
             @MainActor func measure(_ when: @autoclosure () -> String) {
+                if doneAt == nil, nook.app.workspace.run(session.id)?.status.isActive != true { doneAt = Date() }
                 let away = Self.fromEnd(scrollView)
-                if away > worst {
+                if let doneAt, Date().timeIntervalSince(doneAt) < Self.finishing {
+                    if away > finishAway {
+                        finishAway = away
+                        finishWhen = when() + String(format: ", %.1f s after the agent was done", -doneAt.timeIntervalSinceNow)
+                    }
+                } else if away > worst {
                     worst = away
                     worstWhen = when()
                 }
             }
-            // Rows move into the lazy part 16 at a time, a few times per round: enough rounds to see the jump every run.
             for round in 1...Self.rounds {
                 // Up a long way in a few strokes and a reader's pause, then down in strokes until the end and a stroke
                 // past it, as a hand does on a trackpad.
@@ -78,13 +98,32 @@ final class LongSessionStaysAtEnd: Scenario {
                 trace.armed = false
                 self.log(String(format: "round %d: at most %.0f pt from the end so far", round, worst))
             }
+            // Then hands off at the end until the agent is done, if it is not yet, and through its finish.
+            trace.armed = true
+            let deadline = Date().addingTimeInterval(120)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 60))
+                measure(doneAt == nil ? "while the agent worked on" : "hands off")
+                if let doneAt, Date().timeIntervalSince(doneAt) > Self.finishing { break }
+            }
+            trace.armed = false
+            guard doneAt != nil else { throw ScenarioFailure.couldNotRun("the long turn did not finish") }
+            let finishEnd = Self.fromEnd(scrollView)
+            self.log(String(format: "as the agent finished: at most %.0f pt from the end%@; %.0f pt after it", finishAway,
+                            finishWhen.isEmpty ? "" : " (" + finishWhen + ")", finishEnd))
             try app.screenshot("at-end")
             // Who moved the view while your hands were off, when it left the end.
-            if worst > Self.endMargin { for line in trace.report().prefix(15) { self.log(line) } }
+            if worst > Self.endMargin || finishAway > Self.finishLook || finishEnd > 1 { for line in trace.report().prefix(15) { self.log(line) } }
 
             if worst > Self.endMargin {
                 throw ScenarioFailure.assertion(String(format: "after scrolling down to the end the view moved %.0f pt back up (%@)",
                                                        worst, worstWhen))
+            }
+            if finishAway > Self.finishLook {
+                throw ScenarioFailure.assertion(String(format: "when the agent was done the view stood %.0f pt above its end (%@)", finishAway, finishWhen))
+            }
+            if finishEnd > 1 {
+                throw ScenarioFailure.assertion(String(format: "the view stood %.0f pt above the end 3 s after the agent was done", finishEnd))
             }
         }
     }
