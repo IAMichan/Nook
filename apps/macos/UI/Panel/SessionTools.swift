@@ -369,6 +369,7 @@ struct SessionWorkbench<Conversation: View>: View {
     }
 
     var body: some View {
+        let _ = RedrawCount.note("SessionWorkbench")
         let side = shown(.side)
         let bottom = shown(.bottom)
         let outputsShown = side == .outputs || bottom == .outputs || inOwnWindow(.outputs)

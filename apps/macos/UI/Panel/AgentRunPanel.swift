@@ -148,6 +148,7 @@ struct AgentRunPanel: View {
     }
 
     var body: some View {
+        let _ = RedrawCount.note("AgentRunPanel")
         if let run = workspace.run(runID) {
             // While an evicted timeline is read from disk again, what it showed last time stays (and its caches with it).
             let _ = currentDerived(run)

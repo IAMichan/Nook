@@ -2,8 +2,8 @@ import SwiftUI
 
 /// What a session's header needs to draw the session tabs: the open tabs with their rows from the Agents list, which
 /// one is open, and what a click does. Set by `AgentsTab`; without it the header shows "folder / title" as before.
-struct SessionTabsContext {
-    struct Tab: Identifiable {
+struct SessionTabsContext: Equatable {
+    struct Tab: Identifiable, Equatable {
         let id: String
         /// Its row in the Agents list; nil for the open session when the list has no row for it (yet).
         let item: AgentListItem?
@@ -23,6 +23,13 @@ struct SessionTabsContext {
     let closeAll: () -> Void
     let move: (String, String) -> Void
     let newSession: () -> Void
+
+    /// The same tabs with the same one open: the actions only capture those (and the Agents tab's state, which does not
+    /// change with them), so a context made again for the same tabs counts as unchanged. Every redraw of the Agents list
+    /// makes it again, and without this each one redrew the open conversation, which reads it for its tab strip.
+    static func == (lhs: SessionTabsContext, rhs: SessionTabsContext) -> Bool {
+        lhs.tabs == rhs.tabs && lhs.current == rhs.current
+    }
 }
 
 extension EnvironmentValues {

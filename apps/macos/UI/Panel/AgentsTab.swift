@@ -50,6 +50,7 @@ struct AgentsTab: View {
     }
 
     var body: some View {
+        let _ = RedrawCount.note("AgentsTab")
         // Merging every session list is the costly part: worked out once per redraw (`AppModel.agentListSources`).
         let (live, past, transcripts) = app.agentListSources()
         let selection = resolve(live: live, past: past)
@@ -93,56 +94,11 @@ struct AgentsTab: View {
                     if stacked && !canHideList(selection) {
                         PanelBackButton { listHidden = false }
                     }
-                    Group {
-                        switch selection {
-                        case .live(let session):
-                            SessionWorkbench(viewModel: viewModel, directory: session.cwd, dockSessionPanel: true,
-                                             agentWorking: session.status == .running || session.status == .waiting,
-                                             usageProfileID: app.profile(for: session)?.id) { tools in
-                                AgentSessionDetail(selection: .live(session), headerAccessory: tools)
-                            }
-                            .environment(\.sessionOtherProjects, session.otherProjects)
-                            .id(session.id)
-                        case .past(let session):
-                            SessionWorkbench(viewModel: viewModel, directory: session.cwd, dockSessionPanel: true,
-                                             usageProfileID: app.profile(for: session)?.id) { tools in
-                                // An earlier conversation Nook can run opens as a Nook session: the same panel, composer and
-                                // pull request status as one started here. The read-only view is for the rest.
-                                ImportedSession(session: session) {
-                                    AgentSessionDetail(selection: .past(session), headerAccessory: tools)
-                                }
-                            }
-                            .id("past:" + session.id)
-                        case .run(let id):
-                            let run = app.workspace.run(id)
-                            SessionWorkbench(viewModel: viewModel, directory: run?.workingDirectory ?? "", runID: id,
-                                         dockSessionPanel: run?.remote == nil, agentWorking: run?.status.isActive ?? false) { tools in
-                                AgentRunPanel(workspace: app.workspace, timelines: app.workspace.timelineChanges(for: id), runID: id, headerAccessory: tools)
-                            }
-                            // Each session gets its own panel state: nothing (a pending "restore files" above all) carries over.
-                            .id("run:" + id.uuidString)
-                        case .pullRequests: PullRequestsPanel()
-                        case .issues: IssuesPanel()
-                        case .actions: ActionsPanel()
-                        case .terminals: AgentsToolPage(title: tr("agents.footer.terminals")) { TerminalsView() }
-                        case .browser: AgentsToolPage(title: tr("agents.footer.browser")) { BrowserView(store: .shared) }
-                        case .worktrees: AgentsToolPage(title: tr("agents.footer.worktrees")) { WorktreesView() }
-                        case .simulator: AgentsToolPage(title: tr("agents.footer.simulator")) { SimulatorView() }
-                        case .new:
-                            if app.demoMode {
-                                nothingRunning
-                            } else {
-                                SessionWorkbench(viewModel: viewModel, directory: newDirectory, dockSessionPanel: true,
-                                                 usageProfileID: newProfileID, usageOnlyPanel: true) { tools in
-                                    NewSessionComposer(headerAccessory: tools, onDirectory: { newDirectory = $0 },
-                                                       onProfile: { newProfileID = $0 }) { id in
-                                        // A browser or terminal opened beside the new session stays open.
-                                        viewModel.continueSession(as: "run:" + id.uuidString, from: "new")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // The page on its own (`AgentsDetail`), made from plain values: what the list reads (hook events, visits,
+                    // finished marks, open tabs, pull request statuses) redraws the list, not the conversation beside it.
+                    AgentsDetail(page: detailPage(selection), viewModel: viewModel, workspace: app.workspace,
+                                 newDirectory: $newDirectory, newProfileID: $newProfileID)
+                        .equatable()
                 }
                 .environment(\.sessionHeaderInset, collapsed ? PanelSidebarMetrics.collapsedHeaderInset : 0)
                 .environment(\.sessionTabs, tabsContext(entries, selection: selection))
@@ -600,6 +556,104 @@ struct AgentsTab: View {
         }
     }
 
+
+    /// What the page beside the list shows, as plain values (`AgentsDetail`).
+    private func detailPage(_ selection: Selection) -> AgentsDetail.Page {
+        switch selection {
+        case .live(let session): return .live(session, profileID: app.profile(for: session)?.id)
+        case .past(let session): return .past(session, profileID: app.profile(for: session)?.id)
+        case .run(let id):
+            let run = app.workspace.run(id)
+            return .run(id, directory: run?.workingDirectory ?? "", docked: run?.remote == nil,
+                        working: run?.status.isActive ?? false)
+        case .pullRequests: return .pullRequests
+        case .issues: return .issues
+        case .actions: return .actions
+        case .terminals: return .terminals
+        case .browser: return .browser
+        case .worktrees: return .worktrees
+        case .simulator: return .simulator
+        case .new: return .new(demo: app.demoMode, directory: newDirectory, profileID: newProfileID)
+        }
+    }
+}
+
+/// The page beside the Agents list: the open session (its workbench and conversation), a footer page or the new
+/// session's composer. Made only from plain values and compared by them (`Equatable`): the list redraws for every hook
+/// event, visit, finished mark, open tab and pull request status, and making the workbench and its conversation again
+/// each time (its closures always count as changed) was most of what those redraws cost while you read a session.
+private struct AgentsDetail: View, Equatable {
+    enum Page: Equatable {
+        case live(AgentSession, profileID: String?)
+        case past(PastSession, profileID: String?)
+        case run(UUID, directory: String, docked: Bool, working: Bool)
+        case pullRequests, issues, actions, terminals, browser, worktrees, simulator
+        case new(demo: Bool, directory: String, profileID: String?)
+    }
+
+    let page: Page
+    let viewModel: PanelViewModel
+    let workspace: WorkspaceManager
+    /// Where the composer writes the folder and account picked for a new session: the tab keeps them for the panels
+    /// beside the composer, and passes them back in `Page.new`.
+    let newDirectory: Binding<String>
+    let newProfileID: Binding<String?>
+
+    /// The bindings always write the same state of the tab, so they do not count.
+    static func == (lhs: AgentsDetail, rhs: AgentsDetail) -> Bool {
+        lhs.page == rhs.page && lhs.viewModel === rhs.viewModel && lhs.workspace === rhs.workspace
+    }
+
+    var body: some View {
+        let _ = RedrawCount.note("AgentsDetail")
+        switch page {
+        case .live(let session, let profileID):
+            SessionWorkbench(viewModel: viewModel, directory: session.cwd, dockSessionPanel: true,
+                             agentWorking: session.status == .running || session.status == .waiting,
+                             usageProfileID: profileID) { tools in
+                AgentSessionDetail(selection: .live(session), headerAccessory: tools)
+            }
+            .environment(\.sessionOtherProjects, session.otherProjects)
+            .id(session.id)
+        case .past(let session, let profileID):
+            SessionWorkbench(viewModel: viewModel, directory: session.cwd, dockSessionPanel: true,
+                             usageProfileID: profileID) { tools in
+                // An earlier conversation Nook can run opens as a Nook session: the same panel, composer and pull
+                // request status as one started here. The read-only view is for the rest.
+                ImportedSession(session: session) {
+                    AgentSessionDetail(selection: .past(session), headerAccessory: tools)
+                }
+            }
+            .id("past:" + session.id)
+        case .run(let id, let directory, let docked, let working):
+            SessionWorkbench(viewModel: viewModel, directory: directory, runID: id, dockSessionPanel: docked,
+                             agentWorking: working) { tools in
+                AgentRunPanel(workspace: workspace, timelines: workspace.timelineChanges(for: id), runID: id, headerAccessory: tools)
+            }
+            // Each session gets its own panel state: nothing (a pending "restore files" above all) carries over.
+            .id("run:" + id.uuidString)
+        case .pullRequests: PullRequestsPanel()
+        case .issues: IssuesPanel()
+        case .actions: ActionsPanel()
+        case .terminals: AgentsToolPage(title: tr("agents.footer.terminals")) { TerminalsView() }
+        case .browser: AgentsToolPage(title: tr("agents.footer.browser")) { BrowserView(store: .shared) }
+        case .worktrees: AgentsToolPage(title: tr("agents.footer.worktrees")) { WorktreesView() }
+        case .simulator: AgentsToolPage(title: tr("agents.footer.simulator")) { SimulatorView() }
+        case .new(let demo, let directory, let profileID):
+            if demo {
+                nothingRunning
+            } else {
+                SessionWorkbench(viewModel: viewModel, directory: directory, dockSessionPanel: true,
+                                 usageProfileID: profileID, usageOnlyPanel: true) { tools in
+                    NewSessionComposer(headerAccessory: tools, onDirectory: { newDirectory.wrappedValue = $0 },
+                                       onProfile: { newProfileID.wrappedValue = $0 }) { id in
+                        // A browser or terminal opened beside the new session stays open.
+                        viewModel.continueSession(as: "run:" + id.uuidString, from: "new")
+                    }
+                }
+            }
+        }
+    }
 
     /// Sample data only: nothing to start.
     private var nothingRunning: some View {
