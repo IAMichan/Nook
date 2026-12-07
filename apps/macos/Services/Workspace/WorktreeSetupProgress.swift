@@ -58,6 +58,18 @@ struct WorktreeSetupProgress: Equatable, Sendable {
         return nil
     }
 
+    /// The worktree's files are not all there yet: its base is being fetched or its checkout runs. Git reads every file
+    /// the checkout has not written yet as deleted, so nothing counts the session's changes until this is false.
+    var checksOut: Bool {
+        guard failure == nil else { return false }
+        return [Step.fetchBase, .checkOut].contains {
+            switch state($0) {
+            case .pending, .running: return true
+            default: return false
+            }
+        }
+    }
+
     /// Every step done or skipped.
     var isComplete: Bool {
         Step.allCases.allSatisfy {

@@ -8,6 +8,9 @@ extension WorkspaceManager {
     /// One read per session at a time: an ask while it runs is folded into a single read after it.
     func refreshGit(_ id: UUID, quiet: Bool = false) {
         guard let run = run(id), let git = sessionGit(for: run), run.repoRoot != nil else { return }
+        // A new worktree still being checked out reads as the whole repository deleted, and that count
+        // would stay on the row until the agent writes. The setup reads it once the checkout is done.
+        if worktreeSetups[id]?.checksOut == true { return }
         if gitRefresh.reading.contains(id) {
             gitRefresh.again[id] = (gitRefresh.again[id] ?? true) && quiet
             if !quiet { showGitLoading(id) }
