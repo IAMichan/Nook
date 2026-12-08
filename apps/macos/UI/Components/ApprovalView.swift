@@ -79,13 +79,11 @@ struct ApprovalView: View {
     /// The inline request's card: why, the whole command, what Always reaches and the buttons.
     private var inlineCard: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
-            if !approval.note.isEmpty {
-                Text(approval.note)
-                    .font(NookTheme.TextStyle.detail)
-                    .foregroundStyle(approval.danger ? NookTheme.coralSoft : NookTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // Why it asks comes first, except for a Nook action: there the step itself leads and the note on how
+            // Nook runs it follows quietly, as on the notch card.
+            if !approval.note.isEmpty, approval.action == nil { inlineNote }
             content
+            if !approval.note.isEmpty, approval.action != nil { inlineNote }
             secretField
             reasonField
             ViewThatFits(in: .horizontal) {
@@ -120,6 +118,14 @@ struct ApprovalView: View {
         return SecretRequestForm(secret: secret, fieldPlaceholder: field, signInURL: approval.signInURL,
                                  keepable: approval.secretKeepable, fill: fill, stroke: stroke, radius: radius,
                                  value: $secretValue, remember: $rememberSecret, onAllow: allow, onDeny: deny)
+    }
+
+    private var inlineNote: some View {
+        Text(approval.note)
+            .font(NookTheme.TextStyle.detail)
+            .foregroundStyle(approval.danger ? NookTheme.coralSoft
+                : approval.action != nil ? NookTheme.textTertiary : NookTheme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// "Claude wants to run Bash · 2 more" on one line, cut short where the pill runs out of room.
@@ -449,37 +455,45 @@ struct ApprovalView: View {
                     if !action.tag.isEmpty { NookTag(action.tag, tint: action.tone.color) }
                 }
             }
-            // A short step shows at its own height; only a long one scrolls. A bare scroll view always took the full
-            // maximum, so a one-line click left a tall empty card.
-            ViewThatFits(in: .vertical) {
-                actionDetails(action)
-                ScrollView(showsIndicators: true) { actionDetails(action) }
-            }
-            .frame(maxHeight: effectiveMaxHeight)
+            // A short step hugs its own height; only a long one scrolls. `ViewThatFits` and a bare scroll view both
+            // took the full maximum, so a one-line click sat in the middle of a tall empty card.
+            ScrollView(showsIndicators: true) { actionDetails(action) }
+                .frame(maxHeight: effectiveMaxHeight)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(NookTheme.Spacing.md)
+        .padding(.horizontal, NookTheme.Spacing.md)
+        .padding(.vertical, NookTheme.Spacing.sm)
         .roundedBackground(blockFill, radius: NookTheme.Radius.card)
         .roundedStroke(NookTheme.wash.opacity(0.06), radius: NookTheme.Radius.card)
     }
 
+    /// What it does, then every other argument as a compact two-column list: the names in one quiet column, the values
+    /// lined up beside them, so a few short arguments take a line each instead of two.
     private func actionDetails(_ action: ApprovalActionPreview) -> some View {
-        VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
             Text(action.body)
                 .font(NookTheme.TextStyle.body)
                 .foregroundStyle(NookTheme.paper)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(action.fields) { field in
-                VStack(alignment: .leading, spacing: NookTheme.Spacing.xxs) {
-                    Text(field.label)
-                        .font(NookTheme.TextStyle.caption)
-                        .foregroundStyle(NookTheme.textTertiary)
-                    Text(field.value)
-                        .font(NookTheme.TextStyle.detail)
-                        .foregroundStyle(NookTheme.textStrong)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+            if !action.fields.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: NookTheme.Spacing.md,
+                     verticalSpacing: NookTheme.Spacing.xxs) {
+                    ForEach(action.fields) { field in
+                        GridRow {
+                            Text(field.label)
+                                .font(NookTheme.TextStyle.caption)
+                                .foregroundStyle(NookTheme.textTertiary)
+                                .gridColumnAlignment(.leading)
+                            Text(field.value)
+                                .font(NookTheme.TextStyle.detail)
+                                .foregroundStyle(NookTheme.textStrong)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
             }
         }

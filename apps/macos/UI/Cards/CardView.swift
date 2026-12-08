@@ -600,10 +600,12 @@ private struct ActionDetail: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // A short step hugs its height; only a long one scrolls.
                 .frame(maxHeight: 100)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, NookTheme.Spacing.lg)
-            .padding(.vertical, NookTheme.Spacing.md)
+            .padding(.horizontal, NookTheme.Spacing.md)
+            .padding(.vertical, NookTheme.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .roundedBackground(NookTheme.well, radius: NookTheme.Radius.card)
 
