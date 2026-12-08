@@ -15,8 +15,25 @@ import AppKit
 // - offline, it checks every route once more in detail (`RouteDiagnostics`, `CompanionDiagnosis`) and says why: the
 //   computer is not on this network, Nook there is closed or not on its relay, something else answers there.
 //
-// The connection carries no SSH: sessions still start over the tunnel (`MachineTunnels`). It is what makes the machine's
-// state known before you use it, and what follows the sessions running there.
+// The connection carries no SSH. It is what makes the machine's state known before you use it, and how the Mac follows
+// and drives the sessions that run in Nook there, as t3code's clients drive its server: their rows in the Agents list
+// (`NookRemoteSessions`), the open one's conversation (`watch`), and what you send, allow, answer or stop.
+
+/// The conversations followed on other computers, by list id (`NookRemoteSessionID`). Apart from `NookMachineLinks`,
+/// so a streaming answer redraws only the open session's page, never the list.
+@MainActor
+final class NookRemoteTimelines: ObservableObject {
+    static let shared = NookRemoteTimelines()
+    @Published private(set) var entries: [String: [TimelineEntry]] = [:]
+
+    func set(_ id: String, _ timeline: [TimelineEntry]) {
+        if entries[id] != timeline { entries[id] = timeline }
+    }
+
+    func forget(machine: String) {
+        entries = entries.filter { NookRemoteSessionID.parse($0.key)?.machine != machine }
+    }
+}
 
 @MainActor
 final class NookMachineLinks: ObservableObject {
@@ -26,6 +43,8 @@ final class NookMachineLinks: ObservableObject {
     private var links: [String: NookMachineLink] = [:]
     private var pathMonitor: NWPathMonitor?
     private var pathSignature: String?
+    /// This Mac has a network (`NWPathMonitor`); true until the monitor says otherwise.
+    private(set) var isOnline = true
     private var observers: [NSObjectProtocol] = []
 
     /// At launch: a supervisor per machine, and the wakeups that make them look again at once.
@@ -56,15 +75,64 @@ final class NookMachineLinks: ObservableObject {
             link.stop()
             links[id] = nil
             states[id] = nil
+            NookRemoteTimelines.shared.forget(machine: id)
         }
         for machine in machines where links[machine.id] == nil {
             let link = NookMachineLink(machineID: machine.id) { [weak self] state in
                 self?.states[machine.id] = state
+            } publishTimeline: { session, entries in
+                NookRemoteTimelines.shared.set(NookRemoteSessionID.make(machine: machine.id, session: session), entries)
             }
             links[machine.id] = link
             states[machine.id] = NookMachineLinkState()
             link.start()
         }
+    }
+
+    /// The open session's conversation follows live (`watch`): one per machine, as on the phone.
+    func watch(_ machine: String, session: String) {
+        links[machine]?.watch(session)
+    }
+
+    /// The open session closed: that computer stops sending its conversation.
+    func unwatch(_ machine: String, session: String) {
+        links[machine]?.unwatch(session)
+    }
+
+    /// Sends a message to a session there (it is queued there while a turn runs).
+    func send(_ machine: String, session: String, text: String) async -> CompanionResponse? {
+        await request(machine, CompanionRequest(op: .send, session: session, text: text))
+    }
+
+    /// Allows or denies what a session there asks; `always` allows it for the rest of the session.
+    func decide(_ machine: String, session: String, item: String, allow: Bool, always: Bool = false) async -> CompanionResponse? {
+        var request = CompanionRequest(op: .decide, session: session, item: item, allow: allow)
+        if allow, always { request.decision = "always" }
+        return await self.request(machine, request)
+    }
+
+    /// Answers a question a session there asks: per question the options picked (or your own words).
+    func answer(_ machine: String, session: String, item: String, answers: [String: [String]]) async -> CompanionResponse? {
+        var request = CompanionRequest(op: .answer, session: session, item: item)
+        request.answers = answers
+        return await self.request(machine, request)
+    }
+
+    /// What a new session there can start with: its agents and the folders it works in.
+    func launchOptions(_ machine: String) async -> LaunchOptions? {
+        await request(machine, CompanionRequest(op: .options))?.launch
+    }
+
+    /// Starts a session there; the answer's `created` is its id there.
+    func start(_ machine: String, launch: LaunchRequest) async -> CompanionResponse? {
+        await request(machine, CompanionRequest(op: .start, launch: launch), timeout: 60)
+    }
+
+    /// Stops the turn a session there runs.
+    func stop(_ machine: String, session: String, turn: String?) async -> CompanionResponse? {
+        var request = CompanionRequest(op: .stop, session: session)
+        request.turn = turn
+        return await self.request(machine, request)
     }
 
     /// The state of the machine with this pairing id (`RemoteMachine.nookMachine`).
@@ -89,6 +157,7 @@ final class NookMachineLinks: ObservableObject {
     private func networkChanged(_ signature: String?) {
         let previous = pathSignature
         pathSignature = signature
+        isOnline = signature != nil
         guard signature != nil, previous != signature else { return }
         // The first report at launch is no change.
         if previous == nil, links.values.allSatisfy({ $0.hasNeverFailed }) { return }
@@ -101,6 +170,11 @@ final class NookMachineLinks: ObservableObject {
 final class NookMachineLink {
     let machineID: String
     private let publish: (NookMachineLinkState) -> Void
+    private let publishTimeline: (String, [TimelineEntry]) -> Void
+    /// The session whose conversation follows live (`watch`), again after every reconnect.
+    private var watched: String?
+    /// The conversations as they last came, to apply what changed since.
+    private var timelines: [String: [TimelineEntry]] = [:]
     private var state = NookMachineLinkState() { didSet { if state != oldValue { publish(state) } } }
 
     private var supervisor: Task<Void, Never>?
@@ -117,9 +191,46 @@ final class NookMachineLink {
 
     var hasNeverFailed: Bool { failures == 0 }
 
-    init(machineID: String, publish: @escaping (NookMachineLinkState) -> Void) {
+    init(machineID: String, publish: @escaping (NookMachineLinkState) -> Void,
+         publishTimeline: @escaping (String, [TimelineEntry]) -> Void) {
         self.machineID = machineID
         self.publish = publish
+        self.publishTimeline = publishTimeline
+    }
+
+    func watch(_ session: String) {
+        watched = session
+        guard let channel, channel.isOpen else { return }
+        Task { await follow(session, on: channel) }
+    }
+
+    func unwatch(_ session: String) {
+        guard watched == session else { return }
+        watched = nil
+        guard let channel, channel.isOpen else { return }
+        Task { _ = try? await channel.request(CompanionRequest(op: .watch), timeout: 20) }
+    }
+
+    /// The recent conversation once, then only what changes (`watch` from the last entry known here).
+    private func follow(_ session: String, on channel: CompanionChannel) async {
+        if timelines[session] == nil,
+           let page = try? await channel.request(CompanionRequest(op: .timeline, session: session), timeout: 20),
+           page.ok, let entries = page.timeline {
+            setTimeline(session, entries)
+        }
+        guard watched == session else { return }
+        let answer = try? await channel.request(CompanionRequest(op: .watch, session: session, item: timelines[session]?.last?.id),
+                                                timeout: 20)
+        if let answer, answer.ok, answer.timelineSession == nil, answer.timeline != nil {
+            var update = answer
+            update.timelineSession = session
+            take(update)
+        }
+    }
+
+    private func setTimeline(_ session: String, _ entries: [TimelineEntry]) {
+        timelines[session] = entries
+        publishTimeline(session, entries)
     }
 
     func start() {
@@ -165,6 +276,10 @@ final class NookMachineLink {
                 return
             }
             let routes = attemptOrder(MachineTunnels.shared.routes(machine))
+            let deviceID = PairedDevice.identifier(forKey: key)
+            // The channel may learn the computer's time while it connects (`CompanionChannel.handle`), before the answer
+            // comes back here: compare with the offset from before, as the iPhone's supervisor does.
+            let clockBefore = ClockOffsets.offset(for: deviceID)
             let connected = await RouteProbe.connect(routes, key: key, makeSubscribe: Self.subscribeRequest)
             if Task.isCancelled { connected?.channel.close(); return }
 
@@ -180,9 +295,10 @@ final class NookMachineLink {
             preferredRoute = nil
             guard connected.answer.ok else {
                 connected.channel.close()
-                let deviceID = PairedDevice.identifier(forKey: key)
                 // The computer said its time: the next attempt carries the corrected time, at once.
-                if connected.answer.error == .stale, ClockOffsets.learn(from: connected.answer, mac: deviceID) { continue }
+                if connected.answer.error == .stale,
+                   ClockOffsets.learn(from: connected.answer, mac: deviceID)
+                    || CompanionClock.changed(clockBefore, ClockOffsets.offset(for: deviceID)) { continue }
                 failures = connected.answer.error == .stale ? max(failures + 1, 6) : failures + 1
                 await unreachable(routes: routes, key: key, lastError: connected.answer.error)
                 await pause(RetryBackoff.delay(failures: failures, random: .random(in: 0...1)))
@@ -224,6 +340,7 @@ final class NookMachineLink {
             Task { @MainActor in self?.take(update) }
         }
         channel.startHeartbeat()
+        if let watched { Task { await follow(watched, on: channel) } }
         CompanionDiagnosticsLog.mac.record("machineConnected", ["route": route.logKind])
         Log.agents.notice("Nook machine \(self.machineID, privacy: .public): connected over \(route.logKind, privacy: .public)")
 
@@ -243,7 +360,8 @@ final class NookMachineLink {
         let up = Date().timeIntervalSince(since)
         CompanionDiagnosticsLog.mac.record("machineClosed", ["route": route.logKind, "up": String(Int(up)),
                                                              "replacing": replacing ? "yes" : "no"])
-        if !replacing {
+        // Stopped (removed, or revoked by that computer, which set its own state): nothing reconnects.
+        if !replacing, !Task.isCancelled, supervisor != nil {
             grace.lost(at: Date())
             state.phase = .reconnecting
         }
@@ -258,6 +376,18 @@ final class NookMachineLink {
             state.phase = .offline
             state.diagnosis = CompanionDiagnosis.Result(cause: .notPaired, hops: [], steps: [.pairAgain], fastestMilliseconds: nil)
             return
+        }
+        if let session = response.timelineSession, response.timeline != nil || response.timelineAppend != nil {
+            let old = timelines[session]
+            let next = response.timelineAppend.flatMap { TimelineDelta.applyAppend($0, to: old) }
+                ?? response.timeline.flatMap { TimelineDelta.apply($0, after: response.timelineAfter, to: old) }
+            if let next {
+                setTimeline(session, next)
+            } else if session == watched, let channel {
+                // The change built on an entry this Mac lacks: follow again from the start.
+                timelines[session] = nil
+                Task { await follow(session, on: channel) }
+            }
         }
         if let full = response.sessions {
             state.sessions = full
@@ -286,12 +416,15 @@ final class NookMachineLink {
         state.phase = .offline
         if lastDiagnosed.map({ now.timeIntervalSince($0) >= 60 }) ?? true || lastError != nil {
             lastDiagnosed = now
-            state.diagnosis = await Self.diagnose(routes: routes, key: key, lastError: lastError)
+            state.diagnosis = await Self.diagnose(routes: routes, key: key, lastError: lastError,
+                                                  online: NookMachineLinks.shared.isOnline)
         }
         state.nextAttempt = now.addingTimeInterval(RetryBackoff.delay(failures: failures, random: 0.5))
     }
 
-    nonisolated static func diagnose(routes: [CompanionRoute], key: Data, lastError: CompanionError?) async -> CompanionDiagnosis.Result {
+    /// `online`: whether this Mac has a network at all; without one every route fails and the cause is here.
+    nonisolated static func diagnose(routes: [CompanionRoute], key: Data, lastError: CompanionError?,
+                                     online: Bool = true) async -> CompanionDiagnosis.Result {
         let probes = await withTaskGroup(of: CompanionDiagnosis.Probe.self) { group in
             for route in routes {
                 group.addTask { .init(route: route, outcome: await RouteDiagnostics.probe(route, key: key, timeout: route.isRelay ? 8 : 4)) }
@@ -304,7 +437,7 @@ final class NookMachineLink {
             if case .closed(let code) = probe.outcome { return code }
             return nil
         }.first
-        return CompanionDiagnosis.diagnose(.init(online: true, probes: probes, lastError: lastError, lastCloseCode: closeCode))
+        return CompanionDiagnosis.diagnose(.init(online: online, probes: probes, lastError: lastError, lastCloseCode: closeCode))
     }
 
     // MARK: Routes

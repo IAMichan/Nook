@@ -235,6 +235,11 @@ struct RemoteMachinesSection: View {
     /// One ssh login as a session would connect (with the password typed in this run, or else never prompting), that
     /// also looks for the agents' CLIs in the login shell there.
     private func test(_ machine: RemoteMachine) {
+        // A Nook computer without SSH is only ever reached through its live connection: testing it is reconnecting.
+        if let pairing = machine.nookMachine, NookMachines.load().first(where: { $0.id == pairing })?.hasSSH != true {
+            links.reconnect(pairing)
+            return
+        }
         testing.insert(machine.id)
         results[machine.id] = nil
         let commands = AppModel.remoteAgentCommands
@@ -463,7 +468,12 @@ private struct AddNookMachineSheet: View {
                 TextField(tr("nookMachine.code"), text: $code, prompt: Text("nook://machine?…").foregroundStyle(NookTheme.textTertiary))
                     .settingsField()
                     .font(NookTheme.TextStyle.code)
-                    .onChange(of: code) { _, _ in if added == nil { check = .idle } }
+                    .onChange(of: code) { _, _ in
+                        guard added == nil else { return }
+                        check = .idle
+                        // A pasted code pairs at once, as a pairing link does in t3code: nothing else to choose.
+                        if validCode { connect() }
+                    }
                 if !cleanCode.isEmpty, !validCode {
                     SettingNote(tr("nookMachine.error.notCode"), tone: .warning)
                 }
@@ -484,13 +494,14 @@ private struct AddNookMachineSheet: View {
     /// Pairs, then adds the machine at once: the code works once, so a paired computer is never left out.
     private func connect() {
         let text = cleanCode
+        if case .checking = check { return }
         check = .checking
         Task {
             switch await MachineTunnels.shared.pair(code: text) {
             case .success(let machine):
                 added = machine
                 add(machine)
-                check = .passed(tr("nookMachine.check.passed", machine.name, machine.host))
+                check = .passed(tr("nookMachine.check.connected", machine.name))
             case .failure(let failure):
                 check = .failed(failure.text)
             }

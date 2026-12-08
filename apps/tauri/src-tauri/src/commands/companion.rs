@@ -321,6 +321,18 @@ pub async fn companion_machine_set_up() -> Result<companion_machine::MachineStat
     }
 }
 
+/// What Windows Firewall does with Nook's program: whether a Mac or phone on this network can reach it directly.
+#[tauri::command]
+pub async fn companion_firewall_status() -> companion::firewall::FirewallStatus {
+    tauri::async_runtime::spawn_blocking(companion::firewall::status).await.unwrap_or_default()
+}
+
+/// Lets Nook in through Windows Firewall after one UAC prompt; "declined" when the prompt was refused.
+#[tauri::command]
+pub async fn companion_firewall_allow() -> Result<companion::firewall::FirewallStatus, String> {
+    tauri::async_runtime::spawn_blocking(companion::firewall::allow).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn companion_cancel_pairing(companion: State<'_, Companion>) -> CompanionInfo {
     #[cfg(desktop)]

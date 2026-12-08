@@ -36,7 +36,8 @@ extension NewSessionComposer {
     func automaticPlace(for request: NewRunConfig) async -> RemoteTarget? {
         let project = request.projectPath
         let machines = MachineBalance.sharedMachines(RemoteMachines.load(), project: project)
-            .filter { $0.balanceLevel != .manualOnly }
+            // A computer with Nook starts sessions in Nook there, not over SSH: "Automatic" does not pick it yet.
+            .filter { $0.balanceLevel != .manualOnly && $0.nookMachine == nil }
         guard !machines.isEmpty else { return nil }
         let reachability = MachineReachability.shared
         await reachability.refreshAndWait(machines)
@@ -75,12 +76,13 @@ struct RunsOnPicker: View {
     let onAutomatic: () -> Void
     let onAdd: () -> Void
     @ObservedObject private var reachability = MachineReachability.shared
+    @ObservedObject private var links = NookMachineLinks.shared
 
     var body: some View {
         let machines = RemoteMachines.load()
         ComposerDropdown(width: 300) {
             ComposerPill(symbol: chosen != nil ? "server.rack" : automatic ? "scale.3d" : "laptopcomputer",
-                         dot: chosen.map { dot(reachability.status($0.id)) } ?? nil,
+                         dot: chosen.map { dot(status($0)) } ?? nil,
                          text: chosen?.name ?? (automatic ? tr("ws.remote.auto") : tr("ws.remote.thisMac")))
                 .frame(maxWidth: 200)
         } content: {
@@ -93,20 +95,31 @@ struct RunsOnPicker: View {
                         chosen: chosen == nil && !automatic, action: onThisMac)
             ForEach(machines) { machine in
                 DropdownRow(symbol: "server.rack", title: machine.name, detail: detail(machine),
-                            chosen: chosen?.id == machine.id, tint: tint(reachability.status(machine.id))) { onMachine(machine) }
+                            chosen: chosen?.id == machine.id, tint: tint(status(machine))) { onMachine(machine) }
             }
             DropdownDivider()
             DropdownRow(symbol: "plus", title: tr("ws.remote.add"), detail: tr("ws.remote.addDetail"), action: onAdd)
                 // Opening the menu asks the machines whose answer is older than two minutes; nothing polls.
-                .onAppear { reachability.refresh(machines) }
+                .onAppear { reachability.refresh(machines.filter { $0.nookMachine == nil }) }
         }
         .accessibilityLabel(tr("ws.remote.runsOnHelp"))
     }
 
+    /// How the machine is: a computer with Nook from its live connection, any other from its last SSH answer.
+    private func status(_ machine: RemoteMachine) -> MachineReachability.Status {
+        guard let pairing = machine.nookMachine else { return reachability.status(machine.id) }
+        switch links.state(pairing)?.phase {
+        case .connected?: return .online(agents: [])
+        case .connecting?, .reconnecting?: return .checking
+        case .offline?: return .offline("")
+        case nil: return .unknown
+        }
+    }
+
     /// The machine's address, then how it answered.
     private func detail(_ machine: RemoteMachine) -> String {
-        let address = machine.host + (machine.port.map { ":\($0)" } ?? "")
-        switch reachability.status(machine.id) {
+        let address = machine.nookMachine != nil ? tr("nookRemote.runsInNook") : machine.host + (machine.port.map { ":\($0)" } ?? "")
+        switch status(machine) {
         case .unknown: return address
         case .checking: return address + " · " + tr("ws.remote.status.checking")
         case .online: return address + " · " + tr("ws.remote.status.online")

@@ -231,6 +231,8 @@ pub fn run() {
             commands::companion::companion_begin_machine_pairing,
             commands::companion::companion_machine_status,
             commands::companion::companion_machine_set_up,
+            commands::companion::companion_firewall_status,
+            commands::companion::companion_firewall_allow,
             commands::companion::companion_cancel_pairing,
             commands::companion::companion_remove_device,
             commands::companion::companion_set_scopes,

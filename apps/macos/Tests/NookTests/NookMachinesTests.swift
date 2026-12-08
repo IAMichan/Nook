@@ -40,6 +40,17 @@ final class NookMachinesTests: XCTestCase {
         XCTAssertEqual(NookMachines.socketPath("0123456789abcdef", home: "/Users/me").utf8.count < 104, true, "fits a unix socket path")
     }
 
+    /// Paired without SSH (sessions run in Nook there, driven over the live connection): no ssh block for it.
+    func testAMachineWithoutSSHGetsNoSSHBlock() {
+        let withSSH = NookMachine(id: "a", name: "Box", alias: "box.nook", user: "me", host: "box.local", port: 5000)
+        let without = NookMachine(id: "b", name: "Laptop", alias: "laptop.nook", user: "", host: "laptop.local", port: 5000)
+        XCTAssertTrue(withSSH.hasSSH)
+        XCTAssertFalse(without.hasSSH)
+        let config = NookMachines.sshConfig([withSSH, without], home: "/Users/me")
+        XCTAssertTrue(config.contains("Host box.nook\n"))
+        XCTAssertFalse(config.contains("laptop.nook"))
+    }
+
     func testTheIncludeGoesOnTopOnce() throws {
         let line = NookMachines.includeLine(home: "/Users/me")
         XCTAssertEqual(line, #"Include "/Users/me/.nook/ssh/config""#)

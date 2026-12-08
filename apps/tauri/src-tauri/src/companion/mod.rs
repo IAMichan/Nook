@@ -6,6 +6,7 @@
 pub mod backend;
 #[cfg(desktop)]
 pub mod background;
+pub mod firewall;
 #[cfg(desktop)]
 pub mod home;
 #[cfg(desktop)]
