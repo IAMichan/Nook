@@ -291,7 +291,9 @@ retries, with the same parts as the iPhone companion (packages/protocol, `Compan
   shows as not reachable, and the attempts back off with jitter (`RetryBackoff`, up to a minute);
 - waking from sleep, another network, or *Try again now* end the wait at once with the backoff reset, and probe a live
   connection instead of replacing it blindly; while connected over a later route (the relay at home) the earlier ones are
-  checked every minute (`SilentRouteBackoff`, `RouteCooldowns`) and the connection moves when one answers;
+  checked every minute, less often while they stay silent (`SilentRouteBackoff`: the wait doubles up to 15 minutes,
+  and waking, another network or *Try again now* start it over at a minute; `RouteCooldowns`), and the connection moves
+  when one answers;
 - not reachable, every route is checked once more in detail (`RouteDiagnostics`) and `CompanionDiagnosis` says why, in
   Settings › Machines on that computer's row: Nook closed there or the computer asleep (its relay room is empty), not on
   this network or blocked by Windows Firewall, another computer at that address, this Mac removed there, a clock that is
