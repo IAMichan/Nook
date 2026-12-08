@@ -502,10 +502,18 @@ extension WorkspaceBridge {
         let stored = SecretStore.read(account) != nil
         var note = tr(stored ? "bridge.approval.secretStored" : "bridge.approval.secretPaste")
         if delivery == .value { note += " " + tr("secrets.approval.valueWarning") }
+        // The title the user reads: the agent's own words for it, on one line, or else the name.
+        let label = BridgeArgs.string(arguments["label"])
+            .flatMap { $0.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : String($0.prefix(60)) } ?? name
+        let form = SecretRequestPreview(
+            title: label, reason: String(reason.prefix(500)),
+            promise: tr(delivery == .value ? "secrets.approval.valueWarning" : "secrets.form.file"),
+            warning: delivery == .value, stored: stored)
         let (allowed, typed) = await ask(caller, tool: .requestSecret, title: tr("bridge.approval.secret", caller.agent, name),
                                          detail: "\(name)\n\n\(String(reason.prefix(500)))", note: note,
                                          danger: delivery == .value, connection: context.connection,
-                                         secretName: stored ? nil : name, signInURL: signIn)
+                                         secretName: stored ? nil : name, signInURL: signIn, secret: form)
         guard allowed else {
             audit(.requestSecret, caller, name, "niet toegestaan")
             return .error(Self.refusal(.secret))

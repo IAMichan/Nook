@@ -34,6 +34,8 @@ struct AgentApproval: Identifiable {
     var signInURL: URL? = nil
     /// Whether the typed secret may be kept in Nook's keychain (not for a sudo password).
     var secretKeepable = true
+    /// A request for a secret: drawn as its own form (`SecretRequestForm`) instead of `command`.
+    var secret: SecretRequestPreview? = nil
     /// What "Always" would allow and how far it reaches, as a line for under the buttons (`PermissionScope.preview`).
     var alwaysScope: String? = nil
     /// A Nook action (a message, an event…): drawn as the step Nook Chat's plan shows, not as text.
@@ -163,7 +165,7 @@ final class ApprovalCenter {
             title: request.title, command: request.detail, diff: [], note: request.note, danger: request.danger,
             canAlways: request.alwaysSite != nil, canTerminal: false, created: request.created,
             prose: request.tool.approvalReadsAsProse, secretName: request.secretName, signInURL: request.signInURL,
-            secretKeepable: request.secretKeepable,
+            secretKeepable: request.secretKeepable, secret: request.secret,
             alwaysScope: request.alwaysSite.map { tr("browserExt.approval.always", $0) },
             action: request.action
         )

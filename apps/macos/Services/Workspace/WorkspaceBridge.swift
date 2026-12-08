@@ -21,11 +21,30 @@ struct BridgeRequest: Identifiable, Equatable {
     var signInURL: URL? = nil
     /// Whether the typed value may be kept in Nook's keychain (never for a sudo password).
     var secretKeepable = true
+    /// A request for a secret: drawn as its own form (`SecretRequestForm`) instead of `detail`.
+    var secret: SecretRequestPreview? = nil
     /// A step in the user's browser: "Always" lets Nook act on this site without asking from now on (the extension's
     /// own per-site switch). nil: the card has no "Always".
     var alwaysSite: String? = nil
     /// A Nook action: the card draws it as a plan step (`ApprovalActionPreview`) instead of `detail`.
     var action: ApprovalActionPreview? = nil
+}
+
+/// What a request for a secret shows as its form (`SecretRequestForm`): what it is, why the agent wants it, and where
+/// the value goes once given. `BridgeRequest.detail` and `note` still say it in words for the phone.
+struct SecretRequestPreview: Equatable {
+    /// What the user calls it ("Pages API key"), or the secret's name.
+    var title: String
+    /// The agent's reason, or for sudo what the password is for.
+    var reason: String
+    /// A command shown whole under the reason (sudo: what will run as administrator).
+    var command: String? = nil
+    /// Where the value goes once given: the line at the foot of the form.
+    var promise: String
+    /// The promise is a warning (the value lands in the agent's conversation).
+    var warning = false
+    /// Nook already keeps a value under this name: the form has no field, only Allow.
+    var stored = false
 }
 
 /// A secret's value typed on the request itself, and whether to keep it in Nook's keychain.
@@ -205,11 +224,12 @@ final class WorkspaceBridge: ObservableObject {
     /// As `ask`, for a secret: with `secretName` the request shows a field, and what was typed there comes back.
     func ask(_ caller: BridgeCaller, tool: BridgeTool, title: String, detail: String, note: String, danger: Bool,
              connection: String, secretName: String?, signInURL: URL? = nil,
-             keepable: Bool = true, action: ApprovalActionPreview? = nil) async -> (allowed: Bool, secret: BridgeSecretAnswer?) {
+             keepable: Bool = true, secret: SecretRequestPreview? = nil,
+             action: ApprovalActionPreview? = nil) async -> (allowed: Bool, secret: BridgeSecretAnswer?) {
         let id = String(UUID().uuidString.prefix(8)).lowercased()
         let request = BridgeRequest(id: id, caller: caller, tool: tool, title: title, detail: detail, note: note,
                                     danger: danger, created: Date(), connection: connection, secretName: secretName,
-                                    signInURL: signInURL, secretKeepable: keepable, action: action)
+                                    signInURL: signInURL, secretKeepable: keepable, secret: secret, action: action)
         let allowed = await wait(request)
         return (allowed, secretAnswers.removeValue(forKey: id))
     }
@@ -369,9 +389,15 @@ final class WorkspaceBridge: ObservableObject {
             let title = purpose.isCheck ? tr("secrets.sudo.checkTitle", caller.agent) : tr("secrets.sudo.title", caller.agent)
             let detail = purpose.isCheck ? (request.command.isEmpty ? "sudo" : request.command) : purpose.command
             let note = purpose.isCheck ? tr("secrets.sudo.checkNote") : tr("secrets.sudo.note")
+            let form = SecretRequestPreview(
+                title: tr("secrets.sudo.field"),
+                reason: tr(purpose.isCheck ? "secrets.form.sudoCheck" : "secrets.form.sudoRun"),
+                command: purpose.isCheck ? nil : purpose.command,
+                promise: tr("secrets.form.sudoPromise"))
             let (allowed, typed) = await self.ask(caller, tool: .requestSecret, title: title,
                                                   detail: detail, note: note, danger: true,
-                                                  connection: context.connection, secretName: "sudo", keepable: false)
+                                                  connection: context.connection, secretName: "sudo", keepable: false,
+                                                  secret: form)
             guard allowed else {
                 self.audit(.requestSecret, caller, "sudo", "niet toegestaan")
                 connection.reply(SudoAskpass.reply(nil))
