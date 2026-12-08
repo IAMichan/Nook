@@ -232,9 +232,12 @@ type Room struct {
 	Unread       int
 }
 
+// roomLastTS is when a room last had a message (or was made): the order of the chat list.
+const roomLastTS = `COALESCE((SELECT MAX(ts) FROM timeline t WHERE t.room=r.id AND t.type IN ('m.room.message','m.sticker','org.matrix.msc3381.poll.start')), r.created)`
+
 const roomColumns = `r.id, r.bridge, r.name, r.avatar, r.topic, r.is_direct, r.created, r.read_ts, r.others_read_ts,
 	r.marked_unread, r.pinned, r.muted, r.archived,
-	COALESCE((SELECT MAX(ts) FROM timeline t WHERE t.room=r.id AND t.type IN ('m.room.message','m.sticker','org.matrix.msc3381.poll.start')), r.created) AS last_ts,
+	` + roomLastTS + ` AS last_ts,
 	(SELECT COUNT(*) FROM timeline t WHERE t.room=r.id AND t.type IN ('m.room.message','m.sticker','org.matrix.msc3381.poll.start') AND t.deleted=0
 		AND t.ts>r.read_ts AND t.sender<>?)`
 
@@ -250,9 +253,17 @@ func scanRoom(row interface{ Scan(...any) error }) (*Room, error) {
 	return &r, err
 }
 
-// Rooms are the chats, the most recently active first.
-func (s *Store) Rooms(me id.UserID, limit int) ([]*Room, error) {
-	rows, err := s.db.Query(`SELECT `+roomColumns+` FROM room r WHERE r.deleted=0 ORDER BY last_ts DESC LIMIT ?`, me, limit)
+// Rooms are the chats, the most recently active first: the newest `limit` of all, or with `perBridge` the newest
+// `limit` of each network, so a quiet app (LinkedIn) is not crowded out of the list by a busy one (WhatsApp).
+func (s *Store) Rooms(me id.UserID, limit int, perBridge bool) ([]*Room, error) {
+	query := `SELECT ` + roomColumns + ` FROM room r WHERE r.deleted=0 ORDER BY last_ts DESC LIMIT ?`
+	if perBridge {
+		query = `SELECT ` + roomColumns + ` FROM room r WHERE r.deleted=0 AND r.id IN (
+			SELECT id FROM (SELECT r.id, ROW_NUMBER() OVER (PARTITION BY r.bridge ORDER BY ` + roomLastTS + ` DESC) AS place
+				FROM room r WHERE r.deleted=0) WHERE place <= ?)
+			ORDER BY last_ts DESC`
+	}
+	rows, err := s.db.Query(query, me, limit)
 	if err != nil {
 		return nil, err
 	}
