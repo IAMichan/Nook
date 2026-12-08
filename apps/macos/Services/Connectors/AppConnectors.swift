@@ -539,7 +539,12 @@ final class WhatsAppConnector: AppDatabaseConnector {
                 kind: .action,
                 summarize: { input in
                     let to = AppData.string(input["to"]).trimmingCharacters(in: .whitespaces)
-                    return "WhatsApp → \(WhatsAppConnector.shownName(to)): \(AppData.string(input["message"]))"
+                    let shown = WhatsAppConnector.shownName(to)
+                    // A chat id the inbox knows ("316…@s.whatsapp.net") reads as its name; a name stays as asked, since
+                    // the phone looks that up itself.
+                    let isID = to.contains("@") || to.contains("#")
+                    let name = shown != to || !isID ? shown : (ChatInboxConnector.shownChat(to, app: "whatsapp")?.name ?? to)
+                    return "WhatsApp → \(name): \(AppData.string(input["message"]))"
                 },
                 tag: { _ in (tr("plan.tag.sends"), .caution) },
                 run: { [weak self] input in
