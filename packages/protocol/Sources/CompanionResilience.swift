@@ -357,3 +357,45 @@ enum StreamBackpressure {
         return .wait
     }
 }
+
+/// How far this phone's clock is from each Mac's (`CompanionClock`), by the Mac's pairing id: added to the time of every
+/// request to that Mac (`CompanionChannel.frame`). Learned from a `stale` refusal that says the Mac's time.
+enum ClockOffsets {
+    /// Where a learned offset is noted: the phone's log on the iPhone, the Mac's when it connects to a Nook computer.
+    nonisolated(unsafe) static var log: CompanionDiagnosticsLog?
+    private static let lock = NSLock()
+    private static var cache: [String: TimeInterval] = [:]
+
+    private static func defaultsKey(_ mac: String) -> String { "companion.clockOffset." + mac }
+
+    static func offset(for mac: String) -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        if let value = cache[mac] { return value }
+        let value = UserDefaults.standard.double(forKey: defaultsKey(mac))
+        cache[mac] = value
+        return value
+    }
+
+    /// Takes in the Mac's time from a `stale` refusal (`CompanionFeature.clock`). True when the offset moved enough that
+    /// trying again at once can help; false for any other answer, or when the clock was not the problem.
+    @discardableResult
+    static func learn(from response: CompanionResponse, mac: String, now: Date = Date()) -> Bool {
+        guard response.error == .stale, let macTime = response.macTime,
+              let next = CompanionClock.offset(macTime: macTime, phoneTime: now.timeIntervalSince1970),
+              CompanionClock.changed(offset(for: mac), next) else { return false }
+        lock.lock()
+        cache[mac] = next
+        lock.unlock()
+        UserDefaults.standard.set(next, forKey: defaultsKey(mac))
+        log?.record("clock", ["offset": String(Int(next))])
+        return true
+    }
+
+    static func forget(_ mac: String) {
+        lock.lock()
+        cache[mac] = nil
+        lock.unlock()
+        UserDefaults.standard.removeObject(forKey: defaultsKey(mac))
+    }
+}

@@ -269,13 +269,35 @@ hands the connection over; `core/src/companion/machine.rs` is the same client in
 its own `sshd -i` in WSL as root, so WSL runs as long as a session does. Sessions, git, worktrees, Automatic and the
 browser tools then work as on any machine, and `ssh <name>.nook` works in a terminal too.
 
-A computer paired as a machine gets no scopes: it reads and does nothing a phone does, and only it gets an answer to
-`machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
+A computer paired as a machine gets the session scopes (read, approve, operate; never chats, music or Nook's own
+conversations): it already logs in there over SSH, so following and steering that computer's sessions adds nothing it
+could not do. Only it gets an answer to `machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
 computer away from home*). The Mac learns the relay (and new addresses) from the computer's `hello`: at launch, and
 again from a tunnel that opens when it last asked more than ten minutes ago (`NookMachines.shouldRefresh`), so a relay
 turned on there later is known after the next use at home, without restarting Nook. Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
 its ssh `ProxyCommand` is not), a Mac as the machine (it answers `machine` and `tunnel` with a refusal), and installing
 an agent there for you (Settings says how).
+
+#### Staying connected to a Nook computer
+
+As t3code keeps a connection to every paired environment, the Mac keeps one live connection to every Nook computer
+(`NookMachineLinks`), separate from the SSH tunnels sessions start over. One supervisor per machine owns it and its
+retries, with the same parts as the iPhone companion (packages/protocol, `CompanionConnection.swift`):
+
+- every route is raced at once (`RouteProbe.connect`; the code's addresses, what the computer reported since, then the
+  relay) and the winner gets `subscribe`, so the computer pushes its sessions when they change; a ping while idle tells a
+  live socket from one that died without a word;
+- a break starts a grace (`ConnectionGrace`, 15 s): reconnecting quickly without saying anything; only then the machine
+  shows as not reachable, and the attempts back off with jitter (`RetryBackoff`, up to a minute);
+- waking from sleep, another network, or *Try again now* end the wait at once with the backoff reset, and probe a live
+  connection instead of replacing it blindly; while connected over a later route (the relay at home) the earlier ones are
+  checked every minute (`SilentRouteBackoff`, `RouteCooldowns`) and the connection moves when one answers;
+- not reachable, every route is checked once more in detail (`RouteDiagnostics`) and `CompanionDiagnosis` says why, in
+  Settings › Machines on that computer's row: Nook closed there or the computer asleep (its relay room is empty), not on
+  this network or blocked by Windows Firewall, another computer at that address, this Mac removed there, a clock that is
+  off, and what to do about each.
+
+The row shows how it is connected (this network, Tailscale, relay) and how many sessions work or wait there.
 
 ### Sessions across several repositories
 

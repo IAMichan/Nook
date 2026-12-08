@@ -862,7 +862,8 @@ mod tests {
         let device = store.devices()[0].clone();
         assert!(device.is_machine());
         assert_eq!(device.name, "Studio");
-        assert!(device.granted_scopes().is_empty(), "a machine reads and does nothing a phone does");
+        assert_eq!(device.granted_scopes(), scopes::machine(), "a machine follows and steers sessions, nothing else");
+        assert!(!device.granted_scopes().contains(&scopes::CompanionScope::Chats));
 
         pc.set_machine_host(Some(Arc::new(FakeMachine)));
         let routes = machine::routes(&link, &[]);

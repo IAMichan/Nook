@@ -68,6 +68,11 @@ pub fn standard() -> Scopes {
     CompanionScope::STANDARD.into_iter().collect()
 }
 
+/// What a computer paired as a machine may do: follow, approve and steer this computer's sessions.
+pub fn machine() -> Scopes {
+    [CompanionScope::Read, CompanionScope::Approve, CompanionScope::Operate].into_iter().collect()
+}
+
 /// What one op needs (`CompanionScopes.table`): `None` keeps the connection and the phone's own registrations, which
 /// are always allowed, or nothing works at all.
 pub fn requirement(op: CompanionOp) -> Option<CompanionScope> {
@@ -153,9 +158,11 @@ pub fn names(scopes: &Scopes) -> Vec<String> {
 impl PairedDevice {
     /// What this phone may do; standard scopes for a phone paired before scopes existed.
     pub fn granted_scopes(&self) -> Scopes {
-        // A machine reads nothing and acts on nothing a phone does: it only runs sessions here over SSH.
+        // A machine is another computer of yours that already logs in here over SSH, so following and steering the
+        // sessions of this computer adds nothing it could not do: it gets the session scopes (as t3code's paired
+        // clients do), never chats, music or Nook's own conversations.
         if self.is_machine() {
-            return Scopes::new();
+            return machine();
         }
         parse(self.scopes.as_deref())
     }

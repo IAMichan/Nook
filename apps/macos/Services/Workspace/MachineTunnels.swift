@@ -90,6 +90,7 @@ final class MachineTunnels: @unchecked Sendable {
         markAsked(id)
         do { try writeConfig(machines) } catch { return .failure(.local(error.localizedDescription)) }
         startListening(machine)
+        Task { @MainActor in NookMachineLinks.shared.sync() }
         return .success(RemoteMachine(name: machine.name, host: machine.alias, nookMachine: id))
     }
 
@@ -101,6 +102,7 @@ final class MachineTunnels: @unchecked Sendable {
         let machines = NookMachines.load().filter { $0.id != id }
         NookMachines.save(machines)
         try? writeConfig(machines)
+        Task { @MainActor in NookMachineLinks.shared.sync() }
     }
 
     /// Asks the computer where it is now (its addresses and relay), for the next tunnels.
@@ -135,16 +137,16 @@ final class MachineTunnels: @unchecked Sendable {
         lock.lock(); lastAsked[id] = Date(); lock.unlock()
     }
 
-    private func remember(_ route: CompanionRoute, for id: String) {
+    func remember(_ route: CompanionRoute, for id: String) {
         lock.lock(); lastRoute[id] = route; lock.unlock()
     }
 
-    private func key(_ id: String) -> Data? {
+    func key(_ id: String) -> Data? {
         SecretStore.read(NookMachines.keyAccount(id)).flatMap(Base64URL.decode)
     }
 
     /// The route that worked last first.
-    private func routes(_ machine: NookMachine) -> [CompanionRoute] {
+    func routes(_ machine: NookMachine) -> [CompanionRoute] {
         var routes = NookMachines.routes(machine)
         lock.lock(); let last = lastRoute[machine.id]; lock.unlock()
         if let last, let index = routes.firstIndex(of: last) { routes.insert(routes.remove(at: index), at: 0) }
