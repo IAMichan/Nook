@@ -91,9 +91,7 @@ mod platform {
 
     fn powershell() -> Command {
         let mut c = Command::new("powershell.exe");
-        c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null());
+        c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null());
         c
     }
 
