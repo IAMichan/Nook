@@ -504,6 +504,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
             return object([
                 "name": ["type": "string", "description": "Secret name (e.g. STRIPE_TEST_KEY)."],
                 "reason": ["type": "string", "description": "One-sentence reason shown to the user."],
+                "label": ["type": "string", "description": "Optional title for the user, in their language (e.g. \"Pages API key\"); default: name."],
                 "url": ["type": "string", "description": "Optional http(s) URL where the user can get the secret."],
                 "delivery": ["type": "string", "enum": ["file", "value"], "description": "file (default, returns private file path) or value (only when a file cannot work)."]
             ], required: ["name", "reason"])

@@ -10,6 +10,12 @@ the entries it shipped under its version (`scripts/changelog-release.py`); a sta
 
 ## Unreleased
 
+### Changed
+
+- When an agent asks for a key, Nook shows a small form instead of a command to allow: what the key is and why the
+  agent wants it, a button to the page where you make it, a field with a show/hide eye and *Save securely*, and where
+  the value goes once given. Your Mac password for sudo uses the same form.
+
 ## [0.1.7-beta.3] - 2026-12-07
 
 ### Fixed

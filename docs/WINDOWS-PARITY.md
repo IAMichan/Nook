@@ -707,6 +707,8 @@ The Mac's bridge has 48 tools (`apps/macos/Services/Workspace/WorkspaceBridgePro
 
 - [ ] **AG-168** Heavy load (CPU, memory, disk) of the place a session runs on told to its agent once per episode in the hidden part of the next message, with hysteresis and a timeline line (`MachineLoad`, `LoadEpisodes`, `WorkspaceManager+MachineLoad`) · S
 
+- [ ] **AG-185** A request for a secret drawn as its own form: title (`label`), reason, a button to the page with its address, the field with show/hide and Save securely, and where the value goes beside Deny; sudo's password in the same form (`SecretRequestForm`, `SecretRequestPreview`) · S
+
 ## 5. Chat apps, mail and connectors (CH)
 
 ### 5.1 Foundation (blocks almost every chat app)

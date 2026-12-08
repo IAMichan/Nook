@@ -66,40 +66,60 @@ struct ApprovalView: View {
                 headerIcon.frame(width: 14, height: 14)
                 inlineTitle
             }
-            VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
-                if !approval.note.isEmpty {
-                    Text(approval.note)
-                        .font(NookTheme.TextStyle.detail)
-                        .foregroundStyle(approval.danger ? NookTheme.coralSoft : NookTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                content
-                secretField
-                reasonField
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: NookTheme.Spacing.sm) {
-                        scopeCaption
-                        Spacer(minLength: NookTheme.Spacing.sm)
-                        inlineActions(folded: false).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
-                        scopeCaption
-                        inlineActions(folded: false).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
-                        scopeCaption
-                        inlineActions(folded: true).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
+            if let secret = approval.secret {
+                secretForm(secret, fill: NookTheme.well, stroke: secret.warning ? NookTheme.coral.opacity(0.35) : NookTheme.fieldStroke,
+                           radius: NookTheme.Radius.card)
+            } else {
+                inlineCard
             }
-            .padding(.leading, NookTheme.Spacing.md)
-            .padding(.trailing, NookTheme.Spacing.xs)
-            .padding(.vertical, NookTheme.Spacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardBackground(NookTheme.well, stroke: approval.danger ? NookTheme.coral.opacity(0.35) : NookTheme.fieldStroke,
-                            radius: NookTheme.Radius.card)
         }
         .padding(.vertical, NookTheme.Spacing.xs)
+    }
+
+    /// The inline request's card: why, the whole command, what Always reaches and the buttons.
+    private var inlineCard: some View {
+        VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+            if !approval.note.isEmpty {
+                Text(approval.note)
+                    .font(NookTheme.TextStyle.detail)
+                    .foregroundStyle(approval.danger ? NookTheme.coralSoft : NookTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            content
+            secretField
+            reasonField
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    scopeCaption
+                    Spacer(minLength: NookTheme.Spacing.sm)
+                    inlineActions(folded: false).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
+                    scopeCaption
+                    inlineActions(folded: false).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                VStack(alignment: .leading, spacing: NookTheme.Spacing.xs) {
+                    scopeCaption
+                    inlineActions(folded: true).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.leading, NookTheme.Spacing.md)
+        .padding(.trailing, NookTheme.Spacing.xs)
+        .padding(.vertical, NookTheme.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardBackground(NookTheme.well, stroke: approval.danger ? NookTheme.coral.opacity(0.35) : NookTheme.fieldStroke,
+                        radius: NookTheme.Radius.card)
+    }
+
+    /// A request for a secret as its own form (`SecretRequestForm`), the typed value kept here so it goes with the request.
+    private func secretForm(_ secret: SecretRequestPreview, fill: Color, stroke: Color, radius: CGFloat) -> some View {
+        let field: String? = approval.secretName != nil && onSecret != nil
+            ? (approval.secretKeepable ? tr("bridge.approval.secretField", secret.title) : tr("secrets.sudo.field"))
+            : nil
+        return SecretRequestForm(secret: secret, fieldPlaceholder: field, signInURL: approval.signInURL,
+                                 keepable: approval.secretKeepable, fill: fill, stroke: stroke, radius: radius,
+                                 value: $secretValue, remember: $rememberSecret, onAllow: allow, onDeny: deny)
     }
 
     /// "Claude wants to run Bash · 2 more" on one line, cut short where the pill runs out of room.
@@ -135,7 +155,24 @@ struct ApprovalView: View {
         }
     }
 
+    @ViewBuilder
     private var cardBody: some View {
+        if let secret = approval.secret {
+            VStack(alignment: .leading, spacing: NookTheme.Spacing.sm) {
+                HStack(spacing: NookTheme.Spacing.sm) {
+                    headerIcon.frame(width: 14, height: 14)
+                    inlineTitle
+                }
+                .padding(.horizontal, NookTheme.Spacing.xs)
+                secretForm(secret, fill: NookTheme.surface, stroke: secret.warning ? NookTheme.coral.opacity(0.35) : NookTheme.fieldStroke,
+                           radius: NookTheme.Radius.panel)
+            }
+        } else {
+            plainCardBody
+        }
+    }
+
+    private var plainCardBody: some View {
         VStack(alignment: .leading, spacing: NookTheme.Spacing.md) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: NookTheme.Spacing.md) {
@@ -199,6 +236,10 @@ struct ApprovalView: View {
         } else if !approval.diff.isEmpty {
             Image(icon: "pencil.line")
                 .font(NookTheme.font(13, .semibold))
+                .foregroundStyle(NookTheme.amber)
+        } else if approval.secret != nil {
+            Image(icon: "key.fill")
+                .font(NookTheme.font(12, .semibold))
                 .foregroundStyle(NookTheme.amber)
         } else if approval.danger {
             Image(icon: "exclamationmark.triangle.fill")
