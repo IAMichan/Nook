@@ -18,7 +18,8 @@ use super::{BridgedChat, ChatBridge, ChatKind, ChatMedia, InboxMessage, Receipt}
 
 /// The port the helper listens on, on 127.0.0.1 only (the same as on the Mac).
 pub const PORT: u16 = 29373;
-/// Chats one read lists, and messages it reads per chat that moved.
+/// Chats one read lists per linked app (`perApp`, so a quiet app such as LinkedIn is not crowded out by a busy one),
+/// and messages it reads per chat that moved.
 pub const CHAT_COUNT: usize = 40;
 pub const HISTORY: usize = 30;
 /// Nook's id of a message from the helper: `nook-<chat>-<message>`.
@@ -621,7 +622,8 @@ impl ChatdClient {
     }
 
     pub async fn chats(&self, limit: usize) -> Result<Vec<ServiceChat>, String> {
-        Ok(chats(&self.call(reqwest::Method::GET, "/v1/chats", &[("limit", limit.to_string())], None).await?))
+        let query = [("limit", limit.to_string()), ("perApp", "1".to_string())];
+        Ok(chats(&self.call(reqwest::Method::GET, "/v1/chats", &query, None).await?))
     }
 
     /// A chat's newest messages, or (with `ids`) those messages wherever they are.

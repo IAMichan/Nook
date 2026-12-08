@@ -19,6 +19,8 @@ license, because it is built on the [mautrix](https://github.com/mautrix) bridge
   message Nook shows, so scrolling back has no end but the chat's start. `?ids=<id>,<id>` reads those messages
   wherever they are: the live line names the message an edit, a deletion, an emoji or a vote changed (`messageID`), so
   Nook reads it again also when it is older than the newest it reads.
+  `GET /v1/chats?limit=<n>&perApp=1` lists the newest `n` chats of each linked app instead of the newest `n` of all,
+  so a quiet app (LinkedIn) keeps its chats in Nook however busy another one (WhatsApp) is.
   Each chat in `/v1/chats` carries `capabilities`: what its network takes in that chat, from bridgev2's
   `GetCapabilities` (the `com.beeper.room_features` Beeper's own app reads): edits and deletions and for how long
   after sending, emoji, answers, each kind of file, polls, places, the longest text, archiving and marking unread

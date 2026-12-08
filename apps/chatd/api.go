@@ -362,7 +362,9 @@ func limitParam(r *http.Request, fallback, most int) int {
 }
 
 func (a *API) chats(w http.ResponseWriter, r *http.Request) {
-	rooms, err := a.store.Rooms(me, limitParam(r, 50, 500))
+	// `perApp=1`: `limit` counts per linked app, so every app brings its newest chats however busy the others are.
+	perApp := r.URL.Query().Get("perApp") == "1"
+	rooms, err := a.store.Rooms(me, limitParam(r, 50, 500), perApp)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -1359,6 +1359,8 @@ final class ChatServiceBridge: ObservableObject, ChatBridge {
 
     /// The chat service Nook reads: its own helper.
     static var base: URL { ChatHelper.base }
+    /// The newest chats of each linked app the list brings (`perApp`): a quiet app (LinkedIn) keeps its chats in Nook
+    /// however busy another one (WhatsApp) is.
     private static let chatCount = 40
     private static let history = 30
 
@@ -1464,7 +1466,7 @@ final class ChatServiceBridge: ObservableObject, ChatBridge {
         if !live.isConnecting, let url = socket?.url { live.connect(url, token: token) }
         if ChatLinker.shared.networks.isEmpty { await ChatLinker.shared.refresh() }
         do {
-            var listed = ChatServiceData.chats(try await get("/v1/chats", ["limit": String(Self.chatCount)], token: token))
+            var listed = ChatServiceData.chats(try await get("/v1/chats", ["limit": String(Self.chatCount), "perApp": "1"], token: token))
                 .filter { !skips($0.app) }
             // What Beeper had set for these chats (pinned, muted, archived), once, when someone moved over from it.
             let archived = await BeeperImporter.shared.apply(to: listed, in: self)

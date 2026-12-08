@@ -269,3 +269,39 @@ func TestAChangeNamesItsMessage(t *testing.T) {
 		t.Fatalf("by id: %v %+v", err, list)
 	}
 }
+
+// A quiet app's chats stay in the list per app however many newer chats a busy app has.
+func TestStoreRoomsPerBridge(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.UnixMilli(1_000_000)
+	friend := id.UserID("@whatsapp_friend:" + serverName)
+	text := &event.Content{Parsed: &event.MessageEventContent{MsgType: event.MsgText, Body: "hi"}}
+	for i := 0; i < 5; i++ {
+		room := id.RoomID("!busy" + string(rune('a'+i)) + ":" + serverName)
+		if err = store.CreateRoom(room, "local-whatsapp", "Busy", "", true, start); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = store.Add("", room, friend, event.EventMessage, text, start.Add(time.Duration(10+i)*time.Second), "")
+	}
+	quiet := id.RoomID("!quiet:" + serverName)
+	if err = store.CreateRoom(quiet, "local-linkedin", "Quiet", "", true, start); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = store.Add("", quiet, friend, event.EventMessage, text, start.Add(time.Second), "")
+
+	all, _ := store.Rooms(me, 3, false)
+	if len(all) != 3 || all[0].Bridge != "local-whatsapp" || all[2].Bridge != "local-whatsapp" {
+		t.Fatalf("newest of all: %+v", all)
+	}
+	per, _ := store.Rooms(me, 3, true)
+	bridges := map[string]int{}
+	for _, room := range per {
+		bridges[room.Bridge]++
+	}
+	if len(per) != 4 || bridges["local-whatsapp"] != 3 || bridges["local-linkedin"] != 1 || per[3].ID != quiet {
+		t.Fatalf("newest per app: %+v", bridges)
+	}
+}
