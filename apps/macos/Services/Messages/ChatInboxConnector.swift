@@ -61,6 +61,21 @@ final class ChatInboxConnector: ContextSource {
         ChatCaptureService.shared.isShown(thread) && !BridgeChats.withholds(app: thread.app)
     }
 
+    /// The chat a message tool's `to` means, by the name the Chats tab shows, with its app's name: an agent often passes
+    /// a chat's id ("whatsapp#316…@s.whatsapp.net") or a number, which a plan step or approval should not show. The
+    /// same pick `chat_send` sends to (`ChatInbox.pick`), so the line names the chat the message will go to; nil when
+    /// no shown chat or several fit, or off the main thread (a step's summary is drawn on it).
+    nonisolated static func shownChat(_ to: String, app: String? = nil) -> (app: String, name: String)? {
+        let wanted = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty, Thread.isMainThread else { return nil }
+        return MainActor.assumeIsolated {
+            let appID = app.flatMap { $0.isEmpty ? nil : (MessagingApps.app(named: $0)?.id ?? $0.lowercased()) }
+            guard let thread = ChatCaptureService.shared.loadedInbox.thread(named: wanted, app: appID, among: reveals),
+                  !thread.name.isEmpty else { return nil }
+            return (MessagingApps.app(id: thread.app)?.name ?? thread.app, thread.name)
+        }
+    }
+
     /// The apps with at least one shown chat Nook can write in, by name: the same routes the Chats tab sends through.
     static func writableApps() -> [String] {
         let capture = ChatCaptureService.shared
@@ -141,7 +156,9 @@ final class ChatInboxConnector: ContextSource {
                     let to = AppData.string(input["to"]).trimmingCharacters(in: .whitespaces)
                     let app = AppData.string(input["app"]).trimmingCharacters(in: .whitespaces)
                     let name = app.isEmpty ? tr("chats.source.title") : (MessagingApps.app(named: app)?.name ?? app)
-                    return tr("chats.tool.send", name, to, AppData.string(input["message"]))
+                    // The chat by its name, never its id: "WhatsApp → Anna", not "WhatsApp → whatsapp#316…".
+                    let chat = ChatInboxConnector.shownChat(to, app: app)
+                    return tr("chats.tool.send", chat?.app ?? name, chat?.name ?? to, AppData.string(input["message"]))
                 },
                 tag: { _ in (tr("plan.tag.sends"), .caution) },
                 run: { input in
