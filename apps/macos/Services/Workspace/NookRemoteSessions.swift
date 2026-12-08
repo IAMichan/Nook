@@ -78,3 +78,63 @@ struct NookRemoteSession: Equatable, Identifiable, Sendable {
         }
     }
 }
+
+/// A new session on another computer from what the composer chose here: that computer offers its own agents and the
+/// folders it works in (`LaunchOptions`, `options`), so each choice is matched to one of those, or left to its default.
+enum NookRemoteLaunch {
+    /// The choices that matter there; the rest (accounts, MCP servers, worktree roots) belong to this Mac.
+    struct Choice: Equatable, Sendable {
+        var agent: String
+        var model: String = ""
+        var plan = false
+        var worktree = false
+        var permission: String? = nil
+        var effort: String? = nil
+        /// The folder typed or found for that computer, its path there.
+        var folder = ""
+        /// This Mac's project, whose name may match a folder there.
+        var localProject = ""
+        var task: String
+    }
+
+    /// The project there: the folder chosen for it (its path, or its name), else one named as this Mac's project, else
+    /// that computer's default. Nil when it offers none.
+    static func project(_ choice: Choice, in options: LaunchOptions) -> LaunchOptions.Project? {
+        func key(_ path: String) -> String {
+            var text = path.replacingOccurrences(of: "\\", with: "/").lowercased()
+            while text.hasSuffix("/") { text.removeLast() }
+            return text
+        }
+        func name(_ path: String) -> String { key(path).split(separator: "/").last.map(String.init) ?? "" }
+        let folder = choice.folder.trimmingCharacters(in: .whitespaces)
+        if !folder.isEmpty, folder != "~" {
+            if let exact = options.projects.first(where: { key($0.path) == key(folder) }) { return exact }
+            if let named = options.projects.first(where: { $0.name.lowercased() == name(folder) || name($0.path) == name(folder) }) {
+                return named
+            }
+        }
+        let local = name(choice.localProject)
+        if !local.isEmpty,
+           let named = options.projects.first(where: { $0.name.lowercased() == local || name($0.path) == local }) {
+            return named
+        }
+        return options.projects.first { $0.path == options.defaultProject } ?? options.projects.first
+    }
+
+    /// What `start` sends; nil when that computer offers no agent or no folder. A choice it does not offer is left out,
+    /// so it keeps its own default.
+    static func request(_ choice: Choice, options: LaunchOptions) -> LaunchRequest? {
+        guard let agent = options.agents.first(where: { $0.id == choice.agent })
+                ?? options.agents.first(where: { $0.id == options.defaultAgent }) ?? options.agents.first,
+              let project = project(choice, in: options) else { return nil }
+        let model = agent.models?.contains(where: { $0.id == choice.model }) == true ? choice.model : nil
+        var request = LaunchRequest(agent: agent.id, project: project.path, task: choice.task, title: nil,
+                                    plan: choice.plan && agent.canPlan, worktree: choice.worktree && project.canWorktree,
+                                    model: model)
+        if let permission = choice.permission, agent.permissions?.contains(where: { $0.id == permission }) == true {
+            request.permission = permission
+        }
+        if let effort = choice.effort, agent.efforts?.contains(where: { $0.id == effort }) == true { request.effort = effort }
+        return request
+    }
+}

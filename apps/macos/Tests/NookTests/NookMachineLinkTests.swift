@@ -114,3 +114,47 @@ final class NookRemoteSessionTests: XCTestCase {
         XCTAssertEqual(all.first?.folderName, "shop")
     }
 }
+
+/// A new session on another computer from the composer's choices (`NookRemoteLaunch`).
+final class NookRemoteLaunchTests: XCTestCase {
+    private let options = LaunchOptions(
+        agents: [LaunchOptions.Agent(id: "claude", name: "Claude Code", canPlan: true,
+                                     models: [LaunchOptions.Model(id: "opus", name: "Opus")],
+                                     permissions: [LaunchOptions.Model(id: "acceptEdits", name: "Edits")]),
+                 LaunchOptions.Agent(id: "codex", name: "Codex", canPlan: false)],
+        projects: [LaunchOptions.Project(path: "C:\\code\\shop", name: "shop", canWorktree: true),
+                   LaunchOptions.Project(path: "C:\\code\\site", name: "site", canWorktree: false)],
+        defaultAgent: "codex", defaultProject: "C:\\code\\site", defaultPlan: false, defaultWorktree: false)
+
+    func testTheFolderIsFoundByPathThenNameThenThisMacsProject() {
+        var choice = NookRemoteLaunch.Choice(agent: "claude", folder: "c:/code/shop/", task: "")
+        XCTAssertEqual(NookRemoteLaunch.project(choice, in: options)?.name, "shop")
+        choice.folder = "~"
+        choice.localProject = "/Users/me/code/Shop"
+        XCTAssertEqual(NookRemoteLaunch.project(choice, in: options)?.name, "shop")
+        choice.localProject = "/Users/me/code/other"
+        XCTAssertEqual(NookRemoteLaunch.project(choice, in: options)?.name, "site", "its default")
+    }
+
+    func testOnlyWhatThatComputerOffersGoesAlong() {
+        let choice = NookRemoteLaunch.Choice(agent: "claude", model: "sonnet", plan: true, worktree: true,
+                                             permission: "bypassPermissions", folder: "shop", task: "Fix it")
+        let request = NookRemoteLaunch.request(choice, options: options)
+        XCTAssertEqual(request?.agent, "claude")
+        XCTAssertEqual(request?.project, "C:\\code\\shop")
+        XCTAssertNil(request?.model, "a model it does not offer keeps its default")
+        XCTAssertNil(request?.permission, "never more access than it offers")
+        XCTAssertEqual(request?.plan, true)
+        XCTAssertEqual(request?.worktree, true)
+        XCTAssertEqual(request?.task, "Fix it")
+    }
+
+    func testAnAgentItDoesNotHaveFallsBackToItsDefault() {
+        let choice = NookRemoteLaunch.Choice(agent: "gemini", plan: true, worktree: true, folder: "site", task: "x")
+        let request = NookRemoteLaunch.request(choice, options: options)
+        XCTAssertEqual(request?.agent, "codex")
+        XCTAssertEqual(request?.plan, false, "codex cannot plan")
+        XCTAssertEqual(request?.worktree, false, "site is no repository")
+        XCTAssertNil(NookRemoteLaunch.request(choice, options: LaunchOptions(agents: [], projects: [], defaultAgent: nil, defaultProject: nil, defaultPlan: false, defaultWorktree: false)))
+    }
+}

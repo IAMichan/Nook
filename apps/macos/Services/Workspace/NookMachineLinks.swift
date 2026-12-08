@@ -116,6 +116,16 @@ final class NookMachineLinks: ObservableObject {
         return await self.request(machine, request)
     }
 
+    /// What a new session there can start with: its agents and the folders it works in.
+    func launchOptions(_ machine: String) async -> LaunchOptions? {
+        await request(machine, CompanionRequest(op: .options))?.launch
+    }
+
+    /// Starts a session there; the answer's `created` is its id there.
+    func start(_ machine: String, launch: LaunchRequest) async -> CompanionResponse? {
+        await request(machine, CompanionRequest(op: .start, launch: launch), timeout: 60)
+    }
+
     /// Stops the turn a session there runs.
     func stop(_ machine: String, session: String, turn: String?) async -> CompanionResponse? {
         var request = CompanionRequest(op: .stop, session: session)

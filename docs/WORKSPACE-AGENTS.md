@@ -314,9 +314,14 @@ from the live connection as the phone gets them (`SessionDigest`, with the same 
 leaves its rows out. Opening one shows `NookRemoteSessionPanel`: the conversation follows live (`timeline` once, then
 `watch` from the last entry the Mac has, again after every reconnect; `TimelineDelta` applies what changed), what it
 waits for (allow, always allow, deny; or the options of its questions), a field that sends (`send`) and Stop (`stop`).
-Nothing of it runs on the Mac or goes over SSH, so it needs no WSL. Not yet: starting a new session there from the
-composer (the protocol's `options` and `start` are there), the row's menu actions (rename, settle, snooze) and the side
-panels (files, diff, terminals).
+Nothing of it runs on the Mac or goes over SSH, so it needs no WSL.
+
+A new session starts there from the composer: pick that computer under **Runs on**. Its folder is one that computer
+offers (`options`, `LaunchOptions`), found by the name of the project chosen here, a folder typed, or its default
+(`NookRemoteLaunch`); the agent, model, plan mode, worktree, access and effort go along only when that computer offers
+them, otherwise it keeps its own default. `start` runs it there and the composer opens its row. "Runs on" shows such a
+computer's state from its live connection, and *Automatic* does not pick it yet. Not yet: the row's menu actions
+(rename, settle, snooze) and the side panels (files, diff, terminals).
 
 ### Sessions across several repositories
 

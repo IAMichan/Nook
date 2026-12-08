@@ -305,6 +305,10 @@ extension NewSessionComposer {
     /// Points the folder on `machine` at this Mac's `project`: the folder it used there before, else the one the machine
     /// has (`RemoteFolderFinder`), else a clone made there now. A folder you type meanwhile is kept.
     func followProject(_ project: String, on machine: RemoteMachine) {
+        // A computer with Nook says which folders it works in itself.
+        if let pairing = machine.nookMachine, !ScratchProjects.isScratch(project) {
+            return followOnNookComputer(project, pairing: pairing)
+        }
         guard !project.isEmpty, !ScratchProjects.isScratch(project) else {
             remoteFolderNeedsTyping = true
             return
@@ -322,7 +326,7 @@ extension NewSessionComposer {
     /// Nothing found and nothing to clone: the folder used there last, to type over.
     func findRemoteFolder(on machine: RemoteMachine, project: String? = nil) {
         let project = project ?? config.projectPath
-        guard !project.isEmpty, !ScratchProjects.isScratch(project), machine.folder(for: project) == nil,
+        guard machine.nookMachine == nil, !project.isEmpty, !ScratchProjects.isScratch(project), machine.folder(for: project) == nil,
               RemotePasswords.shared.isUnlocked(machine) else { return }
         let fallback = remoteFolder.isEmpty ? (UserDefaults.standard.string(forKey: "agents.remoteFolder." + machine.id) ?? "~") : remoteFolder
         // Empty while it looks, so a session can not start in the folder of another project.
@@ -605,6 +609,10 @@ extension NewSessionComposer {
     /// agent and worktree choices.
     func start(background: Bool = false) {
         guard canStart else { return }
+        // On a computer with Nook the session starts in Nook there, over its live connection.
+        if let machine = remoteMachine, let pairing = machine.nookMachine {
+            return startOnNookComputer(pairing, machineName: machine.name, background: background)
+        }
         if !comparing.isEmpty, remoteMachine == nil { return startComparison(background: background) }
         starting = true
         error = nil
