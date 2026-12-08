@@ -24,6 +24,8 @@ struct RemoteMachinesSection: View {
     @State private var localBalance = LocalBalance.level()
     /// The sheet that adds a computer with Nook by its machine code (`AddNookMachineSheet`).
     @State private var addingNook = false
+    /// The live connection to each computer added with a machine code: its status replaces the last test's.
+    @ObservedObject private var links = NookMachineLinks.shared
 
     var body: some View {
         // The explanation while there is no machine, the list once there is; never an empty list under a heading.
@@ -69,12 +71,15 @@ struct RemoteMachinesSection: View {
         Section {
             ForEach(machines) { machine in
                 let result = results[machine.id]
+                let live = links.state(machine.nookMachine)
                 ConnectionRow(title: machine.name,
                               status: testing.contains(machine.id) ? .connecting
-                                  : result.map { $0.ok ? .connected : .unreachable } ?? .notLinked,
+                                  : live.map(NookMachineLiveText.status) ?? result.map { $0.ok ? .connected : .unreachable } ?? .notLinked,
                               statusText: testing.contains(machine.id) ? tr("remote.testing")
-                                  : result.map { $0.ok ? tr("remote.reachable") : tr("remote.unreachable") } ?? tr("remote.untested"),
-                              detail: machine.host + (machine.port.map { ":\($0)" } ?? ""),
+                                  : live.map(NookMachineLiveText.statusText)
+                                  ?? result.map { $0.ok ? tr("remote.reachable") : tr("remote.unreachable") } ?? tr("remote.untested"),
+                              detail: live?.isConnected == true ? NookMachineLiveText.sessions(live?.sessions ?? [])
+                                  : machine.host + (machine.port.map { ":\($0)" } ?? ""),
                               removal: ConnectionRemoval(title: tr("remote.remove"), question: tr("confirm.remove", machine.name),
                                                          detail: tr("confirm.removeMachine.detail")) {
                                   RemoteMachines.remove(id: machine.id)
@@ -83,7 +88,7 @@ struct RemoteMachinesSection: View {
                                   if let pairing = machine.nookMachine { MachineTunnels.shared.forget(pairing) }
                                   machines = RemoteMachines.load()
                               },
-                              startsOpen: askPassword.contains(machine.id)) {
+                              startsOpen: askPassword.contains(machine.id) || live?.phase == .offline) {
                     Image(icon: "server.rack")
                         .font(NookTheme.font(16))
                         .foregroundStyle(NookTheme.textSecondary)
@@ -98,6 +103,9 @@ struct RemoteMachinesSection: View {
                         }
                     }
                 } expanded: {
+                    if let live, let pairing = machine.nookMachine {
+                        NookMachineLiveDetails(name: machine.name, state: live) { links.reconnect(pairing) }
+                    }
                     if let result {
                         SettingNote(result.text, tone: result.ok ? .success : .warning)
                     }

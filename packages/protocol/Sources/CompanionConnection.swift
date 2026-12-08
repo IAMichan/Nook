@@ -148,7 +148,7 @@ final class CompanionChannel: @unchecked Sendable {
         request.compression = CompanionWire.available ? true : nil
         let payload = try CompanionWire.encode(request, compress: compress && CompanionWire.available)
         let sealed = try CompanionSeal.seal(payload, pairingKey: key, deviceID: deviceID, direction: .request)
-        guard let signed = DeviceKeyStore.signIfBound(sealed, id: deviceID),
+        guard let signed = CompanionRequestSigner.sign(sealed, deviceID),
               let framed = CompanionFrameReader.frame(signed) else { throw CompanionClientError.badRequest }
         return framed
     }
@@ -624,6 +624,29 @@ enum RouteDiagnostics {
             continuation = nil
             lock.unlock()
             c?.resume(returning: value)
+        }
+    }
+}
+
+/// Signs a sealed request with this device's own key once the other side took it (`CompanionDeviceKey`): the iPhone sets
+/// it to its `DeviceKeyStore` at launch; a Mac connecting to a Nook computer sends requests sealed only, as before.
+enum CompanionRequestSigner {
+    nonisolated(unsafe) static var sign: @Sendable (Data, String) -> Data? = { sealed, _ in sealed }
+}
+
+/// What a connection to the other side ran into.
+enum CompanionClientError: LocalizedError {
+    case refused(CompanionError?)
+    case storage, badRequest, timeout, closed, tooManyMacs
+
+    var errorDescription: String? {
+        switch self {
+        case .refused: return String(localized: "Your Mac refused the code.")
+        case .storage: return String(localized: "The key could not be saved.")
+        case .badRequest: return String(localized: "Unreadable reply from your Mac.")
+        case .timeout: return String(localized: "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale.")
+        case .closed: return String(localized: "The connection was lost.")
+        case .tooManyMacs: return String(localized: "This iPhone is paired with as many computers as it can keep. Unpair one first.")
         }
     }
 }

@@ -235,6 +235,9 @@ final class CompanionClient: ObservableObject {
     }
 
     init() {
+        // Every request to a Mac that took this phone's key is signed with it (`CompanionChannel.frame`).
+        CompanionRequestSigner.sign = { DeviceKeyStore.signIfBound($0, id: $1) }
+        ClockOffsets.log = .phone
         pairings = PairingStore.load()
         phase = .unpaired
         loadActive()
@@ -2168,11 +2171,6 @@ extension CompanionDiagnosticsLog {
         .appendingPathComponent("companion-diagnostics.ndjson"))
 }
 
-extension CompanionRoute {
-    /// The kind of route for the diagnostics log: never its address.
-    var logKind: String { isRelay ? "relay" : kind.rawValue }
-}
-
 /// Messages that wait for a Mac, one file per Mac (`name`), of the app, that only opens while the phone is unlocked.
 enum OutboxStore {
     private static func url(_ name: String) -> URL? {
@@ -2197,21 +2195,6 @@ enum OutboxStore {
 }
 
 
-enum CompanionClientError: LocalizedError {
-    case refused(CompanionError?)
-    case storage, badRequest, timeout, closed, tooManyMacs
-
-    var errorDescription: String? {
-        switch self {
-        case .refused: return String(localized: "Your Mac refused the code.")
-        case .storage: return String(localized: "The key could not be saved.")
-        case .badRequest: return String(localized: "Unreadable reply from your Mac.")
-        case .timeout: return String(localized: "Your Mac does not answer. Is the companion on, and is the Mac awake? Away from home it needs “Reach this Mac away from home” or Tailscale.")
-        case .closed: return String(localized: "The connection was lost.")
-        case .tooManyMacs: return String(localized: "This iPhone is paired with as many computers as it can keep. Unpair one first.")
-        }
-    }
-}
 
 /// Finds the Mac on the local network by the Bonjour service its companion server announces
 /// (`CompanionConstants.bonjourType`, named after the Mac), and where it listens now.

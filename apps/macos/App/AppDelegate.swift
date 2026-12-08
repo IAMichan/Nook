@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             remove: { SecretStore.remove($0) })
         // Computers added with a machine code: ssh reaches them through Nook's tunnel (`MachineTunnels`).
         MachineTunnels.shared.start()
+        // And a live connection to each, which knows before you use it whether it is there, and why not.
+        NookMachineLinks.shared.start()
         model.start()
         UpdateTrialRunner.startWatching()
         if let rollback = UpdateTrialRunner.rollbackToReport { AppUpdater.shared.reportRollback(rollback) }

@@ -88,6 +88,11 @@ struct CompanionEndpoint: Codable, Equatable, Sendable {
     var tailnet: Bool?
 }
 
+extension CompanionRoute {
+    /// The kind of route for the diagnostics log: never its address.
+    var logKind: String { isRelay ? "relay" : kind.rawValue }
+}
+
 enum CompanionRoutes {
     /// The order of preference: this device, the local network, the tailnet (or another VPN), the internet.
     static func rank(_ route: CompanionRoute) -> Int {
