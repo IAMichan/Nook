@@ -12,6 +12,8 @@ struct AgentsTab: View {
     @ObservedObject var viewModel: PanelViewModel
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var finishedMarks = FinishedSessions.shared
+    /// The sessions on other computers come and change over their live connection.
+    @ObservedObject private var machineLinks = NookMachineLinks.shared
     @ObservedObject private var visits = SessionVisits.shared
     /// The sessions open as tabs in the session's header (`SessionTabStrip`).
     @ObservedObject private var sessionTabs = SessionTabs.shared
@@ -39,6 +41,8 @@ struct AgentsTab: View {
         case live(AgentSession)
         case past(PastSession)
         case run(UUID)
+        /// A session in Nook on another computer (`NookRemoteSessionID`).
+        case remote(String)
         case pullRequests
         case issues
         case actions
@@ -471,6 +475,7 @@ struct AgentsTab: View {
         if id.hasPrefix("run:"), let uuid = UUID(uuidString: String(id.dropFirst(4))), app.workspace.run(uuid) != nil {
             return .run(uuid)
         }
+        if !app.demoMode, NookRemoteSessionID.parse(id) != nil { return .remote(id) }
         if let session = live.first(where: { $0.id == id }) { return .live(session) }
         // The session you have open ended (its agent closed it, its process quit): it stays open, as its transcript once that
         // is read, otherwise as it last read. Only a session you did not have open gives way to what waits or works.
@@ -496,6 +501,7 @@ struct AgentsTab: View {
         case .live(let session): return session.id
         case .past(let session): return "past:" + session.id
         case .run(let id): return "run:" + id.uuidString
+        case .remote(let id): return id
         case .pullRequests: return AgentsPage.pullRequests
         case .issues: return AgentsPage.issues
         case .actions: return AgentsPage.actions
@@ -566,6 +572,7 @@ struct AgentsTab: View {
             let run = app.workspace.run(id)
             return .run(id, directory: run?.workingDirectory ?? "", docked: run?.remote == nil,
                         working: run?.status.isActive ?? false)
+        case .remote(let id): return .remote(id)
         case .pullRequests: return .pullRequests
         case .issues: return .issues
         case .actions: return .actions
@@ -587,6 +594,7 @@ private struct AgentsDetail: View, Equatable {
         case live(AgentSession, profileID: String?)
         case past(PastSession, profileID: String?)
         case run(UUID, directory: String, docked: Bool, working: Bool)
+        case remote(String)
         case pullRequests, issues, actions, terminals, browser, worktrees, simulator
         case new(demo: Bool, directory: String, profileID: String?)
     }
@@ -632,6 +640,9 @@ private struct AgentsDetail: View, Equatable {
             }
             // Each session gets its own panel state: nothing (a pending "restore files" above all) carries over.
             .id("run:" + id.uuidString)
+        case .remote(let id):
+            NookRemoteSessionPanel(id: id)
+                .id(id)
         case .pullRequests: PullRequestsPanel()
         case .issues: IssuesPanel()
         case .actions: ActionsPanel()

@@ -29,6 +29,9 @@ struct NookMachine: Codable, Equatable, Identifiable, Sendable {
     /// Where it said it can be reached since it was paired.
     var endpoints: [CompanionEndpoint] = []
 
+    /// Whether ssh reaches it too (it offered SSH when it was paired). Sessions there never need it.
+    var hasSSH: Bool { !user.isEmpty }
+
     /// This machine after it said where it is now (`hello`): its addresses, and its relay when it named one (an empty
     /// relay means it turned the relay off). Nil fields keep what was known.
     func reporting(endpoints: [CompanionEndpoint]?, relay: String?) -> NookMachine {
@@ -116,7 +119,7 @@ enum NookMachines {
     static func sshConfig(_ machines: [NookMachine], home: String = NSHomeDirectory()) -> String {
         var text = "# Written by Nook (Settings › Machines › Add a Nook computer). Changes here are overwritten.\n"
         let folder = directory(home: home)
-        for machine in machines.sorted(by: { $0.alias < $1.alias }) {
+        for machine in machines.filter(\.hasSSH).sorted(by: { $0.alias < $1.alias }) {
             text += """
 
             Host \(machine.alias)

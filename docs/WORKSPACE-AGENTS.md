@@ -244,20 +244,28 @@ timeline says the agent was told, with the note itself behind it. The same for e
 
 ### A Nook computer as a machine
 
-A Windows or Linux computer with Nook can be a machine without Tailscale, an open port or an ssh config by hand, as
-t3code pairs a host with a one-time code and runs its agents in WSL on Windows:
+A Windows or Linux computer with Nook can be a machine without Tailscale, an open port or an ssh config by hand. As
+in t3code, where a client pairs with a host's one-time link and then drives the agents that run in the host's own
+server, the sessions run in Nook on that computer and the Mac drives them over one live companion connection
+(`NookMachineLinks`, below). Setting it up is one code:
 
-1. On that computer, Settings › Devices › Machines › **Use this computer from your Mac** › **Set up**. On Windows this
-   installs WSL with Ubuntu when it is missing (Windows asks for an administrator and a restart, and you make your Linux
-   user once), then the SSH server, git and Perl in the distribution (`src-tauri/src/companion/machine_host.rs`). A
-   freshly installed SSH server is not started as a service: nothing listens on a port. On Linux the tunnel goes to the
-   computer's own SSH server (`127.0.0.1:22`), which you install yourself.
-2. **Show code** gives a machine code, `nook://machine?…` (`PairingLink.machine`): a companion pairing code that a
-   phone refuses, valid five minutes and once.
-3. On the Mac, Settings › Machines › **A PC with Nook** › **Add with a code…** pairs with it (`hello`), sends Nook's own
-   SSH key (`~/.nook/ssh/id_ed25519`, made once) with `machine`, which that computer adds to the login there and
-   answers with the user, whether it is ready and the agents its login shell finds (`MachineDigest`). The machine is then
-   an ordinary machine under the alias `<name>.nook` (`NookMachines`, `MachineTunnels`).
+1. On that computer, Settings › Devices › Machines › **Use this computer from your Mac** › **Show code** gives a machine
+   code, `nook://machine?…` (`PairingLink.machine`): a companion pairing code that a phone refuses, valid five minutes
+   and once. Nothing has to be installed first.
+2. On the Mac, Settings › Machines › **A PC with Nook** › **Add with a code…**: pasting the code pairs at once
+   (`hello`) and the Mac connects. The machine is kept under the alias `<name>.nook` (`NookMachines`, `MachineTunnels`).
+3. On Windows the same screen checks **Windows Firewall** (`src-tauri/src/companion/firewall.rs`). Nook installs per
+   user, so Windows only asks once, for the network the computer was on then, and silently drops connections on any
+   other network (or after *Cancel*): the Mac then only gets there through the relay. **Allow** removes the inbound
+   rules that block Nook's program and adds one that allows it over TCP on every profile, after one UAC prompt. Every
+   connection still has to prove a pairing key before it gets anything.
+
+SSH is optional. With **SSH from your Mac (optional)** › **Set up** on that computer (on Windows: WSL with Ubuntu,
+then the SSH server, git and Perl in the distribution, `src-tauri/src/companion/machine_host.rs`; on Linux the
+computer's own SSH server at `127.0.0.1:22`), pairing also sends Nook's own SSH key (`~/.nook/ssh/id_ed25519`) with
+`machine`, which that computer adds to the login there and answers with the user and the agents its login shell finds
+(`MachineDigest`). Without it the pairing holds and `NookMachine.hasSSH` is false: the machine gets no block in the ssh
+config below.
 
 ssh reaches the alias through Nook: `~/.nook/ssh/config` has a block per machine with its user, Nook's key, its own
 `known_hosts` (trust on first use: the tunnel is already sealed with the pairing key) and `ProxyCommand /usr/bin/nc -U
@@ -270,8 +278,7 @@ its own `sshd -i` in WSL as root, so WSL runs as long as a session does. Session
 browser tools then work as on any machine, and `ssh <name>.nook` works in a terminal too.
 
 A computer paired as a machine gets the session scopes (read, approve, operate; never chats, music or Nook's own
-conversations): it already logs in there over SSH, so following and steering that computer's sessions adds nothing it
-could not do. Only it gets an answer to `machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
+conversations): following and steering that computer's sessions is what it is paired for. Only it gets an answer to `machine` and `tunnel`. Away from home it works once that computer's relay is on (Settings › Companion › *Reach this
 computer away from home*). The Mac learns the relay (and new addresses) from the computer's `hello`: at launch, and
 again from a tunnel that opens when it last asked more than ten minutes ago (`NookMachines.shouldRefresh`), so a relay
 turned on there later is known after the next use at home, without restarting Nook. Not yet: Nook on Windows or Linux adding such a computer itself (the Rust client is there,
@@ -298,6 +305,18 @@ retries, with the same parts as the iPhone companion (packages/protocol, `Compan
   off, and what to do about each.
 
 The row shows how it is connected (this network, Tailscale, relay) and how many sessions work or wait there.
+
+#### The sessions of a Nook computer on the Mac
+
+The sessions that run in Nook on that computer are rows of the Mac's own Agents list, beside the ones that run here
+(`NookRemoteSession`, list id `nook:<pairing id>:<session id>`), with that computer's name as their machine. They come
+from the live connection as the phone gets them (`SessionDigest`, with the same deltas), and a machine that is offline
+leaves its rows out. Opening one shows `NookRemoteSessionPanel`: the conversation follows live (`timeline` once, then
+`watch` from the last entry the Mac has, again after every reconnect; `TimelineDelta` applies what changed), what it
+waits for (allow, always allow, deny; or the options of its questions), a field that sends (`send`) and Stop (`stop`).
+Nothing of it runs on the Mac or goes over SSH, so it needs no WSL. Not yet: starting a new session there from the
+composer (the protocol's `options` and `start` are there), the row's menu actions (rename, settle, snooze) and the side
+panels (files, diff, terminals).
 
 ### Sessions across several repositories
 

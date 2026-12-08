@@ -70,10 +70,15 @@ final class MachineTunnels: @unchecked Sendable {
         let hello = CompanionRequest(op: .hello, text: MachineName.local)
         guard case .success(let (said, route)) = await Self.request(hello, key: link.key, routes: routes) else { return .failure(.unreachable) }
         guard said.ok else { return .failure(.refused(said.message)) }
+        // Sessions run in Nook there and are driven over this connection (`NookMachineLinks`), as t3code drives its
+        // server, so pairing needs nothing else. When that computer also offers SSH (WSL with its SSH server), ssh,
+        // git and a terminal can reach it too; without it the pairing still holds.
         let ask = CompanionRequest(op: .machine, text: publicKey)
-        guard case .success(let (answer, _)) = await Self.request(ask, key: link.key, routes: [route]) else { return .failure(.unreachable) }
-        guard answer.ok, let digest = answer.machine else { return .failure(.refused(answer.message)) }
-        guard digest.ready, NookMachines.isValidUser(digest.user) else { return .failure(.refused(digest.message ?? MachineDigest.Missing.sshInWsl.rawValue)) }
+        var sshUser = ""
+        if case .success(let (answer, _)) = await Self.request(ask, key: link.key, routes: [route]), answer.ok,
+           let digest = answer.machine, digest.ready, NookMachines.isValidUser(digest.user) {
+            sshUser = digest.user
+        }
 
         let id = PairedDevice.identifier(forKey: link.key)
         guard SecretStore.write(Base64URL.encode(link.key), account: NookMachines.keyAccount(id)) == errSecSuccess else {
@@ -82,7 +87,7 @@ final class MachineTunnels: @unchecked Sendable {
         var machines = NookMachines.load().filter { $0.id != id }
         let taken = Set(machines.map(\.alias)).union(RemoteMachines.load().map(\.host))
         let machine = NookMachine(id: id, name: said.macName ?? link.macName, alias: NookMachines.alias(for: said.macName ?? link.macName, taken: taken),
-                                  user: digest.user, host: link.host, port: link.port, alternates: link.alternates,
+                                  user: sshUser, host: link.host, port: link.port, alternates: link.alternates,
                                   relay: said.relay.flatMap { $0.isEmpty ? nil : $0 } ?? link.relay, endpoints: said.endpoints ?? [])
         machines.append(machine)
         NookMachines.save(machines)

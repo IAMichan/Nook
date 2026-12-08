@@ -74,3 +74,43 @@ final class NookMachineLinkTests: XCTestCase {
         }
     }
 }
+
+/// The sessions in Nook on another computer as rows of this Mac's list (`NookRemoteSessions`).
+final class NookRemoteSessionTests: XCTestCase {
+    private func digest(_ id: String, attention: String, items: [SessionDigest.Item] = [], updated: Double = 0) -> SessionDigest {
+        SessionDigest(id: id, title: "", agent: "Claude Code", attention: attention, folder: "C:\\code\\shop", branch: nil,
+                      updated: updated, excerpt: "", items: items)
+    }
+
+    func testAListIDKeepsTheSessionsOwnColons() {
+        let id = NookRemoteSessionID.make(machine: "f639eca7", session: "run:1234")
+        XCTAssertEqual(id, "nook:f639eca7:run:1234")
+        XCTAssertEqual(NookRemoteSessionID.parse(id)?.machine, "f639eca7")
+        XCTAssertEqual(NookRemoteSessionID.parse(id)?.session, "run:1234")
+        XCTAssertNil(NookRemoteSessionID.parse("run:1234"))
+        XCTAssertNil(NookRemoteSessionID.parse("nook:only"))
+    }
+
+    func testWhatWaitsComesFromTheItemsFirst() {
+        let approval = SessionDigest.Item(id: "a", kind: .approval, title: "Run npm test", detail: "", canAllow: true, options: [])
+        let question = SessionDigest.Item(id: "q", kind: .question, title: "Which?", detail: "", canAllow: false, options: [])
+        XCTAssertEqual(NookRemoteSession.status(digest("1", attention: "working", items: [approval])), .waiting)
+        XCTAssertEqual(NookRemoteSession.status(digest("1", attention: "working", items: [question])), .input)
+        XCTAssertEqual(NookRemoteSession.status(digest("1", attention: "working")), .working)
+        XCTAssertEqual(NookRemoteSession.status(digest("1", attention: "ready")), .finished)
+        XCTAssertEqual(NookRemoteSession.status(digest("1", attention: "idle")), .idle)
+    }
+
+    func testAnOfflineMachinesSessionsAreLeftOut() {
+        var online = NookMachineLinkState()
+        online.phase = .reconnecting
+        online.sessions = [digest("old", attention: "idle", updated: 1), digest("new", attention: "working", updated: 2)]
+        var offline = NookMachineLinkState()
+        offline.phase = .offline
+        offline.sessions = [digest("x", attention: "working")]
+        let all = NookRemoteSession.all(states: ["m1": online, "m2": offline], names: ["m1": "LaptopMichan"])
+        XCTAssertEqual(all.map(\.digest.id), ["new", "old"])
+        XCTAssertEqual(all.first?.machineName, "LaptopMichan")
+        XCTAssertEqual(all.first?.folderName, "shop")
+    }
+}

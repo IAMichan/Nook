@@ -41,14 +41,18 @@ extension AppModel {
     /// it and the one you left as visited, and that must not make every row again.
     func agentListEntries(live: [AgentSession], past: [PastSession], transcripts: [String: PastSession],
                           selected: String) -> AgentListEntries {
+        // The sessions in Nook on other computers (`NookMachineLinks`), driven over their live connection.
+        let remote = demoMode ? [] : NookRemoteSession.all(states: NookMachineLinks.shared.states,
+                                                           names: Dictionary(NookMachines.load().map { ($0.id, $0.name) },
+                                                                             uniquingKeysWith: { a, _ in a }))
         let key = AgentListMemo.Key(
-            runs: workspace.runs, live: live, past: past, transcripts: transcripts,
+            runs: workspace.runs, live: live, past: past, transcripts: transcripts, remote: remote,
             approvals: workspace.approvals.mapValues(\.count), questions: workspace.questions.mapValues(\.count),
             subagentsWorking: workspace.subagentsWorking, idleCompacting: workspace.idleCompacting,
             regeneratingTitles: workspace.regeneratingTitles, demoMode: demoMode, generation: agentListGeneration,
             period: Int(Date().timeIntervalSince1970 / AgentListMemo.period))
         if let memo = agentListMemo, memo.key == key { return memo.entries.seen(selected: selected, demoMode: demoMode) }
-        let entries = AgentListBuilder(app: self).entries(live: live, past: past, transcripts: transcripts)
+        let entries = AgentListBuilder(app: self).entries(live: live, past: past, transcripts: transcripts, remote: remote)
         agentListMemo = AgentListMemo(key: key, entries: entries)
         return entries.seen(selected: selected, demoMode: demoMode)
     }
@@ -67,6 +71,7 @@ struct AgentListMemo {
         let live: [AgentSession]
         let past: [PastSession]
         let transcripts: [String: PastSession]
+        let remote: [NookRemoteSession]
         let approvals: [UUID: Int]
         let questions: [UUID: Int]
         let subagentsWorking: Set<UUID>
@@ -117,13 +122,15 @@ private struct AgentListBuilder {
         linked = app.linkedProfiles
     }
 
-    func entries(live: [AgentSession], past: [PastSession], transcripts: [String: PastSession]) -> AgentListEntries {
+    func entries(live: [AgentSession], past: [PastSession], transcripts: [String: PastSession],
+                 remote: [NookRemoteSession] = []) -> AgentListEntries {
         let runs = app.demoMode ? [] : WorkspaceRunsSection.recent(app.workspace)
         // How many models each first session of a comparison has: counted once per change of the sessions.
         let comparisons = app.workspace.tables.comparisons
         let all = runs.map { item($0, comparisons: comparisons) } + live.map { item($0, transcript: transcripts[$0.id]) }
         let busyKeys = Set(all.filter(\.isBusy).map(\.finishKey))
-        let (built, standIn) = Self.subThreadsUnderParents(all, runs: app.workspace.runs)
+        let (shown, standIn) = Self.subThreadsUnderParents(all, runs: app.workspace.runs)
+        let built = shown + remote.map(item)
         let earlier = past.map { item($0) }.filter { !busyKeys.contains($0.finishKey) }
         return AgentListEntries(running: sorted(built), earlier: earlier, busyKeys: busyKeys, standIn: standIn)
     }
@@ -287,6 +294,35 @@ private struct AgentListBuilder {
             linesAdded: session.linesAdded,
             linesRemoved: session.linesRemoved,
             otherProjects: projectNames(session.otherProjects, own: session.cwd)
+        )
+    }
+
+    /// A session in Nook on another computer: its row as for one here, with that computer as its machine.
+    private func item(_ remote: NookRemoteSession) -> AgentListItem {
+        let status: AgentListItem.Status
+        switch remote.status {
+        case .waiting: status = .waiting
+        case .input: status = .input
+        case .failed: status = .failed
+        case .limited: status = .limited
+        case .working: status = .working
+        case .idle: status = .idle
+        case .finished: status = .finished
+        }
+        let digest = remote.digest
+        return AgentListItem(
+            id: remote.id,
+            folder: remote.folderName,
+            title: remote.title,
+            branch: digest.branch,
+            agent: digest.agent,
+            account: nil,
+            status: status,
+            started: remote.updated,
+            path: digest.path ?? digest.folder,
+            finishKey: remote.id,
+            machine: remote.machineName,
+            model: digest.model ?? ""
         )
     }
 

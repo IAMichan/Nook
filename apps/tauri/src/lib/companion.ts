@@ -154,6 +154,16 @@ export interface MachineHostStatus {
   message?: string | null;
 }
 
+/** What Windows Firewall does with Nook (`firewall::FirewallStatus`). */
+export interface FirewallStatus {
+  /** This platform has Windows Firewall. */
+  supported: boolean;
+  /** A rule lets Nook in and none blocks it; null when Windows did not say. */
+  allowed: boolean | null;
+  /** A rule blocks Nook. */
+  blocked: boolean;
+}
+
 /** What a paired phone may do (`CompanionScope`), in the Mac's order. */
 export const COMPANION_SCOPES = ["read", "approve", "operate", "chats", "music", "nookChat"] as const;
 export type CompanionScope = (typeof COMPANION_SCOPES)[number];
@@ -238,11 +248,14 @@ export const companion = {
   info: () => invoke<CompanionInfo>("companion_info"),
   setEnabled: (enabled: boolean) => invoke<CompanionInfo>("companion_set_enabled", { enabled }),
   beginPairing: (host?: string) => invoke<CompanionInfo>("companion_begin_pairing", { host }),
-  /** A machine code for another computer that runs its sessions here over SSH; turns the companion on when it is off. */
+  /** A code for a Mac that shows and drives the sessions here (and SSH, when set up); turns the companion on when it is off. */
   beginMachinePairing: (host?: string) => invoke<CompanionInfo>("companion_begin_machine_pairing", { host }),
   machineStatus: () => invoke<MachineHostStatus>("companion_machine_status"),
   /** Installs what this computer needs (WSL and its SSH server on Windows); rejects with what you still have to do. */
   machineSetUp: () => invoke<MachineHostStatus>("companion_machine_set_up"),
+  firewallStatus: () => invoke<FirewallStatus>("companion_firewall_status"),
+  /** Lets Nook in through Windows Firewall (one UAC prompt); rejects with "declined" when it was refused. */
+  firewallAllow: () => invoke<FirewallStatus>("companion_firewall_allow"),
   cancelPairing: () => invoke<CompanionInfo>("companion_cancel_pairing"),
   removeDevice: (id: string) => invoke<CompanionInfo>("companion_remove_device", { id }),
   /** What a paired phone may do (`device`), or the phone that pairs next (`device` null). */

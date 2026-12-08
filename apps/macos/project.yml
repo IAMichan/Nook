@@ -548,6 +548,7 @@ targets:
       - path: Services/Workspace/AgentAdvice.swift
       - path: Services/Workspace/SourceControlHost.swift
       - path: Services/Workspace/NookMachineStatus.swift
+      - path: Services/Workspace/NookRemoteSessions.swift
       - path: ../../packages/protocol/Sources/CompanionModels.swift
       - path: ../../packages/protocol/Sources/CompanionPush.swift
       - path: ../../packages/protocol/Sources/CompanionLiveActivity.swift
