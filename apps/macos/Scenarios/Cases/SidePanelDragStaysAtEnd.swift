@@ -29,12 +29,14 @@ final class SidePanelDragStaysAtEnd: Scenario {
 
             var problems: [String] = []
             // Sweeps of a drag, one width per frame of the screen, as a hand drags the line: wider, narrower, and back.
-            for sweep in 0..<20 {
+            // Every frame lays the whole conversation out again (about a quarter of a second each), so
+            // the count stays small enough for the scenario step's time limit: six sweeps, three wider and three narrower.
+            for sweep in 0..<6 {
                 let from = sweep % 2 == 0 ? 320.0 : 600.0
                 let to = sweep % 2 == 0 ? 600.0 : 320.0
                 var worst = 0.0
-                for frame in 0...45 {
-                    let width = (from + (to - from) * Double(frame) / 45).rounded()
+                for frame in 0...30 {
+                    let width = (from + (to - from) * Double(frame) / 30).rounded()
                     model.setSessionPanelWidth(width, for: model.selectedAgentID)
                     RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 60))
                     worst = max(worst, Self.fromEnd(scrollView))
