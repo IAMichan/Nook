@@ -5,7 +5,7 @@ import Combine
 
 /// One chat in the Chats tab, the same for every app: a chat in the shared inbox (`InboxThread`), whichever bridge or
 /// notification brought it (WhatsApp through the linked phone, Telegram, Slack, Messages, the chat helper's networks…).
-struct ChatsEntry: Identifiable, Equatable {
+struct ChatsEntry: Identifiable, Equatable, Sendable {
     /// The `InboxThread` id.
     let id: String
     /// The app's source id ("telegram").
@@ -77,7 +77,7 @@ struct ChatsEntry: Identifiable, Equatable {
 /// Which of the chosen app's lists shows: its chats, the status updates of its contacts, or the channels it follows.
 /// Every app whose bridge says a chat is a status or a channel (`ChatKind`) gets that tab; the list of every app together
 /// shows chats only.
-enum ChatsListKind: String, CaseIterable, Hashable {
+enum ChatsListKind: String, CaseIterable, Hashable, Sendable {
     case chats
     case status
     case channels
@@ -187,53 +187,22 @@ extension ChatsEntry {
     }
 
     /// A message as one line in the list, with who wrote it in a group ("Jan: dinner?").
-    @MainActor
     static func line(_ message: InboxMessage) -> String {
         guard let who = sender(message) else { return message.summary }
         return "\(who): \(message.summary)"
     }
 
     /// Who a message's line in the list names in front of it: you, or the first name of who wrote it in a group.
-    @MainActor
     static func sender(_ message: InboxMessage) -> String? {
         let who = message.isMine ? tr("chat.you") : shortSender(message.sender)
         return who.isEmpty ? nil : who
-    }
-
-    /// The chat as the Chats tab's search finds it: by its name or its people as it is, else by the newest of its
-    /// messages that holds `needle`, which then shows as its line. Every message Nook has of it counts, not only the
-    /// newest, so "dinner" finds the Instagram chat where it came up last week. Nil when nothing in it matches.
-    @MainActor
-    func found(_ needle: String, capture: ChatCaptureService) -> ChatsEntry? {
-        if name.localizedCaseInsensitiveContains(needle) || preview.localizedCaseInsensitiveContains(needle)
-            || (members ?? []).contains(where: { $0.localizedCaseInsensitiveContains(needle) }) {
-            return self
-        }
-        guard let thread = capture.inbox.threads[id] else { return nil }
-        let match = thread.messages.last { message in
-            message.summary.localizedCaseInsensitiveContains(needle) || message.sender.localizedCaseInsensitiveContains(needle)
-        }
-        guard let match else { return nil }
-        var entry = self
-        entry.preview = Self.line(match)
-        entry.previewSymbol = match.summarySymbol
-        entry.previewSender = Self.sender(match)
-        return entry
     }
 
     /// How well the chat's own name, or one of its people, answers a search, best first: the name itself (0), a word of
     /// it that starts with it (1), anywhere in the name (2), one of its people (3). Nil when only its messages hold it,
     /// so a search for "Noah" shows the chat with Noah above the chats where someone wrote his name.
     func nameRank(_ needle: String) -> Int? {
-        guard !needle.isEmpty else { return nil }
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        if name.compare(needle, options: options) == .orderedSame { return 0 }
-        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        if words.contains(where: { $0.range(of: needle, options: options.union(.anchored)) != nil })
-            || name.range(of: needle, options: options.union(.anchored)) != nil { return 1 }
-        if name.range(of: needle, options: options) != nil { return 2 }
-        if (members ?? []).contains(where: { $0.range(of: needle, options: options) != nil }) { return 3 }
-        return nil
+        ChatListSearch.nameRank(name: name, members: members, needle: needle)
     }
 
     /// Search results in their order: the chats found by their name on top, best match first and then the newest,
@@ -246,6 +215,36 @@ extension ChatsEntry {
         }
         return named.map(\.entry) + ranked.filter { $0.rank == nil }.map(\.entry)
     }
+
+    /// The chat list searched with an incremental pre-folded index (`ChatListSearchIndex`): chats found by their name
+    /// or members first (best match, then newest), followed by preview and message-history matches in their order.
+    /// Used by the phone's search (`CompanionServer.inboxSearch`) on top of the same index format as the Chats tab.
+    @MainActor
+    static func search(_ needle: String, capture: ChatCaptureService) -> [ChatsEntry] {
+        let entries = all(capture: capture)
+        let items = entries.map { ChatListSearchIndex.Item(id: $0.id, name: $0.name, preview: $0.preview, members: $0.members) }
+        let matches = companionSearchIndex.search(needle, items: items, threads: capture.inbox.threads)
+        let byID = Dictionary(entries.map { ($0.id, $0) }) { first, _ in first }
+        var named: [(entry: ChatsEntry, rank: Int)] = []
+        var rest: [ChatsEntry] = []
+        for match in matches {
+            guard var entry = byID[match.id] else { continue }
+            if let message = match.message {
+                entry.preview = Self.line(message)
+                entry.previewSymbol = message.summarySymbol
+                entry.previewSender = Self.sender(message)
+            }
+            if let rank = match.nameRank { named.append((entry, rank)) } else { rest.append(entry) }
+        }
+        named.sort { a, b in
+            if a.rank != b.rank { return a.rank < b.rank }
+            return a.entry.last != b.entry.last ? a.entry.last > b.entry.last : a.entry.id < b.entry.id
+        }
+        return named.map(\.entry) + rest
+    }
+
+    @MainActor
+    private static var companionSearchIndex = ChatListSearchIndex()
 }
 
 /// `ChatsEntry.all`, made once and asked many times: the tab asks for it a dozen times while it draws (the list, the
@@ -255,6 +254,8 @@ extension ChatsEntry {
 @MainActor
 final class ChatsEntryMemo {
     private var entries: [ChatsEntry]?
+    /// Goes up whenever `entries` is rebuilt, so search knows when the underlying chat list changed.
+    private(set) var version = 0
     /// The inbox the list was made from (`ChatCaptureService.inboxRevision`). `objectWillChange` comes before a change:
     /// a list made again in that moment is of the chats as they were, and nothing would forget it after.
     private var revision: Int?
@@ -314,7 +315,198 @@ final class ChatsEntryMemo {
         rows = kept
         entries = made
         revision = capture.inboxRevision
+        version &+= 1
         return made
+    }
+}
+
+/// Live text typed into the Chats search field: held outside `ChatsTab` so each keystroke redraws only the field
+/// itself (`Observing`), never the sidebar, the list or the open chat.
+@MainActor
+final class ChatsSearchInput: ObservableObject {
+    @Published var text: String
+    init(text: String) { self.text = text }
+}
+
+/// The latest off-main-thread search result for the Chats list: observed only by the list rows (`Observing`), so
+/// updating search results never redraws the sidebar, header, search field or open chat.
+@MainActor
+final class ChatsSearchOutput: ObservableObject {
+    struct Result: Equatable, Sendable {
+        var needle: String
+        var entries: [ChatsEntry]
+        var sections: [ChatsSection]
+    }
+
+    @Published private(set) var result: Result?
+
+    func set(_ value: Result?) {
+        guard result != value else { return }
+        result = value
+    }
+}
+
+/// Runs Chats list searches off the main thread, keeping one incremental `ChatListSearchIndex` across keystrokes so
+/// typing never blocks the UI thread or re-folds unchanged message histories.
+private actor ChatsSearchWorker {
+    private var index = ChatListSearchIndex()
+
+    struct Request: Sendable {
+        var needle: String
+        var all: [ChatsEntry]
+        var filter: String?
+        var account: String?
+        var listKind: ChatsListKind
+        var view: ChatsView
+        var selection: String?
+        var kept: Set<String>
+        var day: Date
+        var threads: [String: InboxThread]
+        var language: AppLanguage
+    }
+
+    func search(_ request: Request) -> ChatsSearchOutput.Result {
+        let inApp: [ChatsEntry]
+        if let filter = request.filter {
+            let chosen = request.account
+            let filtered = request.all.filter {
+                $0.app == filter && (chosen == nil || $0.account == chosen) && request.listKind.shows($0)
+            }
+            inApp = chosen == nil ? filtered : filtered.map { var entry = $0; entry.showsAccount = false; return entry }
+        } else {
+            inApp = request.all.filter { request.listKind.shows($0) }
+        }
+        let items = inApp.map { ChatListSearchIndex.Item(id: $0.id, name: $0.name, preview: $0.preview, members: $0.members) }
+        let matches = index.search(request.needle, items: items, threads: request.threads, language: request.language)
+        let byID = Dictionary(inApp.map { ($0.id, $0) }) { first, _ in first }
+        var named: [(entry: ChatsEntry, rank: Int)] = []
+        var rest: [(entry: ChatsEntry, group: ChatsGroup)] = []
+        let days = ChatsGroup.Days(now: request.day)
+        for match in matches {
+            guard var entry = byID[match.id] else { continue }
+            guard request.view.shows(entry.read) || entry.id == request.selection || request.kept.contains(entry.id) else { continue }
+            if let message = match.message {
+                entry.preview = ChatsEntry.line(message)
+                entry.previewSymbol = message.summarySymbol
+                entry.previewSender = ChatsEntry.sender(message)
+            }
+            if let rank = match.nameRank {
+                named.append((entry, rank))
+            } else {
+                rest.append((entry, days.group(of: entry)))
+            }
+        }
+        named.sort { a, b in
+            if a.rank != b.rank { return a.rank < b.rank }
+            return a.entry.last != b.entry.last ? a.entry.last > b.entry.last : a.entry.id < b.entry.id
+        }
+        rest.sort { a, b in
+            if a.group != b.group { return a.group < b.group }
+            return a.entry.last != b.entry.last ? a.entry.last > b.entry.last : a.entry.id < b.entry.id
+        }
+        var sections: [ChatsSection] = []
+        if !named.isEmpty {
+            sections.append(ChatsSection(group: .named, entries: named.map(\.entry)))
+        }
+        for item in rest {
+            if sections.last?.group == item.group {
+                sections[sections.count - 1].entries.append(item.entry)
+            } else {
+                sections.append(ChatsSection(group: item.group, entries: [item.entry]))
+            }
+        }
+        let entries = named.map(\.entry) + rest.map(\.entry)
+        return ChatsSearchOutput.Result(needle: request.needle, entries: entries, sections: sections)
+    }
+
+    func release() {
+        index.removeAll()
+    }
+}
+
+/// Coordinates debounced off-main-thread search for `ChatsTab` without making `ChatsTab` observe every keystroke.
+@MainActor
+final class ChatsSearchController {
+    struct Scope: Equatable {
+        var entriesVersion: Int
+        var inboxRevision: Int
+        var filter: String?
+        var account: String?
+        var listKind: ChatsListKind
+        var view: ChatsView
+        var selection: String?
+        var kept: Set<String>
+        var day: Date
+    }
+
+    let input: ChatsSearchInput
+    let output = ChatsSearchOutput()
+    private let worker = ChatsSearchWorker()
+    private var task: Task<Void, Never>?
+    private var releaseTask: Task<Void, Never>?
+    private var generation = 0
+    private var lastKey: (needle: String, scope: Scope)?
+
+    /// Brief pause that folds a burst of keystrokes into one off-main-thread search while keeping typing instantaneous.
+    private static let typingPause: Duration = .milliseconds(45)
+    /// How long the pre-folded thread cache stays warm after search is cleared or the tab closes.
+    private static let idleRelease: Duration = .seconds(300)
+
+    init(initial: String) {
+        input = ChatsSearchInput(text: initial)
+    }
+
+    var trimmedQuery: String { input.text.trimmingCharacters(in: .whitespaces) }
+
+    func run(all: [ChatsEntry], threads: [String: InboxThread], scope: Scope, immediate: Bool) {
+        let needle = trimmedQuery
+        if needle.isEmpty {
+            task?.cancel()
+            task = nil
+            lastKey = nil
+            generation &+= 1
+            output.set(nil)
+            scheduleRelease()
+            return
+        }
+        releaseTask?.cancel()
+        releaseTask = nil
+        if let lastKey, lastKey.needle == needle, lastKey.scope == scope, output.result != nil {
+            return
+        }
+        lastKey = (needle, scope)
+        generation &+= 1
+        let current = generation
+        let request = ChatsSearchWorker.Request(
+            needle: needle, all: all, filter: scope.filter, account: scope.account, listKind: scope.listKind,
+            view: scope.view, selection: scope.selection, kept: scope.kept, day: scope.day,
+            threads: threads, language: I18n.shared.currentLanguage
+        )
+        task?.cancel()
+        task = Task { [weak self, worker] in
+            if !immediate {
+                try? await Task.sleep(for: Self.typingPause)
+                guard !Task.isCancelled else { return }
+            }
+            let result = await worker.search(request)
+            guard let self, !Task.isCancelled, self.generation == current else { return }
+            self.output.set(result)
+        }
+    }
+
+    func tabClosed() {
+        task?.cancel()
+        task = nil
+        scheduleRelease()
+    }
+
+    private func scheduleRelease() {
+        releaseTask?.cancel()
+        releaseTask = Task { [worker] in
+            try? await Task.sleep(for: Self.idleRelease)
+            guard !Task.isCancelled else { return }
+            await worker.release()
+        }
     }
 }
 
@@ -536,7 +728,9 @@ struct ChatsTab: View {
     @State private var listKind: ChatsListKind = ChatsTab.kept.listKind
     /// Which chats the list shows by where they stand; the chat you opened stays while you read it.
     @AppStorage("nook.chats.view") private var view: ChatsView = .all
-    @State private var query = ChatsTab.kept.query
+    /// Held without being observed by the tab (like `ChatReplyState`): typing only redraws the search field, and
+    /// searching runs off the main thread over a pre-folded index before updating only the list rows.
+    @State private var search = ChatsSearchController(initial: ChatsTab.kept.query)
     /// The groups folded shut (a click on their header); a search shows every group open.
     @State private var collapsed: Set<ChatsGroup> = ChatsTab.kept.collapsed
     @AppStorage("nook.chats.listWidth") private var listWidth = PanelLayout.chatsList
@@ -687,7 +881,9 @@ struct ChatsTab: View {
         .onAppear {
             takeFocus()
             ContactPhotos.shared.refresh()
+            if !search.trimmedQuery.isEmpty { runSearch(immediate: true) }
         }
+        .onDisappear { search.tabClosed() }
         // The pictures of the chats in the list whose app gives them on request, newest first, as their app shows them.
         // Again once a linked account's list of chats came in. Only once the switch to this tab has settled, as on Agents.
         .task(id: whatsApp.connected.map { "\($0.account) \($0.knownChats.count)" }.joined(separator: ",")) {
@@ -721,7 +917,10 @@ struct ChatsTab: View {
             keptInView = []
             ChatsTab.kept.filter = value
         }
-        .onChange(of: query) { _, value in ChatsTab.kept.query = value }
+        // Any change to the underlying chats or sidebar filters refreshes an active search off the main thread.
+        .onChange(of: searchScope) { _, _ in
+            if !search.trimmedQuery.isEmpty { runSearch(immediate: true) }
+        }
         .onChange(of: collapsed) { _, value in ChatsTab.kept.collapsed = value }
         .onChange(of: view) { _, _ in keptInView = [] }
         // A new day: the groups ("Today", "Yesterday") and the rows' times move on with it.
@@ -796,8 +995,13 @@ struct ChatsTab: View {
 
     /// Opens the chat `offset` rows from the open one in the list (the first one when none is open). False at either end.
     private func step(_ offset: Int) -> Bool {
-        let days = ChatsGroup.Days()
-        let rows = shown.filter { searching || !collapsed.contains(days.group(of: $0)) }
+        let rows: [ChatsEntry]
+        if let active = search.output.result {
+            rows = active.entries
+        } else {
+            let days = ChatsGroup.Days()
+            rows = shown.filter { !collapsed.contains(days.group(of: $0)) }
+        }
         guard !rows.isEmpty else { return false }
         let index = selection.flatMap { id in rows.firstIndex { $0.id == id } }
         let next = index.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
@@ -886,7 +1090,8 @@ struct ChatsTab: View {
         filter = focus.app
         account = nil
         view = .all
-        query = focus.query
+        search.input.text = focus.query
+        ChatsTab.kept.query = focus.query
         let chat = focus.chat.map(ChatIDMigration.current)
         // A status update or a channel opens under its app's own tab: the list of every app shows chats only.
         if let chat, let apart = all.first(where: { $0.id == chat && $0.listKind != .chats }) {
@@ -902,6 +1107,7 @@ struct ChatsTab: View {
         reveal = chat.flatMap { chat in focus.message.map { TranscriptReveal(chat: chat, message: $0) } }
         collapsed = []
         keptInView = []
+        runSearch(immediate: true)
     }
 
     // MARK: The chats
@@ -991,20 +1197,17 @@ struct ChatsTab: View {
         return Dictionary(grouping: fresh, by: \.listKind).mapValues(\.count)
     }
 
-    /// The chats that match the view, the app and the search (their names, their people and every message Nook has of
-    /// them), in the list's order: group by group, newest first in each. A chat keeps its place when it is read, and the
-    /// open one stays in the view while you read it, so nothing jumps.
+    /// The chats that match the view and the app, in the list's order: group by group, newest first in each. A chat keeps
+    /// its place when it is read, and the open one stays in the view while you read it, so nothing jumps.
     private var shown: [ChatsEntry] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        return shownMemo.shown(all: all, needle: needle, view: view, filter: filter, account: shownAccount,
-                               listKind: shownListKind, selection: selection, kept: keptInView, day: today) { makeShown(needle) }
+        shownMemo.shown(all: all, needle: "", view: view, filter: filter, account: shownAccount,
+                        listKind: shownListKind, selection: selection, kept: keptInView, day: today) { makeShown() }
     }
 
-    private func makeShown(_ needle: String) -> [ChatsEntry] {
-        let days = ChatsGroup.Days()
-        let found = needle.isEmpty ? inApp : inApp.compactMap { $0.found(needle, capture: capture) }
-        let kept = found.filter { view.shows($0.read) || $0.id == selection || keptInView.contains($0.id) }
-        return ChatsGroup.sorted(kept, needle: needle, days: days)
+    private func makeShown() -> [ChatsEntry] {
+        let days = ChatsGroup.Days(now: today)
+        let kept = inApp.filter { view.shows($0.read) || $0.id == selection || keptInView.contains($0.id) }
+        return ChatsGroup.sorted(kept, needle: "", days: days)
     }
 
     /// The shown chats per group, in order; empty groups left out.
@@ -1013,12 +1216,43 @@ struct ChatsTab: View {
         return shownMemo.sections
     }
 
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// Everything that shapes search results outside the search text itself; any change refreshes an active search.
+    private var searchScope: ChatsSearchController.Scope {
+        _ = all
+        return ChatsSearchController.Scope(
+            entriesVersion: entriesMemo.version,
+            inboxRevision: capture.inboxRevision,
+            filter: filter,
+            account: shownAccount,
+            listKind: shownListKind,
+            view: view,
+            selection: selection,
+            kept: keptInView,
+            day: today
+        )
+    }
 
-    /// The chat on the right: the one you opened, as long as the list shows it; none until you open one.
+    private func runSearch(immediate: Bool) {
+        let entries = all
+        let scope = ChatsSearchController.Scope(
+            entriesVersion: entriesMemo.version,
+            inboxRevision: capture.inboxRevision,
+            filter: filter,
+            account: shownAccount,
+            listKind: shownListKind,
+            view: view,
+            selection: selection,
+            kept: keptInView,
+            day: today
+        )
+        search.run(all: entries, threads: capture.inbox.threads, scope: scope, immediate: immediate)
+    }
+
+    /// The chat on the right: the one you opened, as long as the chosen app/account/tab holds it; none until you open
+    /// one. Kept stable while searching so typing never tears down the open chat or steals focus from the search field.
     private var current: ChatsEntry? {
         guard let selection else { return nil }
-        return shown.first { $0.id == selection }
+        return inApp.first { $0.id == selection }
     }
 
     /// How many chats each view holds, in the chosen app.
@@ -1159,7 +1393,20 @@ struct ChatsTab: View {
     }
 
     private var searchField: some View {
-        NookSearchField(prompt: tr("chats.search"), text: $query)
+        Observing(search.input) {
+            NookSearchField(
+                prompt: tr("chats.search"),
+                text: Binding(
+                    get: { search.input.text },
+                    set: { value in
+                        search.input.text = value
+                        ChatsTab.kept.query = value
+                        runSearch(immediate: false)
+                    }
+                ),
+                onSubmit: { runSearch(immediate: true) }
+            )
+        }
     }
 
     private var list: some View {
@@ -1168,44 +1415,51 @@ struct ChatsTab: View {
             if listKinds.count > 1 { kindTabs }
             searchField
 
-            ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                ChatsListRows(sections: sections, selected: current?.id, collapsed: collapsed, searching: searching,
-                              day: today, typing: typingLines,
-                              toggle: { group in
-                                  if collapsed.contains(group) { collapsed.remove(group) } else { collapsed.insert(group) }
-                              },
-                              select: { id in
-                                  revealSelection = false
-                                  selection = id
-                              },
-                              rowAction: rowAction, menu: { entry in rowMenu(entry) })
-                    .equatable()
+            Observing(search.output) {
+                let active = search.output.result
+                let activeSections = active?.sections ?? sections
+                let activeEntries = active?.entries ?? shown
+                let isSearching = active != nil
+
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        ChatsListRows(sections: activeSections, selected: current?.id, collapsed: collapsed, searching: isSearching,
+                                      day: today, typing: typingLines,
+                                      toggle: { group in
+                                          if collapsed.contains(group) { collapsed.remove(group) } else { collapsed.insert(group) }
+                                      },
+                                      select: { id in
+                                          revealSelection = false
+                                          selection = id
+                                      },
+                                      rowAction: rowAction, menu: { entry in rowMenu(entry) })
+                            .equatable()
+                    }
+                    // A chat opened from elsewhere (the keyboard, a card, search) is brought into view in the list. A click on a
+                    // row does not move the list: scrolling a lazy list to a row it already shows could jump it to the top.
+                    .onChange(of: selection) { _, id in
+                        guard revealSelection else { return }
+                        revealSelection = false
+                        guard let id else { return }
+                        // Once the list shows it (a folded group opens, a search ends) and the rows around it are laid out.
+                        DispatchQueue.main.async { withAnimation(NookTheme.scroll) { proxy.scrollTo(id, anchor: .center) } }
+                    }
+                    .onChange(of: revealAgain) { _, _ in
+                        guard revealSelection, let id = selection else { return }
+                        revealSelection = false
+                        DispatchQueue.main.async { withAnimation(NookTheme.scroll) { proxy.scrollTo(id, anchor: .center) } }
+                    }
+                    .onScrollPhaseChange { _, phase in ChatsTab.listScrolling = phase != .idle }
+                    // Back from a chat while one column shows at a time: the list is where you left it, at that chat.
+                    .onAppear {
+                        guard let id = returnTo ?? (revealSelection ? selection : nil) else { return }
+                        returnTo = nil
+                        revealSelection = false
+                        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }
+                if activeEntries.isEmpty { emptyList(searching: isSearching) }
             }
-            // A chat opened from elsewhere (the keyboard, a card, search) is brought into view in the list. A click on a
-            // row does not move the list: scrolling a lazy list to a row it already shows could jump it to the top.
-            .onChange(of: selection) { _, id in
-                guard revealSelection else { return }
-                revealSelection = false
-                guard let id else { return }
-                // Once the list shows it (a folded group opens, a search ends) and the rows around it are laid out.
-                DispatchQueue.main.async { withAnimation(NookTheme.scroll) { proxy.scrollTo(id, anchor: .center) } }
-            }
-            .onChange(of: revealAgain) { _, _ in
-                guard revealSelection, let id = selection else { return }
-                revealSelection = false
-                DispatchQueue.main.async { withAnimation(NookTheme.scroll) { proxy.scrollTo(id, anchor: .center) } }
-            }
-            .onScrollPhaseChange { _, phase in ChatsTab.listScrolling = phase != .idle }
-            // Back from a chat while one column shows at a time: the list is where you left it, at that chat.
-            .onAppear {
-                guard let id = returnTo ?? (revealSelection ? selection : nil) else { return }
-                returnTo = nil
-                revealSelection = false
-                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
-            }
-            }
-            if shown.isEmpty { emptyList }
             listHints
         }
     }
@@ -1276,7 +1530,7 @@ struct ChatsTab: View {
 
     /// The list is empty for what the sidebar chose: why, and one click to what there is.
     @ViewBuilder
-    private var emptyList: some View {
+    private func emptyList(searching: Bool) -> some View {
         if !searching, view != .all {
             VStack(spacing: NookTheme.Spacing.sm) {
                 ListEmptyNote(tr("chats.view.empty." + view.rawValue))
@@ -1379,7 +1633,7 @@ struct ChatsTab: View {
 
 /// A group of the list: the chats you pinned on top, then by when a chat last moved, as every chat app has it. What is
 /// new stands out in its row and under "New" in the sidebar, so reading a chat never moves it.
-enum ChatsGroup: Int, Comparable, CaseIterable {
+enum ChatsGroup: Int, Comparable, CaseIterable, Sendable {
     /// While you search: the chats whose own name (or one of whose people) holds the words, above every day.
     case named
     case pinned, today, yesterday, week, month, earlier
@@ -1470,7 +1724,7 @@ enum ChatsDay {
 }
 
 /// One group of the list and its chats, newest first.
-struct ChatsSection: Identifiable, Equatable {
+struct ChatsSection: Identifiable, Equatable, Sendable {
     let group: ChatsGroup
     var entries: [ChatsEntry]
     var id: ChatsGroup { group }

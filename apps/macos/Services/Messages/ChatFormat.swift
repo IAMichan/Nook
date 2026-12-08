@@ -181,11 +181,51 @@ enum ChatFormat {
     /// The message as plain text, without its markup: for a chat's line in a list and for what is copied. Kept per text:
     /// the Chats tab asks it for every chat's newest message each time it lists them.
     static func plain(_ text: String) -> String {
+        guard mayHaveMarkup(text) else { return text }
         let key = text as NSString
         if let kept = plainCache.object(forKey: key) { return kept as String }
         let made = unstyled(text)
         plainCache.setObject(made as NSString, forKey: key, cost: textCost(key))
         return made
+    }
+
+    /// Quick byte scan for whether `text` could contain any chat markup (`*`, `_`, `~`, `` ` ``, `[`, quote `>` or a
+    /// list prefix). Plain messages bypass both the parser and `plainCache`, so scanning thousands of messages neither
+    /// parses nor evicts formatted messages from the cache.
+    private static func mayHaveMarkup(_ text: String) -> Bool {
+        var atLineStart = true
+        var lineDigits = 0
+        for byte in text.utf8 {
+            switch byte {
+            case 0x60, 0x2A, 0x5F, 0x7E, 0x5B: // ` * _ ~ [
+                return true
+            case 0x0A: // \n
+                atLineStart = true
+                lineDigits = 0
+            default:
+                if atLineStart {
+                    if byte == 0x20 || byte == 0x09 { continue }
+                    if byte == 0x3E || byte == 0x2D || byte == 0xC2 || byte == 0xE1 || byte == 0xE2 || byte == 0xE3 {
+                        return true
+                    }
+                    if byte >= 0x30 && byte <= 0x39 {
+                        lineDigits = 1
+                        atLineStart = false
+                    } else {
+                        atLineStart = false
+                    }
+                } else if lineDigits > 0 {
+                    if byte >= 0x30 && byte <= 0x39, lineDigits < 3 {
+                        lineDigits += 1
+                    } else if byte == 0x2E || byte == 0x29 {
+                        return true
+                    } else {
+                        lineDigits = 0
+                    }
+                }
+            }
+        }
+        return false
     }
 
     private static let plainCache: NSCache<NSString, NSString> = textCache("chatFormat.plain")
@@ -711,7 +751,7 @@ extension ChatFormat {
     /// "Gemiste spraakoproep", "Appel vocal (2:13)"), in English, Dutch, German, French and Spanish. Nil for anything
     /// else, also a sentence that only talks about calling ("Call me?").
     static func call(_ text: String) -> ChatCall? {
-        guard text.count <= 60, !text.contains("?"), !text.contains("\n") else { return nil }
+        guard Self.mayBeCall(text), text.count <= 60 else { return nil }
         let lower = text.lowercased()
         let words = lower.split { !$0.isLetter }.map(String.init)
             .filter { !Self.callUnits.contains($0) }
@@ -735,6 +775,35 @@ extension ChatFormat {
         if words.contains(where: Self.incomingWords.contains) { call.outgoing = false }
         if words.contains(where: Self.outgoingWords.contains) { call.outgoing = true }
         return call
+    }
+
+    private static let callStems: [[UInt8]] = [
+        Array("call".utf8), Array("anruf".utf8), Array("oproep".utf8), Array("gesprek".utf8),
+        Array("appel".utf8), Array("llamada".utf8), Array("facetime".utf8),
+    ]
+
+    /// Quick zero-allocation check for whether `text` is short, has no `?` or newline, and holds one of `callWords`'
+    /// ASCII stems (case-insensitive): rejects almost every chat message before lowercasing or splitting words.
+    private static func mayBeCall(_ text: String) -> Bool {
+        let count = text.utf8.count
+        guard count >= 4, count <= 240 else { return false }
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: count) { buffer in
+            var index = 0
+            for byte in text.utf8 {
+                if byte == 0x3F || byte == 0x0A { return false }
+                buffer[index] = (byte >= 0x41 && byte <= 0x5A) ? byte + 32 : byte
+                index += 1
+            }
+            guard let base = buffer.baseAddress else { return false }
+            for stem in callStems {
+                let matched = stem.withUnsafeBufferPointer { needle in
+                    guard let pattern = needle.baseAddress else { return false }
+                    return memmem(base, count, pattern, needle.count) != nil
+                }
+                if matched { return true }
+            }
+            return false
+        }
     }
 
     private static let callWords: Set<String> = [
