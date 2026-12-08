@@ -43,6 +43,8 @@ final class NookMachineLinks: ObservableObject {
     private var links: [String: NookMachineLink] = [:]
     private var pathMonitor: NWPathMonitor?
     private var pathSignature: String?
+    /// This Mac has a network (`NWPathMonitor`); true until the monitor says otherwise.
+    private(set) var isOnline = true
     private var observers: [NSObjectProtocol] = []
 
     /// At launch: a supervisor per machine, and the wakeups that make them look again at once.
@@ -155,6 +157,7 @@ final class NookMachineLinks: ObservableObject {
     private func networkChanged(_ signature: String?) {
         let previous = pathSignature
         pathSignature = signature
+        isOnline = signature != nil
         guard signature != nil, previous != signature else { return }
         // The first report at launch is no change.
         if previous == nil, links.values.allSatisfy({ $0.hasNeverFailed }) { return }
@@ -273,6 +276,10 @@ final class NookMachineLink {
                 return
             }
             let routes = attemptOrder(MachineTunnels.shared.routes(machine))
+            let deviceID = PairedDevice.identifier(forKey: key)
+            // The channel may learn the computer's time while it connects (`CompanionChannel.handle`), before the answer
+            // comes back here: compare with the offset from before, as the iPhone's supervisor does.
+            let clockBefore = ClockOffsets.offset(for: deviceID)
             let connected = await RouteProbe.connect(routes, key: key, makeSubscribe: Self.subscribeRequest)
             if Task.isCancelled { connected?.channel.close(); return }
 
@@ -288,9 +295,10 @@ final class NookMachineLink {
             preferredRoute = nil
             guard connected.answer.ok else {
                 connected.channel.close()
-                let deviceID = PairedDevice.identifier(forKey: key)
                 // The computer said its time: the next attempt carries the corrected time, at once.
-                if connected.answer.error == .stale, ClockOffsets.learn(from: connected.answer, mac: deviceID) { continue }
+                if connected.answer.error == .stale,
+                   ClockOffsets.learn(from: connected.answer, mac: deviceID)
+                    || CompanionClock.changed(clockBefore, ClockOffsets.offset(for: deviceID)) { continue }
                 failures = connected.answer.error == .stale ? max(failures + 1, 6) : failures + 1
                 await unreachable(routes: routes, key: key, lastError: connected.answer.error)
                 await pause(RetryBackoff.delay(failures: failures, random: .random(in: 0...1)))
@@ -352,7 +360,8 @@ final class NookMachineLink {
         let up = Date().timeIntervalSince(since)
         CompanionDiagnosticsLog.mac.record("machineClosed", ["route": route.logKind, "up": String(Int(up)),
                                                              "replacing": replacing ? "yes" : "no"])
-        if !replacing {
+        // Stopped (removed, or revoked by that computer, which set its own state): nothing reconnects.
+        if !replacing, !Task.isCancelled, supervisor != nil {
             grace.lost(at: Date())
             state.phase = .reconnecting
         }
@@ -407,12 +416,15 @@ final class NookMachineLink {
         state.phase = .offline
         if lastDiagnosed.map({ now.timeIntervalSince($0) >= 60 }) ?? true || lastError != nil {
             lastDiagnosed = now
-            state.diagnosis = await Self.diagnose(routes: routes, key: key, lastError: lastError)
+            state.diagnosis = await Self.diagnose(routes: routes, key: key, lastError: lastError,
+                                                  online: NookMachineLinks.shared.isOnline)
         }
         state.nextAttempt = now.addingTimeInterval(RetryBackoff.delay(failures: failures, random: 0.5))
     }
 
-    nonisolated static func diagnose(routes: [CompanionRoute], key: Data, lastError: CompanionError?) async -> CompanionDiagnosis.Result {
+    /// `online`: whether this Mac has a network at all; without one every route fails and the cause is here.
+    nonisolated static func diagnose(routes: [CompanionRoute], key: Data, lastError: CompanionError?,
+                                     online: Bool = true) async -> CompanionDiagnosis.Result {
         let probes = await withTaskGroup(of: CompanionDiagnosis.Probe.self) { group in
             for route in routes {
                 group.addTask { .init(route: route, outcome: await RouteDiagnostics.probe(route, key: key, timeout: route.isRelay ? 8 : 4)) }
@@ -425,7 +437,7 @@ final class NookMachineLink {
             if case .closed(let code) = probe.outcome { return code }
             return nil
         }.first
-        return CompanionDiagnosis.diagnose(.init(online: true, probes: probes, lastError: lastError, lastCloseCode: closeCode))
+        return CompanionDiagnosis.diagnose(.init(online: online, probes: probes, lastError: lastError, lastCloseCode: closeCode))
     }
 
     // MARK: Routes
