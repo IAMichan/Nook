@@ -215,8 +215,7 @@ extension CompanionServer {
         guard !needle.isEmpty, needle.count <= 200 else { return .failure(request.id, .badRequest) }
         let capture = ChatCaptureService.shared
         _ = capture.loadedInbox
-        let found = ChatsEntry.rankedForSearch(ChatsEntry.all(capture: capture).compactMap { $0.found(needle, capture: capture) },
-                                               needle: needle).prefix(Self.inboxLimit)
+        let found = ChatsEntry.search(needle, capture: capture).prefix(Self.inboxLimit)
         var response = CompanionResponse(id: request.id, ok: true)
         response.inboxFound = found.map { digest($0, app: app) }
         return response

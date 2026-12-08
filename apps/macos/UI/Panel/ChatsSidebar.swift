@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What the Chats list shows, by where a chat stands. The same four views for every chat app: WhatsApp, Instagram,
 /// Telegram and the others are read the same way (see `ChatReadState`).
-enum ChatsView: String, CaseIterable, Identifiable {
+enum ChatsView: String, CaseIterable, Identifiable, Sendable {
     /// Every chat.
     case all
     /// Something new to read.

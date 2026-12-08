@@ -268,7 +268,7 @@ struct ChatQuote: View {
 // MARK: Ticks
 
 /// How far your own message got, in every chat app that says it.
-enum MessageTicks: Equatable {
+enum MessageTicks: Equatable, Sendable {
     case pending, sent, delivered, read, failed
 
     /// The words the Mac's bridges and the phone's protocol use ("pending", "sent", "delivered", "read", "failed").
