@@ -84,7 +84,7 @@
     "width": 1200,
     "height": 630
    },
-   "dateModified": "2026-11-14",
+   "dateModified": "2026-12-28",
    "breadcrumb": {
     "@id": "https://nook.app.infaris.com/thanks#breadcrumb"
    }
@@ -164,6 +164,7 @@
     </div>
   </div>
 </nav>
+<main>
 <style>
 .people{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:56px}
 .person{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;border-radius:24px;background:var(--rowRest);box-shadow:inset 0 0 0 1px var(--hair);padding:28px 18px 22px;transition:background .3s,box-shadow .3s}
@@ -177,10 +178,10 @@
 .oss b{font-size:16px;font-weight:500;display:block;margin-bottom:12px}
 .oss ul{list-style:none;display:flex;flex-direction:column;gap:9px}
 .oss li{font-size:14px;color:var(--t2);line-height:1.5}
-.oss li a{color:var(--strong)}
+.oss li a{color:var(--strong);text-decoration:underline;text-underline-offset:3px}
 .oss li small{color:var(--t3);font-size:12.5px}
 .note{font-size:14.5px;color:var(--t2);line-height:1.65}
-.note a{color:var(--blue)}
+.note a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
 @media (max-width:1000px){.people{grid-template-columns:repeat(2,1fr)}.oss{grid-template-columns:1fr}}
 </style>
 
@@ -251,13 +252,14 @@
     <div class="ctas rv d3"><a class="btn primary lg" href="https://github.com/IAMichan/nook/issues/new/choose">Share an idea</a><a class="btn quiet lg" href="https://github.com/IAMichan/nook">Star on GitHub</a></div>
   </div>
 </section>
+</main>
 <footer class="foot">
   <div class="wrap">
     <div><a class="brand" href="/" style="font-size:16px"><span class="mascot" style="--s:22px"><i></i><i></i></span>Nook</a>
       <p>The one calm place for everything that needs you: people, coding agents, music and your day.</p></div>
-    <div><h6>Product</h6><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
-    <div><h6>Trust</h6><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
-    <div><h6>Get Nook</h6><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
+    <div><h2>Product</h2><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
+    <div><h2>Trust</h2><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
+    <div><h2>Get Nook</h2><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
     <div class="base"><span>© 2026 Nook contributors</span><span>Free and open source under the MIT License</span></div>
   </div>
 </footer>

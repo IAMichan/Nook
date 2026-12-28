@@ -84,7 +84,7 @@
     "width": 1200,
     "height": 630
    },
-   "dateModified": "2026-11-13"
+   "dateModified": "2026-12-28"
   },
   {
    "@type": "SoftwareApplication",
@@ -192,6 +192,7 @@
     </div>
   </div>
 </nav>
+<main>
 
 <header class="hero">
   <div class="wrap">
@@ -236,11 +237,11 @@
                 <div class="greet-sub"><span class="st wait">4 need you</span><span class="st work">2 agents working</span><span style="color:var(--t3)">Design review in 10 min</span></div>
                 <div class="list" id="home"></div>
                 <div class="duo">
-                  <div class="card"><h5>Up next</h5>
+                  <div class="card"><p class="h5">Up next</p>
                     <div class="ev"><i style="background:var(--mint)"></i><div>Design review with Lotte<small>14:00 · Zoom</small></div></div>
                     <div class="ev"><i></i><div>Dinner with Sam<small>19:30 · Luca's</small></div></div>
                   </div>
-                  <div class="card"><h5>Playing</h5>
+                  <div class="card"><p class="h5">Playing</p>
                     <div class="np-mini"><div class="cover"></div><div><b>Slow Motion Summer</b><small>The Harbour Lights</small></div><span class="eq" style="margin-left:auto;color:var(--t2)"><i></i><i></i><i></i></span></div>
                     <div class="bar"><i></i></div>
                   </div>
@@ -262,7 +263,7 @@
                 <div class="files"><div><span>src/settings/Appearance.tsx</span><span><span class="plus">+64</span> <span class="minus">−3</span></span></div><div><span>src/theme.ts</span><span><span class="plus">+18</span> <span class="minus">−9</span></span></div></div>
                 <div class="approve" id="approve">
                   <div class="top"><svg class="logo" style="--c:var(--coral);color:var(--coral)"><use href="#claude"/></svg>Dark mode toggle · website<span class="st wait">Needs your yes</span></div>
-                  <h6>Push and open a pull request</h6>
+                  <p class="h6">Push and open a pull request</p>
                   <code>git push origin feature/dark-mode && gh pr create</code>
                   <div class="seg"><span class="y">✓ Allow</span><span>Always</span><span>Deny</span></div>
                 </div>
@@ -288,7 +289,7 @@
                 <div class="cover"></div>
                 <div style="flex:1;min-width:0">
                   <div class="kick"><span class="eq"><i></i><i></i><i></i></span>Playing on Spotify</div>
-                  <h4>Slow Motion Summer</h4>
+                  <p class="h4">Slow Motion Summer</p>
                   <p>The Harbour Lights · Second Coast</p>
                   <div class="lyr">“We drove until the streetlights ran out”</div>
                   <div class="ctrls"><span>⇄</span><span>⏮</span><span class="pp">❚❚</span><span>⏭</span><span>↻</span></div>
@@ -299,7 +300,7 @@
                 <div class="tile"><div class="cover" style="background:linear-gradient(140deg,#3fb98a,#145c43)"></div><div>Deep Focus<small>Playlist</small></div></div>
                 <div class="tile"><div class="cover" style="background:linear-gradient(140deg,#9a7fe6,#3d2a7a)"></div><div>Late Night Drive<small>Playlist</small></div></div>
               </div>
-              <div class="col" style="padding-top:18px"><div class="card" style="display:flex;align-items:center;gap:14px"><div><h5 style="margin:0 0 4px">This week</h5><b style="font-size:22px;font-weight:600;letter-spacing:-.02em">2 h 56 min</b></div><div style="display:flex;gap:6px;align-items:flex-end;height:36px;margin-left:auto" id="weekbars"></div></div></div>
+              <div class="col" style="padding-top:18px"><div class="card" style="display:flex;align-items:center;gap:14px"><div><p class="h5" style="margin:0 0 4px">This week</p><b style="font-size:22px;font-weight:600;letter-spacing:-.02em">2 h 56 min</b></div><div style="display:flex;gap:6px;align-items:flex-end;height:36px;margin-left:auto" id="weekbars"></div></div></div>
             </div>
 
           </div>
@@ -317,13 +318,13 @@
     <div class="label rv"><span class="mascot" style="--s:18px"><i></i><i></i></span>One overview</div>
     <h2 class="rv d1">Color only when something needs you</h2>
     <div class="states rv d2">
-      <div class="state"><span class="st wait">Waiting on you</span><h4>Someone needs an answer</h4><p>A friend, a colleague, or an agent that wants a yes.</p>
+      <div class="state"><span class="st wait">Waiting on you</span><h3>Someone needs an answer</h3><p>A friend, a colleague, or an agent that wants a yes.</p>
         <div class="ex"><div><svg class="logo" style="color:var(--t3)"><use href="#codex"/></svg>Codex wants to push</div><div>💬 Sam asked about tonight</div></div></div>
-      <div class="state"><span class="st work">Working</span><h4>Things are moving</h4><p>Agents at work, a download, a song. Nook watches so you don't have to.</p>
+      <div class="state"><span class="st work">Working</span><h3>Things are moving</h3><p>Agents at work, a download, a song. Nook watches so you don't have to.</p>
         <div class="ex"><div><svg class="logo" style="color:var(--t3)"><use href="#gemini"/></svg>Gemini writes migrations</div><div>♪ Slow Motion Summer</div></div></div>
-      <div class="state"><span class="st done">Done</span><h4>Finished, quietly</h4><p>Tests pass, a task is done. You hear it once, then it steps aside.</p>
+      <div class="state"><span class="st done">Done</span><h3>Finished, quietly</h3><p>Tests pass, a task is done. You hear it once, then it steps aside.</p>
         <div class="ex"><div><svg class="logo" style="color:var(--t3)"><use href="#claude"/></svg>Refactor done, 214 tests pass</div><div>✓ Invoice sent to Jules</div></div></div>
-      <div class="state"><span class="st err">Needs a look</span><h4>Something went wrong</h4><p>A failing check or a stuck agent rises to the top, with what to do next.</p>
+      <div class="state"><span class="st err">Needs a look</span><h3>Something went wrong</h3><p>A failing check or a stuck agent rises to the top, with what to do next.</p>
         <div class="ex"><div><svg class="logo" style="color:var(--t3)"><use href="#pr"/></svg>1 of 9 checks failed</div><div>⏸ Claude hit its usage limit</div></div></div>
     </div>
   </div>
@@ -373,7 +374,7 @@
         <p>Autocomplete from a model on your Mac, Tab to accept. Hold a key to dictate. Tap ⌘ twice and Nook writes at your cursor.</p>
         <span class="more">Explore Writing <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
         <div class="shot"><div style="padding:18px 18px 22px;font-size:15px;line-height:1.7">
-          Thanks for the mocks! I'll go through them before <span style="color:#6a6a6a">our review at 14:00 and send notes after.</span>
+          Thanks for the mocks! I'll go through them before <span style="color:var(--t3)">our review at 14:00 and send notes after.</span>
           <div class="keys" style="padding:0;margin-top:12px"><div><kbd>Tab</kbd>next word</div><div><kbd>⇧ Tab</kbd>all of it</div></div>
         </div></div>
       </a>
@@ -398,11 +399,11 @@
     <div class="rv d2" style="position:relative">
       <div class="approve in" style="margin:0;padding:20px;border-radius:var(--r-pill)">
         <div class="top"><svg class="logo" style="color:#dadada"><use href="#codex"/></svg>Fix the flaky relay reconnect<span class="st wait">Needs your yes</span></div>
-        <h6 style="font-size:18px">Run a command</h6>
+        <p class="h6" style="font-size:18px">Run a command</p>
         <code>rm -rf node_modules && npm ci && npm test</code>
         <div class="seg"><span class="y">✓ Allow</span><span>Always</span><span>Deny</span></div>
       </div>
-      <div style="margin-top:14px;padding:4px 8px;font:12.5px/2 var(--mono);color:#6d6d6d">
+      <div style="margin-top:14px;padding:4px 8px;font:12.5px/2 var(--mono);color:var(--t3)">
         <div>09:41 <span style="color:var(--mint)">allowed</span>  claude · npm test</div>
         <div>09:38 <span style="color:var(--mint)">allowed</span>  nook · reply to Sam on WhatsApp</div>
         <div>09:31 <span style="color:var(--coral)">refused</span>  codex · rm -rf ~/</div>
@@ -439,13 +440,14 @@
   </div>
 </div>
 
+</main>
 <footer class="foot">
   <div class="wrap">
     <div><a class="brand" href="/" style="font-size:16px"><span class="mascot" style="--s:22px"><i></i><i></i></span>Nook</a>
       <p>The one calm place for everything that needs you: people, coding agents, music and your day.</p></div>
-    <div><h6>Product</h6><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
-    <div><h6>Trust</h6><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
-    <div><h6>Get Nook</h6><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
+    <div><h2>Product</h2><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
+    <div><h2>Trust</h2><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
+    <div><h2>Get Nook</h2><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
     <div class="base"><span>© 2026 Nook contributors</span><span>Free and open source under the MIT License</span></div>
   </div>
 </footer>
