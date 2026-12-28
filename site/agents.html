@@ -87,7 +87,7 @@
     "width": 1200,
     "height": 630
    },
-   "dateModified": "2026-11-14",
+   "dateModified": "2026-12-28",
    "breadcrumb": {
     "@id": "https://nook.app.infaris.com/agents#breadcrumb"
    },
@@ -201,6 +201,7 @@
     </div>
   </div>
 </nav>
+<main>
 <style>
 .sess{display:grid;grid-template-columns:290px 1fr;height:640px;text-align:left}
 .sess .lst{border-right:1px solid var(--border);padding:10px 8px;overflow:hidden}
@@ -310,7 +311,7 @@
               <div class="files"><div><span>src/settings/Appearance.tsx</span><span><span class="plus">+64</span> <span class="minus">−3</span></span></div><div><span>src/theme.ts</span><span><span class="plus">+18</span> <span class="minus">−9</span></span></div></div>
               <div class="approve" id="sessApprove">
                 <div class="top"><svg class="logo" style="color:var(--coral)"><use href="#claude"/></svg>Dark mode toggle · website<span class="st wait">Needs your yes</span></div>
-                <h6>Push and open a pull request</h6>
+                <p class="h6">Push and open a pull request</p>
                 <code>git push origin feature/dark-mode && gh pr create</code>
                 <div class="seg"><span class="y">✓ Allow</span><span>Always</span><span>Deny</span></div>
               </div>
@@ -404,11 +405,11 @@
       </div>
       <div class="approve in" style="margin-top:14px;padding:20px;border-radius:var(--r-pill)">
         <div class="top"><svg class="logo" style="color:#dadada"><use href="#codex"/></svg>Fix the flaky relay reconnect<span class="st wait">Needs your yes</span></div>
-        <h6 style="font-size:17px">Run a command</h6>
+        <p class="h6" style="font-size:17px">Run a command</p>
         <code>rm -rf node_modules && npm ci && npm test</code>
         <div class="seg"><span class="y">✓ Allow</span><span>Always</span><span>Deny</span></div>
       </div>
-      <div style="margin-top:14px;padding:4px 8px;font:12.5px/2 var(--mono);color:#6d6d6d">
+      <div style="margin-top:14px;padding:4px 8px;font:12.5px/2 var(--mono);color:var(--t3)">
         <div>09:41 <span style="color:var(--mint)">allowed</span>  claude · npm test</div>
         <div>09:39 <span style="color:var(--mint)">allowed</span>  codex · pull request #412</div>
         <div>09:31 <span style="color:var(--coral)">refused</span>  codex · rm -rf ~/</div>
@@ -487,13 +488,14 @@
   </div>
 </div>
 
+</main>
 <footer class="foot">
   <div class="wrap">
     <div><a class="brand" href="/" style="font-size:16px"><span class="mascot" style="--s:22px"><i></i><i></i></span>Nook</a>
       <p>The one calm place for everything that needs you: people, coding agents, music and your day.</p></div>
-    <div><h6>Product</h6><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
-    <div><h6>Trust</h6><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
-    <div><h6>Get Nook</h6><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
+    <div><h2>Product</h2><ul><li><a href="/agents">Agents</a></li><li><a href="/chats">Chats</a></li><li><a href="/assistant">Assistant</a></li><li><a href="/writing">Writing</a></li></ul></div>
+    <div><h2>Trust</h2><ul><li><a href="/privacy">Privacy</a></li><li><a href="/browser-extension-privacy">Browser extension privacy</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/LICENSE">MIT License</a></li></ul></div>
+    <div><h2>Get Nook</h2><ul><li><a href="/download">Download</a></li><li><a href="https://github.com/IAMichan/nook">GitHub</a></li><li><a href="https://github.com/IAMichan/nook/tree/main/docs">Documentation</a></li><li><a href="https://github.com/IAMichan/nook/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="/thanks">Thanks</a></li></ul></div>
     <div class="base"><span>© 2026 Nook contributors</span><span>Free and open source under the MIT License</span></div>
   </div>
 </footer>

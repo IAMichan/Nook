@@ -28,9 +28,9 @@
 .dtask .k{display:flex;gap:4px;margin-left:auto}
 .notes{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:48px}
 .nbox{border-radius:var(--r-pill);background:var(--rowRest);box-shadow:inset 0 0 0 1px var(--hair);padding:22px}
-.nbox h5{font-size:13px;color:var(--t3);font-weight:500;margin-bottom:14px}
+.nbox .h5{font-size:13px;color:var(--t3);font-weight:500;margin-bottom:14px}
 .tline{display:grid;grid-template-columns:52px 70px 1fr;gap:10px;font-size:13.5px;line-height:1.5;padding:6px 0}
-.tline time{font:12px var(--mono);color:#5f5f5f;padding-top:2px}
+.tline time{font:12px var(--mono);color:var(--t3);padding-top:2px}
 .tline b{font-weight:500}
 .tline span{color:var(--strong)}
 .todo{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--strong);padding:7px 0}
@@ -149,17 +149,17 @@
     <p class="sub rv d2">Zoom, Meet, Teams or the browser: Nook records your microphone and the call's sound on your Mac, tells the speakers apart, and gives you a transcript, a summary and the action items.</p>
     <div class="notes">
       <div class="nbox rv">
-        <h5>Transcript · Design review</h5>
+        <p class="h5">Transcript · Design review</p>
         <div class="tline"><time>00:02</time><b>Lotte</b><span>So the main change is the sidebar with the four tabs.</span></div>
         <div class="tline"><time>00:09</time><b>You</b><span>Love it. Can the notch become optional in Settings?</span></div>
         <div class="tline"><time>00:15</time><b>Lotte</b><span>Yes, off by default for new people. I'll update the mocks.</span></div>
         <div class="tline"><time>00:24</time><b>You</b><span>Great, I'll write the copy for the website by Friday.</span></div>
       </div>
       <div class="nbox rv d1">
-        <h5>Action items</h5>
+        <p class="h5">Action items</p>
         <div class="todo"><i></i><div>Lotte updates the mocks with the notch off by default</div></div>
         <div class="todo"><i></i><div>You write the website copy <span style="color:var(--t3)">· Friday</span></div></div>
-        <h5 style="margin-top:18px">Summary</h5>
+        <p class="h5" style="margin-top:18px">Summary</p>
         <div style="font-size:14px;line-height:1.6;color:var(--t2)">The new sidebar is approved. The notch becomes an optional extra; mocks and copy follow this week.</div>
       </div>
     </div>
