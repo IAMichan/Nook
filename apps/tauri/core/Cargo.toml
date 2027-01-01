@@ -33,9 +33,9 @@ rand = "0.10"
 url = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 percent-encoding = "2"
-fancy-regex = "0.20"
+fancy-regex = "0.22"
 unicode-normalization = "0.1"
-quick-xml = "0.42"
+quick-xml = "0.43"
 pdf-extract = "0.12"
 iana-time-zone = "0.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
@@ -52,7 +52,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
