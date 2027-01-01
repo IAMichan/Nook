@@ -14,7 +14,7 @@ nook-core = { path = "../core" }
 async-trait.workspace = true
 chrono.workspace = true
 dirs.workspace = true
-if-addrs = "0.15"
+if-addrs = "0.16"
 qrcode = { version = "0.15", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
